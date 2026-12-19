@@ -3,8 +3,11 @@
 // See engine.h for the public C ABI consumed by editor.exe and script DLLs.
 // =============================================================================
 
-#define WIN32_LEAN_AND_MEAN
+#ifndef EYESCIRE_BUILDING
 #define EYESCIRE_BUILDING
+#endif
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
 #include <commdlg.h>
@@ -13,6 +16,9 @@
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <dwmapi.h>
+#else
+#include "win32_compat_linux.h"
+#endif
 
 #include "engine.h"
 
@@ -51,6 +57,7 @@ static int g_dropX = 0;
 static int g_dropY = 0;
 static std::string g_dropTmp;
 
+#ifdef _WIN32
 static void raw_mouse_enable(HWND hwnd, bool on) {
     RAWINPUTDEVICE rid{};
     rid.usUsagePage = 0x01;
@@ -73,6 +80,10 @@ static void raw_mouse_msg(LPARAM lp) {
     g_rawDx += raw->data.mouse.lLastX;
     g_rawDy += raw->data.mouse.lLastY;
 }
+#else
+static void raw_mouse_enable(HWND, bool on) { g_rawMouse = on; }
+static void raw_mouse_msg(LPARAM) {}
+#endif
 
 static void raw_mouse_take(int& dx, int& dy) {
     dx = g_rawDx;
@@ -87,6 +98,7 @@ constexpr int         kEntityMax  = 256;
 constexpr int         kLogCap     = 512;
 constexpr int         kTypedCap   = 64;
 
+#ifdef _WIN32
 struct Image {
     Gdiplus::Bitmap* bmp = nullptr;   /* loaded via GDI+ so we get PNG/JPG + alpha */
     HBITMAP          hbmp = nullptr;  /* DIB copy for fast BitBlt scrolling */
@@ -184,6 +196,24 @@ static void image_ensure_mask(Image& img) {
     img.maskOld = SelectObject(img.maskDC, img.hmask);
     img.hasAlpha = 1;
 }
+#else
+struct Image {
+    cairo_surface_t* bmp = nullptr;
+    HBITMAP          hbmp = nullptr;
+    HDC              hdc  = nullptr;
+    HGDIOBJ          old  = nullptr;
+    HBITMAP          hmask   = nullptr;
+    HDC              maskDC  = nullptr;
+    HGDIOBJ          maskOld = nullptr;
+    int              maskTried = 0;
+    int              hasAlpha  = 1;
+    int w = 0;
+    int h = 0;
+};
+static void image_release_dib(Image&) {}
+static void image_ensure_dib(Image&) {}
+static void image_ensure_mask(Image&) {}
+#endif
 
 
 struct Entity {
@@ -237,6 +267,25 @@ struct Entity {
     int         uiText     = -1;
     /* 0 smooth when scaled, 1 nearest so pixel art stays sharp. Scene field 86. */
     int         pixel      = 0;
+    /* Sprite animation. Empty animFrames plays the sprite, or every cell when
+       columns * rows is more than 1. A list is the whole sequence: a path is
+       one picture, #N is a cell of the sprite (0-based, left to right).
+       Scene fields 87..91. animTime and animHold are runtime. */
+    int         animFps    = 12;
+    int         animLoop   = 1;
+    int         animCols   = 1;
+    int         animRows   = 1;
+    std::string animFrames;
+    /* Motion of this object, on top of where it sits in the scene.
+       Keys are ms,dx,dy,dw,dh,drot,da separated by ';'. Not a picture list. */
+    std::string animMotion;
+    /* Hover tilt: "degrees,milliseconds". reactNow eases toward it. Not saved. */
+    std::string animHover;
+    float       reactNow   = 0;
+    double      animTime   = 0;
+    int         animHold   = 0;
+    int         poseOn     = 0;
+    int         poseX = 0, poseY = 0, poseW = 0, poseH = 0, poseRot = 0, poseA = 255;
     /* A sound that follows this object. Empty means silent. Loop keeps it
        going. Range is how far away it can still be heard, in scene pixels. */
     std::string sound;
@@ -575,8 +624,21 @@ static std::unordered_map<std::string, HFONT> g_fontCache;
  * time. GDI+ takes the DC's clip region when the context is built, so it is
  * dropped whenever the clip or the back buffer changes, and at present. Each
  * draw flushes so later GDI calls (TextOut) land on top in call order. */
+#ifdef _WIN32
 static Gdiplus::Graphics* g_roundGfx = nullptr;
 static int g_gdipDirty = 0;
+static float g_spinDeg = 0.f;
+static int g_spinCx = 0;
+static int g_spinCy = 0;
+
+/* Prepend a rotation around the spin point, so it happens after the
+   drawing's own placement. */
+static void spin_prepend(Gdiplus::Graphics* gfx) {
+    if (!gfx || fabsf(g_spinDeg) < 0.05f) return;
+    gfx->TranslateTransform((Gdiplus::REAL)-g_spinCx, (Gdiplus::REAL)-g_spinCy);
+    gfx->RotateTransform(g_spinDeg);
+    gfx->TranslateTransform((Gdiplus::REAL)g_spinCx, (Gdiplus::REAL)g_spinCy);
+}
 /* GDI+ takes the DC clip when its context is built and does not put it back.
    Text and plain rectangles would then paint past a panel. This region is
    selected again before those draws. */
@@ -625,8 +687,18 @@ static Gdiplus::Graphics* round_gfx() {
         g_roundGfx = new Gdiplus::Graphics(g.backDC);
         g_roundGfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         clip_hold();
+        spin_prepend(g_roundGfx);
     }
     return g_roundGfx;
+}
+
+extern "C" void engine_spin_set(int cx, int cy, float deg) {
+    if (deg > 360.f || deg < -360.f) deg = fmodf(deg, 360.f);
+    if (cx == g_spinCx && cy == g_spinCy && fabsf(deg - g_spinDeg) < 0.01f) return;
+    g_spinCx = cx;
+    g_spinCy = cy;
+    g_spinDeg = deg;
+    round_gfx_drop();
 }
 
 void rebuild_font() {
@@ -664,6 +736,7 @@ static void release_fonts() {
     g.font = nullptr;
 }
 
+#endif
 void log_push(std::string msg) {
     if (g.log.size() >= (size_t)kLogCap) {
         g.log.erase(g.log.begin());
@@ -689,6 +762,7 @@ bool entity_shown(int slot) {
     }
     return true;
 }
+#ifdef _WIN32
 
 static void update_display_layout() {
     if (!g.hwnd) return;
@@ -928,7 +1002,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcA(hwnd, msg, wp, lp);
 }
 
+#endif
 }  // anonymous namespace
+#ifdef _WIN32
 
 /* ============================================================ */
 /*  Lifecycle                                                   */
@@ -1034,6 +1110,8 @@ extern "C" int engine_init_headless(int w, int h) {
 
 /* ----- input fed by a host that owns its own window -------------------------- */
 
+#endif /* _WIN32 block A */
+
 /* Start of a frame: clear the one-frame edges, as engine_pump does. */
 extern "C" void engine_input_begin_frame() {
     for (int i = 0; i < 3; ++i) { g.mousePressed[i] = false; g.mouseReleased[i] = false; }
@@ -1117,6 +1195,7 @@ static int ext_path_in_project(const char* path) {
 
 /* Start a program and return without waiting (unlike engine_run_command).
  * 1 if it started. */
+#ifdef _WIN32
 extern "C" int engine_launch(const char* cmd_line, const char* cwd) {
     if (ext_block("engine_launch")) return 0;
     if (!cmd_line || !*cmd_line) return 0;
@@ -1324,8 +1403,21 @@ static int g_glPresented = 0;
 extern "C" int engine_vsync() { return g_vsync ? 1 : 0; }
 extern "C" int engine_aa() { return g_aa ? 1 : 0; }
 
+static void anim_tick() {
+    float dt = (float)g.dtSeconds;
+    if (dt < 0.f) dt = 0.f;
+    if (dt > 0.1f) dt = 0.1f;
+    if (dt == 0.f) return;
+    for (Entity& e : g.entities) {
+        if (!e.active || e.animHold || e.animFps <= 0) continue;
+        e.animTime += dt;
+        if (e.animTime > 100000.0) e.animTime = 0;
+    }
+}
+
 extern "C" void engine_present() {
     if (!g.hwnd || !g.backDC) return;
+    anim_tick();
     sfx_tick();
     part_tick();
     r3d::overlay_present();
@@ -1573,8 +1665,60 @@ extern "C" void engine_pixel(int x, int y, int r, int g_, int b) {
     SetPixel(g.backDC, x, y, RGB(r, g_, b));
 }
 
+static std::wstring spin_wide(const char* s) {
+    if (!s || !s[0]) return L"";
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    if (n <= 1) n = MultiByteToWideChar(CP_ACP, 0, s, -1, nullptr, 0);
+    if (n <= 1) return L"";
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), n);
+    if (w.size() > 1 && w[0] == L'\0') {
+        MultiByteToWideChar(CP_ACP, 0, s, -1, w.data(), n);
+    }
+    if (!w.empty() && w.back() == L'\0') w.pop_back();
+    return w;
+}
+
+static void spin_text(int x, int y, int w, int h, const char* s, int r, int g_, int b, int ha, int va, int boxed) {
+    if (!g.backDC || !s || !s[0]) return;
+    std::wstring ws = spin_wide(s);
+    if (ws.empty()) return;
+    std::string face = g.fontFace.empty() ? std::string("Consolas") : g.fontFace;
+    std::wstring wface = spin_wide(face.c_str());
+    Gdiplus::Graphics gfx(g.backDC);
+    gfx.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+    gfx.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    spin_prepend(&gfx);
+    Gdiplus::FontFamily fam(wface.c_str());
+    Gdiplus::FontFamily fallback(L"Arial");
+    const Gdiplus::FontFamily* use = fam.IsAvailable() ? &fam : &fallback;
+    int style = g.fontBold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
+    float px = (float)g.fontSize;
+    if (px < 6.f) px = 6.f;
+    Gdiplus::Font font(use, px, style, Gdiplus::UnitPixel);
+    if (font.GetLastStatus() != Gdiplus::Ok) return;
+    Gdiplus::SolidBrush brush(Gdiplus::Color(255, (BYTE)r, (BYTE)g_, (BYTE)b));
+    if (!boxed) {
+        gfx.DrawString(ws.c_str(), -1, &font, Gdiplus::PointF((Gdiplus::REAL)x, (Gdiplus::REAL)y), &brush);
+        return;
+    }
+    Gdiplus::StringFormat fmt;
+    if (ha == 1) fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+    else if (ha == 2) fmt.SetAlignment(Gdiplus::StringAlignmentFar);
+    else fmt.SetAlignment(Gdiplus::StringAlignmentNear);
+    if (va == 1) fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    else if (va == 2) fmt.SetLineAlignment(Gdiplus::StringAlignmentFar);
+    else fmt.SetLineAlignment(Gdiplus::StringAlignmentNear);
+    Gdiplus::RectF rc((Gdiplus::REAL)x, (Gdiplus::REAL)y, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
+    gfx.DrawString(ws.c_str(), -1, &font, rc, &fmt, &brush);
+}
+
 extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
     if (!g.backDC || !s) return;
+    if (fabsf(g_spinDeg) >= 0.05f) {
+        spin_text(x, y, 0, 0, s, r, g_, b, 0, 0, 0);
+        return;
+    }
     clip_hold();
     SetBkMode(g.backDC, TRANSPARENT);
     SetTextAlign(g.backDC, TA_LEFT | TA_TOP);
@@ -1584,6 +1728,10 @@ extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
 
 extern "C" void engine_text_box(int x, int y, int w, int h, const char* s, int r, int g_, int b) {
     if (!g.backDC || !s || w < 1 || h < 1) return;
+    if (fabsf(g_spinDeg) >= 0.05f) {
+        spin_text(x, y, w, h, s, r, g_, b, 0, 0, 1);
+        return;
+    }
     clip_hold();
     SetBkMode(g.backDC, TRANSPARENT);
     SetTextAlign(g.backDC, TA_LEFT | TA_TOP | TA_NOUPDATECP);
@@ -1595,6 +1743,10 @@ extern "C" void engine_text_box(int x, int y, int w, int h, const char* s, int r
 extern "C" void engine_text_box_align(int x, int y, int w, int h, const char* s,
                                      int r, int g_, int b, int ha, int va) {
     if (!g.backDC || !s || w < 1 || h < 1) return;
+    if (fabsf(g_spinDeg) >= 0.05f) {
+        spin_text(x, y, w, h, s, r, g_, b, ha, va, 1);
+        return;
+    }
     clip_hold();
     SetBkMode(g.backDC, TRANSPARENT);
     SetTextAlign(g.backDC, TA_LEFT | TA_TOP | TA_NOUPDATECP);
@@ -1771,7 +1923,7 @@ extern "C" void engine_fill_round_a(int x, int y, int w, int h, int radius, int 
     if (a > 255) a = 255;
     /* Opaque chrome is a solid round. GDI fills it in a fraction of the time
        an antialiased path takes, and the outline pass covers the corner. */
-    if (a >= 250) {
+    if (a >= 250 && fabsf(g_spinDeg) < 0.05f) {
         clip_hold();
         int dia = radius * 2;
         if (dia < 1) dia = 1;
@@ -1802,6 +1954,24 @@ extern "C" void engine_outline_round_a(int x, int y, int w, int h, int radius, i
     Gdiplus::Pen pen(Gdiplus::Color((BYTE)a, (BYTE)r, (BYTE)g_, (BYTE)b), (Gdiplus::REAL)thickness);
     gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     gfx->DrawPath(&pen, &path);
+    g_gdipDirty = 1;
+}
+
+extern "C" void engine_bezier_aa(int x0, int y0, int cx0, int cy0, int cx1, int cy1, int x1, int y1, int thickness, int r, int g_, int b, int a) {
+    if (!g.backDC || thickness <= 0) return;
+    if (a < 0) a = 0;
+    if (a > 255) a = 255;
+    Gdiplus::Graphics* gfx = round_gfx();
+    if (!gfx) return;
+    Gdiplus::Pen pen(Gdiplus::Color((BYTE)a, (BYTE)r, (BYTE)g_, (BYTE)b), (Gdiplus::REAL)thickness);
+    pen.SetStartCap(Gdiplus::LineCapRound);
+    pen.SetEndCap(Gdiplus::LineCapRound);
+    pen.SetLineJoin(Gdiplus::LineJoinRound);
+    gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    gfx->DrawBezier(&pen, (Gdiplus::REAL)x0, (Gdiplus::REAL)y0,
+                    (Gdiplus::REAL)cx0, (Gdiplus::REAL)cy0,
+                    (Gdiplus::REAL)cx1, (Gdiplus::REAL)cy1,
+                    (Gdiplus::REAL)x1, (Gdiplus::REAL)y1);
     g_gdipDirty = 1;
 }
 
@@ -1991,6 +2161,65 @@ static Gdiplus::Bitmap* tint_bitmap(int id, Gdiplus::Bitmap* src, int w, int h, 
     auto found = g_tintCache.find(key);
     if (found != g_tintCache.end()) return found->second;
     if (g_tintCache.size() > 192) tint_cache_clear();
+
+    /* Shrinking a 128 px glyph to 16-24 px: GDI+ bilinear only samples a 2x2
+       neighborhood, so a 1.5 px stroke breaks into speckle. Average the whole
+       source box for each output pixel instead (proper area filter). */
+    int sw = (int)src->GetWidth(), sh = (int)src->GetHeight();
+    if (sw > 0 && sh > 0 && w > 0 && h > 0 && w < sw && h < sh) {
+        Gdiplus::Bitmap flat(sw, sh, PixelFormat32bppARGB);
+        {
+            Gdiplus::Graphics copy(&flat);
+            copy.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
+            copy.Clear(Gdiplus::Color(0, 0, 0, 0));
+            copy.DrawImage(src, 0, 0, sw, sh);
+        }
+        Gdiplus::BitmapData sd{};
+        Gdiplus::Rect srect(0, 0, sw, sh);
+        if (flat.LockBits(&srect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &sd) != Gdiplus::Ok)
+            return nullptr;
+        auto* out = new Gdiplus::Bitmap(w, h, PixelFormat32bppPARGB);
+        Gdiplus::BitmapData dd{};
+        Gdiplus::Rect drect(0, 0, w, h);
+        if (out->LockBits(&drect, Gdiplus::ImageLockModeWrite, PixelFormat32bppPARGB, &dd) != Gdiplus::Ok) {
+            flat.UnlockBits(&sd);
+            delete out;
+            return nullptr;
+        }
+        const unsigned char* sp = static_cast<const unsigned char*>(sd.Scan0);
+        unsigned char* dp = static_cast<unsigned char*>(dd.Scan0);
+        for (int oy = 0; oy < h; ++oy) {
+            int y0 = oy * sh / h, y1 = (oy + 1) * sh / h;
+            if (y1 <= y0) y1 = y0 + 1;
+            for (int ox = 0; ox < w; ++ox) {
+                int x0 = ox * sw / w, x1 = (ox + 1) * sw / w;
+                if (x1 <= x0) x1 = x0 + 1;
+                unsigned long sumA = 0, sumR = 0, sumG = 0, sumB = 0;
+                unsigned long n = 0;
+                for (int yy = y0; yy < y1; ++yy) {
+                    const unsigned char* row = sp + (size_t)yy * sd.Stride;
+                    for (int xx = x0; xx < x1; ++xx, ++n) {
+                        const unsigned char* p = row + (size_t)xx * 4; /* BGRA */
+                        sumB += p[0]; sumG += p[1]; sumR += p[2]; sumA += p[3];
+                    }
+                }
+                unsigned int a = (unsigned int)(sumA / n);
+                unsigned int cr = (unsigned int)((sumR / n) * (unsigned long)r / 255);
+                unsigned int cg = (unsigned int)((sumG / n) * (unsigned long)g / 255);
+                unsigned int cb = (unsigned int)((sumB / n) * (unsigned long)b / 255);
+                unsigned char* d = dp + (size_t)oy * dd.Stride + (size_t)ox * 4;
+                d[0] = (unsigned char)(cb * a / 255); /* premultiplied BGRA */
+                d[1] = (unsigned char)(cg * a / 255);
+                d[2] = (unsigned char)(cr * a / 255);
+                d[3] = (unsigned char)a;
+            }
+        }
+        out->UnlockBits(&dd);
+        flat.UnlockBits(&sd);
+        g_tintCache[key] = out;
+        return out;
+    }
+
     auto* bmp = new Gdiplus::Bitmap(w, h, PixelFormat32bppPARGB);
     Gdiplus::Graphics gfx(bmp);
     gfx.SetInterpolationMode(Gdiplus::InterpolationModeBilinear);
@@ -2140,6 +2369,9 @@ extern "C" void engine_fill_rect_rot_a(int x, int y, int w, int h, int r, int g_
 extern "C" void engine_fill_rect_rot(int x, int y, int w, int h, int r, int g_, int b, int deg) {
     engine_fill_rect_rot_a(x, y, w, h, r, g_, b, 255, deg);
 }
+#else
+#include "engine_linux_2d.inl"
+#endif /* _WIN32 block B */
 
 static void hsv_to_rgb(int h, int s, int v, int& R, int& G, int& B) {
     h %= 360;
@@ -2187,6 +2419,7 @@ extern "C" int engine_hsv_r(int h, int s, int v) { int R, G, B; hsv_to_rgb(h, s,
 extern "C" int engine_hsv_g(int h, int s, int v) { int R, G, B; hsv_to_rgb(h, s, v, R, G, B); return G; }
 extern "C" int engine_hsv_b(int h, int s, int v) { int R, G, B; hsv_to_rgb(h, s, v, R, G, B); return B; }
 
+#ifdef _WIN32
 static void blit_bgra(int x, int y, int w, int h, const uint32_t* px) {
     if (!g.backDC || !px || w <= 0 || h <= 0) return;
     BITMAPINFO bmi{};
@@ -2198,6 +2431,7 @@ static void blit_bgra(int x, int y, int w, int h, const uint32_t* px) {
     bmi.bmiHeader.biCompression = BI_RGB;
     StretchDIBits(g.backDC, x, y, w, h, 0, 0, w, h, px, &bmi, DIB_RGB_COLORS, SRCCOPY);
 }
+#endif
 
 static uint32_t bgra_of(int r, int g_, int b) {
     return (uint32_t)(std::clamp(b, 0, 255) | (std::clamp(g_, 0, 255) << 8) | (std::clamp(r, 0, 255) << 16));
@@ -2253,11 +2487,14 @@ extern "C" void engine_picker_alpha(int x, int y, int w, int h, int r, int g_, i
     blit_bgra(x, y, w, h, px.data());
 }
 
+#ifdef _WIN32
 static void image_blit_rot(Gdiplus::Bitmap* bmp, int bw, int bh,
-                           int x, int y, int w, int h, int deg, int a, int nearest) {
+                           int x, int y, int w, int h, int deg, int a, int nearest,
+                           int srcX, int srcY, int srcW, int srcH) {
     if (!g.backDC || !bmp || w <= 0 || h <= 0 || bw <= 0 || bh <= 0) return;
     if (a < 0) a = 0;
     if (a > 255) a = 255;
+    if (srcW <= 0 || srcH <= 0) { srcX = 0; srcY = 0; srcW = bw; srcH = bh; }
     Gdiplus::Graphics gfx(g.backDC);
     if (nearest) {
         gfx.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);
@@ -2269,28 +2506,30 @@ static void image_blit_rot(Gdiplus::Bitmap* bmp, int bw, int bh,
     }
     gfx.TranslateTransform((Gdiplus::REAL)(x + w * 0.5f), (Gdiplus::REAL)(y + h * 0.5f));
     gfx.RotateTransform((Gdiplus::REAL)deg);
+    spin_prepend(&gfx);
     Gdiplus::RectF dest((Gdiplus::REAL)(-w * 0.5f), (Gdiplus::REAL)(-h * 0.5f),
                         (Gdiplus::REAL)w, (Gdiplus::REAL)h);
-    if (a >= 255) {
-        gfx.DrawImage(bmp, dest);
-        return;
-    }
-    Gdiplus::ColorMatrix cm{};
-    cm.m[0][0] = 1.0f;
-    cm.m[1][1] = 1.0f;
-    cm.m[2][2] = 1.0f;
-    cm.m[3][3] = (Gdiplus::REAL)a / 255.0f;
-    cm.m[4][4] = 1.0f;
     Gdiplus::ImageAttributes attr;
-    attr.SetColorMatrix(&cm, Gdiplus::ColorMatrixFlagsDefault, Gdiplus::ColorAdjustTypeBitmap);
-    gfx.DrawImage(bmp, dest, 0, 0, (Gdiplus::REAL)bw, (Gdiplus::REAL)bh,
-                  Gdiplus::UnitPixel, &attr, nullptr, nullptr);
+    const Gdiplus::ImageAttributes* attrPtr = nullptr;
+    if (a < 255) {
+        Gdiplus::ColorMatrix cm{};
+        cm.m[0][0] = 1.0f;
+        cm.m[1][1] = 1.0f;
+        cm.m[2][2] = 1.0f;
+        cm.m[3][3] = (Gdiplus::REAL)a / 255.0f;
+        cm.m[4][4] = 1.0f;
+        attr.SetColorMatrix(&cm, Gdiplus::ColorMatrixFlagsDefault, Gdiplus::ColorAdjustTypeBitmap);
+        attrPtr = &attr;
+    }
+    gfx.DrawImage(bmp, dest, (Gdiplus::REAL)srcX, (Gdiplus::REAL)srcY,
+                  (Gdiplus::REAL)srcW, (Gdiplus::REAL)srcH,
+                  Gdiplus::UnitPixel, attrPtr, nullptr, nullptr);
 }
 
 extern "C" void engine_image_blit_scaled_rot_px(int id, int x, int y, int w, int h, int deg, int a, int nearest) {
     auto it = g.images.find(id);
     if (it == g.images.end() || !it->second.bmp) return;
-    image_blit_rot(it->second.bmp, it->second.w, it->second.h, x, y, w, h, deg, a, nearest ? 1 : 0);
+    image_blit_rot(it->second.bmp, it->second.w, it->second.h, x, y, w, h, deg, a, nearest ? 1 : 0, 0, 0, 0, 0);
 }
 
 extern "C" void engine_image_blit_scaled_rot(int id, int x, int y, int w, int h, int deg) {
@@ -2384,6 +2623,7 @@ extern "C" void engine_image_cache_clear() {
     g.imageByPath.clear();
     tint_cache_clear();
 }
+#endif /* _WIN32 block C */
 
 /* ============================================================ */
 /*  Input                                                       */
@@ -2448,6 +2688,7 @@ extern "C" int engine_typed_pop() {
 /*  Time                                                        */
 /* ============================================================ */
 
+#ifdef _WIN32
 extern "C" double engine_now_ms() {
     LARGE_INTEGER cur{};
     QueryPerformanceCounter(&cur);
@@ -2457,6 +2698,7 @@ extern "C" double engine_now_ms() {
 extern "C" void engine_sleep_ms(int ms) {
     if (ms > 0) Sleep((DWORD)ms);
 }
+#endif /* _WIN32 block D */
 
 extern "C" double engine_dt_seconds() { return g.dtSeconds; }
 extern "C" void   engine_set_dt_seconds(double dt) { g.dtSeconds = dt; }
@@ -2613,6 +2855,392 @@ extern "C" int engine_entity_pixel(int s) {
 extern "C" void engine_entity_set_pixel(int s, int v) {
     if (!active_slot(s)) return;
     g.entities[s].pixel = v ? 1 : 0;
+}
+
+static int anim_clamp_fps(int v) {
+    if (v < 0) return 0;
+    if (v > 60) return 60;
+    return v;
+}
+static int anim_clamp_grid(int v) {
+    if (v < 1) return 1;
+    if (v > 32) return 32;
+    return v;
+}
+static std::string anim_clean_list(const char* v) {
+    std::string raw = v ? v : "";
+    std::string out, cur;
+    auto flush = [&]() {
+        while (!cur.empty() && cur.front() == ' ') cur.erase(cur.begin());
+        while (!cur.empty() && cur.back() == ' ') cur.pop_back();
+        if (cur.empty()) return;
+        int cellTok = cur.size() > 1 && cur[0] == '#';
+        for (size_t i = 1; cellTok && i < cur.size(); ++i)
+            if (cur[i] < '0' || cur[i] > '9') cellTok = 0;
+        std::string rel = cellTok ? cur : proj_relativise(cur);
+        for (char& c : rel) {
+            if (c == '|' || c == '\n' || c == '\r') c = '/';
+        }
+        if (!out.empty()) out.push_back(';');
+        out += rel;
+    };
+    for (char c : raw) {
+        if (c == ';') { flush(); cur.clear(); }
+        else cur.push_back(c);
+    }
+    flush();
+    return out;
+}
+static void anim_collect(const Entity& e, std::vector<std::string>& frames) {
+    frames.clear();
+    std::vector<std::string> parts;
+    if (!e.animFrames.empty()) {
+        std::string cur;
+        for (char c : e.animFrames) {
+            if (c == ';') {
+                if (!cur.empty()) parts.push_back(cur);
+                cur.clear();
+            } else cur.push_back(c);
+        }
+        if (!cur.empty()) parts.push_back(cur);
+    }
+    /* #N marks a sequence built in the editor. A list of plain pictures from
+       the older inspector is extra frames after the sprite. */
+    bool anyCell = false;
+    for (const std::string& p : parts) {
+        bool cell = p.size() > 1 && p[0] == '#';
+        for (size_t i = 1; cell && i < p.size(); ++i)
+            if (p[i] < '0' || p[i] > '9') cell = false;
+        if (cell) anyCell = true;
+    }
+    if (!anyCell && !e.sprite.empty() && (parts.empty() || parts[0] != e.sprite))
+        frames.push_back(e.sprite);
+    for (const std::string& p : parts) frames.push_back(p);
+}
+static int anim_cell_of(const std::string& token, int& cell) {
+    if (token.size() < 2 || token[0] != '#') return 0;
+    for (size_t i = 1; i < token.size(); ++i)
+        if (token[i] < '0' || token[i] > '9') return 0;
+    cell = std::atoi(token.c_str() + 1);
+    return 1;
+}
+static int anim_count(const Entity& e) {
+    std::vector<std::string> frames;
+    anim_collect(e, frames);
+    int cols = e.animCols < 1 ? 1 : e.animCols;
+    int rows = e.animRows < 1 ? 1 : e.animRows;
+    if (e.animFrames.empty() && cols * rows > 1) return cols * rows;
+    return (int)frames.size();
+}
+static int anim_index(const Entity& e, int n) {
+    if (n <= 1) return 0;
+    int frame = 0;
+    if (e.animHold && e.animFps <= 0) frame = (int)e.animTime;
+    else if (e.animFps <= 0) return 0;
+    else frame = (int)(e.animTime * (double)e.animFps);
+    if (frame < 0) frame = 0;
+    if (e.animLoop) frame %= n;
+    else if (frame >= n) frame = n - 1;
+    return frame;
+}
+
+extern "C" int engine_entity_anim_fps(int s) {
+    return active_slot(s) ? g.entities[s].animFps : 12;
+}
+extern "C" void engine_entity_set_anim_fps(int s, int v) {
+    if (active_slot(s)) g.entities[s].animFps = anim_clamp_fps(v);
+}
+extern "C" int engine_entity_anim_loop(int s) {
+    return active_slot(s) && g.entities[s].animLoop ? 1 : 0;
+}
+extern "C" void engine_entity_set_anim_loop(int s, int v) {
+    if (active_slot(s)) g.entities[s].animLoop = v ? 1 : 0;
+}
+extern "C" int engine_entity_anim_cols(int s) {
+    return active_slot(s) ? g.entities[s].animCols : 1;
+}
+extern "C" void engine_entity_set_anim_cols(int s, int v) {
+    if (active_slot(s)) g.entities[s].animCols = anim_clamp_grid(v);
+}
+extern "C" int engine_entity_anim_rows(int s) {
+    return active_slot(s) ? g.entities[s].animRows : 1;
+}
+extern "C" void engine_entity_set_anim_rows(int s, int v) {
+    if (active_slot(s)) g.entities[s].animRows = anim_clamp_grid(v);
+}
+extern "C" const char* engine_entity_anim_frames(int s) {
+    return active_slot(s) ? g.entities[s].animFrames.c_str() : "";
+}
+extern "C" void engine_entity_set_anim_frames(int s, const char* v) {
+    if (!active_slot(s)) return;
+    g.entities[s].animFrames = anim_clean_list(v);
+    g.entities[s].animTime = 0;
+    g.entities[s].animHold = 0;
+}
+extern "C" void engine_entity_set_anim_hold(int s, int frame) {
+    if (!active_slot(s)) return;
+    Entity& e = g.entities[s];
+    if (frame < 0) { e.animHold = 0; return; }
+    e.animHold = 1;
+    if (e.animFps > 0) e.animTime = (double)frame / (double)e.animFps;
+    else e.animTime = (double)frame;
+}
+extern "C" float engine_entity_anim_time(int s) {
+    return active_slot(s) ? (float)g.entities[s].animTime : 0.f;
+}
+extern "C" void engine_entity_set_anim_time(int s, float t) {
+    if (!active_slot(s)) return;
+    if (t < 0.f) t = 0.f;
+    g.entities[s].animTime = t;
+}
+extern "C" void engine_entity_set_anim_paused(int s, int paused) {
+    if (active_slot(s)) g.entities[s].animHold = paused ? 1 : 0;
+}
+
+struct MotionKey { int ms = 0, dx = 0, dy = 0, dw = 0, dh = 0, drot = 0, da = 0, ease = 0; };
+/* How a key is approached from the one before it:
+   0 linear, 1 smooth, 2 slow end, 3 slow start, 4 jump, 5 overshoot. */
+static double motion_ease(int ease, double f) {
+    if (f <= 0.0) return 0.0;
+    if (f >= 1.0) return 1.0;
+    switch (ease) {
+    case 1: return f * f * (3.0 - 2.0 * f);
+    case 2: { double r = 1.0 - f; return 1.0 - r * r * r; }
+    case 3: return f * f * f;
+    case 4: return 0.0;
+    case 5: { const double c1 = 1.70158, c3 = c1 + 1.0; double r = f - 1.0; return 1.0 + c3 * r * r * r + c1 * r * r; }
+    default: return f;
+    }
+}
+static int motion_take(const std::string& s, size_t& i) {
+    int sign = 1;
+    int cur = 0;
+    if (i < s.size() && s[i] == '-') { sign = -1; ++i; }
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+        cur = cur * 10 + (s[i] - '0');
+        ++i;
+    }
+    return cur * sign;
+}
+static void motion_parse(const std::string& s, std::vector<MotionKey>& out) {
+    out.clear();
+    size_t i = 0;
+    while (i < s.size()) {
+        MotionKey k;
+        k.ms = motion_take(s, i);
+        if (i < s.size() && s[i] == ',') { ++i; k.dx = motion_take(s, i); }
+        if (i < s.size() && s[i] == ',') { ++i; k.dy = motion_take(s, i); }
+        if (i < s.size() && s[i] == ',') { ++i; k.dw = motion_take(s, i); }
+        if (i < s.size() && s[i] == ',') { ++i; k.dh = motion_take(s, i); }
+        if (i < s.size() && s[i] == ',') { ++i; k.drot = motion_take(s, i); }
+        if (i < s.size() && s[i] == ',') { ++i; k.da = motion_take(s, i); }
+        if (i < s.size() && s[i] == ',') { ++i; k.ease = motion_take(s, i); }
+        while (i < s.size() && s[i] != ';') ++i;
+        if (i < s.size() && s[i] == ';') ++i;
+        out.push_back(k);
+        if (i < s.size() && s[i] != '-' && (s[i] < '0' || s[i] > '9')) break;
+    }
+}
+static std::string motion_clean(const char* v) {
+    std::string raw = v ? v : "";
+    std::string out;
+    for (char c : raw) {
+        if ((c >= '0' && c <= '9') || c == '-' || c == ',' || c == ';') out.push_back(c);
+    }
+    return out;
+}
+static MotionKey motion_at(const Entity& e, int ms) {
+    std::vector<MotionKey> keys;
+    motion_parse(e.animMotion, keys);
+    MotionKey z;
+    if (keys.empty()) return z;
+    int span = keys.back().ms;
+    int t = ms < 0 ? 0 : ms;
+    if (e.animLoop && span > 0) t %= span;
+    else if (span > 0 && t > span) t = span;
+    if (t <= keys[0].ms) return keys[0];
+    for (size_t i = 1; i < keys.size(); ++i) {
+        if (t <= keys[i].ms) {
+            const MotionKey& a = keys[i - 1];
+            const MotionKey& b = keys[i];
+            int den = b.ms - a.ms;
+            if (den < 1) return b;
+            double f = motion_ease(b.ease, (double)(t - a.ms) / (double)den);
+            MotionKey o;
+            o.ms = t;
+            o.dx = a.dx + (int)lround((b.dx - a.dx) * f);
+            o.dy = a.dy + (int)lround((b.dy - a.dy) * f);
+            o.dw = a.dw + (int)lround((b.dw - a.dw) * f);
+            o.dh = a.dh + (int)lround((b.dh - a.dh) * f);
+            o.drot = a.drot + (int)lround((b.drot - a.drot) * f);
+            o.da = a.da + (int)lround((b.da - a.da) * f);
+            return o;
+        }
+    }
+    return keys.back();
+}
+extern "C" const char* engine_entity_anim_motion(int s) {
+    return active_slot(s) ? g.entities[s].animMotion.c_str() : "";
+}
+extern "C" void engine_entity_set_anim_motion(int s, const char* v) {
+    if (!active_slot(s)) return;
+    g.entities[s].animMotion = motion_clean(v);
+}
+extern "C" int engine_entity_anim_span(int s) {
+    if (!active_slot(s)) return 0;
+    std::vector<MotionKey> keys;
+    motion_parse(g.entities[s].animMotion, keys);
+    if (keys.empty()) return 0;
+    return keys.back().ms;
+}
+static void hover_parse(const std::string& s, int& deg, int& ms) {
+    deg = 0;
+    ms = 180;
+    if (s.empty()) return;
+    size_t i = 0;
+    deg = motion_take(s, i);
+    if (i < s.size() && s[i] == ',') { ++i; ms = motion_take(s, i); }
+    if (deg > 45) deg = 45;
+    if (deg < -45) deg = -45;
+    if (ms < 40) ms = 40;
+    if (ms > 800) ms = 800;
+}
+extern "C" const char* engine_entity_anim_hover(int s) {
+    return active_slot(s) ? g.entities[s].animHover.c_str() : "";
+}
+extern "C" void engine_entity_set_anim_hover(int s, const char* v) {
+    if (!active_slot(s)) return;
+    g.entities[s].animHover = motion_clean(v);
+}
+extern "C" int engine_entity_hover_turn(int s) {
+    if (!active_slot(s)) return 0;
+    int deg = 0, ms = 180;
+    hover_parse(g.entities[s].animHover, deg, ms);
+    return deg;
+}
+extern "C" int engine_entity_hover_ms(int s) {
+    if (!active_slot(s)) return 180;
+    int deg = 0, ms = 180;
+    hover_parse(g.entities[s].animHover, deg, ms);
+    return ms;
+}
+extern "C" void engine_entity_set_hover(int s, int deg, int ms) {
+    if (!active_slot(s)) return;
+    if (deg > 45) deg = 45;
+    if (deg < -45) deg = -45;
+    if (ms < 40) ms = 40;
+    if (ms > 800) ms = 800;
+    Entity& e = g.entities[s];
+    if (deg == 0) {
+        e.animHover.clear();
+        e.reactNow = 0.f;
+        return;
+    }
+    e.animHover = std::to_string(deg) + "," + std::to_string(ms);
+}
+extern "C" float engine_entity_react(int s) {
+    return active_slot(s) ? g.entities[s].reactNow : 0.f;
+}
+extern "C" void engine_entity_set_react(int s, float v) {
+    if (!active_slot(s)) return;
+    if (v > 180.f) v = 180.f;
+    if (v < -180.f) v = -180.f;
+    g.entities[s].reactNow = v;
+}
+extern "C" int engine_entity_anim_sample(int s, int ms, int channel) {
+    if (!active_slot(s)) return 0;
+    MotionKey k = motion_at(g.entities[s], ms);
+    if (channel == 1) return k.dx;
+    if (channel == 2) return k.dy;
+    if (channel == 3) return k.dw;
+    if (channel == 4) return k.dh;
+    if (channel == 5) return k.drot;
+    if (channel == 6) return k.da;
+    return k.ms;
+}
+extern "C" void engine_anim_pose_begin() {
+    for (Entity& e : g.entities) {
+        if (!e.active || e.poseOn || e.animMotion.empty()) continue;
+        MotionKey k = motion_at(e, (int)(e.animTime * 1000.0));
+        e.poseX = e.x; e.poseY = e.y; e.poseW = e.w; e.poseH = e.h;
+        e.poseRot = e.rotDeg; e.poseA = e.a;
+        e.x += k.dx; e.y += k.dy; e.w += k.dw; e.h += k.dh;
+        if (e.w < 1) e.w = 1;
+        if (e.h < 1) e.h = 1;
+        int rd = e.rotDeg + k.drot;
+        rd %= 360;
+        if (rd < 0) rd += 360;
+        e.rotDeg = rd;
+        int a = e.a + k.da;
+        if (a < 0) a = 0;
+        if (a > 255) a = 255;
+        e.a = a;
+        e.poseOn = 1;
+    }
+}
+extern "C" void engine_anim_pose_end() {
+    for (Entity& e : g.entities) {
+        if (!e.poseOn) continue;
+        e.x = e.poseX; e.y = e.poseY; e.w = e.poseW; e.h = e.poseH;
+        e.rotDeg = e.poseRot; e.a = e.poseA;
+        e.poseOn = 0;
+    }
+}
+extern "C" int engine_entity_anim_index(int s) {
+    if (!active_slot(s)) return 0;
+    const Entity& e = g.entities[s];
+    int n = anim_count(e);
+    if (n < 1) return 0;
+    return anim_index(e, n);
+}
+
+/* 1 if a picture was drawn. An empty frame list plays the sprite, or every
+   cell of a sheet. A saved list plays that sequence only. */
+extern "C" int engine_entity_blit_sprite(int slot, int x, int y, int w, int h) {
+    if (!active_slot(slot) || w <= 0 || h <= 0) return 0;
+    Entity& e = g.entities[slot];
+    std::vector<std::string> frames;
+    anim_collect(e, frames);
+    int cols = e.animCols < 1 ? 1 : e.animCols;
+    int rows = e.animRows < 1 ? 1 : e.animRows;
+    int custom = e.animFrames.empty() ? 0 : 1;
+    int sheet = (!custom && cols * rows > 1) ? 1 : 0;
+    int n = sheet ? cols * rows : (int)frames.size();
+    if (n < 1) return 0;
+    int idx = anim_index(e, n);
+    std::string path = e.sprite;
+    int cell = -1;
+    if (custom) {
+        if (idx < 0 || idx >= (int)frames.size()) return 0;
+        if (!anim_cell_of(frames[idx], cell)) path = frames[idx];
+    } else if (sheet) {
+        cell = idx;
+    } else if (idx >= 0 && idx < (int)frames.size()) {
+        path = frames[idx];
+    }
+    if (path.empty()) return 0;
+    int id = 0;
+    if (path == e.sprite && e.spriteId != 0) id = e.spriteId;
+    else id = engine_image_load_cached(asset_resolve(path).c_str());
+    auto it = g.images.find(id);
+    if (it == g.images.end() || !it->second.bmp) return 0;
+    int sx = 0, sy = 0, sw = 0, sh = 0;
+    if (cell >= 0) {
+        int cw = it->second.w / cols;
+        int ch = it->second.h / rows;
+        if (cw >= 1 && ch >= 1 && cell < cols * rows) {
+            sx = (cell % cols) * cw;
+            sy = (cell / cols) * ch;
+            sw = cw;
+            sh = ch;
+        }
+    }
+    int deg = e.rotDeg;
+    if (fabsf(g_spinDeg) < 0.05f) deg += (int)lroundf(e.reactNow);
+    else deg = 0;
+    image_blit_rot(it->second.bmp, it->second.w, it->second.h,
+                   x, y, w, h, deg, e.a, e.pixel ? 1 : 0, sx, sy, sw, sh);
+    return 1;
 }
 static int wrap360(int v) {
     v %= 360;
@@ -3225,6 +3853,7 @@ static std::string font_family_for(const std::string& rel) {
         g_fontFamilies[full] = "";
         return {};
     }
+#ifdef _WIN32
     int n = MultiByteToWideChar(CP_ACP, 0, loadPath.c_str(), -1, nullptr, 0);
     if (n <= 0) return {};
     std::wstring w((size_t)n, L'\0');
@@ -3233,10 +3862,12 @@ static std::string font_family_for(const std::string& rel) {
         g_fontFamilies[full] = "";
         return {};
     }
+#endif
     g_fontFamilies[full] = face;
     return face;
 }
 
+#ifdef _WIN32
 static HFONT font_cached(const std::string& face, int px) {
     if (px < 6) px = 6;
     if (px > 400) px = 400;
@@ -3282,6 +3913,21 @@ extern "C" void engine_text_file(int x, int y, const char* s, int r, int g_, int
     engine_text(x, y, s, r, g_, b);
     if (prev) SelectObject(g.backDC, prev);
 }
+#else
+extern "C" int engine_text_file_width(const char* s, int px, const char*) {
+    int prev = g.fontSize;
+    engine_set_font_size(px > 0 ? px : prev);
+    int w = engine_text_width(s);
+    engine_set_font_size(prev);
+    return w;
+}
+extern "C" void engine_text_file(int x, int y, const char* s, int r, int g_, int b, int px, const char*) {
+    int prev = g.fontSize;
+    engine_set_font_size(px > 0 ? px : prev);
+    engine_text(x, y, s, r, g_, b);
+    engine_set_font_size(prev);
+}
+#endif
 
 static bool music_path_is_wav(const std::string& p) {
     if (p.size() < 4) return false;
@@ -3292,6 +3938,7 @@ static bool music_path_is_wav(const std::string& p) {
     return ext == ".wav";
 }
 
+#ifdef _WIN32
 static void music_apply_volume() {
     DWORD v = (DWORD)((g.musicVolume * 65535) / 1000);
     DWORD vol = v | (v << 16);
@@ -3356,6 +4003,11 @@ extern "C" int engine_music_play(const char* path, int loop) {
     g.musicPlaying = true;
     return 1;
 }
+#else
+static void music_apply_volume() {}
+static void music_close() { g.musicPlaying = false; }
+extern "C" int engine_music_play(const char*, int) { return 0; }
+#endif
 
 extern "C" void engine_music_stop() {
     music_close();
@@ -4400,6 +5052,16 @@ extern "C" int engine_hit_at(int x, int y) {
 
 extern "C" void engine_log(const char* msg) {
     if (msg) log_push(msg);
+}
+extern "C" void engine_alert(const char* title, const char* msg) {
+    const char* t = title ? title : "Eyescire";
+    const char* m = msg ? msg : "";
+    log_push(std::string("[alert] ") + t + ": " + m);
+#ifdef _WIN32
+    MessageBoxA(nullptr, m, t, MB_OK | MB_ICONERROR);
+#else
+    std::fprintf(stderr, "[%s] %s\n", t, m);
+#endif
 }
 extern "C" int engine_log_count() { return (int)g.log.size(); }
 extern "C" const char* engine_log_get(int i) {
@@ -5872,7 +6534,10 @@ extern "C" int engine_scene_save(const char* path) {
           << e.matRough << "|" << e.matMetal << "|" << e.matBump << "|" << e.matTile << "|"
           << e.fontPx << "|" << e.fontOx << "|" << e.fontOy << "|"
           << e.uiRadius << "|" << e.uiBorder << "|" << e.uiAlign << "|"
-          << e.uiShadow << "|" << e.uiText << "|" << (e.pixel ? 1 : 0) << "\n";
+          << e.uiShadow << "|" << e.uiText << "|" << (e.pixel ? 1 : 0) << "|"
+          << e.animFps << "|" << (e.animLoop ? 1 : 0) << "|"
+          << e.animCols << "|" << e.animRows << "|" << e.animFrames << "|"
+          << e.animMotion << "|" << e.animHover << "\n";
     }
     return 1;
 }
@@ -6135,6 +6800,21 @@ extern "C" int engine_scene_load(const char* path) {
                 if (parts.size() >= 87) {
                     try { e.pixel = std::stoi(parts[86]) ? 1 : 0; } catch (...) {}
                 }
+                if (parts.size() >= 88) {
+                    try { e.animFps = anim_clamp_fps(std::stoi(parts[87])); } catch (...) {}
+                }
+                if (parts.size() >= 89) {
+                    try { e.animLoop = std::stoi(parts[88]) ? 1 : 0; } catch (...) {}
+                }
+                if (parts.size() >= 90) {
+                    try { e.animCols = anim_clamp_grid(std::stoi(parts[89])); } catch (...) {}
+                }
+                if (parts.size() >= 91) {
+                    try { e.animRows = anim_clamp_grid(std::stoi(parts[90])); } catch (...) {}
+                }
+                if (parts.size() >= 92) e.animFrames = anim_clean_list(parts[91].c_str());
+                if (parts.size() >= 93) e.animMotion = parts[92];
+                if (parts.size() >= 94) e.animHover = motion_clean(parts[93].c_str());
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
                    later resizes only change the box. */
@@ -6791,7 +7471,7 @@ extern "C" int engine_run_command(const char* cmd_line) {
     if (ext_block("engine_run_command")) return -1;
     g.lastCmdOutput.clear();
     if (!cmd_line) return -1;
-
+#ifdef _WIN32
     SECURITY_ATTRIBUTES sa{};
     sa.nLength        = sizeof(sa);
     sa.bInheritHandle = TRUE;
@@ -6833,6 +7513,17 @@ extern "C" int engine_run_command(const char* cmd_line) {
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
     return (int)code;
+#else
+    std::string cmd = std::string(cmd_line) + " 2>&1";
+    FILE* p = popen(cmd.c_str(), "r");
+    if (!p) { g.lastCmdOutput = "popen failed"; return -1; }
+    char buf[1024];
+    while (size_t got = std::fread(buf, 1, sizeof(buf), p)) {
+        g.lastCmdOutput.append(buf, buf + got);
+    }
+    int st = pclose(p);
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+#endif
 }
 
 extern "C" const char* engine_last_command_output() {
@@ -8208,6 +8899,7 @@ static void splash_fit(int iw, int ih, int vw, int vh, int& x, int& y, int& w, i
 /* The card is drawn at full strength. A black veil on top is what fades it,
    so the type, the logo, and a picture all dim together. */
 static void splash_stage(int vw, int vh) {
+#ifdef _WIN32
     Gdiplus::Graphics gfx(g.backDC);
     gfx.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Gdiplus::LinearGradientBrush bg(
@@ -8224,6 +8916,16 @@ static void splash_stage(int vw, int vh) {
     INT n = 1;
     light.SetSurroundColors(&edge, &n);
     gfx.FillEllipse(&light, (vw - glow) / 2, (vh - glow) / 2 - vh / 18, glow, glow);
+#else
+    cairo_t* cr = lx_cr(); if (!cr) return;
+    cairo_pattern_t* bg = cairo_pattern_create_linear(0, 0, 0, vh);
+    cairo_pattern_add_color_stop_rgb(bg, 0.0, 18/255.0, 22/255.0, 34/255.0);
+    cairo_pattern_add_color_stop_rgb(bg, 1.0, 8/255.0, 9/255.0, 14/255.0);
+    cairo_set_source(cr, bg);
+    cairo_rectangle(cr, 0, 0, vw, vh);
+    cairo_fill(cr);
+    cairo_pattern_destroy(bg);
+#endif
 }
 
 static void splash_veil(int vw, int vh, int vis) {
@@ -8725,7 +9427,10 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
       << e.sound << "|" << (e.soundLoop ? 1 : 0) << "|" << e.soundRange << "|"
       << e.emitRate << "|" << e.emitLife << "|" << e.emitSpeed << "|"
       << e.emitSpread << "|" << e.emitSize << "|" << (e.emitHD ? 1 : 0) << "|"
-      << pub_encode(e.pubs) << "|" << e.aa << "|" << (e.pixel ? 1 : 0) << "\n";
+      << pub_encode(e.pubs) << "|" << e.aa << "|" << (e.pixel ? 1 : 0) << "|"
+      << e.animFps << "|" << (e.animLoop ? 1 : 0) << "|"
+      << e.animCols << "|" << e.animRows << "|" << e.animFrames << "|"
+      << e.animMotion << "|" << e.animHover << "\n";
 
     auto it = std::find(g.projPrefabs.begin(), g.projPrefabs.end(), fname);
     if (it == g.projPrefabs.end()) {
@@ -8798,6 +9503,29 @@ extern "C" int engine_project_spawn_prefab(int i, int x, int y) {
                     try { px = std::stoi(parts[28]); } catch (...) {}
                     engine_entity_set_pixel(slot, px);
                 }
+                if (parts.size() >= 30) {
+                    int fps = 12;
+                    try { fps = std::stoi(parts[29]); } catch (...) {}
+                    engine_entity_set_anim_fps(slot, fps);
+                }
+                if (parts.size() >= 31) {
+                    int loop = 1;
+                    try { loop = std::stoi(parts[30]); } catch (...) {}
+                    engine_entity_set_anim_loop(slot, loop);
+                }
+                if (parts.size() >= 32) {
+                    int cols = 1;
+                    try { cols = std::stoi(parts[31]); } catch (...) {}
+                    engine_entity_set_anim_cols(slot, cols);
+                }
+                if (parts.size() >= 33) {
+                    int rows = 1;
+                    try { rows = std::stoi(parts[32]); } catch (...) {}
+                    engine_entity_set_anim_rows(slot, rows);
+                }
+                if (parts.size() >= 34 && !parts[33].empty()) engine_entity_set_anim_frames(slot, parts[33].c_str());
+                if (parts.size() >= 35 && !parts[34].empty()) engine_entity_set_anim_motion(slot, parts[34].c_str());
+                if (parts.size() >= 36 && !parts[35].empty()) engine_entity_set_anim_hover(slot, parts[35].c_str());
             }
             return slot;
         }
@@ -9277,6 +10005,7 @@ extern "C" int engine_export_start_index() {
 /* Win32 OPENFILENAME wants its filter as "Label\0pattern\0Label2\0pattern2\0\0".
  * We can't smuggle that through Nexa's c_str(), so callers pass it as
  * "Label|pattern|Label2|pattern2" and we convert pipes -> NULs here. */
+#ifdef _WIN32
 extern "C" const char* engine_open_file_dialog(const char* title,
                                                const char* filter,
                                                const char* initial_dir) {
@@ -9402,6 +10131,38 @@ extern "C" void engine_clipboard_set(const char* text) {
     if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
     CloseClipboard();
 }
+#else
+extern "C" const char* engine_open_file_dialog(const char* title, const char*, const char* initial_dir) {
+    static std::string cached;
+    std::string cmd = "zenity --file-selection";
+    if (title && *title) cmd += " --title=\"" + std::string(title) + "\"";
+    if (initial_dir && *initial_dir) cmd += " --filename=\"" + std::string(initial_dir) + "/\"";
+    cmd += " 2>/dev/null";
+    cached = eyescire_linux::run_dialog_cmd(cmd);
+    return cached.c_str();
+}
+extern "C" const char* engine_open_folder_dialog(const char* title, const char* initial_dir) {
+    static std::string cached;
+    std::string cmd = "zenity --file-selection --directory";
+    if (title && *title) cmd += " --title=\"" + std::string(title) + "\"";
+    if (initial_dir && *initial_dir) cmd += " --filename=\"" + std::string(initial_dir) + "/\"";
+    cmd += " 2>/dev/null";
+    cached = eyescire_linux::run_dialog_cmd(cmd);
+    return cached.c_str();
+}
+extern "C" const char* engine_clipboard_line() {
+    static std::string cached;
+    cached = eyescire_linux::run_dialog_cmd("xclip -o -selection clipboard 2>/dev/null");
+    size_t eol = cached.find_first_of("\r\n");
+    if (eol != std::string::npos) cached.resize(eol);
+    return cached.c_str();
+}
+extern "C" void engine_clipboard_set(const char* text) {
+    if (!text) return;
+    FILE* p = popen("xclip -i -selection clipboard 2>/dev/null", "w");
+    if (p) { std::fwrite(text, 1, std::strlen(text), p); pclose(p); }
+}
+#endif
 
 extern "C" int engine_project_recent_count() { return (int)g.projRecent.size(); }
 extern "C" const char* engine_project_recent(int i) {
@@ -9713,6 +10474,7 @@ extern "C" void engine_tilemap_sheet_autotile(int id, const char* path,
     d.sheetId = engine_image_load_cached(path);
     if (d.sheetId == 0) return;
     auto it = g.images.find(d.sheetId);
+#ifdef _WIN32
     if (it == g.images.end() || !it->second.bmp) return;
     Gdiplus::Bitmap* bmp = it->second.bmp;
     int iw = (int)bmp->GetWidth();
@@ -9724,10 +10486,21 @@ extern "C" void engine_tilemap_sheet_autotile(int id, const char* path,
     if (bmp->LockBits(&rc, Gdiplus::ImageLockModeRead,
                       PixelFormat32bppARGB, &bd) != Gdiplus::Ok) return;
     const uint8_t* base = (const uint8_t*)bd.Scan0;
+    ptrdiff_t bmp_stride = bd.Stride;
+#else
+    if (it == g.images.end() || !it->second.bmp) return;
+    cairo_surface_flush(it->second.bmp);
+    int iw = it->second.w;
+    int ih = it->second.h;
+    if (iw < cell || ih < cell) return;
+    const uint8_t* base = cairo_image_surface_get_data(it->second.bmp);
+    ptrdiff_t bmp_stride = cairo_image_surface_get_stride(it->second.bmp);
+    if (!base) return;
+#endif
 
     /* 32bppARGB is BGRA in memory, so blue is the low byte. */
     auto px = [&](int x, int y) -> const uint8_t* {
-        return base + (ptrdiff_t)y * bd.Stride + (ptrdiff_t)x * 4;
+        return base + (ptrdiff_t)y * bmp_stride + (ptrdiff_t)x * 4;
     };
     auto edge_exposed = [&](int x0, int y0, int side) {
         int hits = 0;
@@ -9783,7 +10556,9 @@ extern "C" void engine_tilemap_sheet_autotile(int id, const char* path,
             ++total;
         }
     }
+#ifdef _WIN32
     bmp->UnlockBits(&bd);
+#endif
     if (total == 0) return;
 
     /* Any arrangement the sheet has no art for borrows from the closest one
@@ -9828,13 +10603,18 @@ extern "C" void engine_tilemap_autotile_frame(int id, int mask, int col, int row
     TileDef& d = g_tiles.defs[id];
     if (d.sheetId == 0) return;
     auto it = g.images.find(d.sheetId);
-    if (it == g.images.end() || !it->second.bmp) return;
-    Gdiplus::Bitmap* bmp = it->second.bmp;
     int cell = d.sheetCell;
     int stride = d.sheetStride;
     int x0 = col * stride;
     int y0 = row * stride;
+#ifdef _WIN32
+    if (it == g.images.end() || !it->second.bmp) return;
+    Gdiplus::Bitmap* bmp = it->second.bmp;
     if (x0 + cell > (int)bmp->GetWidth() || y0 + cell > (int)bmp->GetHeight()) return;
+#else
+    if (it == g.images.end() || !it->second.bmp) return;
+    if (x0 + cell > it->second.w || y0 + cell > it->second.h) return;
+#endif
 
     if ((d.autoOverride & (1 << mask)) == 0) {
         d.autoFrames[mask].clear();
@@ -9843,6 +10623,7 @@ extern "C" void engine_tilemap_autotile_frame(int id, int mask, int col, int row
 
     /* Opacity decides whether the frame can skip the transparency mask. */
     int opaque_px = 0;
+#ifdef _WIN32
     Gdiplus::Rect rc(x0, y0, cell, cell);
     Gdiplus::BitmapData bd;
     if (bmp->LockBits(&rc, Gdiplus::ImageLockModeRead,
@@ -9855,6 +10636,19 @@ extern "C" void engine_tilemap_autotile_frame(int id, int mask, int col, int row
         }
         bmp->UnlockBits(&bd);
     }
+#else
+    cairo_surface_flush(it->second.bmp);
+    const uint8_t* sdata = cairo_image_surface_get_data(it->second.bmp);
+    int sstride = cairo_image_surface_get_stride(it->second.bmp);
+    if (sdata) {
+        for (int j = 0; j < cell; ++j) {
+            const uint8_t* p = sdata + (ptrdiff_t)(y0 + j) * sstride + (ptrdiff_t)x0 * 4;
+            for (int i = 0; i < cell; ++i) {
+                if (p[i * 4 + 3] >= 128) ++opaque_px;
+            }
+        }
+    }
+#endif
 
     TileSheetFrame f;
     f.sx = x0;
@@ -10023,9 +10817,13 @@ extern "C" void engine_tilemap_noise_replace(int from_id, int to_id,
 }
 
 static void tile_fill_px(int x, int y, int w, int h, int r, int g_, int b) {
+#ifdef _WIN32
     if (!g.backDC || w <= 0 || h <= 0) return;
     RECT rc{ x, y, x + w, y + h };
     FillRect(g.backDC, &rc, fill_brush(r, g_, b));
+#else
+    engine_fill_rect(x, y, w, h, r, g_, b);
+#endif
 }
 
 /* Whether a neighbour covers an edge for autotiling purposes. Out of bounds
@@ -10049,6 +10847,7 @@ static int tile_merges(int tx, int ty) {
 static void image_stretch_blit(Image& img, int dx, int dy, int dw, int dh,
                                int sx, int sy, int sw, int sh,
                                int src_opaque = 0) {
+#ifdef _WIN32
     image_ensure_dib(img);
     if (!img.hdc) return;
     /* At zoom 1 a tile is drawn at its source size, which is the common case
@@ -10073,6 +10872,20 @@ static void image_stretch_blit(Image& img, int dx, int dy, int dw, int dh,
     }
     if (same) BitBlt(g.backDC, dx, dy, dw, dh, img.hdc, sx, sy, SRCCOPY);
     else StretchBlt(g.backDC, dx, dy, dw, dh, img.hdc, sx, sy, sw, sh, SRCCOPY);
+#else
+    (void)src_opaque;
+    cairo_t* cr = eyescire_linux::g_lx.cr;
+    if (!cr || !img.bmp || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
+    cairo_save(cr);
+    cairo_rectangle(cr, dx, dy, dw, dh);
+    cairo_clip(cr);
+    cairo_translate(cr, dx, dy);
+    cairo_scale(cr, (double)dw / (double)sw, (double)dh / (double)sh);
+    cairo_set_source_surface(cr, img.bmp, -sx, -sy);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
+    cairo_paint(cr);
+    cairo_restore(cr);
+#endif
 }
 
 /* Draw the backdrop: each layer repeated horizontally to cover the view,
@@ -10130,12 +10943,17 @@ static void backdrop_draw() {
 }
 
 static void tile_blit_sheet_frame(Image& img, const TileSheetFrame& cell,
-                                  int dx, int dy, int dw, int dh,
-                                  Gdiplus::Graphics** gfx) {
+                                  int dx, int dy, int dw, int dh
+#ifdef _WIN32
+                                  , Gdiplus::Graphics** gfx
+#endif
+                                  ) {
     int nx = cell.tilesX > 0 ? cell.tilesX : 1;
     int ny = cell.tilesY > 0 ? cell.tilesY : 1;
     int stride = cell.stride > 0 ? cell.stride : cell.sw;
+#ifdef _WIN32
     image_ensure_dib(img);
+#endif
     for (int r = 0; r < ny; ++r) {
         int y0 = dy + r * dh / ny;
         int y1 = dy + (r + 1) * dh / ny;
@@ -10148,6 +10966,7 @@ static void tile_blit_sheet_frame(Image& img, const TileSheetFrame& cell,
             if (qw < 1) qw = 1;
             int srcx = cell.sx + c * stride;
             int srcy = cell.sy + r * stride;
+#ifdef _WIN32
             if (img.hdc) {
                 image_stretch_blit(img, x0, y0, qw, qh,
                                    srcx, srcy, cell.sw, cell.sh);
@@ -10164,6 +10983,10 @@ static void tile_blit_sheet_frame(Image& img, const TileSheetFrame& cell,
                               Gdiplus::Rect(x0, y0, qw, qh),
                               srcx, srcy, cell.sw, cell.sh,
                               Gdiplus::UnitPixel);
+#else
+            image_stretch_blit(img, x0, y0, qw, qh,
+                               srcx, srcy, cell.sw, cell.sh);
+#endif
         }
     }
 }
@@ -10187,6 +11010,7 @@ extern "C" void engine_tilemap_draw(int fill_sky) {
     int tx1 = std::min(g_tiles.w - 1, wx1 / ts + 1);
     int ty1 = std::min(g_tiles.h - 1, wy1 / ts + 1);
 
+#ifdef _WIN32
     HBRUSH brushes[256][2]{};
     bool brush_ready[256] = {};
     /* Atlas cells and whole-tile sprites go through the cached DIB with
@@ -10199,6 +11023,9 @@ extern "C" void engine_tilemap_draw(int fill_sky) {
     SetTextColor(g.backDC, RGB(0, 0, 0));
     backdrop_draw();
     Gdiplus::Graphics* gfx = nullptr;
+#else
+    backdrop_draw();
+#endif
 
     for (int ty = ty0; ty <= ty1; ++ty) {
         for (int tx = tx0; tx <= tx1; ++tx) {
@@ -10214,8 +11041,12 @@ extern "C" void engine_tilemap_draw(int fill_sky) {
 
             if (d.autotile && d.sheetId != 0) {
                 auto it = g.images.find(d.sheetId);
-                if (it != g.images.end() &&
-                    (it->second.hdc || it->second.bmp)) {
+#ifdef _WIN32
+                bool has_sheet = (it != g.images.end() && (it->second.hdc || it->second.bmp));
+#else
+                bool has_sheet = (it != g.images.end() && it->second.bmp != nullptr);
+#endif
+                if (has_sheet) {
                     int m = 0;
                     if (!tile_merges(tx, ty - 1)) m |= 1;
                     if (!tile_merges(tx, ty + 1)) m |= 2;
@@ -10240,11 +11071,18 @@ extern "C" void engine_tilemap_draw(int fill_sky) {
                     : d.sheetFrames[noise_hash(tx, ty, 0x5EED)
                                     % (uint32_t)d.sheetFrames.size()];
                 auto it = g.images.find(d.sheetId);
+#ifdef _WIN32
                 if (it != g.images.end() &&
                     (it->second.hdc || it->second.bmp)) {
                     tile_blit_sheet_frame(it->second, cell, sx, sy, sw, sh, &gfx);
                     continue;
                 }
+#else
+                if (it != g.images.end() && it->second.bmp) {
+                    tile_blit_sheet_frame(it->second, cell, sx, sy, sw, sh);
+                    continue;
+                }
+#endif
             }
 
             if (d.spriteId != 0) {
@@ -10258,6 +11096,7 @@ extern "C" void engine_tilemap_draw(int fill_sky) {
                 auto it = g.images.find(sid);
                 if (it != g.images.end()) {
                     Image& img = it->second;
+#ifdef _WIN32
                     image_ensure_dib(img);
                     if (img.hdc) {
                         StretchBlt(g.backDC, sx, sy, sw, sh,
@@ -10274,19 +11113,32 @@ extern "C" void engine_tilemap_draw(int fill_sky) {
                         gfx->DrawImage(img.bmp, sx, sy, sw, sh);
                         continue;
                     }
+#else
+                    if (img.bmp) {
+                        image_stretch_blit(img, sx, sy, sw, sh, 0, 0, img.w, img.h);
+                        continue;
+                    }
+#endif
                 }
                 /* sprite is gone (image cache cleared under us): fall through
                    to the flat colour rather than leaving a hole in the world */
             }
 
+            int shade = (tx + ty) & 1;
+#ifdef _WIN32
             if (!brush_ready[id]) {
                 brushes[id][0] = CreateSolidBrush(RGB(d.r, d.g, d.b));
                 brushes[id][1] = CreateSolidBrush(RGB(d.r2, d.g2, d.b2));
                 brush_ready[id] = true;
             }
-            int shade = (tx + ty) & 1;
             RECT rc{ sx, sy, sx + sw, sy + sh };
             FillRect(g.backDC, &rc, brushes[id][shade]);
+#else
+            tile_fill_px(sx, sy, sw, sh,
+                         shade ? d.r2 : d.r,
+                         shade ? d.g2 : d.g,
+                         shade ? d.b2 : d.b);
+#endif
             if (sh > 4) {
                 int hi = std::min(2, sh / 5);
                 tile_fill_px(sx, sy, sw, hi,
@@ -10297,6 +11149,7 @@ extern "C" void engine_tilemap_draw(int fill_sky) {
         }
     }
 
+#ifdef _WIN32
     if (gfx) delete gfx;
 
     for (int i = 0; i < 256; ++i) {
@@ -10304,6 +11157,7 @@ extern "C" void engine_tilemap_draw(int fill_sky) {
         if (brushes[i][0]) DeleteObject(brushes[i][0]);
         if (brushes[i][1]) DeleteObject(brushes[i][1]);
     }
+#endif
 
     if (g_tiles.cursorTx >= 0 && g_tiles.cursorTy >= 0 &&
         tile_in_bounds(g_tiles.cursorTx, g_tiles.cursorTy)) {
@@ -11612,6 +12466,7 @@ extern "C" void engine_world_gen_draw_preview(int x, int y, int w, int h) {
                 0xFF000000u | ((uint32_t)cb) | ((uint32_t)cg << 8) | ((uint32_t)cr << 16);
         }
     }
+#ifdef _WIN32
     {
         Gdiplus::Graphics gfx(g.backDC);
         gfx.Flush(Gdiplus::FlushIntentionSync);
@@ -11625,6 +12480,9 @@ extern "C" void engine_world_gen_draw_preview(int x, int y, int w, int h) {
     bi.bmiHeader.biCompression = BI_RGB;
     SetDIBitsToDevice(g.backDC, x, y, (DWORD)w, (DWORD)h, 0, 0, 0, (UINT)h,
                       pix.data(), &bi, DIB_RGB_COLORS);
+#else
+    blit_bgra(x, y, w, h, pix.data());
+#endif
 }
 
 extern "C" int engine_world_gen_step() {

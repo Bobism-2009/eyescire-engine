@@ -10,11 +10,7 @@
 #include "../engine/theme.nxa"
 #include <std/file>
 
-/* user32's MessageBoxA, declared here: <windows.h> would clash with the
-   engine's VK_* constants. Used only for the startup failure message. */
-inline_cpp! {
-extern "C" __declspec(dllimport) int __stdcall MessageBoxA(void*, const char*, const char*, unsigned int);
-}
+/* Cross-platform alert helper (MessageBoxA on Windows, stderr on Linux). */
 
 let WIN_W:  int = 1320;
 let WIN_H:  int =  820;
@@ -32,7 +28,45 @@ let TAB_H:        int = 28;
 let app_state: string = "welcome";
 let app_subtab: string = "scenes";   /* assets sub-tab: scenes / scripts / prefabs */
 let dock_tab:   string = "project";  /* bottom-dock tab: project / console */
-let viewport_mode: string = "scene"; /* "scene", "play", "script", or "ui" */
+let viewport_mode: string = "scene"; /* "scene", "play", "script", "ui", or "anim" */
+let anim_edit_slot: int = -1;
+let anim_preview: int = 1;
+let anim_sel: int = 0;
+let anim_strip_scroll: int = 0;
+let anim_fresh: int = 0;
+let anim_page: string = "clip";
+let anim_play_ms: int = 0;
+let anim_shown: int = 0;
+let anim_span_view: int = 2000;
+let anim_ease_new: int = 1;
+let anim_drag_kind: int = 0;   /* 1 move, 2 turn, 3 corner, 4 scrub, 5 value, 6 pan */
+let anim_drag_mx: int = 0;
+let anim_drag_my: int = 0;
+let anim_drag_dx: int = 0;
+let anim_drag_dy: int = 0;
+let anim_drag_dw: int = 0;
+let anim_drag_dh: int = 0;
+let anim_drag_rot: int = 0;
+let anim_drag_ang: int = 0;
+let anim_drag_sx: int = 1;
+let anim_drag_sy: int = 1;
+let anim_drag_ch: int = 0;
+let anim_drag_v0: int = 0;
+let anim_zoom: int = 100;
+let anim_pan_x: int = 0;
+let anim_pan_y: int = 0;
+let anim_onion: int = 1;
+let anim_path: int = 1;
+let anim_copy: string = "";
+let anim_hover_test: int = 0;
+let anim_react_now: float = 0.0;
+let anim_insp_scroll: int = 0;
+let anim_clip_top: int = 0;
+let anim_clip_bot: int = 0;
+let anim_ease_hot: int = -1;
+let anim_key_drag: int = -1;
+let anim_key_ms: int = 0;
+let anim_key_from: int = 0;
 let want_quit: int = 0;
 let icons_missing_logged: int = 0;
 
@@ -1828,22 +1862,110 @@ fn welcome_draw_open_panel(cx: int, cy: int, cw: int, ch: int) {
     }
 }
 
-fn welcome_draw_about_panel(cx: int, cy: int, cw: int, ch: int) {
-    welcome_section_header(cx, cy, "About Eyescire", "what is this thing");
+fn welcome_about_card(r: Rect, icn: string, accent: Color, title: string, line1: string, line2: string) {
+    eng_fill_round_a(r.x, r.y, r.w, r.h, 10, 26, 29, 36, 249);
+    eng_outline_round_a(r.x, r.y, r.w, r.h, 10, 1, 46, 52, 66, 255);
+    /* tinted icon tile */
+    let tx: int = r.x + 14;
+    let ty: int = r.y + 14;
+    let tr: int = 24 + accent.r / 5;
+    let tg: int = 26 + accent.g / 5;
+    let tb: int = 34 + accent.b / 5;
+    eng_fill_round_a(tx, ty, 34, 34, 8, tr, tg, tb, 249);
+    icon_draw(icn, tx + 7, ty + 7, 20, 20, accent);
+    th_font(14);
+    draw_text(tx + 46, r.y + 14, title, col_text_main());
+    th_font(12);
+    draw_text(tx + 46, r.y + 36, line1, col_text_dim());
+    if (line2.len() > 0) draw_text(tx + 46, r.y + 53, line2, col_text_dim());
+}
 
-    let yy: int = cy + 80;
+fn welcome_draw_about_panel(cx: int, cy: int, cw: int, ch: int) {
+    welcome_section_header(cx, cy, "About Eyescire", "2D & 3D Game Engine powered by Nexa");
+
+    /* version badge next to header */
+    th_chip(rect(cx + 206, cy + 4, 68, 22), "v" + EYESCIRE_VERSION, col_accent());
+
+    let max_w: int = cw;
+    if (max_w > 780) max_w = 780;
+
+    /* overview hero card */
+    let hero_y: int = cy + 68;
+    let hero_h: int = 92;
+    eng_fill_round_a(cx, hero_y, max_w, hero_h, 10, 26, 29, 36, 249);
+    eng_outline_round_a(cx, hero_y, max_w, hero_h, 10, 1, 48, 54, 68, 255);
     th_font(13);
-    let c1: Color = col_text_main();
-    draw_text(cx, yy, "Eyescire is a Nexa-powered 2D and 3D game engine and editor.", c1); yy = yy + 22;
-    yy = yy + 12;
-    draw_text(cx, yy, "  - editor.exe is the only program. engine.dll holds all state.",         c1); yy = yy + 22;
-    draw_text(cx, yy, "  - .nxa scripts live in scripts/ and compile to bin/<name>.dll on Play.",c1); yy = yy + 22;
-    draw_text(cx, yy, "  - scenes are saved as plain .scene text files under scenes/.",          c1); yy = yy + 22;
-    draw_text(cx, yy, "  - prefabs go in prefabs/ and can be reused across scenes.",             c1); yy = yy + 22;
-    yy = yy + 12;
-    draw_text(cx, yy, "Right-click the viewport for quick add/duplicate/delete.",                c1); yy = yy + 22;
-    draw_text(cx, yy, "Left-click a script in the Assets panel to open it in the editor.",      c1); yy = yy + 22;
-    draw_text(cx, yy, "Right-click a script to attach it to the selected entity.",               c1); yy = yy + 22;
+    draw_text(cx + 18, hero_y + 16, "Eyescire is a lightweight, native 2D and 3D game engine and scene editor.", col_text_main());
+    th_font(12);
+    draw_text(cx + 18, hero_y + 37, "editor.exe runs the full IDE while engine.dll hosts the runtime, physics, and renderers.", col_text_dim());
+
+    /* tech stack pills */
+    let px: int = cx + 18;
+    let py: int = hero_y + 60;
+    th_chip(rect(px, py, 64, 21), "Nexa", rgb(176, 124, 255)); px = px + 72;
+    th_chip(rect(px, py, 84, 21), "Filament", rgb(90, 170, 255)); px = px + 92;
+    th_chip(rect(px, py, 86, 21), "Vulkan 1.4", rgb(232, 118, 126)); px = px + 94;
+    th_chip(rect(px, py, 94, 21), "Box2D + Jolt", rgb(82, 184, 134)); px = px + 102;
+    th_chip(rect(px, py, 96, 21), "Blueprints", rgb(240, 186, 92));
+
+    /* 2x2 architecture & feature cards */
+    let gap: int = 14;
+    let card_w: int = (max_w - gap) / 2;
+    let card_h: int = 82;
+    let row1_y: int = hero_y + hero_h + 16;
+    let row2_y: int = row1_y + card_h + gap;
+
+    welcome_about_card(
+        rect(cx, row1_y, card_w, card_h),
+        "scene", rgb(86, 194, 146),
+        "Scenes & Prefabs",
+        "Plain .scene text files under scenes/.",
+        "Reusable prefabs live in prefabs/."
+    );
+    welcome_about_card(
+        rect(cx + card_w + gap, row1_y, card_w, card_h),
+        "script", rgb(176, 124, 255),
+        "Native Nexa Scripts",
+        "Live in scripts/ as .nxa source files.",
+        "Compile to bin/<name>.dll on Play."
+    );
+    welcome_about_card(
+        rect(cx, row2_y, card_w, card_h),
+        "blueprint", rgb(90, 170, 255),
+        "Visual Blueprints",
+        "Node-graph scripting with smooth wires.",
+        "Generates clean native Nexa scripts."
+    );
+    welcome_about_card(
+        rect(cx + card_w + gap, row2_y, card_w, card_h),
+        "light_point", rgb(240, 210, 142),
+        "Multi-Backend 3D",
+        "Filament PBR, Vulkan 1.4, and OpenGL.",
+        "Real-time shadows, lights, and physics."
+    );
+
+    /* quick tips card */
+    let tips_y: int = row2_y + card_h + 16;
+    let tips_h: int = 98;
+    eng_fill_round_a(cx, tips_y, max_w, tips_h, 10, 23, 25, 32, 249);
+    eng_outline_round_a(cx, tips_y, max_w, tips_h, 10, 1, 44, 50, 62, 255);
+    th_font(12);
+    draw_text(cx + 18, tips_y + 12, "QUICK TIPS", rgb(134, 144, 162));
+
+    let col2_x: int = cx + max_w / 2 + 8;
+    th_font(12);
+    draw_text(cx + 18, tips_y + 36, "Right-click Viewport", col_text_main());
+    draw_text(cx + 154, tips_y + 36, "Add, duplicate, or delete", col_text_dim());
+
+    draw_text(cx + 18, tips_y + 56, "Left-click Script", col_text_main());
+    draw_text(cx + 154, tips_y + 56, "Open in code / blueprint editor", col_text_dim());
+
+    draw_text(col2_x, tips_y + 36, "Right-click Script", col_text_main());
+    draw_text(col2_x + 126, tips_y + 36, "Attach to selected entity", col_text_dim());
+
+    draw_text(col2_x, tips_y + 56, "Q / W / E / R", col_text_main());
+    draw_text(col2_x + 126, tips_y + 56, "Pan, Move, Rotate, Scale", col_text_dim());
+
     eng_set_font_size(14);
 }
 
@@ -2568,7 +2690,7 @@ fn assets_grid_scripts(b: Rect) {
         if (hover) card_hover = 1;
         th_card(card, active, card_hover);
         let bp_rel: string = proj_bp_name(bi);
-        asset_icon(rect(card.x + 12, card.y + 14, 34, 34), "script", rgb(90, 170, 255));
+        asset_icon(rect(card.x + 12, card.y + 14, 34, 34), "blueprint", rgb(90, 170, 255));
         th_font(11);
         draw_text(card.x + 56, card.y + 15, "Blueprint", col_text_dim());
         script_title_draw(card, proj_bp_script(bi), path_basename(script_stem(bp_rel)));
@@ -3355,6 +3477,13 @@ let last_sprite_field_x: int = 0;
 let last_sprite_field_y: int = 0;
 let last_sprite_field_w: int = 0;
 let last_sprite_field_h: int = 0;
+let anim_drop_x: int = 0;
+let anim_drop_y: int = 0;
+let anim_drop_w: int = 0;
+let anim_drop_h: int = 0;
+let insp_buf_afps: string = "12";
+let insp_buf_acols: string = "1";
+let insp_buf_arows: string = "1";
 
 /* MATERIALS map fields (asset drag-drop) */
 let mat_field_albedo_x: int = 0; let mat_field_albedo_y: int = 0; let mat_field_albedo_w: int = 0; let mat_field_albedo_h: int = 0;
@@ -3539,6 +3668,9 @@ fn refresh_inspector_buffers(s: int) {
         insp_buf_uival  = "" + ent_ui_value(s);
         insp_buf_script = ent_script(s);
         insp_buf_sprite = ent_sprite(s);
+        insp_buf_afps = "" + ent_anim_fps(s);
+        insp_buf_acols = "" + ent_anim_cols(s);
+        insp_buf_arows = "" + ent_anim_rows(s);
         insp_buf_x      = "" + ent_x(s);
         insp_buf_y      = "" + ent_y(s);
         insp_buf_w      = "" + ent_w(s);
@@ -4471,6 +4603,2365 @@ fn insp_albedo(s: int, x: int, yy: int, w: int): int {
     return yy + 48;
 }
 
+fn anim_extra_count(s: string): int {
+    if (s.len() == 0) return 0;
+    let n: int = 1;
+    let i: int = 0;
+    while (i < s.len()) {
+        if (s.substring(i, 1) == ";") n = n + 1;
+        i = i + 1;
+    }
+    return n;
+}
+
+fn anim_extra_at(s: string, idx: int): string {
+    let cur: string = "";
+    let n: int = 0;
+    let i: int = 0;
+    while (i <= s.len()) {
+        let c: string = "";
+        if (i < s.len()) c = s.substring(i, 1);
+        if (i == s.len() || c == ";") {
+            if (n == idx) return cur;
+            n = n + 1;
+            cur = "";
+        } else {
+            cur = cur + c;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn anim_extra_remove(s: string, idx: int): string {
+    let out: string = "";
+    let n: int = anim_extra_count(s);
+    let i: int = 0;
+    while (i < n) {
+        if (i != idx) {
+            if (out.len() > 0) out = out + ";";
+            out = out + anim_extra_at(s, i);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn anim_abs(path: string): string {
+    if (path.len() == 0) return path;
+    if (path.len() > 1 && path.substring(1, 1) == ":") return path;
+    if (proj_loaded() == 0) return path;
+    return proj_path_join(proj_root(), path);
+}
+
+fn anim_is_cell(tok: string): int {
+    if (tok.len() < 2) return 0;
+    if (tok.substring(0, 1) != "#") return 0;
+    return 1;
+}
+
+fn anim_cell_index(tok: string): int {
+    if (anim_is_cell(tok) == 0) return 0;
+    return parse_int_or(tok.substring(1, tok.len() - 1), 0);
+}
+
+fn anim_list_has_cell(list: string): int {
+    let n: int = anim_extra_count(list);
+    let i: int = 0;
+    while (i < n) {
+        if (anim_is_cell(anim_extra_at(list, i)) == 1) return 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn anim_frame_count(s: int): int {
+    let list: string = ent_anim_frames(s);
+    let n: int = 0;
+    if (list.len() == 0) {
+        if (ent_sprite(s).len() == 0) return 0;
+        n = ent_anim_cols(s) * ent_anim_rows(s);
+        if (n < 1) return 1;
+        return n;
+    }
+    n = anim_extra_count(list);
+    if (anim_list_has_cell(list) == 1) return n;
+    if (ent_sprite(s).len() > 0 && anim_extra_at(list, 0) != ent_sprite(s)) return n + 1;
+    return n;
+}
+
+fn anim_frame_token(s: int, i: int): string {
+    let list: string = ent_anim_frames(s);
+    if (list.len() == 0) {
+        if (ent_anim_cols(s) * ent_anim_rows(s) <= 1) return ent_sprite(s);
+        return "#" + i;
+    }
+    if (anim_list_has_cell(list) == 0 && ent_sprite(s).len() > 0 && anim_extra_at(list, 0) != ent_sprite(s)) {
+        if (i == 0) return ent_sprite(s);
+        return anim_extra_at(list, i - 1);
+    }
+    return anim_extra_at(list, i);
+}
+
+fn anim_as_list(s: int): string {
+    let list: string = ent_anim_frames(s);
+    if (list.len() > 0) {
+        if (anim_list_has_cell(list) == 0 && ent_sprite(s).len() > 0 && anim_extra_at(list, 0) != ent_sprite(s)) return ent_sprite(s) + ";" + list;
+        return list;
+    }
+    let n: int = anim_frame_count(s);
+    let out: string = "";
+    let i: int = 0;
+    if (n <= 0) return "";
+    if (ent_anim_cols(s) * ent_anim_rows(s) <= 1) return ent_sprite(s);
+    while (i < n) {
+        if (i > 0) out = out + ";";
+        out = out + "#" + i;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn anim_join_swap(list: string, a: int, b: int): string {
+    let n: int = anim_extra_count(list);
+    let out: string = "";
+    let i: int = 0;
+    let pick: int = 0;
+    if (a < 0 || b < 0 || a >= n || b >= n) return list;
+    while (i < n) {
+        pick = i;
+        if (i == a) pick = b;
+        if (i == b) pick = a;
+        if (out.len() > 0) out = out + ";";
+        out = out + anim_extra_at(list, pick);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn anim_sprite_id(s: int): int {
+    let sp: string = ent_sprite(s);
+    let id: int = 0;
+    if (sp.len() == 0) return 0;
+    id = eng_image_load_cached(anim_abs(sp));
+    if (id == 0) id = eng_image_load_cached(sp);
+    return id;
+}
+
+fn anim_draw_token(tok: string, sprite_id: int, cols: int, rows: int, dx: int, dy: int, dw: int, dh: int) {
+    let iw: int = 0;
+    let ih: int = 0;
+    let cw: int = 0;
+    let ch: int = 0;
+    let cell: int = 0;
+    let col: int = 0;
+    let row: int = 0;
+    let id: int = 0;
+    if (dw < 1 || dh < 1) return;
+    if (anim_is_cell(tok) == 1) {
+        if (sprite_id == 0 || cols < 1 || rows < 1) return;
+        iw = eng_image_w(sprite_id);
+        ih = eng_image_h(sprite_id);
+        cw = iw / cols;
+        ch = ih / rows;
+        if (cw < 1 || ch < 1) return;
+        cell = anim_cell_index(tok);
+        if (cell < 0) cell = 0;
+        if (cell >= cols * rows) return;
+        col = cell - (cell / cols) * cols;
+        row = cell / cols;
+        eng_image_blit_sub_nn(sprite_id, col * cw, row * ch, cw, ch, dx, dy, dw, dh);
+        return;
+    }
+    id = eng_image_load_cached(anim_abs(tok));
+    if (id == 0) id = eng_image_load_cached(tok);
+    if (id == 0) return;
+    iw = eng_image_w(id);
+    ih = eng_image_h(id);
+    if (iw < 1 || ih < 1) return;
+    eng_image_blit_sub_nn(id, 0, 0, iw, ih, dx, dy, dw, dh);
+}
+
+fn anim_checker(x: int, y: int, w: int, h: int) {
+    let size: int = 16;
+    let yy: int = 0;
+    let xx: int = 0;
+    let on: int = 0;
+    let row: int = 0;
+    let cw: int = 0;
+    let ch: int = 0;
+    if (w < 1 || h < 1) return;
+    draw_fill_rect(rect(x, y, w, h), rgb(46, 46, 50));
+    while (yy < h) {
+        xx = 0;
+        on = row;
+        while (xx < w) {
+            if (on == 1) {
+                cw = size;
+                ch = size;
+                if (xx + cw > w) cw = w - xx;
+                if (yy + ch > h) ch = h - yy;
+                draw_fill_rect(rect(x + xx, y + yy, cw, ch), rgb(72, 72, 78));
+            }
+            if (on == 1) on = 0;
+            else on = 1;
+            xx = xx + size;
+        }
+        if (row == 1) row = 0;
+        else row = 1;
+        yy = yy + size;
+    }
+}
+
+fn anim_card(r: Rect) {
+    draw_fill_rect(r, rgb(20, 20, 22));
+    anim_box(r.x, r.y, r.w, r.h, rgb(86, 86, 94));
+}
+
+fn anim_box(x: int, y: int, w: int, h: int, c: Color) {
+    if (w < 2 || h < 2) return;
+    eng_line(x, y, x + w, y, c.r, c.g, c.b);
+    eng_line(x, y + h - 1, x + w, y + h - 1, c.r, c.g, c.b);
+    eng_line(x, y, x, y + h, c.r, c.g, c.b);
+    eng_line(x + w - 1, y, x + w - 1, y + h, c.r, c.g, c.b);
+}
+
+fn anim_remove_at(s: int, index: int) {
+    let list: string = anim_as_list(s);
+    let n: int = anim_extra_count(list);
+    if (index < 0 || index >= n) return;
+    undo_save_modify(s);
+    ent_set_anim_frames(s, anim_extra_remove(list, index));
+    if (anim_sel >= anim_frame_count(s)) anim_sel = anim_frame_count(s) - 1;
+    if (anim_sel < 0) anim_sel = 0;
+    anim_preview = 0;
+}
+
+fn anim_move_sel(s: int, dir: int) {
+    let list: string = anim_as_list(s);
+    let n: int = anim_extra_count(list);
+    let to: int = anim_sel + dir;
+    if (anim_sel < 0 || to < 0 || anim_sel >= n || to >= n) return;
+    undo_save_modify(s);
+    ent_set_anim_frames(s, anim_join_swap(list, anim_sel, to));
+    anim_sel = to;
+    anim_preview = 0;
+}
+
+fn anim_append_path(s: int, path: string) {
+    let cur: string = "";
+    if (s < 0 || path.len() == 0) return;
+    undo_save_modify(s);
+    cur = ent_anim_frames(s);
+    if (cur.len() == 0) cur = anim_as_list(s);
+    if (cur.len() > 0) cur = cur + ";";
+    ent_set_anim_frames(s, cur + path);
+    anim_fresh = 0;
+    anim_sel = anim_extra_count(ent_anim_frames(s)) - 1;
+    if (anim_sel < 0) anim_sel = 0;
+    anim_preview = 0;
+}
+
+fn anim_click_cell(s: int, cell: int) {
+    let tok: string = "#" + cell;
+    let cur: string = "";
+    undo_save_modify(s);
+    if (anim_fresh == 1) {
+        cur = tok;
+        anim_fresh = 0;
+    } else {
+        cur = ent_anim_frames(s);
+        if (cur.len() == 0) cur = anim_as_list(s);
+        if (cur.len() > 0) cur = cur + ";";
+        cur = cur + tok;
+    }
+    ent_set_anim_frames(s, cur);
+    anim_preview = 0;
+    anim_sel = anim_extra_count(ent_anim_frames(s)) - 1;
+    if (anim_sel < 0) anim_sel = 0;
+}
+
+fn anim_open(s: int) {
+    if (anim_edit_slot >= 0 && anim_edit_slot != s) ent_set_anim_hold(anim_edit_slot, -1);
+    anim_edit_slot = s;
+    anim_preview = 0;
+    anim_sel = 0;
+    anim_play_ms = 0;
+    anim_page = "clip";
+    anim_reset_view();
+    anim_strip_scroll = 0;
+    anim_fresh = 0;
+    ent_set_anim_time(s, 0.0);
+    ent_set_anim_paused(s, 1);
+    if (viewport_mode != "anim") viewport_show("anim");
+}
+
+fn anim_close() {
+    if (anim_edit_slot >= 0) ent_set_anim_hold(anim_edit_slot, -1);
+    anim_edit_slot = -1;
+    anim_fresh = 0;
+    if (viewport_mode == "anim") viewport_show("scene");
+}
+
+fn insp_animation(s: int, x: int, yy: int, w: int): int {
+    let n: int = 0;
+    let note: string = "";
+    yy = insp_module(x, yy, w, "anim", "Animation");
+    if (insp_mod_open == 0) return yy;
+    n = anim_frame_count(s);
+    note = "" + n + " frames";
+    if (ent_anim_frames(s).len() == 0 && ent_anim_cols(s) * ent_anim_rows(s) > 1) note = "Sheet " + ent_anim_cols(s) + "x" + ent_anim_rows(s);
+    th_font(12);
+    draw_text(x, yy, note, col_text_dim());
+    yy = yy + 20;
+    if (ui_button(rect(x, yy, w, 28), "Edit animation") == 1) anim_open(s);
+    yy = yy + 36;
+    return yy;
+}
+
+fn motion_part(list: string, index: int): string {
+    let n: int = list.len();
+    let i: int = 0;
+    let at: int = 0;
+    let start: int = 0;
+    while (i <= n) {
+        let brk: int = 0;
+        if (i == n) brk = 1;
+        else if (list.substring(i, 1) == ";") brk = 1;
+        if (brk == 1) {
+            if (at == index) return list.substring(start, i - start);
+            at = at + 1;
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn motion_count(list: string): int {
+    if (list.len() == 0) return 0;
+    let n: int = 1;
+    let i: int = 0;
+    while (i < list.len()) {
+        if (list.substring(i, 1) == ";") n = n + 1;
+        i = i + 1;
+    }
+    return n;
+}
+
+fn motion_field(part: string, field: int): int {
+    let i: int = 0;
+    let f: int = 0;
+    let cur: string = "";
+    while (i <= part.len()) {
+        let brk: int = 0;
+        if (i == part.len()) brk = 1;
+        else if (part.substring(i, 1) == ",") brk = 1;
+        if (brk == 1) {
+            if (f == field) return parse_int_or(cur, 0);
+            f = f + 1;
+            cur = "";
+        } else {
+            cur = cur + part.substring(i, 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn motion_write(s: int, ms: int, dx: int, dy: int, dw: int, dh: int, drot: int, da: int) {
+    let near: int = motion_index_near(s, ms);
+    let ease: int = anim_ease_new;
+    if (near >= 0) ease = motion_field(motion_part(ent_anim_motion(s), near), 7);
+    motion_write_e(s, ms, dx, dy, dw, dh, drot, da, ease);
+}
+
+fn motion_write_e(s: int, ms: int, dx: int, dy: int, dw: int, dh: int, drot: int, da: int, ease: int) {
+    if (ms < 0) ms = 0;
+    let list: string = ent_anim_motion(s);
+    let row: string = "" + ms + "," + dx + "," + dy + "," + dw + "," + dh + "," + drot + "," + da + "," + ease;
+    let out: string = "";
+    let placed: int = 0;
+    let n: int = motion_count(list);
+    let i: int = 0;
+    if (list.len() == 0 && ms > 40) out = "0,0,0,0,0,0,0";
+    while (i < n) {
+        let part: string = motion_part(list, i);
+        let t: int = motion_field(part, 0);
+        if (t >= ms - 40 && t <= ms + 40) {
+            if (placed == 0) {
+                if (out.len() > 0) out = out + ";";
+                out = out + row;
+                placed = 1;
+            }
+        } else {
+            if (placed == 0 && t > ms) {
+                if (out.len() > 0) out = out + ";";
+                out = out + row;
+                placed = 1;
+            }
+            if (part.len() > 0) {
+                if (out.len() > 0) out = out + ";";
+                out = out + part;
+            }
+        }
+        i = i + 1;
+    }
+    if (placed == 0) {
+        if (out.len() > 0) out = out + ";";
+        out = out + row;
+    }
+    ent_set_anim_motion(s, out);
+}
+
+fn motion_remove_near(s: int, ms: int) {
+    let list: string = ent_anim_motion(s);
+    let n: int = motion_count(list);
+    let out: string = "";
+    let i: int = 0;
+    while (i < n) {
+        let part: string = motion_part(list, i);
+        let t: int = motion_field(part, 0);
+        if (t < ms - 40 || t > ms + 40) {
+            if (part.len() > 0) {
+                if (out.len() > 0) out = out + ";";
+                out = out + part;
+            }
+        }
+        i = i + 1;
+    }
+    ent_set_anim_motion(s, out);
+}
+
+fn motion_remove_index(s: int, index: int) {
+    let list: string = ent_anim_motion(s);
+    let n: int = motion_count(list);
+    let out: string = "";
+    let i: int = 0;
+    while (i < n) {
+        if (i != index) {
+            let part: string = motion_part(list, i);
+            if (part.len() > 0) {
+                if (out.len() > 0) out = out + ";";
+                out = out + part;
+            }
+        }
+        i = i + 1;
+    }
+    ent_set_anim_motion(s, out);
+}
+
+fn motion_index_near(s: int, ms: int): int {
+    let list: string = ent_anim_motion(s);
+    let n: int = motion_count(list);
+    let i: int = 0;
+    while (i < n) {
+        let t: int = motion_field(motion_part(list, i), 0);
+        if (t >= ms - 40 && t <= ms + 40) return i;
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn motion_retime(s: int, index: int, ms: int) {
+    let list: string = ent_anim_motion(s);
+    let part: string = motion_part(list, index);
+    if (part.len() == 0) return;
+    let dx: int = motion_field(part, 1);
+    let dy: int = motion_field(part, 2);
+    let dw: int = motion_field(part, 3);
+    let dh: int = motion_field(part, 4);
+    let drot: int = motion_field(part, 5);
+    let da: int = motion_field(part, 6);
+    let ease: int = motion_field(part, 7);
+    motion_remove_index(s, index);
+    if (ms < 0) ms = 0;
+    motion_write_e(s, ms, dx, dy, dw, dh, drot, da, ease);
+}
+
+fn motion_set_ease(s: int, index: int, ease: int) {
+    let part: string = motion_part(ent_anim_motion(s), index);
+    if (part.len() == 0) return;
+    let ms: int = motion_field(part, 0);
+    motion_remove_index(s, index);
+    motion_write_e(s, ms, motion_field(part, 1), motion_field(part, 2), motion_field(part, 3), motion_field(part, 4), motion_field(part, 5), motion_field(part, 6), ease);
+}
+
+fn anim_diamond(x: int, y: int, r: int, g: int, b: int) {
+    eng_line(x, y - 9, x + 9, y, r, g, b);
+    eng_line(x + 9, y, x, y + 9, r, g, b);
+    eng_line(x, y + 9, x - 9, y, r, g, b);
+    eng_line(x - 9, y, x, y - 9, r, g, b);
+    draw_fill_rect(rect(x - 4, y - 4, 8, 8), rgb(r, g, b));
+}
+
+fn anim_turn_x(cx: int, lx: int, ly: int, deg: int): int {
+    let x: int = cx;
+    inline_cpp! {
+        double a = (double)deg * 0.01745329252;
+        x = cx + (int)((double)lx * cos(a) - (double)ly * sin(a));
+    }
+    return x;
+}
+
+fn anim_turn_y(cy: int, lx: int, ly: int, deg: int): int {
+    let y: int = cy;
+    inline_cpp! {
+        double a = (double)deg * 0.01745329252;
+        y = cy + (int)((double)lx * sin(a) + (double)ly * cos(a));
+    }
+    return y;
+}
+
+fn anim_pointer_deg(cx: int, cy: int, x: int, y: int): int {
+    let deg: int = 0;
+    inline_cpp! {
+        deg = (int)(atan2((double)(y - cy), (double)(x - cx)) * 57.2957795);
+    }
+    return deg;
+}
+
+fn anim_in_pose(cx: int, cy: int, sw: int, sh: int, deg: int, mx: int, my: int): int {
+    let lx: int = 0;
+    let ly: int = 0;
+    inline_cpp! {
+        double a = (double)deg * 0.01745329252;
+        double c = cos(a);
+        double s = sin(a);
+        double dx = (double)(mx - cx);
+        double dy = (double)(my - cy);
+        lx = (int)(dx * c + dy * s);
+        ly = (int)(-dx * s + dy * c);
+    }
+    if (lx < -sw / 2 || lx > sw / 2) return 0;
+    if (ly < -sh / 2 || ly > sh / 2) return 0;
+    return 1;
+}
+
+fn anim_near(x: int, y: int, px: int, py: int): int {
+    if (dist_sq(x, y, px, py) <= 256) return 1;
+    return 0;
+}
+
+fn anim_wrap_deg(d: int): int {
+    while (d > 180) d = d - 360;
+    while (d < -180) d = d + 360;
+    return d;
+}
+
+/* ---------- Motion editor ---------- */
+
+fn anim_reset_view() {
+    anim_drag_kind = 0;
+    anim_key_drag = -1;
+    anim_zoom = 100;
+    anim_pan_x = 0;
+    anim_pan_y = 0;
+    anim_hover_test = 0;
+    anim_react_now = 0.0;
+    anim_insp_scroll = 0;
+    anim_span_view = 2000;
+}
+
+fn anim_iabs(v: int): int {
+    if (v < 0) return -v;
+    return v;
+}
+
+fn anim_fmt(ms: int): string {
+    if (ms < 0) ms = 0;
+    let sec: int = ms / 1000;
+    let cs: int = (ms - sec * 1000) / 10;
+    if (cs < 10) return "" + sec + ".0" + cs;
+    return "" + sec + "." + cs;
+}
+
+fn anim_fmt_short(ms: int): string {
+    if (ms - (ms / 1000) * 1000 == 0) return "" + (ms / 1000) + "s";
+    return anim_fmt(ms) + "s";
+}
+
+fn anim_signed(v: int): string {
+    if (v > 0) return "+" + v;
+    return "" + v;
+}
+
+fn anim_ease_name(e: int): string {
+    if (e == 1) return "Smooth";
+    if (e == 2) return "Slow end";
+    if (e == 3) return "Slow start";
+    if (e == 4) return "Jump";
+    if (e == 5) return "Overshoot";
+    return "Linear";
+}
+
+fn anim_ease_f(e: int, f: float): float {
+    if (f <= 0.0) return 0.0;
+    if (f >= 1.0) return 1.0;
+    if (e == 1) return f * f * (3.0 - 2.0 * f);
+    if (e == 2) {
+        let r: float = 1.0 - f;
+        return 1.0 - r * r * r;
+    }
+    if (e == 3) return f * f * f;
+    if (e == 4) return 0.0;
+    if (e == 5) {
+        let q: float = f - 1.0;
+        return 1.0 + 2.70158 * q * q * q + 1.70158 * q * q;
+    }
+    return f;
+}
+
+/* The engine wraps a looping clip at its last key, so reading exactly at
+   the end would return the first key's pose. */
+fn anim_sample(s: int, ms: int, ch: int): int {
+    let list: string = ent_anim_motion(s);
+    let n: int = motion_count(list);
+    if (n > 0 && ms >= ent_anim_span(s)) return motion_field(motion_part(list, n - 1), ch);
+    return ent_anim_sample(s, ms, ch);
+}
+
+fn anim_set_ch(s: int, ms: int, ch: int, v: int) {
+    let p1: int = anim_sample(s, ms, 1);
+    let p2: int = anim_sample(s, ms, 2);
+    let p3: int = anim_sample(s, ms, 3);
+    let p4: int = anim_sample(s, ms, 4);
+    let p5: int = anim_sample(s, ms, 5);
+    let p6: int = anim_sample(s, ms, 6);
+    if (ch == 1) p1 = v;
+    if (ch == 2) p2 = v;
+    if (ch == 3) p3 = v;
+    if (ch == 4) p4 = v;
+    if (ch == 5) p5 = v;
+    if (ch == 6) p6 = v;
+    if (ent_w(s) + p3 < 4) p3 = 4 - ent_w(s);
+    if (ent_h(s) + p4 < 4) p4 = 4 - ent_h(s);
+    if (ent_a(s) + p6 < 0) p6 = -ent_a(s);
+    if (ent_a(s) + p6 > 255) p6 = 255 - ent_a(s);
+    motion_write(s, ms, p1, p2, p3, p4, p5, p6);
+}
+
+fn anim_view_ms(s: int): int {
+    let span: int = ent_anim_span(s);
+    let v: int = anim_span_view;
+    if (span + 250 > v) v = ((span + 499) / 250) * 250;
+    return v;
+}
+
+fn anim_view_zoom(dir: int) {
+    let v: int = anim_span_view;
+    if (dir > 0) {
+        if (v < 1000) v = 1000;
+        else if (v < 2000) v = 2000;
+        else if (v < 3000) v = 3000;
+        else if (v < 5000) v = 5000;
+        else if (v < 10000) v = 10000;
+        else v = 20000;
+    } else {
+        if (v > 10000) v = 10000;
+        else if (v > 5000) v = 5000;
+        else if (v > 3000) v = 3000;
+        else if (v > 2000) v = 2000;
+        else if (v > 1000) v = 1000;
+        else v = 500;
+    }
+    anim_span_view = v;
+}
+
+fn anim_ch_label(ch: int): string {
+    if (ch == 1) return "Move X";
+    if (ch == 2) return "Move Y";
+    if (ch == 3) return "Width";
+    if (ch == 4) return "Height";
+    if (ch == 5) return "Turn";
+    return "Opacity";
+}
+
+fn anim_ch_group(ch: int): int {
+    if (ch <= 2) return 1;
+    if (ch <= 4) return 2;
+    if (ch == 5) return 3;
+    return 4;
+}
+
+fn anim_ch_step(ch: int): int {
+    let fine: int = 0;
+    if (shift_held()) fine = 1;
+    if (ch == 5) {
+        if (fine == 1) return 1;
+        return 5;
+    }
+    if (ch == 6) {
+        if (fine == 1) return 3;
+        return 13;
+    }
+    if (fine == 1) return 1;
+    return 4;
+}
+
+fn anim_ch_text(s: int, ch: int, v: int): string {
+    if (ch == 3) return "" + (ent_w(s) + v) + " px";
+    if (ch == 4) return "" + (ent_h(s) + v) + " px";
+    if (ch == 5) return anim_signed(v) + " deg";
+    if (ch == 6) {
+        let a: int = ent_a(s) + v;
+        if (a < 0) a = 0;
+        if (a > 255) a = 255;
+        return "" + (a * 100 / 255) + "%";
+    }
+    return anim_signed(v) + " px";
+}
+
+fn anim_group_name(g: int): string {
+    if (g == 1) return "Position";
+    if (g == 2) return "Size";
+    if (g == 3) return "Turn";
+    if (g == 4) return "Opacity";
+    return "All keys";
+}
+
+fn anim_group_col(g: int): Color {
+    if (g == 1) return rgb(236, 122, 100);
+    if (g == 2) return rgb(100, 180, 240);
+    if (g == 3) return rgb(240, 196, 84);
+    if (g == 4) return rgb(182, 144, 240);
+    return rgb(206, 206, 214);
+}
+
+fn anim_group_diff(a: string, b: string, g: int): int {
+    if (g == 1) {
+        if (motion_field(a, 1) != motion_field(b, 1)) return 1;
+        if (motion_field(a, 2) != motion_field(b, 2)) return 1;
+        return 0;
+    }
+    if (g == 2) {
+        if (motion_field(a, 3) != motion_field(b, 3)) return 1;
+        if (motion_field(a, 4) != motion_field(b, 4)) return 1;
+        return 0;
+    }
+    if (g == 3) {
+        if (motion_field(a, 5) != motion_field(b, 5)) return 1;
+        return 0;
+    }
+    if (motion_field(a, 6) != motion_field(b, 6)) return 1;
+    return 0;
+}
+
+fn anim_local_x(dx: int, dy: int, deg: int): int {
+    let r: int = 0;
+    inline_cpp! {
+        double a = (double)deg * 0.01745329252;
+        r = (int)((double)dx * cos(a) + (double)dy * sin(a));
+    }
+    return r;
+}
+
+fn anim_local_y(dx: int, dy: int, deg: int): int {
+    let r: int = 0;
+    inline_cpp! {
+        double a = (double)deg * 0.01745329252;
+        r = (int)(-(double)dx * sin(a) + (double)dy * cos(a));
+    }
+    return r;
+}
+
+fn anim_snap15(v: int): int {
+    if (v >= 0) return ((v + 7) / 15) * 15;
+    return -(((-v) + 7) / 15) * 15;
+}
+
+fn anim_snap(t: int, g: int): int {
+    if (g < 1) return t;
+    return ((t + g / 2) / g) * g;
+}
+
+fn anim_dash(ax: int, ay: int, bx: int, by: int, r: int, g: int, b: int) {
+    let len: int = 0;
+    let t: int = 0;
+    inline_cpp! {
+        len = (int)sqrt((double)((bx - ax) * (bx - ax) + (by - ay) * (by - ay)));
+    }
+    if (len < 1) return;
+    while (t < len) {
+        let t2: int = t + 6;
+        if (t2 > len) t2 = len;
+        eng_line(ax + (bx - ax) * t / len, ay + (by - ay) * t / len, ax + (bx - ax) * t2 / len, ay + (by - ay) * t2 / len, r, g, b);
+        t = t + 11;
+    }
+}
+
+fn anim_rot_box(cx: int, cy: int, w: int, h: int, deg: int, r: int, g: int, b: int) {
+    let ax: int = anim_turn_x(cx, -w / 2, -h / 2, deg);
+    let ay: int = anim_turn_y(cy, -w / 2, -h / 2, deg);
+    let bx: int = anim_turn_x(cx, w / 2, -h / 2, deg);
+    let by: int = anim_turn_y(cy, w / 2, -h / 2, deg);
+    let qx: int = anim_turn_x(cx, w / 2, h / 2, deg);
+    let qy: int = anim_turn_y(cy, w / 2, h / 2, deg);
+    let dx: int = anim_turn_x(cx, -w / 2, h / 2, deg);
+    let dy: int = anim_turn_y(cy, -w / 2, h / 2, deg);
+    eng_line(ax, ay, bx, by, r, g, b);
+    eng_line(bx, by, qx, qy, r, g, b);
+    eng_line(qx, qy, dx, dy, r, g, b);
+    eng_line(dx, dy, ax, ay, r, g, b);
+}
+
+fn anim_dash_box(cx: int, cy: int, w: int, h: int, deg: int, r: int, g: int, b: int) {
+    let ax: int = anim_turn_x(cx, -w / 2, -h / 2, deg);
+    let ay: int = anim_turn_y(cy, -w / 2, -h / 2, deg);
+    let bx: int = anim_turn_x(cx, w / 2, -h / 2, deg);
+    let by: int = anim_turn_y(cy, w / 2, -h / 2, deg);
+    let qx: int = anim_turn_x(cx, w / 2, h / 2, deg);
+    let qy: int = anim_turn_y(cy, w / 2, h / 2, deg);
+    let dx: int = anim_turn_x(cx, -w / 2, h / 2, deg);
+    let dy: int = anim_turn_y(cy, -w / 2, h / 2, deg);
+    anim_dash(ax, ay, bx, by, r, g, b);
+    anim_dash(bx, by, qx, qy, r, g, b);
+    anim_dash(qx, qy, dx, dy, r, g, b);
+    anim_dash(dx, dy, ax, ay, r, g, b);
+}
+
+fn anim_gem(x: int, y: int, r: int, c: Color) {
+    let i: int = -r;
+    while (i <= r) {
+        let w: int = r - anim_iabs(i);
+        draw_fill_rect(rect(x - w, y + i, w * 2 + 1, 1), c);
+        i = i + 1;
+    }
+}
+
+fn anim_key_gem(x: int, y: int, r: int, c: Color, sel: int) {
+    if (sel == 1) {
+        anim_gem(x, y, r + 3, rgb(255, 255, 255));
+        anim_gem(x, y, r + 1, rgb(16, 16, 18));
+    } else {
+        anim_gem(x, y, r + 1, rgb(10, 10, 12));
+    }
+    anim_gem(x, y, r, c);
+}
+
+fn anim_tri_r(x: int, y: int, h: int, c: Color) {
+    let half: int = h / 2;
+    let i: int = 0;
+    while (i <= half) {
+        draw_fill_rect(rect(x + i, y - (half - i), 1, (half - i) * 2 + 1), c);
+        i = i + 1;
+    }
+}
+
+fn anim_tri_l(x: int, y: int, h: int, c: Color) {
+    let half: int = h / 2;
+    let i: int = 0;
+    while (i <= half) {
+        draw_fill_rect(rect(x + i, y - i, 1, i * 2 + 1), c);
+        i = i + 1;
+    }
+}
+
+fn anim_icon(kind: string, r: Rect, c: Color) {
+    let cx: int = r.x + r.w / 2;
+    let cy: int = r.y + r.h / 2;
+    if (kind == "play") anim_tri_r(cx - 4, cy, 14, c);
+    else if (kind == "pause") {
+        draw_fill_rect(rect(cx - 5, cy - 6, 4, 13), c);
+        draw_fill_rect(rect(cx + 2, cy - 6, 4, 13), c);
+    } else if (kind == "start") {
+        draw_fill_rect(rect(cx - 6, cy - 6, 2, 13), c);
+        anim_tri_l(cx - 3, cy, 12, c);
+    } else if (kind == "end") {
+        anim_tri_r(cx - 3, cy, 12, c);
+        draw_fill_rect(rect(cx + 4, cy - 6, 2, 13), c);
+    } else if (kind == "prev") {
+        anim_tri_l(cx - 7, cy, 12, c);
+        anim_tri_l(cx, cy, 12, c);
+    } else if (kind == "next") {
+        anim_tri_r(cx - 7, cy, 12, c);
+        anim_tri_r(cx, cy, 12, c);
+    }
+}
+
+fn anim_icon_btn(r: Rect, icon: string, kind: string, tip: string): int {
+    let hit: int = ui_button_kind(r, "", kind);
+    let c: Color = col_text_main();
+    if (kind == "primary") c = rgb(240, 240, 244);
+    anim_icon(icon, r, c);
+    if (tip.len() > 0 && point_in_rect(eng_mouse_x(), eng_mouse_y(), r)) tooltip_request(tip, r);
+    return hit;
+}
+
+fn anim_toggle_play(s: int) {
+    let span: int = ent_anim_span(s);
+    if (anim_preview == 1) {
+        anim_preview = 0;
+        return;
+    }
+    if (span <= 0) return;
+    if (anim_play_ms >= span) anim_play_ms = 0;
+    ent_set_anim_time(s, anim_play_ms / 1000.0);
+    anim_preview = 1;
+}
+
+fn anim_step(dir: int) {
+    let t: int = anim_play_ms;
+    anim_preview = 0;
+    if (dir > 0) t = (t / 50 + 1) * 50;
+    else t = ((t + 49) / 50 - 1) * 50;
+    if (t < 0) t = 0;
+    anim_play_ms = t;
+}
+
+fn anim_jump(s: int, dir: int) {
+    let list: string = ent_anim_motion(s);
+    let n: int = motion_count(list);
+    let best: int = -1;
+    let i: int = 0;
+    while (i < n) {
+        let t: int = motion_field(motion_part(list, i), 0);
+        if (dir > 0 && t > anim_play_ms + 5 && (best < 0 || t < best)) best = t;
+        if (dir < 0 && t < anim_play_ms - 5 && (best < 0 || t > best)) best = t;
+        i = i + 1;
+    }
+    if (best < 0) {
+        if (dir < 0) best = 0;
+        else best = ent_anim_span(s);
+    }
+    anim_preview = 0;
+    anim_play_ms = best;
+}
+
+fn anim_key_add(s: int) {
+    let t: int = anim_play_ms;
+    anim_preview = 0;
+    undo_save_modify(s);
+    motion_write(s, t, anim_sample(s, t, 1), anim_sample(s, t, 2), anim_sample(s, t, 3), anim_sample(s, t, 4), anim_sample(s, t, 5), anim_sample(s, t, 6));
+}
+
+fn anim_key_delete(s: int) {
+    let idx: int = motion_index_near(s, anim_play_ms);
+    if (idx < 0) return;
+    undo_save_modify(s);
+    motion_remove_index(s, idx);
+}
+
+fn anim_key_free(s: int, idx: int, ms: int): int {
+    let list: string = ent_anim_motion(s);
+    let n: int = motion_count(list);
+    let i: int = 0;
+    while (i < n) {
+        if (i != idx) {
+            let t: int = motion_field(motion_part(list, i), 0);
+            if (t >= ms - 40 && t <= ms + 40) return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn anim_pose_copy(s: int) {
+    let t: int = anim_play_ms;
+    anim_copy = "" + anim_sample(s, t, 1) + "," + anim_sample(s, t, 2) + "," + anim_sample(s, t, 3) + "," + anim_sample(s, t, 4) + "," + anim_sample(s, t, 5) + "," + anim_sample(s, t, 6);
+}
+
+fn anim_pose_paste(s: int) {
+    if (anim_copy.len() == 0) return;
+    anim_preview = 0;
+    undo_save_modify(s);
+    motion_write(s, anim_play_ms, motion_field(anim_copy, 0), motion_field(anim_copy, 1), motion_field(anim_copy, 2), motion_field(anim_copy, 3), motion_field(anim_copy, 4), motion_field(anim_copy, 5));
+}
+
+fn anim_pose_reset(s: int) {
+    anim_preview = 0;
+    undo_save_modify(s);
+    motion_write(s, anim_play_ms, 0, 0, 0, 0, 0, 0);
+}
+
+fn anim_time_update(s: int) {
+    let span: int = ent_anim_span(s);
+    let view: int = anim_view_ms(s);
+    if (anim_preview == 1 && span > 0 && anim_drag_kind != 4 && anim_key_drag < 0) {
+        ent_set_anim_paused(s, 0);
+        let t: int = ent_anim_time(s) * 1000.0;
+        if (ent_anim_loop(s) == 1) t = t - (t / span) * span;
+        else if (t >= span) {
+            t = span;
+            anim_preview = 0;
+        }
+        anim_play_ms = t;
+    } else {
+        if (span <= 0) anim_preview = 0;
+        if (anim_play_ms < 0) anim_play_ms = 0;
+        if (anim_play_ms > view) anim_play_ms = view;
+        ent_set_anim_time(s, anim_play_ms / 1000.0);
+        ent_set_anim_paused(s, 1);
+    }
+    anim_shown = anim_play_ms;
+    let turn: float = ent_hover_turn(s);
+    let target: float = 0.0;
+    let hms: float = ent_hover_ms(s);
+    if (anim_hover_test == 1) target = turn;
+    if (hms < 40.0) hms = 40.0;
+    let k: float = frame_dt_ms() * 3.0 / hms;
+    if (k > 1.0) k = 1.0;
+    anim_react_now = anim_react_now + (target - anim_react_now) * k;
+}
+
+fn anim_header_draw(s: int) {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let t1: Rect = rect(320, 8, 96, 38);
+    let t2: Rect = rect(420, 8, 96, 38);
+    let on1: int = 0;
+    let h1: int = 0;
+    let h2: int = 0;
+    draw_fill_rect(rect(0, 0, WIN_W, 52), rgb(24, 24, 27));
+    draw_fill_rect(rect(0, 52, WIN_W, 1), rgb(48, 48, 54));
+    if (ui_button(rect(12, 12, 72, 28), "Done") == 1) anim_close();
+    th_font_semi(15);
+    draw_text(98, 9, ui_field_fit_text(ent_name(s), 200), col_text_main());
+    th_font(11);
+    draw_text(98, 30, "Animation", col_text_dim());
+    if (anim_page != "frames") on1 = 1;
+    if (point_in_rect(mx, my, t1)) h1 = 1;
+    if (point_in_rect(mx, my, t2)) h2 = 1;
+    th_tab(t1, "Motion", on1, h1);
+    th_tab(t2, "Frames", 1 - on1, h2);
+    if (h1 == 1 && on1 == 0 && mouse_pressed(MOUSE_LEFT)) {
+        anim_page = "clip";
+        anim_preview = 0;
+        ent_set_anim_hold(s, -1);
+    }
+    if (h2 == 1 && on1 == 1 && mouse_pressed(MOUSE_LEFT)) {
+        anim_page = "frames";
+        anim_preview = 0;
+    }
+    if (h1 == 1) tooltip_request("Move, resize, turn and fade this object over time", t1);
+    if (h2 == 1) tooltip_request("Flip through pictures, like a sprite sheet", t2);
+    th_font(14);
+}
+
+fn anim_transport_draw(s: int) {
+    let span: int = ent_anim_span(s);
+    let playing: int = 0;
+    let gx: int = WIN_W / 2 - 120;
+    let loop_label: string = "Loop on";
+    let icon: string = "play";
+    let tip: string = "Play  (Space)";
+    if (anim_preview == 1 && span > 0) playing = 1;
+    if (playing == 1) {
+        icon = "pause";
+        tip = "Pause  (Space)";
+    }
+    if (gx < 540) gx = 540;
+    if (anim_icon_btn(rect(gx, 10, 32, 32), "start", "ghost", "Go to start  (Home)") == 1) {
+        anim_preview = 0;
+        anim_play_ms = 0;
+    }
+    gx = gx + 36;
+    if (anim_icon_btn(rect(gx, 10, 32, 32), "prev", "ghost", "Previous key  (Shift+Left)") == 1) anim_jump(s, -1);
+    gx = gx + 38;
+    if (anim_icon_btn(rect(gx, 8, 46, 36), icon, "primary", tip) == 1) anim_toggle_play(s);
+    gx = gx + 52;
+    if (anim_icon_btn(rect(gx, 10, 32, 32), "next", "ghost", "Next key  (Shift+Right)") == 1) anim_jump(s, 1);
+    gx = gx + 36;
+    if (anim_icon_btn(rect(gx, 10, 32, 32), "end", "ghost", "Go to end  (End)") == 1) {
+        anim_preview = 0;
+        anim_play_ms = span;
+    }
+    gx = gx + 48;
+    if (ent_anim_loop(s) == 0) loop_label = "Play once";
+    if (ui_button(rect(gx, 12, 88, 28), loop_label) == 1) {
+        undo_save_modify(s);
+        if (ent_anim_loop(s) == 1) ent_set_anim_loop(s, 0);
+        else ent_set_anim_loop(s, 1);
+    }
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), rect(gx, 12, 88, 28))) tooltip_request("Repeat forever, or play once and stop", rect(gx, 12, 88, 28));
+    th_font_semi(18);
+    draw_text_right(WIN_W - 236, 6, 220, 24, anim_fmt(anim_shown) + " s", rgb(236, 236, 240));
+    th_font(11);
+    draw_text_right(WIN_W - 236, 30, 220, 16, "clip length " + anim_fmt(span) + " s", col_text_dim());
+    th_font(14);
+}
+
+fn anim_stage_draw(s: int, r: Rect) {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let shown: int = anim_shown;
+    let span: int = ent_anim_span(s);
+    let list: string = ent_anim_motion(s);
+    let n: int = motion_count(list);
+    let playing: int = 0;
+    let hot: int = 0;
+    let rw: int = ent_w(s);
+    let rh: int = ent_h(s);
+    let bw: int = rw;
+    let bh: int = rh;
+    let base: int = 100;
+    let fit: int = 100;
+    let ccx: int = 0;
+    let ccy: int = 0;
+    let rest: int = ent_rot(s);
+    let p1: int = 0;
+    let p2: int = 0;
+    let p3: int = 0;
+    let p4: int = 0;
+    let p5: int = 0;
+    let p6: int = 0;
+    let sw: int = 0;
+    let sh: int = 0;
+    let cx: int = 0;
+    let cy: int = 0;
+    let deg: int = 0;
+    let i: int = 0;
+    let gw: int = 32;
+    let gs: int = 0;
+    let k: int = 0;
+    let knob_x: int = 0;
+    let knob_y: int = 0;
+    let hot_part: int = 0;
+    let bx: int = 0;
+    let gc: Color = rgb(96, 164, 255);
+    if (anim_preview == 1 && span > 0) playing = 1;
+    if (point_in_rect(mx, my, r)) hot = 1;
+    if (bw < 8) bw = 8;
+    if (bh < 8) bh = 8;
+    base = r.w * 34 / bw;
+    if (r.h * 34 / bh < base) base = r.h * 34 / bh;
+    if (base < 10) base = 10;
+    if (base > 400) base = 400;
+    fit = base * anim_zoom / 100;
+    if (fit < 4) fit = 4;
+    ccx = r.x + r.w / 2 + anim_pan_x;
+    ccy = r.y + r.h / 2 + anim_pan_y;
+
+    if (hot == 1 && anim_drag_kind == 0) {
+        let wheel: int = eng_mouse_wheel();
+        if (wheel > 0) anim_zoom = anim_zoom * 120 / 100;
+        if (wheel < 0) anim_zoom = anim_zoom * 100 / 120;
+        if (anim_zoom < 20) anim_zoom = 20;
+        if (anim_zoom > 800) anim_zoom = 800;
+        if (mouse_pressed(MOUSE_RIGHT) || mouse_pressed(MOUSE_MIDDLE)) {
+            anim_drag_kind = 6;
+            anim_drag_mx = mx;
+            anim_drag_my = my;
+            anim_drag_dx = anim_pan_x;
+            anim_drag_dy = anim_pan_y;
+        }
+    }
+    if (anim_drag_kind == 6) {
+        if (mouse_down(MOUSE_RIGHT) || mouse_down(MOUSE_MIDDLE)) {
+            anim_pan_x = anim_drag_dx + mx - anim_drag_mx;
+            anim_pan_y = anim_drag_dy + my - anim_drag_my;
+        } else {
+            anim_drag_kind = 0;
+        }
+    }
+
+    p1 = anim_sample(s, shown, 1);
+    p2 = anim_sample(s, shown, 2);
+    p3 = anim_sample(s, shown, 3);
+    p4 = anim_sample(s, shown, 4);
+    p5 = anim_sample(s, shown, 5);
+    p6 = anim_sample(s, shown, 6);
+    deg = rest + p5;
+    if (playing == 0 && mouse_down(MOUSE_LEFT) && (mx != anim_drag_mx || my != anim_drag_my)) {
+        if (anim_drag_kind == 1) {
+            let ddx: int = mx - anim_drag_mx;
+            let ddy: int = my - anim_drag_my;
+            if (shift_held()) {
+                if (anim_iabs(ddx) > anim_iabs(ddy)) ddy = 0;
+                else ddx = 0;
+            }
+            p1 = anim_drag_dx + ddx * 100 / fit;
+            p2 = anim_drag_dy + ddy * 100 / fit;
+            motion_write(s, shown, p1, p2, p3, p4, p5, p6);
+        } else if (anim_drag_kind == 3) {
+            let lx: int = anim_local_x(mx - anim_drag_mx, my - anim_drag_my, deg);
+            let ly: int = anim_local_y(mx - anim_drag_mx, my - anim_drag_my, deg);
+            let w0: int = rw + anim_drag_dw;
+            let h0: int = rh + anim_drag_dh;
+            let nw: int = w0 + 2 * anim_drag_sx * lx * 100 / fit;
+            let nh: int = h0 + 2 * anim_drag_sy * ly * 100 / fit;
+            if (shift_held() && w0 > 0) nh = h0 * nw / w0;
+            if (nw < 4) nw = 4;
+            if (nh < 4) nh = 4;
+            p3 = nw - rw;
+            p4 = nh - rh;
+            motion_write(s, shown, p1, p2, p3, p4, p5, p6);
+        } else if (anim_drag_kind == 2) {
+            let pcx: int = ccx + p1 * fit / 100;
+            let pcy: int = ccy + p2 * fit / 100;
+            let a: int = anim_pointer_deg(pcx, pcy, mx, my);
+            anim_drag_rot = anim_drag_rot + anim_wrap_deg(a - anim_drag_ang);
+            anim_drag_ang = a;
+            p5 = anim_drag_rot;
+            if (shift_held()) p5 = anim_snap15(p5);
+            motion_write(s, shown, p1, p2, p3, p4, p5, p6);
+        }
+    }
+    deg = rest + p5;
+    sw = (rw + p3) * fit / 100;
+    sh = (rh + p4) * fit / 100;
+    if (sw < 4) sw = 4;
+    if (sh < 4) sh = 4;
+    cx = ccx + p1 * fit / 100;
+    cy = ccy + p2 * fit / 100;
+
+    eng_set_clip(r.x, r.y, r.w, r.h);
+    draw_fill_rect(r, rgb(27, 27, 30));
+    gs = gw * fit / 100;
+    while (gs < 14 && gw < 4096) {
+        gw = gw * 2;
+        gs = gw * fit / 100;
+    }
+    if (gs < 1) gs = 1;
+    k = (r.x - ccx) / gs - 1;
+    while (ccx + k * gs < r.x + r.w) {
+        let gx: int = ccx + k * gs;
+        if (gx >= r.x) {
+            if (k == 0) draw_fill_rect(rect(gx, r.y, 1, r.h), rgb(52, 52, 60));
+            else if (k - (k / 4) * 4 == 0) draw_fill_rect(rect(gx, r.y, 1, r.h), rgb(40, 40, 46));
+            else draw_fill_rect(rect(gx, r.y, 1, r.h), rgb(33, 33, 37));
+        }
+        k = k + 1;
+    }
+    k = (r.y - ccy) / gs - 1;
+    while (ccy + k * gs < r.y + r.h) {
+        let gy: int = ccy + k * gs;
+        if (gy >= r.y) {
+            if (k == 0) draw_fill_rect(rect(r.x, gy, r.w, 1), rgb(52, 52, 60));
+            else if (k - (k / 4) * 4 == 0) draw_fill_rect(rect(r.x, gy, r.w, 1), rgb(40, 40, 46));
+            else draw_fill_rect(rect(r.x, gy, r.w, 1), rgb(33, 33, 37));
+        }
+        k = k + 1;
+    }
+
+    anim_dash_box(ccx, ccy, rw * fit / 100, rh * fit / 100, rest, 120, 120, 132);
+
+    if (anim_path == 1 && n >= 2 && span > 0) {
+        let px: int = ccx + anim_sample(s, 0, 1) * fit / 100;
+        let py: int = ccy + anim_sample(s, 0, 2) * fit / 100;
+        i = 1;
+        while (i <= 64) {
+            let tt: int = span * i / 64;
+            let qx: int = ccx + anim_sample(s, tt, 1) * fit / 100;
+            let qy: int = ccy + anim_sample(s, tt, 2) * fit / 100;
+            eng_line(px, py, qx, qy, 84, 124, 190);
+            px = qx;
+            py = qy;
+            i = i + 1;
+        }
+        i = 0;
+        while (i < n) {
+            let part: string = motion_part(list, i);
+            let kx: int = ccx + motion_field(part, 1) * fit / 100;
+            let ky: int = ccy + motion_field(part, 2) * fit / 100;
+            let kt: int = motion_field(part, 0);
+            if (kt >= shown - 40 && kt <= shown + 40) anim_gem(kx, ky, 5, rgb(255, 255, 255));
+            else anim_gem(kx, ky, 4, rgb(130, 160, 220));
+            i = i + 1;
+        }
+    }
+
+    if (anim_onion == 1 && n >= 1 && playing == 0) {
+        let prev_i: int = -1;
+        let next_i: int = -1;
+        i = 0;
+        while (i < n) {
+            let t: int = motion_field(motion_part(list, i), 0);
+            if (t < shown - 40) prev_i = i;
+            if (t > shown + 40 && next_i < 0) next_i = i;
+            i = i + 1;
+        }
+        if (prev_i >= 0) {
+            let pp: string = motion_part(list, prev_i);
+            anim_rot_box(ccx + motion_field(pp, 1) * fit / 100, ccy + motion_field(pp, 2) * fit / 100, (rw + motion_field(pp, 3)) * fit / 100, (rh + motion_field(pp, 4)) * fit / 100, rest + motion_field(pp, 5), 96, 136, 230);
+        }
+        if (next_i >= 0) {
+            let np: string = motion_part(list, next_i);
+            anim_rot_box(ccx + motion_field(np, 1) * fit / 100, ccy + motion_field(np, 2) * fit / 100, (rw + motion_field(np, 3)) * fit / 100, (rh + motion_field(np, 4)) * fit / 100, rest + motion_field(np, 5), 96, 200, 140);
+        }
+    }
+
+    let keep_a: int = ent_a(s);
+    let shown_a: int = keep_a + p6;
+    let keep_sx: float = ui_scale_x;
+    let keep_sy: float = ui_scale_y;
+    let sc: float = fit;
+    let rf: float = p5;
+    if (shown_a < 0) shown_a = 0;
+    if (shown_a > 255) shown_a = 255;
+    sc = sc / 100.0;
+    rf = rf + anim_react_now;
+    ent_set_alpha(s, shown_a);
+    ent_set_react(s, rf);
+    ui_scale_x = sc;
+    ui_scale_y = sc;
+    ui_draw_widget(s, cx - sw / 2, cy - sh / 2, sw, sh);
+    ui_scale_x = keep_sx;
+    ui_scale_y = keep_sy;
+    ent_set_react(s, 0.0);
+    ent_set_alpha(s, keep_a);
+    eng_set_clip(r.x, r.y, r.w, r.h);
+
+    knob_x = anim_turn_x(cx, 0, -sh / 2 - 30, deg);
+    knob_y = anim_turn_y(cy, 0, -sh / 2 - 30, deg);
+    if (playing == 0) {
+        if (hot == 1 && anim_drag_kind == 0) {
+            i = 0;
+            while (i < 4) {
+                let sxn: int = 1;
+                let syn: int = 1;
+                if (i == 0 || i == 3) sxn = -1;
+                if (i < 2) syn = -1;
+                if (hot_part == 0 && anim_near(mx, my, anim_turn_x(cx, sxn * sw / 2, syn * sh / 2, deg), anim_turn_y(cy, sxn * sw / 2, syn * sh / 2, deg)) == 1) hot_part = 10 + i;
+                i = i + 1;
+            }
+            if (hot_part == 0 && anim_near(mx, my, knob_x, knob_y) == 1) hot_part = 2;
+            if (hot_part == 0 && anim_in_pose(cx, cy, sw + 8, sh + 8, deg, mx, my) == 1) hot_part = 1;
+        }
+        if (anim_drag_kind == 1) hot_part = 1;
+        if (anim_drag_kind == 2) hot_part = 2;
+        anim_rot_box(cx, cy, sw, sh, deg, gc.r, gc.g, gc.b);
+        anim_rot_box(cx, cy, sw + 2, sh + 2, deg, gc.r, gc.g, gc.b);
+        if (hot_part == 1) anim_rot_box(cx, cy, sw + 4, sh + 4, deg, 200, 224, 255);
+        eng_line(anim_turn_x(cx, 0, -sh / 2, deg), anim_turn_y(cy, 0, -sh / 2, deg), knob_x, knob_y, gc.r, gc.g, gc.b);
+        if (hot_part == 2) eng_fill_round_a(knob_x - 9, knob_y - 9, 18, 18, 9, 255, 255, 255, 255);
+        else eng_fill_round_a(knob_x - 8, knob_y - 8, 16, 16, 8, gc.r, gc.g, gc.b, 255);
+        eng_fill_round_a(knob_x - 3, knob_y - 3, 6, 6, 3, 20, 24, 32, 255);
+        i = 0;
+        while (i < 4) {
+            let sxn: int = 1;
+            let syn: int = 1;
+            if (i == 0 || i == 3) sxn = -1;
+            if (i < 2) syn = -1;
+            let hx: int = anim_turn_x(cx, sxn * sw / 2, syn * sh / 2, deg);
+            let hy: int = anim_turn_y(cy, sxn * sw / 2, syn * sh / 2, deg);
+            draw_fill_rect(rect(hx - 6, hy - 6, 12, 12), rgb(16, 18, 24));
+            if (hot_part == 10 + i || (anim_drag_kind == 3 && anim_drag_sx == sxn && anim_drag_sy == syn)) draw_fill_rect(rect(hx - 4, hy - 4, 8, 8), gc);
+            else draw_fill_rect(rect(hx - 4, hy - 4, 8, 8), rgb(255, 255, 255));
+            i = i + 1;
+        }
+        eng_line(cx - 5, cy, cx + 5, cy, 255, 255, 255);
+        eng_line(cx, cy - 5, cx, cy + 5, 255, 255, 255);
+        if (hot_part == 1) tooltip_request("Drag to move. Shift locks to one direction.", rect(cx, cy, 1, 1));
+        if (hot_part == 2) tooltip_request("Drag to turn. Shift snaps to 15 degrees.", rect(knob_x, knob_y, 1, 1));
+        if (hot_part >= 10) tooltip_request("Drag to resize. Shift keeps the shape.", rect(mx, my, 1, 1));
+    }
+
+    if (playing == 0 && hot == 1 && anim_drag_kind == 0 && anim_key_drag < 0 && my > r.y + 50 && mouse_pressed(MOUSE_LEFT) && hot_part > 0) {
+        undo_save_modify(s);
+        anim_drag_mx = mx;
+        anim_drag_my = my;
+        if (hot_part >= 10) {
+            anim_drag_kind = 3;
+            anim_drag_sx = 1;
+            anim_drag_sy = 1;
+            if (hot_part == 10 || hot_part == 13) anim_drag_sx = -1;
+            if (hot_part < 12) anim_drag_sy = -1;
+            anim_drag_dw = p3;
+            anim_drag_dh = p4;
+        } else if (hot_part == 2) {
+            anim_drag_kind = 2;
+            anim_drag_rot = p5;
+            anim_drag_ang = anim_pointer_deg(cx, cy, mx, my);
+        } else {
+            anim_drag_kind = 1;
+            anim_drag_dx = p1;
+            anim_drag_dy = p2;
+        }
+    }
+
+    th_font_semi(12);
+    let status: string = "Recording at " + anim_fmt(shown) + " s";
+    if (playing == 1) status = "Playing";
+    let pill_w: int = eng_text_width(status) + 42;
+    eng_fill_round_a(r.x + 12, r.y + 12, pill_w, 28, 14, 0, 0, 0, 160);
+    if (playing == 1) anim_tri_r(r.x + 25, r.y + 26, 10, rgb(96, 206, 136));
+    else eng_fill_round_a(r.x + 23, r.y + 21, 10, 10, 5, 236, 72, 72, 255);
+    draw_text(r.x + 42, th_text_y(r.y + 12, 28), status, rgb(236, 236, 240));
+    if (playing == 0) {
+        th_font(11);
+        draw_text(r.x + 16, r.y + 46, "Any change you make is saved as a key at the playhead.", rgb(150, 150, 160));
+    }
+
+    bx = r.x + r.w - 12 - 28;
+    if (ui_button(rect(bx, r.y + 12, 28, 28), "+") == 1) {
+        anim_zoom = anim_zoom * 125 / 100;
+        if (anim_zoom > 800) anim_zoom = 800;
+    }
+    bx = bx - 50;
+    if (ui_button(rect(bx, r.y + 12, 46, 28), "Fit") == 1) {
+        anim_zoom = 100;
+        anim_pan_x = 0;
+        anim_pan_y = 0;
+    }
+    bx = bx - 32;
+    if (ui_button(rect(bx, r.y + 12, 28, 28), "-") == 1) {
+        anim_zoom = anim_zoom * 100 / 125;
+        if (anim_zoom < 20) anim_zoom = 20;
+    }
+    bx = bx - 72;
+    let path_kind: string = "secondary";
+    if (anim_path == 1) path_kind = "primary";
+    if (ui_button_kind(rect(bx, r.y + 12, 62, 28), "Path", path_kind) == 1) anim_path = 1 - anim_path;
+    if (point_in_rect(mx, my, rect(bx, r.y + 12, 62, 28))) tooltip_request("Show the route the object travels", rect(bx, r.y + 12, 62, 28));
+    bx = bx - 72;
+    let onion_kind: string = "secondary";
+    if (anim_onion == 1) onion_kind = "primary";
+    if (ui_button_kind(rect(bx, r.y + 12, 66, 28), "Onion", onion_kind) == 1) anim_onion = 1 - anim_onion;
+    if (point_in_rect(mx, my, rect(bx, r.y + 12, 66, 28))) tooltip_request("Outline the previous key (blue) and the next key (green)", rect(bx, r.y + 12, 66, 28));
+
+    if (n == 0 && anim_drag_kind == 0) {
+        let cw: int = 460;
+        let card: Rect = rect(r.x + (r.w - cw) / 2, r.y + r.h - 112, cw, 66);
+        th_popup(card);
+        th_font_semi(13);
+        draw_text(card.x + 18, card.y + 13, "Drag the object to record your first key", col_text_main());
+        th_font(12);
+        draw_text(card.x + 18, card.y + 37, "Then move the playhead on the timeline and change it again.", col_text_dim());
+    }
+    th_font(11);
+    draw_text(r.x + 16, r.y + r.h - 24, "Right-drag to pan    Wheel to zoom    Dashed box is where it rests in the scene", rgb(112, 112, 122));
+    eng_clear_clip();
+    th_font(14);
+}
+
+fn anim_row_ok(y: int, h: int): int {
+    if (y < anim_clip_top || y + h > anim_clip_bot) return 0;
+    return 1;
+}
+
+fn anim_insp_title(x: int, y: int, w: int, title: string, note: string): int {
+    if (anim_row_ok(y, 18) == 1) {
+        th_font_semi(13);
+        draw_text(x, y, title, col_text_main());
+        if (note.len() > 0) {
+            th_font(11);
+            draw_text_right(x, y, w, 18, note, col_text_dim());
+        }
+    }
+    return y + 28;
+}
+
+fn anim_value_row(s: int, x: int, y: int, w: int, ch: int, playing: int): int {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let v: int = 0;
+    let g: Color = anim_group_col(anim_ch_group(ch));
+    let box: Rect = rect(x + 84, y, w - 84 - 64, 28);
+    let minus: Rect = rect(x + w - 60, y, 28, 28);
+    let plus: Rect = rect(x + w - 28, y, 28, 28);
+    let hover: int = 0;
+    let focus: int = 0;
+    if (anim_row_ok(y, 28) == 0) return y + 34;
+    v = anim_sample(s, anim_shown, ch);
+    eng_fill_round_a(x, y + 7, 3, 14, 1, g.r, g.g, g.b, 255);
+    th_font(12);
+    draw_text(x + 10, th_text_y(y, 28), anim_ch_label(ch), rgb(180, 180, 188));
+    if (point_in_rect(mx, my, box)) hover = 1;
+    if (anim_drag_kind == 5 && anim_drag_ch == ch) focus = 1;
+    th_field(box, focus, hover);
+    th_font_semi(12);
+    draw_text_centered(box.x, box.y, box.w, box.h, anim_ch_text(s, ch, v), col_text_main());
+    if (playing == 1) {
+        th_button(minus, "-", "disabled", 0, 0);
+        th_button(plus, "+", "disabled", 0, 0);
+        return y + 34;
+    }
+    if (hover == 1 && anim_drag_kind == 0) tooltip_request("Drag sideways to change. Right-click to reset.", box);
+    if (hover == 1 && anim_drag_kind == 0 && mouse_pressed(MOUSE_LEFT)) {
+        undo_save_modify(s);
+        anim_drag_kind = 5;
+        anim_drag_ch = ch;
+        anim_drag_v0 = v;
+        anim_drag_mx = mx;
+    }
+    if (hover == 1 && anim_drag_kind == 0 && mouse_pressed(MOUSE_RIGHT)) {
+        undo_save_modify(s);
+        anim_set_ch(s, anim_shown, ch, 0);
+    }
+    if (focus == 1 && mouse_down(MOUSE_LEFT) && mx != anim_drag_mx) {
+        let mul: int = 1;
+        if (ch == 6) mul = 2;
+        let nv: int = anim_drag_v0 + (mx - anim_drag_mx) * mul;
+        if (nv != v) anim_set_ch(s, anim_shown, ch, nv);
+    }
+    if (ui_button(minus, "-") == 1) {
+        undo_save_modify(s);
+        anim_set_ch(s, anim_shown, ch, v - anim_ch_step(ch));
+    }
+    if (ui_button(plus, "+") == 1) {
+        undo_save_modify(s);
+        anim_set_ch(s, anim_shown, ch, v + anim_ch_step(ch));
+    }
+    return y + 34;
+}
+
+fn anim_curve_draw(r: Rect, e: int) {
+    let x0: int = r.x + 12;
+    let y0: int = r.y + r.h - 12;
+    let cw: int = r.w - 24;
+    let chh: int = r.h - 30;
+    let px: int = x0;
+    let py: int = y0;
+    let i: int = 1;
+    eng_fill_round_a(r.x, r.y, r.w, r.h, 8, 15, 15, 17, 255);
+    draw_fill_rect(rect(x0, y0, cw, 1), rgb(48, 48, 54));
+    draw_fill_rect(rect(x0, y0 - chh, cw, 1), rgb(48, 48, 54));
+    while (i <= 48) {
+        let f: float = i;
+        f = f / 48.0;
+        let fy: float = chh;
+        fy = fy * anim_ease_f(e, f);
+        let qx: int = x0 + cw * i / 48;
+        let qy: int = y0 - fy;
+        eng_line(px, py, qx, qy, 120, 176, 255);
+        eng_line(px, py + 1, qx, qy + 1, 120, 176, 255);
+        px = qx;
+        py = qy;
+        i = i + 1;
+    }
+    eng_fill_round_a(x0 - 3, y0 - 3, 6, 6, 3, 220, 220, 228, 255);
+    eng_fill_round_a(x0 + cw - 3, y0 - chh - 3, 6, 6, 3, 220, 220, 228, 255);
+    th_font(11);
+    draw_text(r.x + 12, r.y + 5, anim_ease_name(e), col_text_dim());
+}
+
+fn anim_inspector_draw(s: int, r: Rect) {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let x: int = r.x + 16;
+    let w: int = r.w - 32;
+    let y: int = r.y + 16 - anim_insp_scroll;
+    let shown: int = anim_shown;
+    let span: int = ent_anim_span(s);
+    let playing: int = 0;
+    let list: string = ent_anim_motion(s);
+    let n: int = motion_count(list);
+    let ki: int = motion_index_near(s, shown);
+    let half: int = (w - 8) / 2;
+    let third: int = (w - 16) / 3;
+    let ch: int = 1;
+    if (anim_preview == 1 && span > 0) playing = 1;
+    draw_fill_rect(r, rgb(22, 22, 25));
+    draw_fill_rect(rect(r.x, r.y, 1, r.h), rgb(44, 44, 50));
+    anim_clip_top = r.y + 4;
+    anim_clip_bot = r.y + r.h - 4;
+    eng_set_clip(r.x, r.y, r.w, r.h);
+    if (point_in_rect(mx, my, r) && anim_drag_kind == 0) {
+        let wheel: int = eng_mouse_wheel();
+        if (wheel != 0) anim_insp_scroll = anim_insp_scroll - wheel * 40;
+    }
+
+    y = anim_insp_title(x, y, w, "Pose", "at " + anim_fmt(shown) + " s");
+    if (anim_row_ok(y, 26) == 1) {
+        th_font(12);
+        if (ki >= 0) {
+            eng_fill_round_a(x, y, w, 26, 13, 40, 56, 88, 255);
+            anim_gem(x + 16, y + 13, 5, rgb(255, 255, 255));
+            draw_text(x + 30, th_text_y(y, 26), "Key " + (ki + 1) + " of " + n + " is here", rgb(226, 232, 244));
+        } else {
+            eng_fill_round_a(x, y, w, 26, 13, 32, 32, 36, 255);
+            anim_gem(x + 16, y + 13, 5, rgb(90, 90, 98));
+            draw_text(x + 30, th_text_y(y, 26), "No key here. Any change adds one.", col_text_dim());
+        }
+    }
+    y = y + 36;
+    while (ch <= 6) {
+        y = anim_value_row(s, x, y, w, ch, playing);
+        ch = ch + 1;
+    }
+    y = y + 4;
+    if (anim_row_ok(y, 28) == 1 && playing == 0) {
+        let add_kind: string = "primary";
+        let del_kind: string = "disabled";
+        if (ki >= 0) {
+            add_kind = "secondary";
+            del_kind = "secondary";
+        }
+        if (ui_button_kind(rect(x, y, half, 28), "Add key", add_kind) == 1) anim_key_add(s);
+        if (point_in_rect(mx, my, rect(x, y, half, 28))) tooltip_request("Save the current pose here  (K)", rect(x, y, half, 28));
+        if (ui_button_kind(rect(x + half + 8, y, half, 28), "Delete key", del_kind) == 1 && ki >= 0) anim_key_delete(s);
+        if (point_in_rect(mx, my, rect(x + half + 8, y, half, 28))) tooltip_request("Remove the key under the playhead  (Delete)", rect(x + half + 8, y, half, 28));
+    }
+    y = y + 36;
+    if (anim_row_ok(y, 28) == 1 && playing == 0) {
+        let paste_kind: string = "secondary";
+        if (anim_copy.len() == 0) paste_kind = "disabled";
+        if (ui_button(rect(x, y, third, 28), "Copy") == 1) anim_pose_copy(s);
+        if (ui_button_kind(rect(x + third + 8, y, third, 28), "Paste", paste_kind) == 1) anim_pose_paste(s);
+        if (ui_button(rect(x + (third + 8) * 2, y, third, 28), "Reset") == 1) anim_pose_reset(s);
+        if (point_in_rect(mx, my, rect(x, y, third, 28))) tooltip_request("Copy this pose  (Ctrl+C)", rect(x, y, third, 28));
+        if (point_in_rect(mx, my, rect(x + third + 8, y, third, 28))) tooltip_request("Paste a copied pose here  (Ctrl+V)", rect(x + third + 8, y, third, 28));
+        if (point_in_rect(mx, my, rect(x + (third + 8) * 2, y, third, 28))) tooltip_request("Put it back where it rests in the scene", rect(x + (third + 8) * 2, y, third, 28));
+    }
+    y = y + 48;
+
+    y = anim_insp_title(x, y, w, "Easing", "how it moves into this key");
+    anim_ease_hot = -1;
+    if (ki < 0) {
+        if (anim_row_ok(y, 18) == 1) {
+            th_font(12);
+            draw_text(x, y, "Put the playhead on a key to set its easing.", col_text_dim());
+        }
+        y = y + 30;
+    } else if (ki == 0) {
+        if (anim_row_ok(y, 18) == 1) {
+            th_font(12);
+            draw_text(x, y, "The first key has nothing to ease from.", col_text_dim());
+        }
+        y = y + 30;
+    } else {
+        let cur: int = motion_field(motion_part(list, ki), 7);
+        let e: int = 0;
+        let show_e: int = cur;
+        while (e < 6) {
+            let ex: int = x + (e - (e / 3) * 3) * (third + 8);
+            let ey: int = y + (e / 3) * 34;
+            if (anim_row_ok(ey, 28) == 1) {
+                let kind: string = "secondary";
+                if (e == cur) kind = "primary";
+                if (point_in_rect(mx, my, rect(ex, ey, third, 28))) anim_ease_hot = e;
+                if (ui_button_kind(rect(ex, ey, third, 28), anim_ease_name(e), kind) == 1 && playing == 0) {
+                    undo_save_modify(s);
+                    motion_set_ease(s, ki, e);
+                    anim_ease_new = e;
+                }
+            }
+            e = e + 1;
+        }
+        y = y + 70;
+        if (anim_ease_hot >= 0) show_e = anim_ease_hot;
+        if (anim_row_ok(y, 70) == 1) anim_curve_draw(rect(x, y, w, 70), show_e);
+        y = y + 82;
+    }
+
+    if (ent_is_ui(s) == 1) {
+        let turn: int = ent_hover_turn(s);
+        let hms: int = ent_hover_ms(s);
+        let mag: int = anim_iabs(turn);
+        let kn: string = "secondary";
+        let kl: string = "secondary";
+        let kr: string = "secondary";
+        if (mag == 0) mag = 8;
+        if (turn == 0) kn = "primary";
+        if (turn < 0) kl = "primary";
+        if (turn > 0) kr = "primary";
+        y = y + 6;
+        y = anim_insp_title(x, y, w, "On hover", "when the mouse is over it");
+        if (anim_row_ok(y, 28) == 1) {
+            if (ui_button_kind(rect(x, y, third, 28), "None", kn) == 1) {
+                undo_save_modify(s);
+                ent_set_hover(s, 0, hms);
+                anim_hover_test = 0;
+            }
+            if (ui_button_kind(rect(x + third + 8, y, third, 28), "Tilt left", kl) == 1) {
+                undo_save_modify(s);
+                ent_set_hover(s, -mag, hms);
+            }
+            if (ui_button_kind(rect(x + (third + 8) * 2, y, third, 28), "Tilt right", kr) == 1) {
+                undo_save_modify(s);
+                ent_set_hover(s, mag, hms);
+            }
+        }
+        y = y + 36;
+        turn = ent_hover_turn(s);
+        if (turn != 0) {
+            let sign: int = 1;
+            if (turn < 0) sign = -1;
+            mag = anim_iabs(turn);
+            if (anim_row_ok(y, 28) == 1) {
+                th_font(12);
+                draw_text(x + 10, th_text_y(y, 28), "Angle", rgb(180, 180, 188));
+                th_field(rect(x + 84, y, w - 84 - 64, 28), 0, 0);
+                th_font_semi(12);
+                draw_text_centered(x + 84, y, w - 84 - 64, 28, "" + mag + " deg", col_text_main());
+                if (ui_button(rect(x + w - 60, y, 28, 28), "-") == 1 && mag > 1) {
+                    undo_save_modify(s);
+                    mag = mag - 2;
+                    if (mag < 1) mag = 1;
+                    ent_set_hover(s, sign * mag, hms);
+                }
+                if (ui_button(rect(x + w - 28, y, 28, 28), "+") == 1 && mag < 45) {
+                    undo_save_modify(s);
+                    ent_set_hover(s, sign * (mag + 2), hms);
+                }
+            }
+            y = y + 34;
+            if (anim_row_ok(y, 28) == 1) {
+                let q1: string = "secondary";
+                let q2: string = "secondary";
+                let q3: string = "secondary";
+                if (hms < 140) q1 = "primary";
+                else if (hms < 250) q2 = "primary";
+                else q3 = "primary";
+                if (ui_button_kind(rect(x, y, third, 28), "Quick", q1) == 1) {
+                    undo_save_modify(s);
+                    ent_set_hover(s, turn, 100);
+                }
+                if (ui_button_kind(rect(x + third + 8, y, third, 28), "Smooth", q2) == 1) {
+                    undo_save_modify(s);
+                    ent_set_hover(s, turn, 180);
+                }
+                if (ui_button_kind(rect(x + (third + 8) * 2, y, third, 28), "Slow", q3) == 1) {
+                    undo_save_modify(s);
+                    ent_set_hover(s, turn, 320);
+                }
+            }
+            y = y + 36;
+            if (anim_row_ok(y, 28) == 1) {
+                let tk: string = "secondary";
+                let tl: string = "Preview hover";
+                if (anim_hover_test == 1) {
+                    tk = "primary";
+                    tl = "Stop hover preview";
+                }
+                if (ui_button_kind(rect(x, y, w, 28), tl, tk) == 1) anim_hover_test = 1 - anim_hover_test;
+            }
+            y = y + 36;
+        }
+    }
+
+    let content: int = y + anim_insp_scroll - r.y + 12;
+    let max_scroll: int = content - r.h;
+    if (max_scroll < 0) max_scroll = 0;
+    if (anim_insp_scroll > max_scroll) anim_insp_scroll = max_scroll;
+    if (anim_insp_scroll < 0) anim_insp_scroll = 0;
+    eng_clear_clip();
+    th_font(14);
+}
+
+fn anim_tick_step(view: int, tw: int): int {
+    if (50 * tw / view >= 64) return 50;
+    if (100 * tw / view >= 64) return 100;
+    if (200 * tw / view >= 64) return 200;
+    if (250 * tw / view >= 64) return 250;
+    if (500 * tw / view >= 64) return 500;
+    if (1000 * tw / view >= 64) return 1000;
+    if (2000 * tw / view >= 64) return 2000;
+    if (5000 * tw / view >= 64) return 5000;
+    return 10000;
+}
+
+fn anim_ms_at(mx: int, tx: int, tw: int, view: int): int {
+    let t: int = (mx - tx) * view / tw;
+    if (t < 0) t = 0;
+    if (t > view) t = view;
+    return t;
+}
+
+fn anim_timeline_draw(s: int, r: Rect) {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let span: int = ent_anim_span(s);
+    let view: int = anim_view_ms(s);
+    let list: string = ent_anim_motion(s);
+    let n: int = motion_count(list);
+    let playing: int = 0;
+    let lw: int = 160;
+    let head_h: int = 42;
+    let ruler: Rect = rect(r.x + lw, r.y + head_h, r.w - lw - 12, 26);
+    let y0: int = ruler.y + ruler.h;
+    let rh: int = (r.y + r.h - 10 - y0) / 5;
+    let lanes_h: int = 0;
+    let tx: int = ruler.x + 14;
+    let tw: int = ruler.w - 28;
+    let row: int = 0;
+    let i: int = 0;
+    let hit: int = -1;
+    let took: int = 0;
+    let at: int = motion_index_near(s, anim_play_ms);
+    let bx: int = 0;
+    let info: string = "No keys yet";
+    if (anim_preview == 1 && span > 0) playing = 1;
+    if (rh > 32) rh = 32;
+    if (rh < 18) rh = 18;
+    lanes_h = rh * 5;
+    if (tw < 60) tw = 60;
+    if (view < 100) view = 100;
+
+    draw_fill_rect(r, rgb(19, 19, 22));
+    draw_fill_rect(rect(r.x, r.y, r.w, 1), rgb(48, 48, 54));
+    th_font_semi(13);
+    draw_text(r.x + 16, th_text_y(r.y, head_h), "Timeline", col_text_main());
+    if (n == 1) info = "1 key";
+    if (n > 1) info = "" + n + " keys over " + anim_fmt(span) + " s";
+    th_font(12);
+    draw_text(r.x + 100, th_text_y(r.y, head_h), info, col_text_dim());
+    if (WIN_W >= 1400) {
+        th_font(11);
+        draw_text(r.x + 330, th_text_y(r.y, head_h), "Space play    Left / Right step    Shift+Left / Right jump to key    K add key    Delete remove key", rgb(108, 108, 118));
+    }
+    bx = r.x + r.w - 12 - 28;
+    if (ui_button(rect(bx, r.y + 7, 28, 28), "+") == 1) anim_view_zoom(-1);
+    if (point_in_rect(mx, my, rect(bx, r.y + 7, 28, 28))) tooltip_request("Zoom in on time", rect(bx, r.y + 7, 28, 28));
+    bx = bx - 78;
+    th_font(12);
+    draw_text_centered(bx, r.y + 7, 74, 28, "Show " + anim_fmt_short(view), col_text_dim());
+    bx = bx - 32;
+    if (ui_button(rect(bx, r.y + 7, 28, 28), "-") == 1) anim_view_zoom(1);
+    if (point_in_rect(mx, my, rect(bx, r.y + 7, 28, 28))) tooltip_request("Show more time, to make the clip longer", rect(bx, r.y + 7, 28, 28));
+    bx = bx - 112;
+    if (n > 0 && playing == 0) {
+        if (ui_button(rect(bx, r.y + 7, 100, 28), "Clear keys") == 1) {
+            undo_save_modify(s);
+            ent_set_anim_motion(s, "");
+            anim_play_ms = 0;
+            n = 0;
+            list = "";
+        }
+    }
+
+    while (row < 5) {
+        let ry: int = y0 + row * rh;
+        let g: Color = anim_group_col(row);
+        let bg: Color = rgb(24, 24, 27);
+        if (row - (row / 2) * 2 == 1) bg = rgb(21, 21, 24);
+        if (row == 0) bg = rgb(29, 29, 33);
+        draw_fill_rect(rect(r.x, ry, r.w, rh), bg);
+        eng_fill_round_a(r.x + 16, ry + rh / 2 - 6, 3, 12, 1, g.r, g.g, g.b, 255);
+        if (row == 0) th_font_semi(12);
+        else th_font(12);
+        draw_text(r.x + 28, th_text_y(ry, rh), anim_group_name(row), rgb(190, 190, 198));
+        row = row + 1;
+    }
+    draw_fill_rect(rect(r.x, ruler.y, lw, ruler.h), rgb(29, 29, 33));
+    th_font_semi(13);
+    draw_text(r.x + 16, th_text_y(ruler.y, ruler.h), anim_fmt(anim_play_ms) + " s", rgb(236, 236, 240));
+    draw_fill_rect(ruler, rgb(29, 29, 33));
+    draw_fill_rect(rect(r.x + lw - 1, ruler.y, 1, ruler.h + lanes_h), rgb(46, 46, 52));
+
+    eng_set_clip(ruler.x, ruler.y, ruler.w, ruler.h + lanes_h);
+    let step: int = anim_tick_step(view, tw);
+    let minor: int = step / 5;
+    let t: int = 0;
+    if (minor < 10) minor = 10;
+    th_font(11);
+    while (t <= view) {
+        let lx: int = tx + t * tw / view;
+        if (t - (t / step) * step == 0) {
+            draw_fill_rect(rect(lx, ruler.y + ruler.h - 9, 1, 9), rgb(150, 150, 160));
+            draw_fill_rect(rect(lx, y0, 1, lanes_h), rgb(34, 34, 39));
+            draw_text(lx + 4, ruler.y + 3, anim_fmt_short(t), rgb(158, 158, 168));
+        } else {
+            draw_fill_rect(rect(lx, ruler.y + ruler.h - 4, 1, 4), rgb(84, 84, 94));
+        }
+        t = t + minor;
+    }
+    if (span > 0) {
+        let ex: int = tx + span * tw / view;
+        eng_fill_rect_a(ex, y0, ruler.x + ruler.w - ex, lanes_h, 0, 0, 0, 110);
+        anim_dash(ex, ruler.y + 2, ex, y0 + lanes_h, 190, 160, 110);
+    }
+
+    i = 0;
+    while (i + 1 < n) {
+        let a: string = motion_part(list, i);
+        let b: string = motion_part(list, i + 1);
+        let at_ms: int = motion_field(a, 0);
+        let bt_ms: int = motion_field(b, 0);
+        if (i == anim_key_drag) at_ms = anim_key_ms;
+        if (i + 1 == anim_key_drag) bt_ms = anim_key_ms;
+        let ax: int = tx + at_ms * tw / view;
+        let bx2: int = tx + bt_ms * tw / view;
+        if (bx2 < ax) {
+            let sw: int = ax;
+            ax = bx2;
+            bx2 = sw;
+        }
+        if (bx2 - ax > 1) {
+            eng_fill_rect_a(ax, y0 + rh / 2 - 1, bx2 - ax, 3, 210, 210, 220, 50);
+            row = 1;
+            while (row < 5) {
+                if (anim_group_diff(a, b, row) == 1) {
+                    let gg: Color = anim_group_col(row);
+                    eng_fill_rect_a(ax, y0 + row * rh + rh / 2 - 2, bx2 - ax, 5, gg.r, gg.g, gg.b, 110);
+                }
+                row = row + 1;
+            }
+        }
+        i = i + 1;
+    }
+
+    i = 0;
+    while (i < n) {
+        let part: string = motion_part(list, i);
+        let kt: int = motion_field(part, 0);
+        let prevp: string = "";
+        let nextp: string = "";
+        let sel: int = 0;
+        if (i == anim_key_drag) kt = anim_key_ms;
+        let kx: int = tx + kt * tw / view;
+        if (i > 0) prevp = motion_part(list, i - 1);
+        if (i + 1 < n) nextp = motion_part(list, i + 1);
+        if (anim_key_drag < 0 && i == at) sel = 1;
+        if (i == anim_key_drag) sel = 1;
+        row = 0;
+        while (row < 5) {
+            let show: int = 0;
+            if (row == 0) show = 1;
+            else {
+                if (i > 0 && anim_group_diff(prevp, part, row) == 1) show = 1;
+                if (i + 1 < n && anim_group_diff(part, nextp, row) == 1) show = 1;
+            }
+            if (show == 1) {
+                let rad: int = 5;
+                if (row == 0) rad = 6;
+                anim_key_gem(kx, y0 + row * rh + rh / 2, rad, anim_group_col(row), sel);
+            }
+            row = row + 1;
+        }
+        if (anim_key_drag < 0 && anim_drag_kind == 0 && mx >= kx - 7 && mx <= kx + 7 && my >= y0 && my < y0 + lanes_h) hit = i;
+        i = i + 1;
+    }
+
+    if (hit >= 0) {
+        let hkt: int = motion_field(motion_part(list, hit), 0);
+        let hr: Rect = rect(tx + hkt * tw / view - 8, y0, 16, lanes_h);
+        tooltip_request("Key at " + anim_fmt(hkt) + " s. Drag to move it. Right-click deletes it.", hr);
+        if (playing == 0 && mouse_pressed(MOUSE_LEFT)) {
+            undo_save_modify(s);
+            anim_key_drag = hit;
+            anim_key_from = hkt;
+            anim_key_ms = hkt;
+            anim_play_ms = hkt;
+            took = 1;
+        } else if (playing == 0 && mouse_pressed(MOUSE_RIGHT)) {
+            undo_save_modify(s);
+            motion_remove_index(s, hit);
+            took = 1;
+        }
+    }
+
+    if (anim_key_drag >= 0) {
+        if (mouse_down(MOUSE_LEFT)) {
+            let g: int = 50;
+            if (shift_held()) g = 10;
+            anim_key_ms = anim_snap(anim_ms_at(mx, tx, tw, view), g);
+            let dkx: int = tx + anim_key_ms * tw / view;
+            th_font_semi(11);
+            let dl: string = anim_fmt(anim_key_ms);
+            let dlw: int = eng_text_width(dl) + 14;
+            eng_fill_round_a(dkx - dlw / 2, ruler.y + 3, dlw, 20, 10, 96, 164, 255, 255);
+            draw_text_centered(dkx - dlw / 2, ruler.y + 3, dlw, 20, dl, rgb(14, 18, 28));
+        } else {
+            if (anim_key_ms != anim_key_from && anim_key_free(s, anim_key_drag, anim_key_ms) == 1) {
+                motion_retime(s, anim_key_drag, anim_key_ms);
+                anim_play_ms = anim_key_ms;
+            }
+            anim_key_drag = -1;
+        }
+    }
+
+    if (took == 0 && (hit < 0 || playing == 1) && anim_drag_kind == 0 && anim_key_drag < 0 && mouse_pressed(MOUSE_LEFT) && point_in_rect(mx, my, rect(ruler.x, ruler.y, ruler.w, ruler.h + lanes_h))) {
+        anim_drag_kind = 4;
+        anim_preview = 0;
+    }
+    if (anim_drag_kind == 4 && mouse_down(MOUSE_LEFT)) {
+        let st: int = anim_snap(anim_ms_at(mx, tx, tw, view), 10);
+        i = 0;
+        while (i < n) {
+            let mt: int = motion_field(motion_part(list, i), 0);
+            if (anim_iabs(tx + mt * tw / view - mx) <= 6) st = mt;
+            i = i + 1;
+        }
+        anim_play_ms = st;
+    }
+    if (point_in_rect(mx, my, r) && anim_drag_kind == 0 && anim_key_drag < 0) {
+        let wheel: int = eng_mouse_wheel();
+        if (wheel > 0) anim_view_zoom(-1);
+        if (wheel < 0) anim_view_zoom(1);
+    }
+
+    let hx: int = tx + anim_play_ms * tw / view;
+    draw_fill_rect(rect(hx, ruler.y, 2, ruler.h + lanes_h), rgb(244, 244, 248));
+    th_font_semi(11);
+    let hl: string = anim_fmt(anim_play_ms);
+    let hlw: int = eng_text_width(hl) + 14;
+    if (anim_key_drag < 0) {
+        eng_fill_round_a(hx + 1 - hlw / 2, ruler.y + 3, hlw, 20, 10, 244, 244, 248, 255);
+        draw_text_centered(hx + 1 - hlw / 2, ruler.y + 3, hlw, 20, hl, rgb(18, 18, 22));
+    }
+    eng_clear_clip();
+    th_font(14);
+}
+
+fn anim_motion_page(s: int) {
+    let tl_h: int = 236;
+    let iw: int = 304;
+    let top: int = 53;
+    if (WIN_H < 760) tl_h = 204;
+    if (WIN_W < 1200) iw = 268;
+    anim_time_update(s);
+    anim_header_draw(s);
+    anim_transport_draw(s);
+    anim_stage_draw(s, rect(0, top, WIN_W - iw, WIN_H - top - tl_h));
+    anim_inspector_draw(s, rect(WIN_W - iw, top, iw, WIN_H - top - tl_h));
+    anim_timeline_draw(s, rect(0, WIN_H - tl_h, WIN_W, tl_h));
+    if (mouse_down(MOUSE_LEFT) == 0 && anim_drag_kind >= 1 && anim_drag_kind <= 5) anim_drag_kind = 0;
+}
+
+fn anim_editor_draw() {
+    let v: Rect = rect(0, 0, WIN_W, WIN_H);
+    let s: int = anim_edit_slot;
+    let cur: int = -1;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let nframes: int = 0;
+    let cols: int = 1;
+    let rows: int = 1;
+    let fps: int = 12;
+    let xx: int = 0;
+    let by: int = 0;
+    let play_label: string = "Play";
+    let play_kind: string = "secondary";
+    let loop_label: string = "Loop";
+    let fresh_kind: string = "secondary";
+    let block: int = 0;
+    let sid: int = 0;
+    let iw: int = 0;
+    let ih: int = 0;
+    let dw: int = 1;
+    let dh: int = 1;
+    let dx: int = 0;
+    let dy: int = 0;
+    let maxw: int = 0;
+    let maxh: int = 0;
+    let mul: int = 1;
+    let show_cell: int = -1;
+    let curtok: string = "";
+    let hint: string = "";
+    let stage_h: int = 0;
+    let ph: int = 188;
+    let pw: int = 280;
+    let shw: int = 0;
+    let shh: int = 0;
+    let strip_h: int = 0;
+    let thumb: int = 104;
+    let gap: int = 8;
+    let i: int = 0;
+    let tx: int = 0;
+    let content_w: int = 0;
+    let ac: Color = col_accent();
+    draw_fill_rect(v, col_bg_deep());
+    if (sel_count() == 1) {
+        cur = sel_first();
+        if (cur >= 0 && cur != s && ent_active(cur) == 1) {
+            if (s >= 0) ent_set_anim_hold(s, -1);
+            anim_edit_slot = cur;
+            s = cur;
+            anim_sel = 0;
+            anim_strip_scroll = 0;
+            anim_fresh = 0;
+            anim_play_ms = 0;
+            anim_reset_view();
+        }
+    }
+    if (s < 0 || ent_active(s) == 0) {
+        th_font(14);
+        draw_text(v.x + 24, v.y + 28, "Select an object, then choose Edit animation.", col_text_dim());
+        if (ui_button(rect(v.x + 24, v.y + 56, 80, 28), "Done") == 1) anim_close();
+        anim_drop_w = 0;
+        return;
+    }
+    nframes = anim_frame_count(s);
+    if (anim_preview == 1) anim_sel = ent_anim_index(s);
+    if (nframes < 1) anim_sel = 0;
+    else {
+        if (anim_sel < 0) anim_sel = 0;
+        if (anim_sel >= nframes) anim_sel = nframes - 1;
+    }
+    cols = ent_anim_cols(s);
+    rows = ent_anim_rows(s);
+    fps = ent_anim_fps(s);
+    if (anim_page != "frames") {
+        anim_drop_w = 0;
+        anim_motion_page(s);
+        return;
+    }
+    anim_header_draw(s);
+    by = 12;
+    xx = v.w - 400;
+    if (xx < 560) xx = 560;
+    if (anim_preview == 1) {
+        play_label = "Pause";
+        play_kind = "primary";
+    }
+    if (ui_button_kind(rect(xx, by, 80, 28), play_label, play_kind) == 1) {
+        if (anim_preview == 1) anim_preview = 0;
+        else anim_preview = 1;
+    }
+    xx = xx + 88;
+    if (ent_anim_loop(s) == 0) loop_label = "Once";
+    if (ui_button(rect(xx, by, 72, 28), loop_label) == 1) {
+        undo_save_modify(s);
+        if (ent_anim_loop(s) == 1) ent_set_anim_loop(s, 0);
+        else ent_set_anim_loop(s, 1);
+    }
+    xx = xx + 88;
+    th_font(13);
+    draw_text(xx, by + 6, "Speed", rgb(210, 210, 214));
+    xx = xx + 52;
+    if (ui_button(rect(xx, by, 28, 28), "-") == 1) {
+        undo_save_modify(s);
+        ent_set_anim_fps(s, ent_anim_fps(s) - 1);
+    }
+    xx = xx + 32;
+    draw_fill_rect(rect(xx, by, 40, 28), rgb(12, 12, 14));
+    draw_text(xx + 12, by + 6, "" + ent_anim_fps(s), col_text_main());
+    xx = xx + 44;
+    if (ui_button(rect(xx, by, 28, 28), "+") == 1) {
+        undo_save_modify(s);
+        ent_set_anim_fps(s, ent_anim_fps(s) + 1);
+    }
+    cols = ent_anim_cols(s);
+    rows = ent_anim_rows(s);
+    nframes = anim_frame_count(s);
+    if (nframes < 1) anim_sel = 0;
+    else if (anim_sel >= nframes) anim_sel = nframes - 1;
+    strip_h = thumb + 78;
+    stage_h = v.h - 76 - strip_h - 12;
+    if (stage_h < 180) stage_h = 180;
+    let stage: Rect = rect(12, 76, v.w - 24, stage_h);
+    pw = 280;
+    if (pw > stage.w / 3) pw = stage.w / 3;
+    if (pw < 200) pw = 200;
+    ph = stage.h - 56;
+    if (ph < 80) ph = 80;
+    let prev: Rect = rect(stage.x, stage.y, pw, stage.h);
+    shw = stage.w - pw - 12;
+    shh = stage.h;
+    if (shw < 80) shw = 80;
+    let sheet: Rect = rect(stage.x + pw + 12, stage.y, shw, shh);
+    anim_card(prev);
+    anim_card(sheet);
+    th_font_semi(14);
+    draw_text(prev.x + 14, prev.y + 12, "Preview", col_text_main());
+    th_font(12);
+    draw_text(prev.x + 14, prev.y + 32, "Frame " + (anim_sel + 1) + " of " + nframes, rgb(190, 190, 196));
+    draw_text(sheet.x + 14, sheet.y + 12, "Sprite sheet", col_text_main());
+    xx = sheet.x + 130;
+    by = sheet.y + 8;
+    th_font(13);
+    draw_text(xx, by + 4, "Columns", rgb(190, 190, 196));
+    xx = xx + 68;
+    if (ui_button(rect(xx, by, 28, 26), "-") == 1) {
+        undo_save_modify(s);
+        ent_set_anim_cols(s, ent_anim_cols(s) - 1);
+    }
+    xx = xx + 32;
+    draw_fill_rect(rect(xx, by, 32, 26), rgb(12, 12, 14));
+    draw_text(xx + 10, by + 5, "" + ent_anim_cols(s), col_text_main());
+    xx = xx + 36;
+    if (ui_button(rect(xx, by, 28, 26), "+") == 1) {
+        undo_save_modify(s);
+        ent_set_anim_cols(s, ent_anim_cols(s) + 1);
+    }
+    xx = xx + 44;
+    draw_text(xx, by + 4, "Rows", rgb(190, 190, 196));
+    xx = xx + 44;
+    if (ui_button(rect(xx, by, 28, 26), "-") == 1) {
+        undo_save_modify(s);
+        ent_set_anim_rows(s, ent_anim_rows(s) - 1);
+    }
+    xx = xx + 32;
+    draw_fill_rect(rect(xx, by, 32, 26), rgb(12, 12, 14));
+    draw_text(xx + 10, by + 5, "" + ent_anim_rows(s), col_text_main());
+    xx = xx + 36;
+    if (ui_button(rect(xx, by, 28, 26), "+") == 1) {
+        undo_save_modify(s);
+        ent_set_anim_rows(s, ent_anim_rows(s) + 1);
+    }
+    cols = ent_anim_cols(s);
+    rows = ent_anim_rows(s);
+    hint = "Click a square to add it to the frames below.";
+    if (anim_fresh == 1) hint = "Click a square. That becomes the only frame.";
+    else if (ent_is_ui(s) == 1 && ent_kind(s) != "sprite2d" && cols * rows <= 1) hint = "Add pictures on the frames bar. They play inside this widget.";
+    else if (cols * rows <= 1) hint = "Raise columns or rows until the picture splits into squares.";
+    th_font(13);
+    draw_text(sheet.x + 14, sheet.y + 40, hint, rgb(230, 210, 120));
+    sid = anim_sprite_id(s);
+    if (sid != 0) {
+        iw = eng_image_w(sid);
+        ih = eng_image_h(sid);
+        maxw = sheet.w - 28;
+        maxh = sheet.h - 84;
+        if (maxw < 16) maxw = 16;
+        if (maxh < 16) maxh = 16;
+        dw = iw;
+        dh = ih;
+        if (iw > 0 && ih > 0 && (iw > maxw || ih > maxh)) {
+            if (iw * maxh >= ih * maxw) {
+                dw = maxw;
+                dh = ih * maxw / iw;
+            } else {
+                dh = maxh;
+                dw = iw * maxh / ih;
+            }
+        } else if (iw > 0 && ih > 0) {
+            mul = maxw / iw;
+            if (maxh / ih < mul) mul = maxh / ih;
+            if (mul < 1) mul = 1;
+            if (mul > 6) mul = 6;
+            dw = iw * mul;
+            dh = ih * mul;
+        }
+        if (dw < 1) dw = 1;
+        if (dh < 1) dh = 1;
+        dx = sheet.x + (sheet.w - dw) / 2;
+        dy = sheet.y + 68 + (sheet.h - 80 - dh) / 2;
+        anim_checker(dx, dy, dw, dh);
+        eng_image_blit_sub_nn(sid, 0, 0, iw, ih, dx, dy, dw, dh);
+        anim_box(dx, dy, dw, dh, rgb(12, 12, 14));
+        if (cols * rows > 1) {
+            i = 1;
+            while (i < cols) {
+                eng_line(dx + i * dw / cols, dy, dx + i * dw / cols, dy + dh, 0, 0, 0);
+                eng_line(dx + i * dw / cols + 1, dy, dx + i * dw / cols + 1, dy + dh, 255, 255, 255);
+                i = i + 1;
+            }
+            i = 1;
+            while (i < rows) {
+                eng_line(dx, dy + i * dh / rows, dx + dw, dy + i * dh / rows, 0, 0, 0);
+                eng_line(dx, dy + i * dh / rows + 1, dx + dw, dy + i * dh / rows + 1, 255, 255, 255);
+                i = i + 1;
+            }
+            if (dw / cols >= 26 && dh / rows >= 18) {
+                let ci: int = 0;
+                let ri: int = 0;
+                th_font(11);
+                while (ri < rows) {
+                    ci = 0;
+                    while (ci < cols) {
+                        draw_fill_rect(rect(dx + ci * dw / cols + 3, dy + ri * dh / rows + 3, 22, 14), rgb(0, 0, 0));
+                        draw_text(dx + ci * dw / cols + 6, dy + ri * dh / rows + 4, "" + (ri * cols + ci + 1), rgb(255, 230, 120));
+                        ci = ci + 1;
+                    }
+                    ri = ri + 1;
+                }
+            }
+            if (point_in_rect(mx, my, rect(dx, dy, dw, dh))) {
+                let hcol: int = (mx - dx) * cols / dw;
+                let hrow: int = (my - dy) * rows / dh;
+                if (hcol < 0) hcol = 0;
+                if (hrow < 0) hrow = 0;
+                if (hcol >= cols) hcol = cols - 1;
+                if (hrow >= rows) hrow = rows - 1;
+                anim_box(dx + hcol * dw / cols, dy + hrow * dh / rows, dw / cols, dh / rows, rgb(255, 255, 255));
+                if (mouse_pressed(MOUSE_LEFT)) anim_click_cell(s, hrow * cols + hcol);
+            }
+        }
+        if (nframes > 0) curtok = anim_frame_token(s, anim_sel);
+        if (anim_is_cell(curtok) == 1) show_cell = anim_cell_index(curtok);
+        if (show_cell >= 0 && show_cell < cols * rows) {
+            let sc: int = show_cell - (show_cell / cols) * cols;
+            let sr: int = show_cell / cols;
+            anim_box(dx + sc * dw / cols, dy + sr * dh / rows, dw / cols, dh / rows, rgb(255, 196, 40));
+            anim_box(dx + sc * dw / cols + 1, dy + sr * dh / rows + 1, dw / cols - 2, dh / rows - 2, rgb(255, 196, 40));
+        }
+    } else {
+        th_font(14);
+        if (nframes > 0) {
+            curtok = anim_frame_token(s, anim_sel);
+            anim_checker(sheet.x + 24, sheet.y + 72, sheet.w - 48, sheet.h - 96);
+            anim_draw_token(curtok, 0, 1, 1, sheet.x + 24, sheet.y + 72, sheet.w - 48, sheet.h - 96);
+        } else if (ent_is_ui(s) == 1 && ent_kind(s) != "sprite2d") {
+            draw_text(sheet.x + 16, sheet.y + 72, "Buttons and panels play the frames you add below.", rgb(210, 210, 214));
+        } else {
+            draw_text(sheet.x + 16, sheet.y + 72, "This object has no picture yet. Add one from the frames bar.", rgb(210, 210, 214));
+        }
+    }
+    let strip: Rect = rect(12, v.h - strip_h - 8, v.w - 24, strip_h);
+    anim_drop_x = strip.x;
+    anim_drop_y = strip.y;
+    anim_drop_w = strip.w;
+    anim_drop_h = strip.h;
+    anim_card(strip);
+    th_font_semi(14);
+    draw_text(strip.x + 14, strip.y + 12, "Frames", col_text_main());
+    xx = strip.x + 88;
+    by = strip.y + 8;
+    if (ui_button(rect(xx, by, 76, 26), "Remove") == 1) anim_remove_at(s, anim_sel);
+    xx = xx + 82;
+    if (ui_button(rect(xx, by, 76, 26), "Earlier") == 1) anim_move_sel(s, -1);
+    xx = xx + 82;
+    if (ui_button(rect(xx, by, 68, 26), "Later") == 1) anim_move_sel(s, 1);
+    xx = xx + 84;
+    if (ui_button(rect(xx, by, 110, 26), "Add picture") == 1) {
+        let initial: string = "";
+        let chosen: string = "";
+        if (proj_loaded() == 1) initial = proj_path_join(proj_root(), "assets");
+        chosen = eng_open_file_dialog("Add animation frame", "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif|All files|*.*", initial);
+        if (chosen.len() > 0) anim_append_path(s, chosen);
+    }
+    xx = xx + 116;
+    if (anim_fresh == 1) fresh_kind = "primary";
+    if (ui_button_kind(rect(xx, by, 100, 26), "Start over", fresh_kind) == 1) {
+        if (anim_fresh == 1) anim_fresh = 0;
+        else anim_fresh = 1;
+    }
+    xx = xx + 106;
+    if (ui_button(rect(xx, by, 110, 26), "Use all cells") == 1) {
+        undo_save_modify(s);
+        ent_set_anim_frames(s, "");
+        anim_sel = 0;
+        anim_preview = 1;
+        anim_fresh = 0;
+    }
+    nframes = anim_frame_count(s);
+    content_w = nframes * (thumb + gap);
+    if (anim_strip_scroll < 0) anim_strip_scroll = 0;
+    if (content_w > strip.w - 16 && anim_strip_scroll > content_w - (strip.w - 16)) anim_strip_scroll = content_w - (strip.w - 16);
+    if (content_w <= strip.w - 16) anim_strip_scroll = 0;
+    if (point_in_rect(mx, my, strip)) {
+        let wheel: int = eng_mouse_wheel();
+        if (wheel != 0) anim_strip_scroll = anim_strip_scroll - wheel * 48;
+    }
+    eng_set_clip(strip.x + 6, strip.y + 42, strip.w - 12, strip.h - 48);
+    if (nframes < 1) {
+        th_font(13);
+        draw_text(strip.x + 14, strip.y + 64, "No frames yet. Click a square on the sheet, or add a picture.", rgb(190, 190, 196));
+    }
+    i = 0;
+    while (i < nframes) {
+        tx = strip.x + 12 + i * (thumb + gap) - anim_strip_scroll;
+        curtok = anim_frame_token(s, i);
+        anim_checker(tx, strip.y + 46, thumb, thumb);
+        anim_draw_token(curtok, sid, cols, rows, tx, strip.y + 46, thumb, thumb);
+        draw_fill_rect(rect(tx, strip.y + 46 + thumb - 18, 28, 18), rgb(0, 0, 0));
+        th_font(12);
+        if (i == anim_sel) draw_text(tx + 6, strip.y + 46 + thumb - 16, "" + (i + 1), rgb(255, 210, 60));
+        else draw_text(tx + 6, strip.y + 46 + thumb - 16, "" + (i + 1), rgb(230, 230, 230));
+        if (i == anim_sel) {
+            anim_box(tx - 2, strip.y + 44, thumb + 4, thumb + 4, rgb(255, 196, 40));
+            anim_box(tx - 1, strip.y + 45, thumb + 2, thumb + 2, rgb(255, 196, 40));
+        } else {
+            anim_box(tx, strip.y + 46, thumb, thumb, rgb(20, 20, 22));
+        }
+        if (mouse_pressed(MOUSE_LEFT) && point_in_rect(mx, my, rect(tx, strip.y + 46, thumb, thumb))) {
+            anim_sel = i;
+            anim_preview = 0;
+            anim_fresh = 0;
+        }
+        i = i + 1;
+    }
+    eng_clear_clip();
+    if (anim_preview == 1) ent_set_anim_hold(s, -1);
+    else ent_set_anim_hold(s, anim_sel);
+    anim_checker(prev.x + 12, prev.y + 56, prev.w - 24, prev.h - 70);
+    if (ent_is_ui(s) == 1 && ent_kind(s) != "sprite2d" && ent_kind(s) != "label") {
+        let keep_sx: float = ui_scale_x;
+        let keep_sy: float = ui_scale_y;
+        ui_scale_x = 1.0;
+        ui_scale_y = 1.0;
+        ui_draw_box(s, prev.x + 12, prev.y + 56, prev.w - 24, prev.h - 70);
+        ui_scale_x = keep_sx;
+        ui_scale_y = keep_sy;
+    } else if (ent_blit_sprite(s, prev.x + 12, prev.y + 56, prev.w - 24, prev.h - 70) == 0) {
+        th_font(13);
+        draw_text(prev.x + 20, prev.y + 72, "Nothing to show", rgb(190, 190, 196));
+    }
+}
+
 fn inspector_draw_one(s: int) {
     refresh_inspector_buffers(s);
     gravity_buf_ready = 0;   /* so the no-selection scene panel reloads next time */
@@ -4485,6 +6976,7 @@ fn inspector_draw_one(s: int) {
     let top: int = r.y + 32 - insp_scroll;
     let yy: int = top;
     last_sprite_field_w = 0;
+    if (viewport_mode != "anim") anim_drop_w = 0;
     last_script_field_w = 0;
     mat_field_clear_all();
 
@@ -4840,6 +7332,8 @@ fn inspector_draw_one(s: int) {
     }
     yy = yy + 8;
     }
+
+    if (ent_is_light(s) == 0) yy = insp_animation(s, x, yy, w);
 
     if (ui_ent_is_button(s) == 1) {
         yy = insp_module(x, yy, w, "btn", "Button");
@@ -6261,18 +8755,15 @@ fn light_icon_draw(slot: int, cx: int, cy: int, rad: int) {
         dys = (int)(cos(a) * (double)(rad * 2 + 4));
     }
     if (k == "light_point") {
-        let i: int = 0;
-        while (i < 8) {
-            let ex: int = 0;
-            let ey: int = 0;
-            inline_cpp! {
-                double a = (double)i * 0.78539816;
-                ex = (int)(cos(a) * (double)(rad + 6));
-                ey = (int)(sin(a) * (double)(rad + 6));
-            }
-            eng_line(cx + ex / 2, cy + ey / 2, cx + ex, cy + ey, r, g, b);
-            i = i + 1;
+        let s: int = rad * 3 + 4;
+        if (s < 20) s = 20;
+        icon_draw("light_point", cx - s / 2, cy - s / 2, s, s, rgb(r, g, b));
+        if (ent_selected(slot) == 1) {
+            let ac: Color = col_accent();
+            let hr: int = s / 2 + 2;
+            eng_outline_round_a(cx - hr, cy - hr, hr * 2, hr * 2, hr, 2, ac.r, ac.g, ac.b, 255);
         }
+        return;
     } else if (k == "light_ambient") {
         eng_outline_round_a(cx - rad - 4, cy - rad - 4, rad * 2 + 8, rad * 2 + 8, rad + 4, 1, r, g, b, 200);
     } else {
@@ -6327,31 +8818,20 @@ fn draw_entity_body(slot: int, sx: int, sy: int, sw: int, sh: int) {
     }
     if (kind == "emitter") {
         if (viewport_mode == "play") return;
-        if (ent_sprite_id(slot) != 0) eng_image_blit_scaled_rot_px(ent_sprite_id(slot), sx, sy, sw, sh, rot, ent_a(slot), ent_pixel(slot));
-        else eng_fill_rect_a(sx, sy, sw, sh, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
+        if (ent_blit_sprite(slot, sx, sy, sw, sh) == 0) eng_fill_rect_a(sx, sy, sw, sh, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
         return;
     }
     /* 3D exports draw interface text with the player's 5x7 font. 2D exports
        use Consolas, same as the native and web players. */
     if (kind == "label") {
-        let txt: string = ent_text(slot);
-        if (txt.len() == 0) txt = ent_name(slot);
-        ui_draw_label(sx, sy, sw, sh, txt, ent_r(slot), ent_g(slot), ent_b(slot), ent_sprite(slot), ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_ha(slot), ui_va(slot));
+        ui_draw_widget(slot, sx, sy, sw, sh);
         th_font(14);
     } else if (ent_is_3d_kind(slot) == 1) {
         shape3d_draw_flat(slot, sx, sy, sw, sh);
     } else if (ent_is_ui(slot) == 1 && kind != "sprite2d") {
-        /* A picture on a panel or button stays inside the widget. It does not
-           replace the widget with a world sprite. */
-        if (rot != 0) eng_fill_rect_rot_a(sx, sy, sw, sh, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot), rot);
-        else          ui_draw_box(slot, sx, sy, sw, sh);
-        let txt: string = ent_text(slot);
-        if (txt.len() > 0 && sw > 10 && sh > 8 && rot == 0 && ui_ent_owns_caption(slot) == 0) {
-            ui_draw_caption(sx, sy, sw, sh, txt, ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_text_chan(slot, 0), ui_text_chan(slot, 1), ui_text_chan(slot, 2), ui_ha(slot), ui_va(slot));
-            th_font(14);
-        }
-    } else if (ent_sprite_id(slot) != 0) {
-        eng_image_blit_scaled_rot_px(ent_sprite_id(slot), sx, sy, sw, sh, rot, ent_a(slot), ent_pixel(slot));
+        ui_draw_widget(slot, sx, sy, sw, sh);
+        th_font(14);
+    } else if (ent_blit_sprite(slot, sx, sy, sw, sh) == 1) {
     } else {
         if (rot != 0)                 eng_fill_rect_rot_a(sx, sy, sw, sh, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot), rot);
         else if (ent_is_ui(slot) == 1) ui_draw_box(slot, sx, sy, sw, sh);
@@ -7332,6 +9812,7 @@ fn ui_box_on_game(sx: int, sy: int, sw: int, sh: int): Rect {
 fn viewport_draw_ui_overlay() {
     let gv: Rect = game_view_rect();
     ui_canvas_layout_game_view(gv);
+    if (app_state == "play" || viewport_mode == "play") ui_react_tick();
     eng_set_clip(gv.x, gv.y, gv.w, gv.h);
     let i: int = ent_next_by_depth(-1);
     while (i >= 0) {
@@ -9845,6 +12326,18 @@ fn drag_asset_drop_at(mx: int, my: int) {
         }
     }
 
+    /* Dropping a picture on the animation strip adds a frame. */
+    if (viewport_mode == "anim" && anim_edit_slot >= 0 && anim_drop_w > 0 && (path_is_image(drag_asset_path) == 1 || path_is_image(drag_asset_rel) == 1)) {
+        let ar: Rect = rect(anim_drop_x, anim_drop_y, anim_drop_w, anim_drop_h);
+        if (point_in_rect(mx, my, ar)) {
+            let drop_path: string = drag_asset_rel;
+            if (drop_path.len() == 0) drop_path = drag_asset_path;
+            anim_append_path(anim_edit_slot, drop_path);
+            eng_log("[asset] frame " + drop_path + " -> " + ent_name(anim_edit_slot));
+            return;
+        }
+    }
+
     /* Anywhere on the inspector assigns the picture to the selection. */
     if (point_in_rect(mx, my, right_rect()) && sel_count() > 0) {
         let s: int = sel_first();
@@ -10883,6 +13376,13 @@ fn context_menu_draw() {
                     ent_set_ui_shadow(ns, ent_ui_shadow(s));
                     ent_set_ui_text(ns, ent_ui_text(s));
                     ent_set_pixel(ns, ent_pixel(s));
+                    ent_set_anim_fps(ns, ent_anim_fps(s));
+                    ent_set_anim_loop(ns, ent_anim_loop(s));
+                    ent_set_anim_cols(ns, ent_anim_cols(s));
+                    ent_set_anim_rows(ns, ent_anim_rows(s));
+                    ent_set_anim_frames(ns, ent_anim_frames(s));
+                    ent_set_anim_motion(ns, ent_anim_motion(s));
+                    ent_set_anim_hover(ns, ent_anim_hover(s));
                     ent_set_script(ns, ent_script(s));
                     ent_set_sprite(ns, ent_sprite(s));
                     ent_set_parent(ns, ent_parent(s));
@@ -11408,7 +13908,7 @@ fn menu_dropdown_help(rx: int, ry: int) {
     let dw: int = 240;
     let dh: int = 8 + 22 * 1;
     chrome_popup(rect(rx, ry, dw, dh));
-    if (menu_item(rx + 2, ry + 4, dw - 4, "About Eyescire 0.1", "") == 1) {
+    if (menu_item(rx + 2, ry + 4, dw - 4, "About Eyescire " + EYESCIRE_VERSION, "") == 1) {
         menu_open = "";
         eng_log("[help] Eyescire Engine 0.1 - Nexa-powered 2D / 3D editor");
     }
@@ -11580,6 +14080,7 @@ fn viewport_tabs_draw() {
             bp_tab_close();
             viewport_show("scene");
         }
+        xx = xx + sw + 4;
     }
 }
 
@@ -11614,6 +14115,10 @@ fn statusbar_draw() {
     if (viewport_mode == "ui") {
         mode_label = "UI";
         mode_col = rgb(180, 140, 255);
+    }
+    if (viewport_mode == "anim") {
+        mode_label = "ANIM";
+        mode_col = col_accent();
     }
 
     th_chip(rect(r.x + 6, r.y + 3, 60, r.h - 6), mode_label, mode_col);
@@ -11838,15 +14343,11 @@ fn hier_eye_rect_at(r: Rect, depth: int, hrow: int): Rect {
 }
 
 fn hier_eye_draw(eye: Rect, open: int, c: Color) {
-    let x: int = eye.x + 1;
-    let y: int = eye.y + 1;
-    if (open == 1) {
-        eng_outline_round_a(x, y + 3, 12, 7, 3, 1, c.r, c.g, c.b, 255);
-        eng_fill_round_a(x + 4, y + 4, 4, 4, 2, c.r, c.g, c.b, 255);
-    } else {
-        eng_line(x, y + 6, x + 12, y + 6, c.r, c.g, c.b);
-        eng_line(x + 1, y + 3, x + 11, y + 9, c.r, c.g, c.b);
-    }
+    let s: int = 16;
+    let ix: int = eye.x + (eye.w - s) / 2;
+    let iy: int = eye.y + (eye.h - s) / 2;
+    if (open == 1) icon_draw("eye", ix, iy, s, s, c);
+    else icon_draw("eye_off", ix, iy, s, s, c);
 }
 
 fn hier_icon_name(slot: int): string {
@@ -12689,6 +15190,28 @@ fn web_entity_json_from_line(line: string): string {
     let epix: int = 0;
     if (nparts > 86) epix = parse_int_or(parts[86], 0);
     js = js + ",\"pixel\":" + epix;
+    let afps: int = 12;
+    if (nparts > 87) afps = parse_int_or(parts[87], 12);
+    let aloop: int = 1;
+    if (nparts > 88) aloop = parse_int_or(parts[88], 1);
+    let acols: int = 1;
+    if (nparts > 89) acols = parse_int_or(parts[89], 1);
+    let arows: int = 1;
+    if (nparts > 90) arows = parse_int_or(parts[90], 1);
+    let aframes: string = "";
+    if (nparts > 91) aframes = parts[91];
+    aframes = aframes.replace("\\", "/");
+    js = js + ",\"animFps\":" + afps;
+    js = js + ",\"animLoop\":" + aloop;
+    js = js + ",\"animCols\":" + acols;
+    js = js + ",\"animRows\":" + arows;
+    js = js + ",\"animFrames\":" + web_json_escape(aframes);
+    let amot: string = "";
+    if (nparts > 92) amot = parts[92];
+    js = js + ",\"animMotion\":" + web_json_escape(amot);
+    let ahov: string = "";
+    if (nparts > 93) ahov = parts[93];
+    js = js + ",\"animHover\":" + web_json_escape(ahov);
     js = js + "}";
     return js;
 }
@@ -14013,7 +16536,7 @@ fn export_fail(msg: string) {
     eng_log("[export] " + msg);
     dock_tab = "console";
     inline_cpp! {
-        MessageBoxA(nullptr, msg.c_str(), "Eyescire Export", 0x10);
+        engine_alert("Eyescire Export", msg.c_str());
     }
 }
 
@@ -14438,6 +16961,38 @@ fn edit_hotkeys() {
         if (ctrl_held() && key_pressed(VK_P)) want_play = 1;
         if (ctrl_held() && key_pressed(VK_B)) compile_begin("idle");
     }
+    if (viewport_mode == "anim") {
+        if (key_pressed(VK_ESCAPE)) anim_close();
+        else if (anim_edit_slot >= 0 && anim_page == "frames") {
+            if (key_pressed(VK_DELETE) && ctrl_held() == false) anim_remove_at(anim_edit_slot, anim_sel);
+        } else if (anim_edit_slot >= 0 && anim_drag_kind == 0 && anim_key_drag < 0) {
+            let a: int = anim_edit_slot;
+            if (key_pressed(VK_SPACE)) anim_toggle_play(a);
+            if (key_pressed(VK_LEFT)) {
+                if (shift_held()) anim_jump(a, -1);
+                else anim_step(-1);
+            }
+            if (key_pressed(VK_RIGHT)) {
+                if (shift_held()) anim_jump(a, 1);
+                else anim_step(1);
+            }
+            if (key_pressed(VK_HOME)) {
+                anim_preview = 0;
+                anim_play_ms = 0;
+            }
+            if (key_pressed(VK_END)) {
+                anim_preview = 0;
+                anim_play_ms = ent_anim_span(a);
+            }
+            if (key_pressed(VK_K) && ctrl_held() == false) anim_key_add(a);
+            if (key_pressed(VK_DELETE) && ctrl_held() == false) anim_key_delete(a);
+            if (ctrl_held() && key_pressed(VK_C)) anim_pose_copy(a);
+            if (ctrl_held() && key_pressed(VK_V)) anim_pose_paste(a);
+        }
+        if (ctrl_held() && key_pressed(VK_P)) want_play = 1;
+        if (ctrl_held() && key_pressed(VK_B)) compile_begin("idle");
+        return;
+    }
     if (key_pressed(VK_DELETE)) {
         let s: int = sel_first();
         while (s >= 0) {
@@ -14488,6 +17043,13 @@ fn edit_hotkeys() {
                     ent_set_ui_shadow(ns, ent_ui_shadow(s));
                     ent_set_ui_text(ns, ent_ui_text(s));
                     ent_set_pixel(ns, ent_pixel(s));
+                    ent_set_anim_fps(ns, ent_anim_fps(s));
+                    ent_set_anim_loop(ns, ent_anim_loop(s));
+                    ent_set_anim_cols(ns, ent_anim_cols(s));
+                    ent_set_anim_rows(ns, ent_anim_rows(s));
+                    ent_set_anim_frames(ns, ent_anim_frames(s));
+                    ent_set_anim_motion(ns, ent_anim_motion(s));
+                    ent_set_anim_hover(ns, ent_anim_hover(s));
                     ent_set_script(ns, ent_script(s));
                     ent_set_sprite(ns, ent_sprite(s));
                     ent_set_parent(ns, ent_parent(s));
@@ -14663,6 +17225,7 @@ fn play_draw_overlay() {
 /* Scene, UI, and Script keep the editor camera. Play shows the game camera. */
 fn viewport_show(mode: string) {
     if (mode == viewport_mode) return;
+    if (viewport_mode == "anim" && anim_edit_slot >= 0) ent_set_anim_hold(anim_edit_slot, -1);
     if (mode == "play") {
         play_saved_cam_x = cam_x;
         play_saved_cam_y = cam_y;
@@ -15695,6 +18258,11 @@ fn edit_frame() {
     edit_hotkeys();
     menu_dismiss_if_outside_click();
     drag_update();
+    let posed: int = 0;
+    if (viewport_mode != "anim" && (app_state == "play" || viewport_mode == "play")) {
+        eng_anim_pose_begin();
+        posed = 1;
+    }
     if (app_state == "play") play_sim();
     if (proj_loaded() == 1) eng_ext_update_all();
 
@@ -15712,7 +18280,7 @@ fn edit_frame() {
     if (extbuild_open == 1)          menu_capturing = 1;
     if (extdev_open == 1)            menu_capturing = 1;
 
-    if (menu_capturing == 0) {
+    if (menu_capturing == 0 && viewport_mode != "anim") {
         toolbar_input();
         if (viewport_mode == "script") script_editor_input();
         else if (viewport_mode == "ui") ui_viewport_input();
@@ -15735,9 +18303,13 @@ fn edit_frame() {
     } else if (settings_open == 1) {
         settings_draw();
         tooltip_draw();
+    } else if (viewport_mode == "anim") {
+        anim_editor_draw();
+        drag_preview_draw();
+        tooltip_draw();
     } else {
         if (viewport_mode == "play" && scene_render3d() == 1) play_draw3d();
-        else if (view3d_active() == 1 && viewport_mode != "script" && viewport_mode != "ui") viewport3d_submit();
+        else if (view3d_active() == 1 && viewport_mode != "script" && viewport_mode != "ui" && viewport_mode != "anim") viewport3d_submit();
 
         menubar_draw();
         toolbar_draw();
@@ -15785,6 +18357,7 @@ fn edit_frame() {
     } else if (app_state == "play" && viewport_mode == "play" && settings_open == 0 && edit_target.len() == 0 && key_pressed(VK_ESCAPE) && scene_has_pause() == 0) {
         exit_play();
     }
+    if (posed == 1) eng_anim_pose_end();
 }
 
 // =============================================================================
@@ -15818,7 +18391,7 @@ fn main() {
     if (ok == 0) {
         /* built with --no-console, so a println would go nowhere */
         inline_cpp! {
-            MessageBoxA(nullptr, "Could not create the editor window.", "Eyescire Editor", 0x10);
+            engine_alert("Eyescire Editor", "Could not create the editor window.");
         }
         return;
     }

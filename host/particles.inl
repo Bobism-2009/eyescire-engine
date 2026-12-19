@@ -88,6 +88,7 @@ static const PartPix* part_pixels(int imageId) {
     if (found != g_partPix.end()) return &found->second;
     auto im = g.images.find(imageId);
     if (im == g.images.end() || !im->second.bmp) return nullptr;
+#ifdef _WIN32
     Gdiplus::Bitmap* bmp = im->second.bmp;
     int w = (int)bmp->GetWidth(), h = (int)bmp->GetHeight();
     if (w < 1 || h < 1) return nullptr;
@@ -110,6 +111,30 @@ static const PartPix* part_pixels(int imageId) {
         }
     }
     bmp->UnlockBits(&bd);
+#else
+    cairo_surface_t* surf = im->second.bmp;
+    cairo_surface_flush(surf);
+    int w = im->second.w, h = im->second.h;
+    if (w < 1 || h < 1) return nullptr;
+    const unsigned char* data = cairo_image_surface_get_data(surf);
+    int stride = cairo_image_surface_get_stride(surf);
+    if (!data) return nullptr;
+    PartPix pix;
+    pix.w = w;
+    pix.h = h;
+    pix.rgba.assign((size_t)w * h * 4, 0);
+    for (int y = 0; y < h; ++y) {
+        const unsigned char* row = data + y * stride;
+        for (int x = 0; x < w; ++x) {
+            size_t p = ((size_t)y * w + x) * 4;
+            unsigned char a = row[x * 4 + 3];
+            pix.rgba[p]     = a ? (unsigned char)std::min(255, (int)row[x * 4 + 2] * 255 / a) : 0;
+            pix.rgba[p + 1] = a ? (unsigned char)std::min(255, (int)row[x * 4 + 1] * 255 / a) : 0;
+            pix.rgba[p + 2] = a ? (unsigned char)std::min(255, (int)row[x * 4 + 0] * 255 / a) : 0;
+            pix.rgba[p + 3] = a;
+        }
+    }
+#endif
     auto ins = g_partPix.emplace(imageId, std::move(pix));
     return &ins.first->second;
 }
@@ -230,6 +255,7 @@ extern "C" void engine_particles_draw_2d() {
         if (sh < 1) sh = 1;
         int sx = g.viewX + (int)std::floor((p.x - g.viewCamX) * zoom) - sw / 2;
         int sy = g.viewY + (int)std::floor((p.y - g.viewCamY) * zoom) - sh / 2;
+#ifdef _WIN32
         Gdiplus::ColorMatrix cm{};
         cm.m[0][0] = (Gdiplus::REAL)p.r / 255.0f;
         cm.m[1][1] = (Gdiplus::REAL)p.g / 255.0f;
@@ -243,5 +269,16 @@ extern "C" void engine_particles_draw_2d() {
         gfx.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
         gfx.DrawImage(it->second.bmp, Gdiplus::Rect(sx, sy, sw, sh),
                       0, 0, it->second.w, it->second.h, Gdiplus::UnitPixel, &attr, nullptr, nullptr);
+#else
+        if (cairo_t* cr = eyescire_linux::g_lx.cr) {
+            cairo_save(cr);
+            cairo_translate(cr, sx, sy);
+            cairo_scale(cr, (double)sw / (double)std::max(1, it->second.w),
+                            (double)sh / (double)std::max(1, it->second.h));
+            cairo_set_source_surface(cr, it->second.bmp, 0, 0);
+            cairo_paint_with_alpha(cr, (double)a / 255.0);
+            cairo_restore(cr);
+        }
+#endif
     }
 }

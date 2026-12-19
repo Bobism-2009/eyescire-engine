@@ -2,6 +2,7 @@
    point, or an entity can carry a sound that follows it: quieter with
    distance, and shifted left or right. Wav and mp3 are decoded to PCM. */
 
+#ifdef _WIN32
 #include <xaudio2.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -476,3 +477,13 @@ extern "C" void engine_sfx_set_live(int on) {
     if (want) sfx_restart_scene();
     else sfx_stop_all();
 }
+#else
+static void sfx_tick() {}
+static void sfx_on_scene_loaded() {}
+static void sfx_shutdown() {}
+extern "C" int engine_sfx_play(const char*) { return 0; }
+extern "C" int engine_sfx_preview(const char*) { return 0; }
+extern "C" int engine_sfx_preview_on() { return 0; }
+extern "C" int engine_sfx_play_at(const char*, float, float, float) { return 0; }
+extern "C" void engine_sfx_set_live(int) {}
+#endif

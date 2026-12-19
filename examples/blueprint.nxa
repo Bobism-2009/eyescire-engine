@@ -524,29 +524,9 @@ fn bp_wire(x0: int, y0: int, x1: int, y1: int, col: Color) {
     let dx: int = x1 - x0;
     if (dx < 0) dx = -dx;
     dx = dx / 2;
-    if (dx < 24 * bp_zoom / 100) dx = 24 * bp_zoom / 100;
-    if (dx < 16) dx = 16;
-    let fx0: float = x0;
-    let fy0: float = y0;
-    let fx1: float = x1;
-    let fy1: float = y1;
-    let c0x: float = x0 + dx;
-    let c1x: float = x1 - dx;
-    let steps: int = 14;
-    let i: int = 0;
-    let px: int = x0;
-    let py: int = y0;
-    while (i < steps) {
-        i = i + 1;
-        let t: float = i * 1.0 / steps;
-        let x: float = bp_bez(t, fx0, c0x, c1x, fx1);
-        let y: float = bp_bez(t, fy0, fy0, fy1, fy1);
-        let ix: int = x;
-        let iy: int = y;
-        eng_line(px, py, ix, iy, col.r, col.g, col.b);
-        px = ix;
-        py = iy;
-    }
+    if (dx < 32 * bp_zoom / 100) dx = 32 * bp_zoom / 100;
+    if (dx < 20) dx = 20;
+    eng_bezier_aa(x0, y0, x0 + dx, y0, x1 - dx, y1, x1, y1, 2, col.r, col.g, col.b, 255);
 }
 
 fn bp_switch_graph(i: int) {
@@ -821,22 +801,33 @@ fn bp_editor_input() {
 }
 
 fn bp_draw_grid(c: Rect) {
-    let step: int = 32 * bp_zoom / 100;
-    if (step < 12) step = 12;
+    let step: int = 24 * bp_zoom / 100;
+    if (step < 14) step = 14;
     let ox: int = bp_pan_x() % step;
     let oy: int = bp_pan_y() % step;
     if (ox < 0) ox = ox + step;
     if (oy < 0) oy = oy + step;
-    let x: int = c.x + ox;
-    while (x < c.x + c.w) {
-        eng_line(x, c.y, x, c.y + c.h, 32, 34, 40);
-        x = x + step;
-    }
+    let dot: int = 2;
     let y: int = c.y + oy;
     while (y < c.y + c.h) {
-        eng_line(c.x, y, c.x + c.w, y, 32, 34, 40);
+        let x: int = c.x + ox;
+        while (x < c.x + c.w) {
+            draw_fill_rect(rect(x, y, dot, dot), rgb(46, 51, 62));
+            x = x + step;
+        }
         y = y + step;
     }
+}
+
+fn bp_pin_connected(node: int, pin: int): int {
+    let lc: int = bp_link_count();
+    let li: int = 0;
+    while (li < lc) {
+        if (bp_link_from_node(li) == node && bp_link_from_pin(li) == pin) return 1;
+        if (bp_link_to_node(li) == node && bp_link_to_pin(li) == pin) return 1;
+        li = li + 1;
+    }
+    return 0;
 }
 
 fn bp_draw_wires() {
@@ -857,6 +848,12 @@ fn bp_draw_wires() {
 }
 
 fn bp_draw_nodes() {
+    let rad: int = 8 * bp_zoom / 100;
+    if (rad < 4) rad = 4;
+    if (rad > 12) rad = 12;
+
+    bp_draw_wires();
+
     let i: int = 0;
     let n: int = bp_node_count();
     while (i < n) {
@@ -866,27 +863,40 @@ fn bp_draw_nodes() {
         let nw: int = bp_nw();
         let nh: int = bp_node_h(i);
         let hh: int = bp_hdr();
-        let body: Rect = rect(nx, ny, nw, nh);
-        draw_fill_rect(body, rgb(32, 34, 40));
+
+        /* soft drop shadow */
+        eng_fill_round_a(nx - 1, ny + 4, nw + 2, nh + 1, rad, 0, 0, 0, 85);
+
+        /* rounded dark slate body (a=249 uses antialiased GDI+ corners) */
+        eng_fill_round_a(nx, ny, nw, nh, rad, 30, 33, 40, 249);
+
+        /* sleek dark header band + colored left-edge accent bar */
+        eng_fill_round_a(nx + 1, ny + 1, nw - 2, hh, rad - 1, 38, 42, 52, 249);
+        draw_fill_rect(rect(nx + 1, ny + hh - rad, nw - 2, rad), rgb(38, 42, 52));
+        draw_fill_rect(rect(nx + 1, ny + hh, nw - 2, 1), rgb(46, 51, 63));
+
         let head: Color = bp_head_color(kind);
-        draw_fill_rect(rect(nx, ny, nw, hh), head);
+        let bar_w: int = 4 * bp_zoom / 100;
+        if (bar_w < 3) bar_w = 3;
+        let bar_pad: int = 6 * bp_zoom / 100;
+        if (bar_pad < 4) bar_pad = 4;
+        eng_fill_round_a(nx + bar_pad + 1, ny + bar_pad, bar_w, hh - bar_pad * 2 + 1, 2, head.r, head.g, head.b, 249);
+
         th_font(bp_font_px());
-        let pad: int = 12 * bp_zoom / 100;
-        if (pad < 6) pad = 6;
+        let title_x: int = nx + bar_pad + bar_w + 7;
         let title: string = bp_node_title(i);
         if (kind == 5 && bp_node_text(i).len() > 0) title = bp_node_text(i);
-        draw_text(nx + pad, th_text_y(ny, hh), title, rgb(255, 255, 255));
-        i = i + 1;
-    }
+        draw_text(title_x, th_text_y(ny, hh), title, rgb(236, 240, 246));
 
-    bp_draw_wires();
+        /* card border or selection outline */
+        if (i == bp_sel) {
+            let ac: Color = col_accent();
+            eng_outline_round_a(nx, ny, nw, nh, rad, 2, ac.r, ac.g, ac.b, 255);
+        } else {
+            eng_outline_round_a(nx, ny, nw, nh, rad, 1, 54, 60, 74, 255);
+        }
 
-    i = 0;
-    while (i < n) {
-        let nx: int = bp_node_sx(i);
-        let ny: int = bp_node_sy(i);
-        let nw: int = bp_nw();
-        let nh: int = bp_node_h(i);
+        /* edge socket pins + labels */
         let pc: int = bp_node_pin_count(i);
         let p: int = 0;
         while (p < pc) {
@@ -894,30 +904,31 @@ fn bp_draw_nodes() {
             let tc: Color = bp_type_color(bp_node_pin_type(i, p));
             let ps: int = 10 * bp_zoom / 100;
             if (ps < 6) ps = 6;
-            draw_fill_rect(rect(at.x - ps / 2, at.y - ps / 2, ps, ps), tc);
+            let pr: int = ps / 2;
+            let conn: int = bp_pin_connected(i, p);
+            eng_fill_round_a(at.x - pr - 1, at.y - pr - 1, ps + 2, ps + 2, pr + 1, 21, 23, 28, 249);
+            if (conn == 1) {
+                eng_fill_round_a(at.x - pr, at.y - pr, ps, ps, pr, tc.r, tc.g, tc.b, 249);
+            } else {
+                eng_fill_round_a(at.x - pr, at.y - pr, ps, ps, pr, 26, 29, 36, 249);
+                eng_outline_round_a(at.x - pr, at.y - pr, ps, ps, pr, 2, tc.r, tc.g, tc.b, 255);
+            }
             let label: string = bp_node_pin_name(i, p);
             if (label.len() > 0) {
                 th_font(bp_font_px());
                 let rh: int = bp_row();
                 let row_top: int = at.y - rh / 2;
                 let row_y: int = th_text_y(row_top, rh);
-                let inset: int = 16 * bp_zoom / 100;
+                let inset: int = 14 * bp_zoom / 100;
                 if (inset < 8) inset = 8;
                 if (bp_node_pin_dir(i, p) == 1) {
                     let tw: int = eng_text_width(label);
-                    draw_text(nx + nw - inset - tw, row_y, label, rgb(236, 238, 242));
+                    draw_text(nx + nw - inset - tw, row_y, label, rgb(210, 216, 228));
                 } else {
-                    draw_text(nx + inset, row_y, label, rgb(236, 238, 242));
+                    draw_text(nx + inset, row_y, label, rgb(210, 216, 228));
                 }
             }
             p = p + 1;
-        }
-        if (i == bp_sel) {
-            let ac: Color = col_accent();
-            eng_line(nx, ny, nx + nw, ny, ac.r, ac.g, ac.b);
-            eng_line(nx, ny + nh - 1, nx + nw, ny + nh - 1, ac.r, ac.g, ac.b);
-            eng_line(nx, ny, nx, ny + nh, ac.r, ac.g, ac.b);
-            eng_line(nx + nw - 1, ny, nx + nw - 1, ny + nh, ac.r, ac.g, ac.b);
         }
         i = i + 1;
     }
@@ -2068,11 +2079,21 @@ fn bp_menu_list_count(): int {
     return bp_cat_item_count(bp_menu_cat) + 1;
 }
 
+fn bp_cat_color(c: int): Color {
+    if (c == 0) return rgb(196, 68, 78);
+    if (c == 1) return rgb(72, 168, 120);
+    if (c == 2) return rgb(168, 118, 240);
+    if (c == 3) return rgb(56, 138, 232);
+    if (c == 4) return rgb(228, 168, 68);
+    return rgb(90, 198, 206);
+}
+
 fn bp_draw_add_menu() {
     if (bp_menu_open == 0) return;
     let view: Rect = bp_host_rect();
-    let mw: int = 240;
-    let row_h: int = 28;
+    let mw: int = 252;
+    let row_h: int = 32;
+    let hdr_h: int = 26;
     th_font(14);
     let prev_q: string = bp_menu_query;
     let matches: int = bp_menu_list_count();
@@ -2081,7 +2102,8 @@ fn bp_draw_add_menu() {
     if (matches == 0) vis = 1;
     if (bp_menu_scroll > matches - vis) bp_menu_scroll = matches - vis;
     if (bp_menu_scroll < 0) bp_menu_scroll = 0;
-    let mh: int = 46 + vis * row_h;
+    let list_y_off: int = hdr_h + 44;
+    let mh: int = list_y_off + vis * row_h + 10;
     let x: int = bp_menu_sx;
     let y: int = bp_menu_sy;
     if (x + mw > view.x + view.w - 8) x = view.x + view.w - 8 - mw;
@@ -2092,22 +2114,50 @@ fn bp_draw_add_menu() {
     bp_menu_by = y;
     bp_menu_bw = mw;
     bp_menu_bh = mh;
-    th_popup(rect(x, y, mw, mh));
-    let search: Rect = rect(x + 8, y + 8, mw - 16, 28);
+
+    /* soft drop shadow + rounded dark card */
+    eng_fill_round_a(x - 1, y + 5, mw + 2, mh + 2, 10, 0, 0, 0, 120);
+    eng_fill_round_a(x, y, mw, mh, 10, 29, 32, 40, 249);
+    eng_outline_round_a(x, y, mw, mh, 10, 1, 56, 62, 76, 255);
+
+    /* ADD NODE / ESC micro-header */
+    th_font(11);
+    let hdr_title: string = "ADD NODE";
+    if (bp_menu_query.len() == 0 && bp_menu_cat >= 0) hdr_title = bp_cat_name(bp_menu_cat);
+    draw_text(x + 14, y + 8, hdr_title, rgb(134, 144, 162));
+    let esc_r: Rect = rect(x + mw - 42, y + 6, 30, 16);
+    let esc_hot: bool = point_in_rect(eng_mouse_x(), eng_mouse_y(), esc_r);
+    if (esc_hot) eng_fill_round_a(esc_r.x, esc_r.y, esc_r.w, esc_r.h, 4, 54, 62, 78, 249);
+    else eng_fill_round_a(esc_r.x, esc_r.y, esc_r.w, esc_r.h, 4, 38, 42, 54, 249);
+    let etw: int = eng_text_width("ESC");
+    draw_text(esc_r.x + (esc_r.w - etw) / 2, esc_r.y + 2, "ESC", rgb(148, 158, 176));
+    if (esc_hot && mouse_pressed(MOUSE_LEFT)) {
+        bp_menu_open = 0;
+        bp_menu_cat = -1;
+        bp_menu_query = "";
+        th_font(14);
+        return;
+    }
+
+    /* Search field */
+    th_font(14);
+    let search: Rect = rect(x + 10, y + hdr_h + 4, mw - 20, 28);
     bp_menu_query = ui_field("bp_node_find", search, bp_menu_query);
     if (bp_menu_query != prev_q) bp_menu_scroll = 0;
-    th_font(14);
-    if (bp_menu_query.len() == 0) draw_text(search.x + 9, th_text_y(search.y, search.h), "Search", col_text_dim());
+    th_font(13);
+    if (bp_menu_query.len() == 0) draw_text(search.x + 10, th_text_y(search.y, search.h), "Search", rgb(116, 126, 144));
+
     matches = bp_menu_list_count();
     vis = matches;
     if (vis > 8) vis = 8;
     if (bp_menu_scroll > matches - vis) bp_menu_scroll = matches - vis;
     if (bp_menu_scroll < 0) bp_menu_scroll = 0;
     if (matches == 0) {
-        draw_text(x + 16, th_text_y(y + 40, row_h), "No nodes", col_text_dim());
+        draw_text(x + 16, th_text_y(y + list_y_off, row_h), "No matching nodes", rgb(116, 126, 144));
         th_font(14);
         return;
     }
+
     let show_cats: int = 0;
     if (bp_menu_query.len() == 0 && bp_menu_cat < 0) show_cats = 1;
     let show_back: int = 0;
@@ -2115,23 +2165,51 @@ fn bp_draw_add_menu() {
     let row: int = 0;
     while (row < vis) {
         let slot: int = bp_menu_scroll + row;
-        let rr: Rect = rect(x + 6, y + 42 + row * row_h, mw - 12, row_h);
+        let rr: Rect = rect(x + 8, y + list_y_off + row * row_h, mw - 16, row_h - 2);
         let hot: int = 0;
         if (point_in_rect(eng_mouse_x(), eng_mouse_y(), rr)) hot = 1;
-        if (hot == 1) draw_fill_rect(rr, rgb(46, 78, 140));
-        th_font(14);
+        if (hot == 1) eng_fill_round_a(rr.x, rr.y, rr.w, rr.h, 6, 44, 54, 74, 249);
+        th_font(13);
         if (show_cats == 1) {
             let cat: int = bp_cat_shown_at(slot);
             if (cat >= 0) {
-                draw_text(rr.x + 14, th_text_y(rr.y, rr.h), bp_cat_name(cat), col_text_main());
-                draw_text(rr.x + rr.w - 18, th_text_y(rr.y, rr.h), ">", col_text_dim());
+                let cc: Color = bp_cat_color(cat);
+                let dy: int = rr.y + rr.h / 2;
+                /* glowing soft dot */
+                eng_fill_round_a(rr.x + 8, dy - 6, 12, 12, 6, cc.r, cc.g, cc.b, 58);
+                eng_fill_round_a(rr.x + 11, dy - 3, 6, 6, 3, cc.r, cc.g, cc.b, 249);
+                let tc: Color = rgb(212, 218, 230);
+                if (hot == 1) tc = rgb(244, 247, 252);
+                draw_text(rr.x + 28, th_text_y(rr.y, rr.h), bp_cat_name(cat), tc);
+
+                /* pill count badge */
+                let cnt_s: string = "" + bp_cat_item_count(cat);
+                th_font(11);
+                let cw: int = eng_text_width(cnt_s) + 12;
+                if (cw < 22) cw = 22;
+                let pill_x: int = rr.x + rr.w - 22 - cw;
+                let pill_y: int = dy - 8;
+                if (hot == 1) eng_fill_round_a(pill_x, pill_y, cw, 16, 8, 56, 70, 96, 249);
+                else eng_fill_round_a(pill_x, pill_y, cw, 16, 8, 38, 42, 54, 249);
+                let ctw: int = eng_text_width(cnt_s);
+                let cnt_c: Color = rgb(142, 152, 170);
+                if (hot == 1) cnt_c = rgb(214, 226, 244);
+                draw_text(pill_x + (cw - ctw) / 2, pill_y + 2, cnt_s, cnt_c);
+
+                /* chevron */
+                th_font(13);
+                let ch_c: Color = rgb(106, 116, 134);
+                if (hot == 1) ch_c = rgb(200, 214, 238);
+                draw_text(rr.x + rr.w - 14, th_text_y(rr.y, rr.h), ">", ch_c);
                 if (hot == 1 && mouse_pressed(MOUSE_LEFT)) {
                     bp_menu_cat = cat;
                     bp_menu_scroll = 0;
                 }
             }
         } else if (show_back == 1 && slot == 0) {
-            draw_text(rr.x + 14, th_text_y(rr.y, rr.h), "Back", col_text_dim());
+            let bc: Color = rgb(148, 158, 176);
+            if (hot == 1) bc = rgb(232, 238, 248);
+            draw_text(rr.x + 12, th_text_y(rr.y, rr.h), "<  All Categories", bc);
             if (hot == 1 && mouse_pressed(MOUSE_LEFT)) {
                 bp_menu_cat = -1;
                 bp_menu_scroll = 0;
@@ -2142,13 +2220,18 @@ fn bp_draw_add_menu() {
             else idx = bp_cat_item(bp_menu_cat, slot - 1);
             if (idx >= 0) {
                 let hc: Color = bp_head_color(bp_menu_swatch(idx));
-                draw_fill_rect(rect(rr.x, rr.y + 6, 4, rr.h - 12), hc);
+                let dy: int = rr.y + rr.h / 2;
+                eng_fill_round_a(rr.x + 8, dy - 6, 12, 12, 6, hc.r, hc.g, hc.b, 58);
+                eng_fill_round_a(rr.x + 11, dy - 3, 6, 6, 3, hc.r, hc.g, hc.b, 249);
                 let lab: string = bp_menu_label(idx);
-                draw_text(rr.x + 14, th_text_y(rr.y, rr.h), lab, col_text_main());
+                let tc: Color = rgb(214, 220, 232);
+                if (hot == 1) tc = rgb(244, 247, 252);
+                draw_text(rr.x + 28, th_text_y(rr.y, rr.h), lab, tc);
                 if (bp_menu_query.len() > 0) {
                     let cn: string = bp_cat_name(bp_menu_cat_of(idx));
-                    let room: int = rr.w - 22 - eng_text_width(lab) - eng_text_width(cn);
-                    if (room > 16) draw_text(rr.x + rr.w - eng_text_width(cn) - 8, th_text_y(rr.y, rr.h), cn, col_text_dim());
+                    th_font(11);
+                    let room: int = rr.w - 36 - eng_text_width(lab) - eng_text_width(cn);
+                    if (room > 12) draw_text(rr.x + rr.w - eng_text_width(cn) - 10, th_text_y(rr.y, rr.h), cn, rgb(132, 142, 160));
                 }
                 if (hot == 1 && mouse_pressed(MOUSE_LEFT)) bp_menu_place(idx);
             }

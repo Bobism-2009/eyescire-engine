@@ -97,6 +97,7 @@ extern "C" void   engine_fill_rect(int, int, int, int, int, int, int);
 extern "C" void   engine_fill_rect_a(int, int, int, int, int, int, int, int);
 extern "C" void   engine_fill_round_a(int, int, int, int, int, int, int, int, int);
 extern "C" void   engine_outline_round_a(int, int, int, int, int, int, int, int, int, int);
+extern "C" void   engine_bezier_aa(int, int, int, int, int, int, int, int, int, int, int, int, int);
 extern "C" void   engine_fill_rect_rot(int, int, int, int, int, int, int, int);
 extern "C" void   engine_fill_rect_rot_a(int, int, int, int, int, int, int, int, int);
 extern "C" int    engine_rgb_hue(int, int, int);
@@ -219,6 +220,36 @@ extern "C" int    engine_entity_ui_text(int);
 extern "C" void   engine_entity_set_ui_text(int, int);
 extern "C" int    engine_entity_pixel(int);
 extern "C" void   engine_entity_set_pixel(int, int);
+extern "C" int    engine_entity_anim_fps(int);
+extern "C" void   engine_entity_set_anim_fps(int, int);
+extern "C" int    engine_entity_anim_loop(int);
+extern "C" void   engine_entity_set_anim_loop(int, int);
+extern "C" int    engine_entity_anim_cols(int);
+extern "C" void   engine_entity_set_anim_cols(int, int);
+extern "C" int    engine_entity_anim_rows(int);
+extern "C" void   engine_entity_set_anim_rows(int, int);
+extern "C" const char* engine_entity_anim_frames(int);
+extern "C" void   engine_entity_set_anim_frames(int, const char*);
+extern "C" void   engine_entity_set_anim_hold(int, int);
+extern "C" float  engine_entity_anim_time(int);
+extern "C" void   engine_entity_set_anim_time(int, float);
+extern "C" void   engine_entity_set_anim_paused(int, int);
+extern "C" const char* engine_entity_anim_motion(int);
+extern "C" void   engine_entity_set_anim_motion(int, const char*);
+extern "C" int    engine_entity_anim_span(int);
+extern "C" int    engine_entity_anim_sample(int, int, int);
+extern "C" void   engine_anim_pose_begin();
+extern "C" void   engine_anim_pose_end();
+extern "C" const char* engine_entity_anim_hover(int);
+extern "C" void   engine_entity_set_anim_hover(int, const char*);
+extern "C" int    engine_entity_hover_turn(int);
+extern "C" int    engine_entity_hover_ms(int);
+extern "C" void   engine_entity_set_hover(int, int, int);
+extern "C" float  engine_entity_react(int);
+extern "C" void   engine_entity_set_react(int, float);
+extern "C" void   engine_spin_set(int, int, float);
+extern "C" int    engine_entity_anim_index(int);
+extern "C" int    engine_entity_blit_sprite(int, int, int, int, int);
 extern "C" void   engine_entity_set_rot(int, int);
 extern "C" void   engine_entity_set_rot_x(int, int);
 extern "C" void   engine_entity_set_rot_y(int, int);
@@ -424,6 +455,7 @@ extern "C" int    engine_first_overlap(int, const char*);
 extern "C" int    engine_hit_at(int, int);
 
 extern "C" void        engine_log(const char*);
+extern "C" void        engine_alert(const char*, const char*);
 extern "C" int         engine_log_count();
 extern "C" const char* engine_log_get(int);
 extern "C" void        engine_log_clear();
@@ -986,6 +1018,9 @@ fn eng_fill_round_a(x: int, y: int, w: int, h: int, radius: int, r: int, g: int,
 fn eng_outline_round_a(x: int, y: int, w: int, h: int, radius: int, t: int, r: int, g: int, b: int, a: int) {
     inline_cpp! { engine_outline_round_a(x, y, w, h, radius, t, r, g, b, a); }
 }
+fn eng_bezier_aa(x0: int, ay: int, cx0: int, cy0: int, cx1: int, cy1: int, x1: int, by: int, t: int, r: int, g: int, b: int, a: int) {
+    inline_cpp! { engine_bezier_aa(x0, ay, cx0, cy0, cx1, cy1, x1, by, t, r, g, b, a); }
+}
 fn eng_fill_rect_rot(x: int, y: int, w: int, h: int, r: int, g: int, b: int, deg: int) {
     inline_cpp! { engine_fill_rect_rot(x, y, w, h, r, g, b, deg); }
 }
@@ -1241,6 +1276,44 @@ fn ent_ui_text(slot: int): int { let r: int = -1; inline_cpp! { r = engine_entit
 fn ent_set_ui_text(slot: int, v: int) { inline_cpp! { engine_entity_set_ui_text(slot, v); } }
 fn ent_pixel(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_pixel(slot); } return r; }
 fn ent_set_pixel(slot: int, v: int) { inline_cpp! { engine_entity_set_pixel(slot, v); } }
+fn ent_anim_fps(slot: int): int { let r: int = 12; inline_cpp! { r = engine_entity_anim_fps(slot); } return r; }
+fn ent_set_anim_fps(slot: int, v: int) { inline_cpp! { engine_entity_set_anim_fps(slot, v); } }
+fn ent_anim_loop(slot: int): int { let r: int = 1; inline_cpp! { r = engine_entity_anim_loop(slot); } return r; }
+fn ent_set_anim_loop(slot: int, v: int) { inline_cpp! { engine_entity_set_anim_loop(slot, v); } }
+fn ent_anim_cols(slot: int): int { let r: int = 1; inline_cpp! { r = engine_entity_anim_cols(slot); } return r; }
+fn ent_set_anim_cols(slot: int, v: int) { inline_cpp! { engine_entity_set_anim_cols(slot, v); } }
+fn ent_anim_rows(slot: int): int { let r: int = 1; inline_cpp! { r = engine_entity_anim_rows(slot); } return r; }
+fn ent_set_anim_rows(slot: int, v: int) { inline_cpp! { engine_entity_set_anim_rows(slot, v); } }
+fn ent_anim_frames(slot: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_entity_anim_frames(slot); }
+    return s;
+}
+fn ent_set_anim_frames(slot: int, v: string) { inline_cpp! { engine_entity_set_anim_frames(slot, v.c_str()); } }
+fn ent_set_anim_hold(slot: int, frame: int) { inline_cpp! { engine_entity_set_anim_hold(slot, frame); } }
+fn ent_anim_time(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_anim_time(slot); } return r; }
+fn ent_set_anim_time(slot: int, t: float) { inline_cpp! { engine_entity_set_anim_time(slot, t); } }
+fn ent_set_anim_paused(slot: int, paused: int) { inline_cpp! { engine_entity_set_anim_paused(slot, paused); } }
+fn ent_anim_motion(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_anim_motion(slot); } return s; }
+fn ent_set_anim_motion(slot: int, v: string) { inline_cpp! { engine_entity_set_anim_motion(slot, v.c_str()); } }
+fn ent_anim_span(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_anim_span(slot); } return r; }
+fn ent_anim_sample(slot: int, ms: int, channel: int): int { let r: int = 0; inline_cpp! { r = engine_entity_anim_sample(slot, ms, channel); } return r; }
+fn eng_anim_pose_begin() { inline_cpp! { engine_anim_pose_begin(); } }
+fn eng_anim_pose_end() { inline_cpp! { engine_anim_pose_end(); } }
+fn ent_anim_hover(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_anim_hover(slot); } return s; }
+fn ent_set_anim_hover(slot: int, v: string) { inline_cpp! { engine_entity_set_anim_hover(slot, v.c_str()); } }
+fn ent_hover_turn(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_hover_turn(slot); } return r; }
+fn ent_hover_ms(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_hover_ms(slot); } return r; }
+fn ent_set_hover(slot: int, deg: int, ms: int) { inline_cpp! { engine_entity_set_hover(slot, deg, ms); } }
+fn ent_react(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_react(slot); } return r; }
+fn ent_set_react(slot: int, deg: float) { inline_cpp! { engine_entity_set_react(slot, deg); } }
+fn eng_spin_set(cx: int, cy: int, deg: float) { inline_cpp! { engine_spin_set(cx, cy, deg); } }
+fn ent_anim_index(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_anim_index(slot); } return r; }
+fn ent_blit_sprite(slot: int, x: int, y: int, w: int, h: int): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_entity_blit_sprite(slot, x, y, w, h); }
+    return r;
+}
 fn ent_set_rot(slot: int, v: int) { inline_cpp! { engine_entity_set_rot(slot, v); } }
 fn ent_set_rot_x(slot: int, v: int) { inline_cpp! { engine_entity_set_rot_x(slot, v); } }
 fn ent_set_rot_y(slot: int, v: int) { inline_cpp! { engine_entity_set_rot_y(slot, v); } }

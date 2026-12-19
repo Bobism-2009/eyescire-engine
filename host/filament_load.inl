@@ -36,6 +36,9 @@ static int (*p_fb_draw)(int) = nullptr;
 static int (*p_fb_take_capture)(unsigned char*, int, int*, int*) = nullptr;
 
 static int fil_bind() {
+#ifndef _WIN32
+    return 0;
+#else
     if (g_filMod) return p_fb_init ? 1 : 0;
     if (g_filTried) return 0;
     g_filTried = 1;
@@ -84,6 +87,7 @@ static int fil_bind() {
         return 0;
     }
     return 1;
+#endif
 }
 
 static void fil_shutdown() {

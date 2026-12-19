@@ -17,6 +17,7 @@ let ui_scale_y: float = 1.0;
 let ui_tr: int = 240;
 let ui_tg: int = 240;
 let ui_tb: int = 240;
+let ui_spin_on: int = 0;
 
 fn ui_canvas_layout_letterbox(v: Rect) {
     let scale_x: float = v.w;
@@ -357,6 +358,12 @@ fn ui_draw_box(slot: int, sx: int, sy: int, sw: int, sh: int) {
         eng_outline_round_a(sx, sy, sw - 1, sh - 1, rad, thick,
                             ui_lighten(r, 22), ui_lighten(g, 22), ui_lighten(b, 22), a);
     }
+    /* A sprite or a frame list plays inside the widget, on top of the fill. */
+    if (ent_sprite(slot).len() > 0 || ent_anim_frames(slot).len() > 0) {
+        eng_clip_push_rect(sx, sy, sw, sh);
+        ent_blit_sprite(slot, sx, sy, sw, sh);
+        eng_clip_pop();
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -533,7 +540,7 @@ fn ui_draw_caption(sx: int, sy: int, sw: int, sh: int, txt: string, font_px: int
     }
     let px: int = ui_font_screen(font_px);
     if (px < 6) px = ui_rect_text_font_px(sh);
-    eng_clip_push_rect(sx, sy, sw, sh);
+    if (ui_spin_on == 0) eng_clip_push_rect(sx, sy, sw, sh);
     eng_set_font("Cascadia Mono", px);
     if (ha == 0 && va == 0) {
         let ox: int = ui_len_w(font_ox);
@@ -545,7 +552,37 @@ fn ui_draw_caption(sx: int, sy: int, sw: int, sh: int, txt: string, font_px: int
         eng_text_box_align(sx, sy, sw, sh, txt, r, g, b, ha, va);
     }
     eng_set_font("Consolas", 14);
-    eng_clip_pop();
+    if (ui_spin_on == 0) eng_clip_pop();
+}
+
+/* The widget, turned by its rotation plus the live hover angle. */
+fn ui_draw_widget(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    let deg: float = ent_rot(slot);
+    deg = deg + ent_react(slot);
+    let on: int = 0;
+    if (deg > 0.2 || deg < -0.2) on = 1;
+    if (on == 1) {
+        ui_spin_on = 1;
+        eng_spin_set(sx + sw / 2, sy + sh / 2, deg);
+    }
+    let kind: string = ent_kind(slot);
+    if (kind == "label" || kind == "ui_label") {
+        let cap: string = ent_text(slot);
+        if (cap.len() == 0) cap = ent_name(slot);
+        ui_draw_label(sx, sy, sw, sh, cap, ent_r(slot), ent_g(slot), ent_b(slot), ent_sprite(slot), ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_ha(slot), ui_va(slot));
+    } else if (ent_is_ui(slot) == 1 && kind != "sprite2d") {
+        ui_draw_box(slot, sx, sy, sw, sh);
+        let txt: string = ent_text(slot);
+        if (txt.len() > 0 && sw > 10 && sh > 8 && ui_ent_owns_caption(slot) == 0) {
+            ui_draw_caption(sx, sy, sw, sh, txt, ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_text_chan(slot, 0), ui_text_chan(slot, 1), ui_text_chan(slot, 2), ui_ha(slot), ui_va(slot));
+        }
+    } else if (ent_blit_sprite(slot, sx, sy, sw, sh) == 0) {
+        eng_fill_rect_a(sx, sy, sw, sh, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
+    }
+    if (on == 1) {
+        eng_spin_set(0, 0, 0.0);
+        ui_spin_on = 0;
+    }
 }
 
 fn ui_draw_text(x: int, y: int, s: string, r: int, g: int, b: int, px: int) {
@@ -573,6 +610,36 @@ fn ui_hit_slot(slot: int): int {
     let sw: int = ui_len_w(ent_w(slot));
     let sh: int = ui_len_h(ent_h(slot));
     return ui_point_in(sx, sy, sw, sh);
+}
+
+fn ui_react_one(slot: int, dt: float) {
+    let turn: int = ent_hover_turn(slot);
+    if (turn == 0) {
+        ent_set_react(slot, 0.0);
+        return;
+    }
+    let ms: int = ent_hover_ms(slot);
+    let goal: float = 0.0;
+    if (ui_hit_slot(slot) == 1) {
+        let tf: float = turn;
+        goal = tf;
+    }
+    let cur: float = ent_react(slot);
+    let span: float = ms;
+    if (span < 40.0) span = 180.0;
+    let step: float = dt * 1000.0 / span;
+    if (step < 0.0) step = 0.0;
+    if (step > 1.0) step = 1.0;
+    ent_set_react(slot, cur + (goal - cur) * step);
+}
+
+fn ui_react_tick() {
+    let dt: float = eng_dt_seconds();
+    let i: int = ent_next_by_depth(-1);
+    while (i >= 0) {
+        if (ent_is_ui(i) == 1 && ent_shown(i) == 1) ui_react_one(i, dt);
+        i = ent_next_by_depth(i);
+    }
 }
 
 fn ui_slider_layout(slot: int, sx: int, sy: int, sw: int, sh: int) {

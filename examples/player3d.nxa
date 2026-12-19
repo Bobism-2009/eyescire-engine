@@ -246,29 +246,12 @@ fn draw_ui_layer() {
             let sy: int = ui_to_screen_y(ent_y(i));
             let sw: int = ui_len_w(ent_w(i));
             let sh: int = ui_len_h(ent_h(i));
-            ui_resolve_fill(i, sx, sy, sw, sh);
-            let r: int = ui_fill_r;
-            let g: int = ui_fill_g;
-            let b: int = ui_fill_b;
             if (ent_kind(i) == "sprite2d") {
-                let sid: int = ent_sprite_id(i);
-                if (sid != 0) eng_image_blit_scaled_rot_px(sid, sx, sy, sw, sh, ent_rot(i), ent_a(i), ent_pixel(i));
-                else eng_fill_rect_a(sx, sy, sw, sh, ent_r(i), ent_g(i), ent_b(i), ent_a(i));
+                if (ent_blit_sprite(i, sx, sy, sw, sh) == 0) eng_fill_rect_a(sx, sy, sw, sh, ent_r(i), ent_g(i), ent_b(i), ent_a(i));
                 i = ent_next_by_depth(i);
                 continue;
             }
-            let txt: string = ent_text(i);
-            if (ent_kind(i) == "label" || ent_kind(i) == "ui_label") {
-                if (txt.len() == 0) txt = ent_name(i);
-                ui_draw_label(sx, sy, sw, sh, txt, r, g, b, ent_sprite(i), ent_font_px(i), ent_font_ox(i), ent_font_oy(i), ui_ha(i), ui_va(i));
-            } else {
-                ui_draw_box(i, sx, sy, sw, sh);
-                if (txt.len() > 0 && ui_ent_owns_caption(i) == 0) {
-                    let sc: int = ui_px_caption_scale(sw, sh, txt.len());
-                    let tw: int = txt.len() * 6 * sc;
-                    eng_text_px(sx + (sw - tw) / 2, sy + (sh - 7 * sc) / 2, txt, 240, 240, 240, sc);
-                }
-            }
+            ui_draw_widget(i, sx, sy, sw, sh);
         }
         i = ent_next_by_depth(i);
     }
@@ -329,6 +312,8 @@ fn main() {
         frame_begin();
         eng_fit_buffer(eng_client_w(), eng_client_h());
         ui_canvas_layout_game_view(rect(0, 0, eng_window_w(), eng_window_h()));
+        eng_anim_pose_begin();
+        ui_react_tick();
         ui_poll_buttons();
         eng_ext_update_all();
         dispatch_scripts();
@@ -347,6 +332,7 @@ fn main() {
         r3d_end(-1, 0, 0);
         dispatch_draw();
         draw_ui_layer();
+        eng_anim_pose_end();
         eng_present();
         frame_end();
     }

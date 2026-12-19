@@ -1,0 +1,882 @@
+// =============================================================================
+// UI canvas layout — shared by editor and runtime.
+//
+// Design resolution is 1280x720. Editor play/UI tabs fit a 16:9 game-view
+// rect inside the viewport; runtime/export use the full 1280x720 window.
+// All modes stretch UI coords to fill that game-view (WYSIWYG).
+// =============================================================================
+
+let UI_CANVAS_W: int = 1280;
+let UI_CANVAS_H: int = 720;
+let ui_cx: int = 0;
+let ui_cy: int = 0;
+let ui_cw: int = 0;
+let ui_ch: int = 0;
+let ui_scale_x: float = 1.0;
+let ui_scale_y: float = 1.0;
+let ui_tr: int = 240;
+let ui_tg: int = 240;
+let ui_tb: int = 240;
+let ui_spin_on: int = 0;
+
+fn ui_canvas_layout_letterbox(v: Rect) {
+    let scale_x: float = v.w;
+    scale_x = scale_x / UI_CANVAS_W;
+    let scale_y: float = v.h;
+    scale_y = scale_y / UI_CANVAS_H;
+    ui_scale_x = scale_x;
+    ui_scale_y = scale_y;
+    if (scale_y < ui_scale_x) ui_scale_x = scale_y;
+    if (scale_x < ui_scale_y) ui_scale_y = scale_x;
+    let cw_f: float = UI_CANVAS_W * ui_scale_x;
+    let ch_f: float = UI_CANVAS_H * ui_scale_y;
+    ui_cw = cw_f;
+    ui_ch = ch_f;
+    ui_cx = v.x + (v.w - ui_cw) / 2;
+    ui_cy = v.y + (v.h - ui_ch) / 2;
+    eng_ui_set_map(ui_cx, ui_cy, ui_scale_x, ui_scale_y);
+}
+
+fn ui_canvas_layout_game_view(v: Rect) {
+    ui_cx = v.x;
+    ui_cy = v.y;
+    ui_cw = v.w;
+    ui_ch = v.h;
+    ui_scale_x = v.w;
+    ui_scale_x = ui_scale_x / UI_CANVAS_W;
+    ui_scale_y = v.h;
+    ui_scale_y = ui_scale_y / UI_CANVAS_H;
+    eng_ui_set_map(ui_cx, ui_cy, ui_scale_x, ui_scale_y);
+}
+
+fn ui_canvas_area(): Rect { return rect(ui_cx, ui_cy, ui_cw, ui_ch); }
+
+fn ui_to_screen_x(ux: float): int {
+    let off: float = ux * ui_scale_x;
+    return ui_cx + off;
+}
+fn ui_to_screen_y(uy: float): int {
+    let off: float = uy * ui_scale_y;
+    return ui_cy + off;
+}
+fn ui_len_w(ul: float): int { return ul * ui_scale_x; }
+fn ui_len_h(ul: float): int { return ul * ui_scale_y; }
+fn screen_to_ui_x(sx: int): float {
+    let rel: float = sx - ui_cx;
+    return rel / ui_scale_x;
+}
+fn screen_to_ui_y(sy: int): float {
+    let rel: float = sy - ui_cy;
+    return rel / ui_scale_y;
+}
+
+fn ui_named(slot: int, want: string): int {
+    if (slot < 0) return 0;
+    let kind: string = ent_kind(slot);
+    if (kind == want) return 1;
+    if (kind == "ui_" + want) return 1;
+    return 0;
+}
+
+fn ent_is_ui(slot: int): int {
+    if (slot < 0) return 0;
+    let kind: string = ent_kind(slot);
+    /* Screen picture. x/y/w/h are canvas pixels, drawn over the 3D view. */
+    if (kind == "sprite2d") return 1;
+    if (kind == "label" || kind == "ui_label") return 1;
+    if (ui_named(slot, "panel") == 1) return 1;
+    if (ui_named(slot, "button") == 1) return 1;
+    if (ui_named(slot, "checkbox") == 1) return 1;
+    if (ui_named(slot, "toggle") == 1) return 1;
+    if (ui_named(slot, "slider") == 1) return 1;
+    if (ui_named(slot, "bar") == 1) return 1;
+    if (ui_named(slot, "field") == 1) return 1;
+    return 0;
+}
+
+fn ui_ent_is_check(slot: int): int { return ui_named(slot, "checkbox"); }
+fn ui_ent_is_toggle(slot: int): int { return ui_named(slot, "toggle"); }
+fn ui_ent_is_slider(slot: int): int { return ui_named(slot, "slider"); }
+fn ui_ent_is_bar(slot: int): int { return ui_named(slot, "bar"); }
+fn ui_ent_is_field(slot: int): int { return ui_named(slot, "field"); }
+
+/* These paint their own words, so the shared centered caption stays off them. */
+fn ui_ent_owns_caption(slot: int): int {
+    if (ui_ent_is_check(slot) == 1) return 1;
+    if (ui_ent_is_toggle(slot) == 1) return 1;
+    if (ui_ent_is_slider(slot) == 1) return 1;
+    if (ui_ent_is_field(slot) == 1) return 1;
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// UI boxes — panels and buttons take NexaC std/ui's "modern" shape: rounded,
+// a soft drop shadow, and a hairline edge on panels. Radii are in canvas units
+// and scale with the game view, so the editor UI tab, play mode, the native
+// player, and the web player (drawUiBox in EyescirePlayer.js) all match.
+// -----------------------------------------------------------------------------
+
+fn ui_ent_is_button(slot: int): int {
+    let kind: string = ent_kind(slot);
+    if (kind == "button" || kind == "ui_button") return 1;
+    return 0;
+}
+
+fn ui_lighten(v: int, amt: int): int {
+    let o: int = v + amt;
+    if (o > 255) o = 255;
+    return o;
+}
+
+fn ui_point_in(sx: int, sy: int, sw: int, sh: int): int {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (mx < sx || my < sy) return 0;
+    if (mx >= sx + sw || my >= sy + sh) return 0;
+    return 1;
+}
+
+let ui_fill_r: int = 0;
+let ui_fill_g: int = 0;
+let ui_fill_b: int = 0;
+let ui_focus: int = -1;
+let ui_drag: int = -1;
+let ui_drag_changed: int = 0;
+let ui_blink: int = 0;
+let ui_tx: int = 0;
+let ui_ty: int = 0;
+let ui_tw: int = 0;
+let ui_th: int = 0;
+let ui_lab_w: int = 0;
+let ui_num_w: int = 0;
+let ui_font: int = 14;
+
+/* Fill for this box right now. Buttons darken under the pointer and while held,
+   and use the toggled color when that setting is on. */
+fn ui_resolve_fill(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    let hit: int = 0;
+    let held: int = 0;
+    if (ui_ent_is_button(slot) == 1 && ui_point_in(sx, sy, sw, sh) == 1) {
+        hit = 1;
+        if (eng_mouse_down(0) == 1) held = 1;
+    }
+    ui_fill_r = ent_button_fill(slot, hit, held, 0);
+    ui_fill_g = ent_button_fill(slot, hit, held, 1);
+    ui_fill_b = ent_button_fill(slot, hit, held, 2);
+}
+
+/* Prefer a world object that already runs this script so Self and variables
+   match Play. Fall back to the button when nothing else has it attached. */
+fn ui_button_host(sc: string, button: int): int {
+    let host: int = -1;
+    let i: int = ent_iter_next(0);
+    while (i >= 0) {
+        if (ent_script(i) == sc) {
+            if (i == button) {
+                if (host < 0) host = button;
+            } else if (ent_is_ui(i) == 0) {
+                return i;
+            } else if (host < 0 || ent_is_ui(host) == 1) {
+                host = i;
+            }
+        }
+        i = ent_iter_next(i + 1);
+    }
+    if (host >= 0) return host;
+    return button;
+}
+
+/* Next entity in paint order. Pass -1 to start. Lower depth is behind;
+   equal depths keep creation order. */
+fn ent_next_by_depth(after_slot: int): int {
+    let after_z: int = 0;
+    if (after_slot >= 0) after_z = ent_z(after_slot);
+    let best: int = -1;
+    let best_z: int = 0;
+    let i: int = ent_iter_next(0);
+    while (i >= 0) {
+        let z: int = ent_z(i);
+        let later: int = 0;
+        if (after_slot < 0) later = 1;
+        else if (z > after_z) later = 1;
+        else if (z == after_z && i > after_slot) later = 1;
+        if (later == 1) {
+            if (best < 0 || z < best_z || (z == best_z && i < best)) {
+                best = i;
+                best_z = z;
+            }
+        }
+        i = ent_iter_next(i + 1);
+    }
+    return best;
+}
+
+/* Click flips a toggle button and runs its On click function.
+   The caller has already laid out the canvas. The last hit wins, matching paint order. */
+fn ui_button_call(slot: int) {
+    let sc: string = ent_button_script(slot);
+    let stored: string = ent_button_fn(slot);
+    if (sc.len() < 5 || stored.len() == 0) return;
+    if (sc.substring(sc.len() - 4, 4) != ".nxa") return;
+    let sym: string = stored;
+    let sig: string = "";
+    let hash: int = 0;
+    while (hash < stored.len()) {
+        if (stored.substring(hash, 1) == "#") {
+            sym = stored.substring(0, hash);
+            sig = stored.substring(hash + 1, stored.len() - hash - 1);
+            hash = stored.len();
+        } else {
+            hash = hash + 1;
+        }
+    }
+    if (sym.len() == 0) return;
+    let dll_rel: string = sc.substring(0, sc.len() - 4) + ".dll";
+    let dll: string = proj_path_join(proj_path_join(proj_root(), "bin"), dll_rel);
+    if (eng_fs_exists(dll) == 0) {
+        eng_log("[button] missing " + dll_rel);
+        return;
+    }
+    let h: int = eng_dll_load(dll);
+    if (h == 0) return;
+    let self: int = ui_button_host(sc, slot);
+    eng_set_self(self);
+    if (eng_dll_call_sig(h, sym, sig) == 0) eng_log("[button] no function " + sym + " in " + sc);
+    eng_set_self(-1);
+}
+
+fn ui_poll_buttons() {
+    ui_poll_widgets();
+    if (eng_mouse_pressed(0) == 0) return;
+    let hit: int = -1;
+    let i: int = ent_next_by_depth(-1);
+    while (i >= 0) {
+        if (ui_ent_is_button(i) == 1 && ent_shown(i) == 1) {
+            let sx: int = ui_to_screen_x(ent_x(i));
+            let sy: int = ui_to_screen_y(ent_y(i));
+            let sw: int = ui_len_w(ent_w(i));
+            let sh: int = ui_len_h(ent_h(i));
+            if (ui_point_in(sx, sy, sw, sh) == 1) hit = i;
+        }
+        i = ent_next_by_depth(i);
+    }
+    if (hit < 0) return;
+    if (ent_button_toggle(hit) == 1) {
+        if (ent_button_toggled(hit) == 1) ent_set_button_toggled(hit, 0);
+        else                               ent_set_button_toggled(hit, 1);
+    }
+    ui_button_call(hit);
+}
+
+fn ui_ha(slot: int): int { return ent_ui_align(slot) % 3; }
+fn ui_va(slot: int): int { return ent_ui_align(slot) / 3; }
+
+fn ui_pack_text(r: int, g: int, b: int): int {
+    if (r < 0) r = 0;
+    if (g < 0) g = 0;
+    if (b < 0) b = 0;
+    if (r > 255) r = 255;
+    if (g > 255) g = 255;
+    if (b > 255) b = 255;
+    return r * 65536 + g * 256 + b;
+}
+
+fn ui_text_chan(slot: int, ch: int): int {
+    let p: int = ent_ui_text(slot);
+    if (p < 0) return -1;
+    if (ch == 0) return p / 65536;
+    if (ch == 1) return (p / 256) % 256;
+    return p % 256;
+}
+
+/* dr/dg/db are the color used when the widget has no custom text color. */
+fn ui_load_text_color(slot: int, dr: int, dg: int, db: int) {
+    let p: int = ent_ui_text(slot);
+    if (p < 0) {
+        ui_tr = dr;
+        ui_tg = dg;
+        ui_tb = db;
+        return;
+    }
+    ui_tr = p / 65536;
+    if (ui_tr > 255) ui_tr = 255;
+    ui_tg = (p / 256) % 256;
+    ui_tb = p % 256;
+}
+
+/* auto_px is the built-in corner size in screen pixels. A stored radius replaces it. */
+fn ui_radius_screen(slot: int, sw: int, sh: int, auto_px: int): int {
+    let custom: int = ent_ui_radius(slot);
+    let rad: int = auto_px;
+    if (custom >= 0) {
+        let f: float = custom;
+        rad = f * ui_scale_y;
+    }
+    if (rad < 0) rad = 0;
+    if (sh > 0 && rad * 2 > sh) rad = sh / 2;
+    if (sw > 0 && rad * 2 > sw) rad = sw / 2;
+    return rad;
+}
+
+fn ui_draw_box(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    if (ui_ent_is_check(slot) == 1) { ui_draw_check(slot, sx, sy, sw, sh); return; }
+    if (ui_ent_is_toggle(slot) == 1) { ui_draw_toggle(slot, sx, sy, sw, sh); return; }
+    if (ui_ent_is_slider(slot) == 1) { ui_draw_slider(slot, sx, sy, sw, sh); return; }
+    if (ui_ent_is_bar(slot) == 1) { ui_draw_bar(slot, sx, sy, sw, sh); return; }
+    if (ui_ent_is_field(slot) == 1) { ui_draw_field(slot, sx, sy, sw, sh); return; }
+    let is_button: int = ui_ent_is_button(slot);
+    let base: float = 10.0;
+    if (is_button == 1) base = 6.0;
+    let auto_rad: int = base * ui_scale_y;
+    if (auto_rad < 2 && ent_ui_radius(slot) < 0) auto_rad = 2;
+    let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
+    let drop: int = 2.0 * ui_scale_y;
+    if (drop < 1) drop = 1;
+    ui_resolve_fill(slot, sx, sy, sw, sh);
+    let r: int = ui_fill_r;
+    let g: int = ui_fill_g;
+    let b: int = ui_fill_b;
+    let a: int = ent_a(slot);
+    let shadow: int = ent_ui_shadow(slot);
+    if (shadow == 2 || shadow == 0) {
+        eng_fill_round_a(sx, sy + drop, sw, sh, rad, 0, 0, 0, 70 * a / 255);
+    }
+    eng_fill_round_a(sx, sy, sw, sh, rad, r, g, b, a);
+    let border: int = ent_ui_border(slot);
+    let draw_edge: int = 0;
+    let thick: int = 1;
+    if (border < 0) {
+        if (is_button == 0) draw_edge = 1;
+    } else if (border > 0) {
+        draw_edge = 1;
+        thick = border;
+        let tf: float = thick;
+        thick = tf * ui_scale_y;
+        if (thick < 1) thick = 1;
+    }
+    if (draw_edge == 1) {
+        eng_outline_round_a(sx, sy, sw - 1, sh - 1, rad, thick,
+                            ui_lighten(r, 22), ui_lighten(g, 22), ui_lighten(b, 22), a);
+    }
+    /* A sprite or a frame list plays inside the widget, on top of the fill. */
+    if (ent_sprite(slot).len() > 0 || ent_anim_frames(slot).len() > 0) {
+        eng_clip_push_rect(sx, sy, sw, sh);
+        ent_blit_sprite(slot, sx, sy, sw, sh);
+        eng_clip_pop();
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Text size is a property of the words. The box only clips them (and wraps
+// when a line is wider than the box). Dragging the box does not change the
+// font. Screen pixels are the canvas size times the game-view scale.
+// -----------------------------------------------------------------------------
+
+fn ui_clamp_font(px: int): int {
+    if (px < 6) return 6;
+    if (px > 512) return 512;
+    return px;
+}
+
+/* Shrink a face already sized for the box height until the words fit the width. */
+fn ui_fit_px(face: string, px: int, sw: int, txt: string, pad: int): int {
+    px = ui_clamp_font(px);
+    eng_set_font(face, px);
+    if (txt.len() == 0) return px;
+    let room: int = sw - pad;
+    if (room < 8) room = 8;
+    let tw: int = eng_text_width(txt);
+    if (tw > room && tw > 0) {
+        px = px * room / tw;
+        px = ui_clamp_font(px);
+        eng_set_font(face, px);
+    }
+    return px;
+}
+
+/* Canvas font size, scaled into the game view. */
+fn ui_font_screen(canvas_px: int): int {
+    if (canvas_px < 1) return 0;
+    let f: float = canvas_px;
+    let px: int = f * ui_scale_y;
+    if (px < 1) px = 1;
+    if (px > 512) px = 512;
+    return px;
+}
+
+/* Stored size when the entity has one. Otherwise the old height rule. */
+fn ui_text_px_for(slot: int, sh: int): int {
+    let stored: int = ent_font_px(slot);
+    if (stored > 0) {
+        let px: int = ui_font_screen(stored);
+        if (px < 6) px = 6;
+        return px;
+    }
+    return ui_rect_text_font_px(sh);
+}
+
+/* Fallback when a label has no stored size. */
+fn ui_label_font_px(scaled_h: int): int {
+    return ui_clamp_font(scaled_h);
+}
+
+/* Rect (panel/button) caption sits at ~60% of the element height. */
+fn ui_rect_text_font_px(scaled_h: int): int {
+    let f: float = scaled_h;
+    let px: int = f * 0.6;
+    return ui_clamp_font(px);
+}
+
+/* 5x7 caption scale shared by the 3D editor overlay and the 3D player.
+   Height wants ~60% of the button, but that integer jumps past the button
+   width on a full 1280x720 export (16 chars * 6px * scale 3 = 288 inside a
+   257px button). Clamp to the largest scale that still fits. */
+fn ui_px_caption_scale(sw: int, sh: int, nchars: int): int {
+    let sc: int = (sh * 6 / 10) / 8;
+    if (sc < 1) sc = 1;
+    if (nchars < 1) return sc;
+    let pad: int = sw / 16;
+    if (pad < 4) pad = 4;
+    if (pad * 2 >= sw) pad = 0;
+    let fit: int = (sw - pad * 2) / (nchars * 6);
+    if (fit < 1) fit = 1;
+    if (sc > fit) sc = fit;
+    return sc;
+}
+
+fn ui_text_w(s: string, px: int): int {
+    if (scene_render3d() == 1) {
+        let sc: int = px / 8;
+        if (sc < 1) sc = 1;
+        return s.len() * 6 * sc;
+    }
+    eng_set_font("Consolas", px);
+    return eng_text_width(s);
+}
+
+fn ui_font_file(path: string): int {
+    if (path.len() < 4) return 0;
+    let e: string = path.substring(path.len() - 4, 4);
+    if (e == ".ttf" || e == ".otf" || e == ".TTF" || e == ".OTF") return 1;
+    return 0;
+}
+
+/* A label whose picture path is a font file draws with that font.
+   Other labels stay on the pixel font in 3D and Consolas in 2D. */
+fn ui_draw_label(sx: int, sy: int, sw: int, sh: int, txt: string, r: int, g: int, b: int, font_path: string, font_px: int, font_ox: int, font_oy: int, ha: int, va: int) {
+    if (txt.len() == 0) return;
+    if (scene_render3d() == 0) {
+        let px: int = ui_font_screen(font_px);
+        if (px < 6) px = ui_label_font_px(sh);
+        eng_clip_push_rect(sx, sy, sw, sh);
+        if (ha == 0 && va == 0) {
+            let ox: int = ui_len_w(font_ox);
+            let oy: int = ui_len_h(font_oy);
+            let tw: int = sw - ox;
+            if (tw < 1) tw = 1;
+            if (ui_font_file(font_path) == 1) {
+                if (px > 320) px = 320;
+                eng_text_file(sx + ox, sy + oy, txt, r, g, b, px, font_path);
+            } else {
+                eng_set_font("Consolas", px);
+                eng_text_box(sx + ox, sy + oy, tw, sh + 4096, txt, r, g, b);
+                eng_set_font("Consolas", 14);
+            }
+        } else {
+            eng_set_font("Consolas", px);
+            eng_text_box_align(sx, sy, sw, sh, txt, r, g, b, ha, va);
+            eng_set_font("Consolas", 14);
+        }
+        eng_clip_pop();
+        return;
+    }
+    if (ui_font_file(font_path) == 1) {
+        let px: int = sh;
+        if (px > 320) px = 320;
+        if (px < 8) px = 8;
+        let tw: int = eng_text_file_width(txt, px, font_path);
+        if (tw > sw && tw > 0) {
+            let fit: int = px * sw / tw;
+            if (fit < 8) fit = 8;
+            px = fit;
+            tw = eng_text_file_width(txt, px, font_path);
+        }
+        let x: int = sx;
+        if (tw < sw) x = sx + (sw - tw) / 2;
+        let y: int = sy + (sh - px) / 2;
+        if (y < sy) y = sy;
+        eng_text_file(x, y, txt, r, g, b, px, font_path);
+        return;
+    }
+    if (scene_render3d() == 1) {
+        /* 5x7 px font: fit + center in the label box (same as file-font path) */
+        let sc: int = sh / 8;
+        if (sc < 1) sc = 1;
+        let tw: int = txt.len() * 6 * sc;
+        if (tw > sw && tw > 0) {
+            let fit: int = sc * sw / tw;
+            if (fit < 1) fit = 1;
+            sc = fit;
+            tw = txt.len() * 6 * sc;
+        }
+        let th: int = 7 * sc;
+        let x: int = sx;
+        if (tw < sw) x = sx + (sw - tw) / 2;
+        let y: int = sy;
+        if (th < sh) y = sy + (sh - th) / 2;
+        eng_text_px(x, y, txt, r, g, b, sc);
+    }
+}
+
+/* Button and panel words. Same face in the editor and the desktop player. */
+fn ui_draw_caption(sx: int, sy: int, sw: int, sh: int, txt: string, font_px: int, font_ox: int, font_oy: int, r: int, g: int, b: int, ha: int, va: int) {
+    if (txt.len() == 0) return;
+    if (r < 0) { r = 240; g = 240; b = 240; }
+    if (scene_render3d() == 1) {
+        let sc: int = ui_px_caption_scale(sw, sh, txt.len());
+        let tw: int = txt.len() * 6 * sc;
+        eng_text_px(sx + (sw - tw) / 2, sy + (sh - 7 * sc) / 2, txt, r, g, b, sc);
+        return;
+    }
+    let px: int = ui_font_screen(font_px);
+    if (px < 6) px = ui_rect_text_font_px(sh);
+    if (ui_spin_on == 0) eng_clip_push_rect(sx, sy, sw, sh);
+    eng_set_font("Cascadia Mono", px);
+    if (ha == 0 && va == 0) {
+        let ox: int = ui_len_w(font_ox);
+        let oy: int = ui_len_h(font_oy);
+        let rw: int = sw - ox;
+        if (rw < 1) rw = 1;
+        eng_text_box(sx + ox, sy + oy, rw, sh + 4096, txt, r, g, b);
+    } else {
+        eng_text_box_align(sx, sy, sw, sh, txt, r, g, b, ha, va);
+    }
+    eng_set_font("Consolas", 14);
+    if (ui_spin_on == 0) eng_clip_pop();
+}
+
+/* The widget, turned by its rotation plus the live hover angle. */
+fn ui_draw_widget(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    let deg: float = ent_rot(slot);
+    deg = deg + ent_react(slot);
+    let on: int = 0;
+    if (deg > 0.2 || deg < -0.2) on = 1;
+    if (on == 1) {
+        ui_spin_on = 1;
+        eng_spin_set(sx + sw / 2, sy + sh / 2, deg);
+    }
+    let kind: string = ent_kind(slot);
+    if (kind == "label" || kind == "ui_label") {
+        let cap: string = ent_text(slot);
+        if (cap.len() == 0) cap = ent_name(slot);
+        ui_draw_label(sx, sy, sw, sh, cap, ent_r(slot), ent_g(slot), ent_b(slot), ent_sprite(slot), ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_ha(slot), ui_va(slot));
+    } else if (ent_is_ui(slot) == 1 && kind != "sprite2d") {
+        ui_draw_box(slot, sx, sy, sw, sh);
+        let txt: string = ent_text(slot);
+        if (txt.len() > 0 && sw > 10 && sh > 8 && ui_ent_owns_caption(slot) == 0) {
+            ui_draw_caption(sx, sy, sw, sh, txt, ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_text_chan(slot, 0), ui_text_chan(slot, 1), ui_text_chan(slot, 2), ui_ha(slot), ui_va(slot));
+        }
+    } else if (ent_blit_sprite(slot, sx, sy, sw, sh) == 0) {
+        eng_fill_rect_a(sx, sy, sw, sh, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
+    }
+    if (on == 1) {
+        eng_spin_set(0, 0, 0.0);
+        ui_spin_on = 0;
+    }
+}
+
+fn ui_draw_text(x: int, y: int, s: string, r: int, g: int, b: int, px: int) {
+    if (s.len() == 0) return;
+    if (scene_render3d() == 1) {
+        let sc: int = px / 8;
+        if (sc < 1) sc = 1;
+        eng_text_px(x, y, s, r, g, b, sc);
+    } else {
+        eng_set_font("Consolas", px);
+        eng_text(x, y, s, r, g, b);
+        eng_set_font("Consolas", 14);
+    }
+}
+
+fn ui_text_y(sy: int, sh: int, px: int): int {
+    let y: int = sy + (sh - px) / 2;
+    if (y < sy) y = sy;
+    return y;
+}
+
+fn ui_hit_slot(slot: int): int {
+    let sx: int = ui_to_screen_x(ent_x(slot));
+    let sy: int = ui_to_screen_y(ent_y(slot));
+    let sw: int = ui_len_w(ent_w(slot));
+    let sh: int = ui_len_h(ent_h(slot));
+    return ui_point_in(sx, sy, sw, sh);
+}
+
+fn ui_react_one(slot: int, dt: float) {
+    let turn: int = ent_hover_turn(slot);
+    if (turn == 0) {
+        ent_set_react(slot, 0.0);
+        return;
+    }
+    let ms: int = ent_hover_ms(slot);
+    let goal: float = 0.0;
+    if (ui_hit_slot(slot) == 1) {
+        let tf: float = turn;
+        goal = tf;
+    }
+    let cur: float = ent_react(slot);
+    let span: float = ms;
+    if (span < 40.0) span = 180.0;
+    let step: float = dt * 1000.0 / span;
+    if (step < 0.0) step = 0.0;
+    if (step > 1.0) step = 1.0;
+    ent_set_react(slot, cur + (goal - cur) * step);
+}
+
+fn ui_react_tick() {
+    let dt: float = eng_dt_seconds();
+    let i: int = ent_next_by_depth(-1);
+    while (i >= 0) {
+        if (ent_is_ui(i) == 1 && ent_shown(i) == 1) ui_react_one(i, dt);
+        i = ent_next_by_depth(i);
+    }
+}
+
+fn ui_slider_layout(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    ui_font = ui_text_px_for(slot, sh);
+    let num: string = "" + ent_ui_value(slot);
+    ui_num_w = ui_text_w(num, ui_font) + 10;
+    ui_lab_w = 0;
+    let lab: string = ent_text(slot);
+    if (lab.len() > 0) {
+        let lw: int = ui_text_w(lab, ui_font) + 8;
+        if (lw + ui_num_w + 24 <= sw) ui_lab_w = lw;
+    }
+    ui_tx = sx + ui_lab_w;
+    ui_tw = sw - ui_lab_w - ui_num_w;
+    if (ui_tw < 8) {
+        ui_lab_w = 0;
+        ui_tx = sx;
+        ui_tw = sw - ui_num_w;
+        if (ui_tw < 8) ui_tw = sw;
+    }
+    ui_ty = sy;
+    ui_th = sh;
+}
+
+fn ui_slider_from_mouse(slot: int) {
+    ui_slider_layout(slot, ui_to_screen_x(ent_x(slot)), ui_to_screen_y(ent_y(slot)),
+                     ui_len_w(ent_w(slot)), ui_len_h(ent_h(slot)));
+    let rel: float = eng_mouse_x() - ui_tx;
+    let span: float = ui_tw;
+    if (span < 1.0) span = 1.0;
+    let t: float = rel / span;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+    let vf: float = t * 100.0;
+    let v: int = vf;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    if (v != ent_ui_value(slot)) {
+        ent_set_ui_value(slot, v);
+        ui_drag_changed = 1;
+    }
+}
+
+fn ui_draw_check(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    eng_clip_push_rect(sx, sy, sw, sh);
+    let bs: int = sh;
+    if (bs > sw) bs = sw;
+    if (bs < 8) bs = 8;
+    let rad: int = bs / 5;
+    if (rad < 2) rad = 2;
+    eng_fill_round_a(sx, sy, bs, bs, rad, 28, 32, 40, 255);
+    if (ent_button_toggled(slot) == 1) {
+        eng_fill_round_a(sx, sy, bs, bs, rad, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
+        let x0: int = sx + bs / 4;
+        let y0: int = sy + bs / 2;
+        let x1: int = sx + bs * 2 / 5;
+        let y1: int = sy + bs * 3 / 4;
+        let x2: int = sx + bs * 3 / 4;
+        let y2: int = sy + bs / 4;
+        eng_line(x0, y0, x1, y1, 245, 245, 245);
+        eng_line(x1, y1, x2, y2, 245, 245, 245);
+    } else {
+        eng_outline_round_a(sx, sy, bs - 1, bs - 1, rad, 1, 90, 96, 110, 255);
+    }
+    let lab: string = ent_text(slot);
+    if (lab.len() == 0) lab = ent_name(slot);
+    let px: int = ui_text_px_for(slot, sh);
+    ui_load_text_color(slot, 232, 233, 236);
+    ui_draw_text(sx + bs + 8, ui_text_y(sy, sh, px), lab, ui_tr, ui_tg, ui_tb, px);
+    eng_clip_pop();
+}
+
+fn ui_draw_toggle(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    eng_clip_push_rect(sx, sy, sw, sh);
+    let pw: int = sh * 2;
+    if (pw > sw) pw = sw;
+    if (pw < sh) pw = sh;
+    let rad: int = sh / 2;
+    if (rad < 2) rad = 2;
+    if (ent_button_toggled(slot) == 1) {
+        eng_fill_round_a(sx, sy, pw, sh, rad, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
+    } else {
+        eng_fill_round_a(sx, sy, pw, sh, rad, 40, 44, 54, 255);
+    }
+    let ks: int = sh - 6;
+    if (ks < 4) ks = 4;
+    let kx: int = sx + 3;
+    if (ent_button_toggled(slot) == 1) kx = sx + pw - ks - 3;
+    let ky: int = sy + (sh - ks) / 2;
+    eng_fill_round_a(kx, ky, ks, ks, ks / 2, 236, 237, 240, 255);
+    let lab: string = ent_text(slot);
+    if (lab.len() == 0) lab = ent_name(slot);
+    let px: int = ui_text_px_for(slot, sh);
+    ui_load_text_color(slot, 232, 233, 236);
+    ui_draw_text(sx + pw + 8, ui_text_y(sy, sh, px), lab, ui_tr, ui_tg, ui_tb, px);
+    eng_clip_pop();
+}
+
+fn ui_draw_slider(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    eng_clip_push_rect(sx, sy, sw, sh);
+    ui_slider_layout(slot, sx, sy, sw, sh);
+    let px: int = ui_font;
+    if (ui_lab_w > 0) {
+        ui_load_text_color(slot, 210, 214, 220);
+        ui_draw_text(sx, ui_text_y(sy, sh, px), ent_text(slot), ui_tr, ui_tg, ui_tb, px);
+    }
+    let th: int = sh / 3;
+    if (th < 4) th = 4;
+    if (th > sh) th = sh;
+    let ty: int = sy + (sh - th) / 2;
+    let trad: int = th / 2;
+    if (trad < 2) trad = 2;
+    eng_fill_round_a(ui_tx, ty, ui_tw, th, trad, 28, 32, 40, 255);
+    let v: int = ent_ui_value(slot);
+    let fw: int = ui_tw * v / 100;
+    if (fw < trad * 2 && v > 0) fw = trad * 2;
+    if (fw > ui_tw) fw = ui_tw;
+    if (fw > 0) eng_fill_round_a(ui_tx, ty, fw, th, trad, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
+    let kr: int = sh / 2;
+    if (kr < 5) kr = 5;
+    if (kr > 12) kr = 12;
+    let kx: int = ui_tx + ui_tw * v / 100 - kr;
+    if (kx < ui_tx - kr / 2) kx = ui_tx - kr / 2;
+    if (kx + kr * 2 > ui_tx + ui_tw + kr / 2) kx = ui_tx + ui_tw - kr * 2 + kr / 2;
+    let ky: int = sy + sh / 2 - kr;
+    eng_fill_round_a(kx, ky, kr * 2, kr * 2, kr, 236, 237, 240, 255);
+    let num: string = "" + v;
+    ui_load_text_color(slot, 210, 214, 220);
+    ui_draw_text(sx + sw - ui_num_w + 6, ui_text_y(sy, sh, px), num, ui_tr, ui_tg, ui_tb, px);
+    eng_clip_pop();
+}
+
+fn ui_draw_bar(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    let auto_rad: int = sh / 2;
+    if (auto_rad > 8) auto_rad = 8;
+    if (auto_rad < 2) auto_rad = 2;
+    let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
+    eng_fill_round_a(sx, sy, sw, sh, rad, 28, 32, 40, 255);
+    let v: int = ent_ui_value(slot);
+    let fw: int = sw * v / 100;
+    if (fw > sw) fw = sw;
+    if (fw > 0) eng_fill_round_a(sx, sy, fw, sh, rad, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
+}
+
+fn ui_draw_field(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    eng_clip_push_rect(sx, sy, sw, sh);
+    ui_blink = ui_blink + 1;
+    let auto_rad: int = 6;
+    if (auto_rad * 2 > sh) auto_rad = sh / 2;
+    let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
+    eng_fill_round_a(sx, sy, sw, sh, rad, 22, 26, 34, 255);
+    let br: int = 70;
+    let bg: int = 76;
+    let bb: int = 88;
+    if (ui_focus == slot) { br = ent_r(slot); bg = ent_g(slot); bb = ent_b(slot); }
+    eng_outline_round_a(sx, sy, sw - 1, sh - 1, rad, 1, br, bg, bb, 255);
+    let px: int = ui_text_px_for(slot, sh);
+    let txt: string = ent_text(slot);
+    let tx: int = sx + 8;
+    let ty: int = ui_text_y(sy, sh, px);
+    ui_load_text_color(slot, 232, 233, 236);
+    if (txt.len() == 0 && ui_focus != slot) {
+        ui_draw_text(tx, ty, "Text", 120, 126, 138, px);
+    } else {
+        ui_draw_text(tx, ty, txt, ui_tr, ui_tg, ui_tb, px);
+    }
+    if (ui_focus == slot && (ui_blink / 18) % 2 == 0) {
+        let cx: int = tx + ui_text_w(txt, px) + 1;
+        let ch: int = px;
+        if (ch > sh - 6) ch = sh - 6;
+        eng_fill_rect(cx, sy + (sh - ch) / 2, 2, ch, 232, 233, 236);
+    }
+    eng_clip_pop();
+}
+
+fn ui_type_into(slot: int, code: int) {
+    let cur: string = ent_text(slot);
+    if (code == 8) {
+        if (cur.len() > 0) ent_set_text(slot, cur.substring(0, cur.len() - 1));
+        return;
+    }
+    if (code == 13) {
+        ui_button_call(slot);
+        ui_focus = -1;
+        return;
+    }
+    if (code == 27) {
+        ui_focus = -1;
+        return;
+    }
+    if (code < 32 || code > 126) return;
+    if (cur.len() >= 80) return;
+    ent_set_text(slot, cur + eng_ascii(code));
+}
+
+fn ui_poll_widgets() {
+    if (ui_drag >= 0) {
+        if (eng_mouse_down(0) == 1 && ent_active(ui_drag) == 1) {
+            ui_slider_from_mouse(ui_drag);
+        } else {
+            if (ui_drag_changed == 1) ui_button_call(ui_drag);
+            ui_drag = -1;
+            ui_drag_changed = 0;
+        }
+    }
+    if (ui_focus >= 0 && ent_active(ui_focus) == 1 && ui_ent_is_field(ui_focus) == 1) {
+        let guard: int = 0;
+        while (guard < 32 && ui_focus >= 0) {
+            let code: int = eng_typed_pop();
+            if (code == 0) guard = 32;
+            else ui_type_into(ui_focus, code);
+            guard = guard + 1;
+        }
+    }
+    if (eng_mouse_pressed(0) == 0) return;
+    let hit_field: int = -1;
+    let hit_flip: int = -1;
+    let hit_slider: int = -1;
+    let i: int = ent_next_by_depth(-1);
+    while (i >= 0) {
+        if (ent_shown(i) == 1 && ui_hit_slot(i) == 1) {
+            if (ui_ent_is_field(i) == 1) hit_field = i;
+            if (ui_ent_is_check(i) == 1 || ui_ent_is_toggle(i) == 1) hit_flip = i;
+            if (ui_ent_is_slider(i) == 1) hit_slider = i;
+        }
+        i = ent_next_by_depth(i);
+    }
+    if (hit_field >= 0) ui_focus = hit_field;
+    else ui_focus = -1;
+    if (hit_flip >= 0) {
+        if (ent_button_toggled(hit_flip) == 1) ent_set_button_toggled(hit_flip, 0);
+        else ent_set_button_toggled(hit_flip, 1);
+        ui_button_call(hit_flip);
+    }
+    if (hit_slider >= 0) {
+        ui_drag = hit_slider;
+        ui_drag_changed = 0;
+        ui_slider_from_mouse(hit_slider);
+    }
+}

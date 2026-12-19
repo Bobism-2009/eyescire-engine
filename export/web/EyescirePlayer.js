@@ -170,6 +170,16 @@
         emitSize: raw.emitSize === undefined ? 28 : (raw.emitSize | 0),
         emitHD: raw.emitHD ? 1 : 0,
         emitAcc: 0,
+        pixel: raw.pixel | 0,
+        animFps: raw.animFps === undefined ? 12 : (raw.animFps | 0),
+        animLoop: raw.animLoop === undefined ? 1 : (raw.animLoop ? 1 : 0),
+        animCols: raw.animCols > 0 ? (raw.animCols | 0) : 1,
+        animRows: raw.animRows > 0 ? (raw.animRows | 0) : 1,
+        animFrames: raw.animFrames || '',
+        animMotion: raw.animMotion || '',
+        animHover: raw.animHover || '',
+        react: 0,
+        animTime: 0,
         img: null
       };
       entities[slot] = e;
@@ -184,23 +194,110 @@
     }
   }
 
+  function animSequence(e) {
+    const extra = String((e && e.animFrames) || '').trim();
+    if (!extra) return [];
+    return extra.split(';').map((s) => s.trim()).filter(Boolean);
+  }
+
+  function animPaths(e) {
+    const list = [];
+    if (!e) return list;
+    if (e.sprite) list.push(String(e.sprite).replace(/\\/g, '/'));
+    for (const part of animSequence(e)) {
+      if (part.charAt(0) === '#') continue;
+      list.push(part.replace(/\\/g, '/'));
+    }
+    return list;
+  }
+
+  function animTick() {
+    for (const e of entities) {
+      if (!e || !e.active || !(e.animFps > 0)) continue;
+      e.animTime = (e.animTime || 0) + dtSeconds;
+      if (e.animTime > 100000) e.animTime = 0;
+    }
+  }
+
+  function animPlayback(e) {
+    const seq = animSequence(e);
+    const sprite = e && e.sprite ? String(e.sprite).replace(/\\/g, '/') : '';
+    const anyCell = seq.some((t) => /^#\d+$/.test(t));
+    if (anyCell) return seq;
+    if (sprite && (seq.length === 0 || seq[0].replace(/\\/g, '/') !== sprite)) return [sprite].concat(seq);
+    if (seq.length) return seq;
+    return sprite ? [sprite] : [];
+  }
+
+  function drawAnimSprite(e, sx, sy, sw, sh) {
+    const frames = animPlayback(e);
+    const cols = Math.max(1, e.animCols | 0);
+    const rows = Math.max(1, e.animRows | 0);
+    const custom = String((e && e.animFrames) || '').trim().length > 0;
+    const sheet = !custom && !!e.sprite && cols * rows > 1;
+    const n = sheet ? cols * rows : frames.length;
+    if (n < 1) return false;
+    let idx = 0;
+    if ((e.animFps | 0) > 0 && n > 1) {
+      idx = Math.floor((e.animTime || 0) * e.animFps);
+      if (e.animLoop) idx = ((idx % n) + n) % n;
+      else idx = Math.max(0, Math.min(n - 1, idx));
+    }
+    let path = e.sprite ? String(e.sprite).replace(/\\/g, '/') : '';
+    let cell = -1;
+    if (custom || !sheet) {
+      const tok = frames[idx] || '';
+      if (/^#\d+$/.test(tok)) cell = parseInt(tok.slice(1), 10) || 0;
+      else path = tok.replace(/\\/g, '/');
+    } else if (sheet) cell = idx;
+    const img = (path && images.get(path)) || e.img;
+    if (!img || !img.width) return false;
+    ctx.save();
+    ctx.imageSmoothingEnabled = (e.pixel | 0) !== 1;
+    let srcX = 0, srcY = 0, srcW = img.width, srcH = img.height;
+    if (cell >= 0) {
+      const cw = Math.floor(img.width / cols);
+      const ch = Math.floor(img.height / rows);
+      if (cw > 0 && ch > 0 && cell < cols * rows) {
+        srcX = (cell % cols) * cw;
+        srcY = Math.floor(cell / cols) * ch;
+        srcW = cw;
+        srcH = ch;
+      }
+    }
+    if (e.rot) {
+      ctx.translate(sx + sw / 2, sy + sh / 2);
+      ctx.rotate(e.rot * Math.PI / 180);
+      ctx.drawImage(img, srcX, srcY, srcW, srcH, -sw / 2, -sh / 2, sw, sh);
+    } else {
+      ctx.drawImage(img, srcX, srcY, srcW, srcH, sx, sy, sw, sh);
+    }
+    ctx.restore();
+    return true;
+  }
+
   async function preloadImages() {
     const pending = [];
+    const want = new Set();
     for (const e of entities) {
-      if (!e || !e.sprite) continue;
-      const path = e.sprite.replace(/\\/g, '/');
-      if (images.has(path)) {
-        e.img = images.get(path);
-        continue;
-      }
+      if (!e) continue;
+      for (const path of animPaths(e)) want.add(path);
+    }
+    for (const path of want) {
+      if (images.has(path)) continue;
       pending.push(new Promise((resolve) => {
         const img = new Image();
-        img.onload = () => { images.set(path, img); e.img = img; resolve(); };
+        img.onload = () => { images.set(path, img); resolve(); };
         img.onerror = () => { console.warn('[web] missing image:', path); resolve(); };
         img.src = path;
       }));
     }
     await Promise.all(pending);
+    for (const e of entities) {
+      if (!e || !e.sprite) continue;
+      const path = String(e.sprite).replace(/\\/g, '/');
+      if (images.has(path)) e.img = images.get(path);
+    }
   }
 
   const FONT_FACE = 'Consolas, "Courier New", monospace';
@@ -533,30 +630,119 @@
       roundRectPath(sx + 0.5, sy + 0.5, sw - 1, sh - 1, rad);
       ctx.stroke();
     }
+    if ((e.sprite && e.sprite.length) || String(e.animFrames || '').trim()) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(sx, sy, sw, sh);
+      ctx.clip();
+      drawAnimSprite(e, sx, sy, sw, sh);
+      ctx.restore();
+    }
+  }
+
+  function motionAt(e, ms) {
+    const raw = String((e && e.animMotion) || '').trim();
+    if (!raw) return null;
+    const keys = raw.split(';').filter(Boolean).map((part) => part.split(',').map((n) => parseInt(n, 10) || 0));
+    if (!keys.length) return null;
+    const span = keys[keys.length - 1][0] || 0;
+    let t = ms < 0 ? 0 : ms;
+    if (e.animLoop && span > 0) t %= span;
+    else if (span > 0 && t > span) t = span;
+    const ease = (kind, f) => {
+      if (f <= 0) return 0;
+      if (f >= 1) return 1;
+      if (kind === 1) return f * f * (3 - 2 * f);
+      if (kind === 2) { const r = 1 - f; return 1 - r * r * r; }
+      if (kind === 3) return f * f * f;
+      if (kind === 4) return 0;
+      if (kind === 5) { const c1 = 1.70158, c3 = c1 + 1, r = f - 1; return 1 + c3 * r * r * r + c1 * r * r; }
+      return f;
+    };
+    const lerp = (a, b, f) => a + Math.round((b - a) * f);
+    let prev = keys[0];
+    if (t <= prev[0]) return { dx: prev[1] || 0, dy: prev[2] || 0, dw: prev[3] || 0, dh: prev[4] || 0, drot: prev[5] || 0, da: prev[6] || 0 };
+    for (let i = 1; i < keys.length; i++) {
+      const b = keys[i];
+      if (t <= b[0]) {
+        const den = b[0] - prev[0];
+        if (den < 1) return { dx: b[1] || 0, dy: b[2] || 0, dw: b[3] || 0, dh: b[4] || 0, drot: b[5] || 0, da: b[6] || 0 };
+        const f = ease(b[7] || 0, (t - prev[0]) / den);
+        return {
+          dx: lerp(prev[1] || 0, b[1] || 0, f),
+          dy: lerp(prev[2] || 0, b[2] || 0, f),
+          dw: lerp(prev[3] || 0, b[3] || 0, f),
+          dh: lerp(prev[4] || 0, b[4] || 0, f),
+          drot: lerp(prev[5] || 0, b[5] || 0, f),
+          da: lerp(prev[6] || 0, b[6] || 0, f)
+        };
+      }
+      prev = b;
+    }
+    const last = keys[keys.length - 1];
+    return { dx: last[1] || 0, dy: last[2] || 0, dw: last[3] || 0, dh: last[4] || 0, drot: last[5] || 0, da: last[6] || 0 };
+  }
+
+  function hoverOver(e, sx, sy, sw, sh) {
+    return mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh;
+  }
+
+  function reactTick() {
+    const dt = dtSeconds;
+    for (const e of entities) {
+      if (!e || !e.active) continue;
+      const parts = String(e.animHover || '').split(',');
+      const turn = parseInt(parts[0], 10) || 0;
+      let ms = parseInt(parts[1], 10) || 180;
+      if (!turn) { e.react = 0; continue; }
+      if (ms < 40) ms = 180;
+      const sx = entIsUi(e) ? uiToScreenX(e.x) : worldToScreenX(e.x);
+      const sy = entIsUi(e) ? uiToScreenY(e.y) : worldToScreenY(e.y);
+      const sw = entIsUi(e) ? uiLenW(e.w) : worldLen(e.w);
+      const sh = entIsUi(e) ? uiLenH(e.h) : worldLen(e.h);
+      const goal = hoverOver(e, sx, sy, sw, sh) ? turn : 0;
+      const step = Math.min(1, Math.max(0, dt * 1000 / ms));
+      e.react = (e.react || 0) + (goal - (e.react || 0)) * step;
+    }
   }
 
   function drawEntity(e, sx, sy, sw, sh) {
+    const mot = motionAt(e, (e.animTime || 0) * 1000);
+    const saveRot = e.rot;
+    const saveA = e.a;
+    if (mot) {
+      sx += mot.dx; sy += mot.dy; sw += mot.dw; sh += mot.dh;
+      if (sw < 1) sw = 1;
+      if (sh < 1) sh = 1;
+      e.rot = ((e.rot | 0) + mot.drot);
+      e.a = Math.max(0, Math.min(255, (e.a | 0) + mot.da));
+    }
+    e.rot = (e.rot | 0) + (e.react || 0);
+    const drawn = drawEntityBody(e, sx, sy, sw, sh);
+    e.rot = saveRot;
+    e.a = saveA;
+    return drawn;
+  }
+
+  function drawEntityBody(e, sx, sy, sw, sh) {
+    if (e.rot && entIsUi(e) && e.kind !== 'sprite2d') {
+      ctx.save();
+      ctx.translate(sx + sw / 2, sy + sh / 2);
+      ctx.rotate(e.rot * Math.PI / 180);
+      const saved = e.rot;
+      e.rot = 0;
+      drawEntityBody(e, -sw / 2, -sh / 2, sw, sh);
+      e.rot = saved;
+      ctx.restore();
+      return;
+    }
     if (e.kind === 'label') {
       const txt = e.text || e.name;
       fillTextBox(txt, sx, sy, sw, sh, textFontPx(e, sh, true), rgb(e.r, e.g, e.b),
         uiLenW(e.fontOx || 0), uiLenH(e.fontOy || 0), uiHa(e), uiVa(e));
       return;
     }
-    if (e.img && !(entIsUi(e) && e.kind !== 'sprite2d')) {
-      ctx.save();
-      const crisp = (e.pixel | 0) === 1;
-      ctx.imageSmoothingEnabled = !crisp;
-      if (e.rot) {
-        const cx = sx + sw / 2, cy = sy + sh / 2;
-        ctx.translate(cx, cy);
-        ctx.rotate(e.rot * Math.PI / 180);
-        ctx.drawImage(e.img, -sw / 2, -sh / 2, sw, sh);
-      } else {
-        ctx.drawImage(e.img, sx, sy, sw, sh);
-      }
-      ctx.restore();
-      return;
-    }
+    if (!(entIsUi(e) && e.kind !== 'sprite2d') && drawAnimSprite(e, sx, sy, sw, sh)) return;
     ctx.fillStyle = rgb(e.r, e.g, e.b);
     if (e.rot) {
       ctx.save();
@@ -1002,10 +1188,12 @@
     dtSeconds = Math.min(0.05, (now - lastTime) / 1000 || 1 / 60);
     lastTime = now;
     uiLayoutGameView();
+    reactTick();
     pollWidgets();
     pollButtons();
     dispatchScripts('update');
     sfxTick();
+    animTick();
     drawScene();
     mousePressed = false;
     requestAnimationFrame(frame);

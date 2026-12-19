@@ -20,7 +20,9 @@
  * ============================================================================= */
 
 #include <GL/gl.h>
-#include "../../Nexa-Lang/include/nexa_vk14.hpp"
+#ifdef _WIN32
+#include "../third_party/nexa_vk14/nexa_vk14.hpp"
+#endif
 
 namespace r3d {
 
@@ -40,9 +42,13 @@ static V3 norm(V3 a) {
 }
 
 struct Target {
+#ifdef _WIN32
     HDC      dc   = nullptr;
     HBITMAP  bmp  = nullptr;
     HGDIOBJ  old  = nullptr;
+#else
+    std::vector<uint32_t> buf;
+#endif
     uint32_t* px  = nullptr;   /* top-down BGRA */
     int      w = 0, h = 0;
     std::vector<float> invz;   /* 1/z of the nearest surface, 0 = empty */
@@ -91,6 +97,7 @@ static float g_hz = 0;                 /* engine_r3d_ray_point only */
 static float g_hx = 0, g_hy = 0;       /* engine_r3d_plane_hit result (scene px) */
 
 static void ensure_target(int w, int h) {
+#ifdef _WIN32
     if (T.bmp && T.w == w && T.h == h) return;
     if (T.dc) {
         SelectObject(T.dc, T.old);
@@ -112,6 +119,12 @@ static void ensure_target(int w, int h) {
     T.bmp = bmp;
     T.old = SelectObject(T.dc, bmp);
     T.px = (uint32_t*)bits;
+#else
+    if (T.px && T.w == w && T.h == h) return;
+    T = Target{};
+    T.buf.assign((size_t)w * (size_t)h, 0u);
+    T.px = T.buf.data();
+#endif
     T.w = w;
     T.h = h;
     T.invz.assign((size_t)w * h, 0.0f);
@@ -530,6 +543,7 @@ static bool model_load_tga(const std::string& path, MapImg& im) {
     return true;
 }
 
+#ifdef _WIN32
 static bool model_decode_bitmap(Gdiplus::Bitmap& src, MapImg& im) {
     if (src.GetLastStatus() != Gdiplus::Ok || src.GetWidth() < 1 || src.GetHeight() < 1) return false;
     int sw = (int)src.GetWidth(), sh = (int)src.GetHeight();
@@ -610,6 +624,57 @@ static bool model_load_image_at(const std::string& path, MapImg& im) {
     Gdiplus::Bitmap src(w.c_str());
     return model_decode_bitmap(src, im);
 }
+#else
+static bool model_load_image_at(const std::string& path, MapImg& im) {
+    if (path.empty()) return false;
+    if (path.size() >= 4) {
+        std::string ext = path.substr(path.size() - 4);
+        for (char& c : ext) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (ext == ".tga" && model_load_tga(path, im)) return im.w > 0;
+    }
+    cairo_surface_t* src = cairo_image_surface_create_from_png(path.c_str());
+    if (!src || cairo_surface_status(src) != CAIRO_STATUS_SUCCESS) {
+        if (src) cairo_surface_destroy(src);
+        return false;
+    }
+    int sw = cairo_image_surface_get_width(src);
+    int sh = cairo_image_surface_get_height(src);
+    if (sw < 1 || sh < 1) { cairo_surface_destroy(src); return false; }
+    int side = sw > sh ? sw : sh;
+    int tw = sw, th = sh;
+    if (side > 2048) {
+        float s = 2048.f / (float)side;
+        tw = std::max(1, (int)(sw * s));
+        th = std::max(1, (int)(sh * s));
+    }
+    cairo_surface_t* dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, tw, th);
+    cairo_t* cr = cairo_create(dst);
+    cairo_scale(cr, (double)tw / (double)sw, (double)th / (double)sh);
+    cairo_set_source_surface(cr, src, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_destroy(src);
+    cairo_surface_flush(dst);
+    const unsigned char* data = cairo_image_surface_get_data(dst);
+    int stride = cairo_image_surface_get_stride(dst);
+    im.w = tw;
+    im.h = th;
+    im.rgb.assign((size_t)tw * th * 3, 0);
+    for (int j = 0; j < th; ++j) {
+        int srcRow = th - 1 - j;
+        const unsigned char* row = data + srcRow * stride;
+        for (int i = 0; i < tw; ++i) {
+            size_t p = ((size_t)j * tw + i) * 3;
+            im.rgb[p]     = row[i * 4 + 2];
+            im.rgb[p + 1] = row[i * 4 + 1];
+            im.rgb[p + 2] = row[i * 4];
+        }
+    }
+    cairo_surface_destroy(dst);
+    return true;
+}
+#endif
 
 static bool model_path_has_image_ext(const std::string& path) {
     auto lower_tail = [&](size_t n) -> std::string {
@@ -1321,6 +1386,7 @@ static int g_viewSlot = -1;
 
 #include "filament_load.inl"
 
+#ifdef _WIN32
 namespace glb {
 
 constexpr GLenum kFramebuffer = 0x8D40, kReadFramebuffer = 0x8CA8, kDrawFramebuffer = 0x8CA9;
@@ -2447,6 +2513,43 @@ static void show_window(const void* bits, int w, int h) {
 #include "render3d33.inl"
 
 } /* namespace glb */
+#else
+namespace glb {
+static int g_armCapture = 0;
+static std::vector<unsigned char> g_capRGBA;
+static int g_capW = 0, g_capH = 0;
+static bool alive() { return false; }
+static bool is_core() { return false; }
+static bool is_vk() { return false; }
+static bool is_filament() { return false; }
+static bool ready() { return false; }
+static void drop() {}
+static void hide_view() {}
+static void place_view(int, int) {}
+static void show_window(const void*, int, int) {}
+static bool begin(int, int, float, int, int, int) { return false; }
+static int  vk_begin(int, int, float, int, int, int) { return 0; }
+static void entity(const Entity&, int) {}
+static void vk_entity(const Entity&, int) {}
+static void aa_for(const Entity&) {}
+static void cover_model(const Entity&, int, int, int, int) {}
+static void vk_frame_cover_model(const Entity&, int, int, int, int) {}
+static void aa_project() {}
+static void painted(const float*, int) {}
+static void vk_frame_painted(const float*, int) {}
+static void sector(const V3*, int, int, int, int, int) {}
+static void vk_frame_sector(const V3*, int, int, int, int, int) {}
+static void screen_rect(float, float, float, float, int, int, int, int) {}
+static void vk_frame_screen(float, float, float, float, int, int, int, int) {}
+static void line(V3, V3, int, int, int, int) {}
+static void vk_line(V3, V3, int, int, int, int) {}
+static void particles_gl() {}
+static void vk_frame_particles() {}
+static void outline(int, int, int) {}
+static void vk_frame_outline(int, int, int) {}
+static void finish() {}
+} /* namespace glb */
+#endif
 
 static bool g_useGL = false;           /* this frame is drawn by glb */
 static bool g_useVk = false;           /* this frame is drawn by Vulkan 1.4 */
@@ -3032,10 +3135,12 @@ extern "C" void engine_r3d_end(int or_, int og, int ob) {
         /* Drop the panel clip too. Leaving the region selected makes the next
            popup fill stop at that panel while its labels paint across the view. */
         engine_clear_clip();
+#ifdef _WIN32
         HBRUSH br = CreateSolidBrush(RGB(g_frameClearR, g_frameClearG, g_frameClearB));
         RECT rc{ C.sx, C.sy, C.sx + T.w, C.sy + T.h };
         FillRect(g.backDC, &rc, br);
         DeleteObject(br);
+#endif
         g_glFrame = true;
         g_viewSlot = -1;
         return;
@@ -3052,10 +3157,12 @@ extern "C" void engine_r3d_end(int or_, int og, int ob) {
         /* Key color under the gizmos and HUD. The view window shows the 3D
            picture; present() copies this rectangle on top with the key transparent. */
         engine_clear_clip();
+#ifdef _WIN32
         HBRUSH br = CreateSolidBrush(RGB(g_frameClearR, g_frameClearG, g_frameClearB));
         RECT rc{ C.sx, C.sy, C.sx + T.w, C.sy + T.h };
         FillRect(g.backDC, &rc, br);
         DeleteObject(br);
+#endif
         g_glFrame = true;
         g_viewSlot = -1;
         return;
@@ -3077,7 +3184,11 @@ extern "C" void engine_r3d_end(int or_, int og, int ob) {
         }
         }
     }
+#ifdef _WIN32
     BitBlt(g.backDC, C.sx, C.sy, T.w, T.h, T.dc, 0, 0, SRCCOPY);
+#else
+    blit_bgra(C.sx, C.sy, T.w, T.h, T.px);
+#endif
     g_viewSlot = -1;
 }
 
@@ -3230,6 +3341,7 @@ extern "C" int engine_r3d_renderer(const char* name) {
     return 1;
 }
 
+#ifdef _WIN32
 static HDC g_ovDC = nullptr;
 static HBITMAP g_ovBmp = nullptr;
 static HGDIOBJ g_ovOld = nullptr;
@@ -3286,6 +3398,9 @@ void r3d::overlay_present() {
     }
     glb::show_window(bits, T.w, T.h);
 }
+#else
+void r3d::overlay_present() {}
+#endif
 
 /* What the last frame actually drew with. Empty before the first frame. */
 extern "C" void engine_r3d_capture_arm() { r3d::glb::g_armCapture = 1; }

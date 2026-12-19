@@ -35,3 +35,6 @@ _play_snapshot.scene
 /host/filament_bridge/out/
 /bin/
 filament_check.ppm
+
+#local rules
+.cursor/

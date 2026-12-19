@@ -131,6 +131,7 @@ static void env_apply_day() {
 
 static int env_make_rgba_image(int w, int h, const std::vector<unsigned char>& rgba) {
     if (w < 1 || h < 1 || (int)rgba.size() < w * h * 4) return 0;
+#ifdef _WIN32
     Gdiplus::Bitmap* bmp = new Gdiplus::Bitmap(w, h, PixelFormat32bppARGB);
     if (!bmp || bmp->GetLastStatus() != Gdiplus::Ok) { delete bmp; return 0; }
     Gdiplus::BitmapData bd{};
@@ -150,6 +151,27 @@ static int env_make_rgba_image(int w, int h, const std::vector<unsigned char>& r
         }
     }
     bmp->UnlockBits(&bd);
+#else
+    cairo_surface_t* bmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    if (!bmp || cairo_surface_status(bmp) != CAIRO_STATUS_SUCCESS) {
+        if (bmp) cairo_surface_destroy(bmp);
+        return 0;
+    }
+    unsigned char* data = cairo_image_surface_get_data(bmp);
+    int stride = cairo_image_surface_get_stride(bmp);
+    for (int y = 0; y < h; ++y) {
+        unsigned char* row = data + y * stride;
+        for (int x = 0; x < w; ++x) {
+            size_t p = ((size_t)y * w + x) * 4;
+            unsigned char a = rgba[p + 3];
+            row[x * 4 + 0] = (unsigned char)((rgba[p + 2] * a + 127) / 255);
+            row[x * 4 + 1] = (unsigned char)((rgba[p + 1] * a + 127) / 255);
+            row[x * 4 + 2] = (unsigned char)((rgba[p + 0] * a + 127) / 255);
+            row[x * 4 + 3] = a;
+        }
+    }
+    cairo_surface_mark_dirty(bmp);
+#endif
     int id = g.nextImageId++;
     Image img;
     img.bmp = bmp;

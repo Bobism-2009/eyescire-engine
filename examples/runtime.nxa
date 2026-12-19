@@ -97,20 +97,12 @@ fn draw_entity_at(slot: int, sx: int, sy: int, sw: int, sh: int) {
     if (kind == "emitter") return;
     let rot: int = ent_rot(slot);
     if (kind == "label") {
-        let txt: string = ent_text(slot);
-        if (txt.len() == 0) txt = ent_name(slot);
-        ui_draw_label(sx, sy, sw, sh, txt, ent_r(slot), ent_g(slot), ent_b(slot), ent_sprite(slot), ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_ha(slot), ui_va(slot));
+        ui_draw_widget(slot, sx, sy, sw, sh);
     } else if (ent_is_3d_kind(slot) == 1) {
         shape3d_draw_flat(slot, sx, sy, sw, sh);
     } else if (ent_is_ui(slot) == 1 && kind != "sprite2d") {
-        if (rot != 0) eng_fill_rect_rot_a(sx, sy, sw, sh, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot), rot);
-        else          ui_draw_box(slot, sx, sy, sw, sh);
-        let txt: string = ent_text(slot);
-        if (txt.len() > 0 && sw > 10 && sh > 8 && rot == 0 && ui_ent_owns_caption(slot) == 0) {
-            ui_draw_caption(sx, sy, sw, sh, txt, ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_text_chan(slot, 0), ui_text_chan(slot, 1), ui_text_chan(slot, 2), ui_ha(slot), ui_va(slot));
-        }
-    } else if (ent_sprite_id(slot) != 0) {
-        eng_image_blit_scaled_rot_px(ent_sprite_id(slot), sx, sy, sw, sh, rot, ent_a(slot), ent_pixel(slot));
+        ui_draw_widget(slot, sx, sy, sw, sh);
+    } else if (ent_blit_sprite(slot, sx, sy, sw, sh) == 1) {
     } else {
         if (rot != 0)                 eng_fill_rect_rot_a(sx, sy, sw, sh, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot), rot);
         else if (ent_is_ui(slot) == 1) ui_draw_box(slot, sx, sy, sw, sh);
@@ -277,6 +269,8 @@ fn player_main(): int {
         player_match_window();
         game_view_fit();
         ui_canvas_layout_game_view(rect(gv_x, gv_y, gv_w, gv_h));
+        eng_anim_pose_begin();
+        ui_react_tick();
         ui_poll_buttons();
         snap_to_main_camera();
         apply_engine_view();
@@ -284,6 +278,7 @@ fn player_main(): int {
         dispatch_scripts();
         phys_step(eng_dt_seconds());
         draw_scene();
+        eng_anim_pose_end();
 
         eng_present();
         frame_end();

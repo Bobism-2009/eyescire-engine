@@ -19,7 +19,11 @@
     #define EYESCIRE_API __declspec(dllimport)
   #endif
 #else
-  #define EYESCIRE_API
+  #if defined(EYESCIRE_BUILDING)
+    #define EYESCIRE_API __attribute__((visibility("default")))
+  #else
+    #define EYESCIRE_API
+  #endif
 #endif
 
 #ifdef __cplusplus
@@ -131,6 +135,7 @@ EYESCIRE_API void engine_fill_rect(int x, int y, int w, int h, int r, int g, int
 EYESCIRE_API void engine_fill_rect_a(int x, int y, int w, int h, int r, int g, int b, int a);
 EYESCIRE_API void engine_fill_round_a(int x, int y, int w, int h, int radius, int r, int g, int b, int a);
 EYESCIRE_API void engine_outline_round_a(int x, int y, int w, int h, int radius, int thickness, int r, int g, int b, int a);
+EYESCIRE_API void engine_bezier_aa(int x0, int y0, int cx0, int cy0, int cx1, int cy1, int x1, int y1, int thickness, int r, int g, int b, int a);
 EYESCIRE_API void engine_fill_rect_rot(int x, int y, int w, int h, int r, int g, int b, int deg);
 EYESCIRE_API void engine_fill_rect_rot_a(int x, int y, int w, int h, int r, int g, int b, int a, int deg);
 EYESCIRE_API int  engine_rgb_hue(int r, int g, int b);
@@ -282,6 +287,42 @@ EYESCIRE_API void engine_entity_set_ui_text(int slot, int rgb);
 /* 0 smooth scale, 1 nearest-neighbor (pixel art). */
 EYESCIRE_API int  engine_entity_pixel(int slot);
 EYESCIRE_API void engine_entity_set_pixel(int slot, int on);
+/* Sprite animation. fps 0 holds the first frame. Columns and rows cut the
+   sprite into a sheet when there are no extra pictures. frames is a ';' list
+   of pictures that play after the sprite. blit draws the current frame. */
+EYESCIRE_API int  engine_entity_anim_fps(int slot);
+EYESCIRE_API void engine_entity_set_anim_fps(int slot, int fps);
+EYESCIRE_API int  engine_entity_anim_loop(int slot);
+EYESCIRE_API void engine_entity_set_anim_loop(int slot, int on);
+EYESCIRE_API int  engine_entity_anim_cols(int slot);
+EYESCIRE_API void engine_entity_set_anim_cols(int slot, int cols);
+EYESCIRE_API int  engine_entity_anim_rows(int slot);
+EYESCIRE_API void engine_entity_set_anim_rows(int slot, int rows);
+EYESCIRE_API const char* engine_entity_anim_frames(int slot);
+EYESCIRE_API void engine_entity_set_anim_frames(int slot, const char* frames);
+/* frame < 0 lets the animation run. Otherwise it stays on that frame. */
+EYESCIRE_API void engine_entity_set_anim_hold(int slot, int frame);
+EYESCIRE_API float engine_entity_anim_time(int slot);
+EYESCIRE_API void engine_entity_set_anim_time(int slot, float t);
+EYESCIRE_API void engine_entity_set_anim_paused(int slot, int paused);
+EYESCIRE_API const char* engine_entity_anim_motion(int slot);
+EYESCIRE_API void engine_entity_set_anim_motion(int slot, const char* motion);
+EYESCIRE_API int  engine_entity_anim_span(int slot);
+EYESCIRE_API int  engine_entity_anim_sample(int slot, int ms, int channel);
+EYESCIRE_API void engine_anim_pose_begin(void);
+EYESCIRE_API void engine_anim_pose_end(void);
+/* Hover tilt, saved as "degrees,milliseconds". react is the live angle. */
+EYESCIRE_API const char* engine_entity_anim_hover(int slot);
+EYESCIRE_API void engine_entity_set_anim_hover(int slot, const char* hover);
+EYESCIRE_API int  engine_entity_hover_turn(int slot);
+EYESCIRE_API int  engine_entity_hover_ms(int slot);
+EYESCIRE_API void engine_entity_set_hover(int slot, int deg, int ms);
+EYESCIRE_API float engine_entity_react(int slot);
+EYESCIRE_API void engine_entity_set_react(int slot, float deg);
+/* Rotate later draws around cx, cy. Degrees 0 turns it off. */
+EYESCIRE_API void engine_spin_set(int cx, int cy, float deg);
+EYESCIRE_API int  engine_entity_anim_index(int slot);
+EYESCIRE_API int  engine_entity_blit_sprite(int slot, int x, int y, int w, int h);
 EYESCIRE_API void engine_entity_set_rot(int slot, int deg);
 EYESCIRE_API void engine_entity_set_rot_x(int slot, int deg);
 EYESCIRE_API void engine_entity_set_rot_y(int slot, int deg);
@@ -386,6 +427,7 @@ EYESCIRE_API int engine_hit_at(int x, int y);  /* topmost slot at point or -1 */
 /* ======================================================================== */
 
 EYESCIRE_API void        engine_log(const char* msg);
+EYESCIRE_API void        engine_alert(const char* title, const char* msg);
 EYESCIRE_API int         engine_log_count();
 EYESCIRE_API const char* engine_log_get(int i);  /* i == 0 is oldest in window */
 EYESCIRE_API void        engine_log_clear();

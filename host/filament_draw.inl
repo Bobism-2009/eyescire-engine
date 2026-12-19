@@ -410,8 +410,10 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
         if (metal > 1.f) metal = 1.f;
         if (bump < 0.f) bump = 0.f;
         if (bump > 4.f) bump = 4.f;
-        /* Mesh UVs, not a three-face blend. The blend smears a sphere into stripes. */
-        p_fb_mat_params(rough, metal, bump, (float)e.matTile, 0.f);
+        /* .obj models carry their own authored UV atlas (keep tile = 1.0,
+           matching OpenGL 3.3); primitives tile seamless textures by e.matTile. */
+        float tile = (kind == 5 && model) ? 1.f : (float)e.matTile;
+        p_fb_mat_params(rough, metal, bump, tile, 0.f);
     }
     if (kind == 4) {
         CapsuleLocal cap = capsule_local((float)e.w, (float)e.h);

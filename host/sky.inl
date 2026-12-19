@@ -168,6 +168,7 @@ static void sky_bake(SkyImg& im, int mode, int face, int n) {
     }
 }
 
+#ifdef _WIN32
 static std::wstring sky_wide(const std::string& s) {
     if (s.empty()) return L"";
     int n = MultiByteToWideChar(CP_ACP, 0, s.c_str(), -1, nullptr, 0);
@@ -218,6 +219,52 @@ static bool sky_load_file(const std::string& path, SkyImg& im) {
     bmp.UnlockBits(&bd);
     return true;
 }
+#else
+static bool sky_load_file(const std::string& path, SkyImg& im) {
+    if (path.empty()) return false;
+    cairo_surface_t* src = cairo_image_surface_create_from_png(path.c_str());
+    if (!src || cairo_surface_status(src) != CAIRO_STATUS_SUCCESS) {
+        if (src) cairo_surface_destroy(src);
+        return false;
+    }
+    int sw = cairo_image_surface_get_width(src);
+    int sh = cairo_image_surface_get_height(src);
+    if (sw < 1 || sh < 1) { cairo_surface_destroy(src); return false; }
+    int side = sw > sh ? sw : sh;
+    int tw = sw, th = sh;
+    if (side > 512) {
+        float s = 512.f / (float)side;
+        tw = std::max(1, (int)(sw * s));
+        th = std::max(1, (int)(sh * s));
+    }
+    cairo_surface_t* dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, tw, th);
+    cairo_t* cr = cairo_create(dst);
+    cairo_scale(cr, (double)tw / (double)sw, (double)th / (double)sh);
+    cairo_set_source_surface(cr, src, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_destroy(src);
+    cairo_surface_flush(dst);
+    const unsigned char* data = cairo_image_surface_get_data(dst);
+    int stride = cairo_image_surface_get_stride(dst);
+    im.w = tw;
+    im.h = th;
+    im.rgb.assign((size_t)tw * th * 3, 0);
+    for (int j = 0; j < th; ++j) {
+        int srcRow = th - 1 - j;
+        const unsigned char* row = data + srcRow * stride;
+        for (int i = 0; i < tw; ++i) {
+            size_t p = ((size_t)j * tw + i) * 3;
+            im.rgb[p]     = row[i * 4 + 2];
+            im.rgb[p + 1] = row[i * 4 + 1];
+            im.rgb[p + 2] = row[i * 4];
+        }
+    }
+    cairo_surface_destroy(dst);
+    return true;
+}
+#endif
 
 static void sky_fill(SkyImg& im, int r, int g, int b) {
     im.w = 4;

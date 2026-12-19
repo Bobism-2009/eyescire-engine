@@ -533,30 +533,60 @@ def build_all():
     ic.save("scale")
 
     ic = Icon()
-    for x, top in ((7.3, 4.6), (10.15, 3.5), (13.0, 3.9), (15.85, 5.0)):
-        ic.capsule(px(x), px(top), px(x), px(13.2), px(1.05))
-    ic.gfill_rrect((5.6, 11.4, 18.0, 20.4), 2.5)
-    ic.capsule(px(5.7), px(13.6), px(3.2), px(16.8), px(1.05))
+    w = 1.9
+    ic.gfill_ellipse((9.75, 9.75, 14.25, 14.25))
+    ic.gstroke([(8.6, 6.8), (12.0, 3.4), (15.4, 6.8)], w)
+    ic.gstroke([(8.6, 17.2), (12.0, 20.6), (15.4, 17.2)], w)
+    ic.gstroke([(6.8, 8.6), (3.4, 12.0), (6.8, 15.4)], w)
+    ic.gstroke([(17.2, 8.6), (20.6, 12.0), (17.2, 15.4)], w)
     ic.save("pan")
 
     ic = Icon()
-    ic.gfill_rrect((3.8, 8.8, 20.2, 20.0), 1.5)
-    board, bd = ic._mask()
-    bd.rounded_rectangle((px(3.8), px(4.2), px(20.2), px(10.2)), radius=px(1.3), fill=255)
-    stripe, sd = ic._mask()
-    rad = px(0.85)
-    sd.line([(px(7.2), px(10.0)), (px(11.4), px(4.4))], fill=255, width=int(round(rad * 2)))
-    sd.line([(px(12.2), px(10.0)), (px(16.6), px(4.4))], fill=255, width=int(round(rad * 2)))
-    board = ImageChops.multiply(board, ImageChops.invert(stripe))
-    ic.stamp(board)
+    w = 1.85
+    ic.gstroke([(12.0, 3.6), (20.4, 8.0), (12.0, 12.4), (3.6, 8.0), (12.0, 3.6)], w)
+    ic.gstroke([(3.6, 12.2), (12.0, 16.6), (20.4, 12.2)], w)
+    ic.gstroke([(3.6, 16.4), (12.0, 20.8), (20.4, 16.4)], w)
     ic.save("scene")
 
     ic = Icon()
-    ic.gframe((5.4, 2.6, 18.6, 21.4), 1.45, 1.55)
-    ic.gstroke([(8.0, 8.2), (15.6, 8.2)], 1.45)
-    ic.gstroke([(8.0, 11.6), (13.2, 11.6)], 1.45)
-    ic.gstroke([(8.0, 15.0), (15.0, 15.0)], 1.45)
+    ic.gstroke([(5.2, 3.4), (14.0, 3.4), (18.8, 8.2), (18.8, 20.6), (5.2, 20.6), (5.2, 3.4)], 1.75)
+    ic.gstroke([(14.0, 3.4), (14.0, 8.2), (18.8, 8.2)], 1.55)
+    ic.capsule(px(8.2), px(11.4), px(12.6), px(11.4), px(0.82))
+    ic.capsule(px(9.8), px(14.4), px(15.6), px(14.4), px(0.82))
+    ic.capsule(px(8.2), px(17.4), px(13.8), px(17.4), px(0.82))
     ic.save("script")
+
+    ic = Icon()
+    w = 1.65
+    ic.gframe((2.6, 8.6, 9.4, 15.4), 1.8, w)
+    ic.gframe((14.6, 3.2, 21.4, 9.8), 1.8, w)
+    ic.gframe((14.6, 14.2, 21.4, 20.8), 1.8, w)
+    ic.gstroke([(9.4, 12.0), (12.0, 12.0)], w)
+    ic.gstroke([(14.6, 6.5), (12.0, 6.5), (12.0, 17.5), (14.6, 17.5)], w)
+    ic.save("blueprint")
+
+    def _eye_almond():
+        e = Icon()
+        top, bot = [], []
+        for i in range(33):
+            t = i / 32.0
+            x = 12.0 - 9.8 + 19.6 * t
+            s = math.sin(math.pi * t)
+            top.append((x, 12.0 - 5.3 * s))
+            bot.append((x, 12.0 + 5.3 * s))
+        e.gstroke(top, 1.8)
+        e.gstroke(bot, 1.8)
+        e.gfill_ellipse((9.3, 9.3, 14.7, 14.7))
+        return e
+
+    _eye_almond().save("eye")
+
+    ic = _eye_almond()
+    gap = Icon()
+    gap.capsule(px(4.2), px(19.8), px(19.8), px(4.2), px(2.05))
+    ic.erase(gap.alpha)
+    ic.capsule(px(4.2), px(19.8), px(19.8), px(4.2), px(0.95))
+    ic.save("eye_off")
 
     cube_icon().save("cube")
 
@@ -605,14 +635,21 @@ def build_all():
     ic.save("sprite")
 
     ic = Icon()
-    ic.gfill_ellipse((8.3, 8.3, 15.7, 15.7))
+    ic.gfill_ellipse((8.4, 8.4, 15.6, 15.6))
     for i in range(8):
         ang = math.radians(i * 45)
-        x0 = 12 + math.cos(ang) * 5.15
-        y0 = 12 + math.sin(ang) * 5.15
-        x1 = 12 + math.cos(ang) * 8.7
-        y1 = 12 + math.sin(ang) * 8.7
-        ic.capsule(px(x0), px(y0), px(x1), px(y1), px(0.72))
+        r0 = 5.0
+        r1 = 10.2 if i % 2 == 0 else 8.1
+        hw = 1.05 if i % 2 == 0 else 0.78
+        ca, sa = math.cos(ang), math.sin(ang)
+        pa, qa = -sa, ca
+        rm = r0 + (r1 - r0) * 0.35
+        ic.fill_poly([
+            (px(12.0 + ca * r0), px(12.0 + sa * r0)),
+            (px(12.0 + ca * rm + pa * hw), px(12.0 + sa * rm + qa * hw)),
+            (px(12.0 + ca * r1), px(12.0 + sa * r1)),
+            (px(12.0 + ca * rm - pa * hw), px(12.0 + sa * rm - qa * hw)),
+        ])
     ic.save("light_point")
 
     ic = Icon()
