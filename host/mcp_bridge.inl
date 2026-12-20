@@ -180,6 +180,39 @@ static bool jfind_val(const std::string& json, const char* key, size_t& pos) {
     return false;
 }
 
+static int jhex4(const std::string& s, size_t pos) {
+    if (pos + 4 > s.size()) return -1;
+    int v = 0;
+    for (int i = 0; i < 4; ++i) {
+        char c = s[pos + i];
+        int d = -1;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = 10 + (c - 'a');
+        else if (c >= 'A' && c <= 'F') d = 10 + (c - 'A');
+        if (d < 0) return -1;
+        v = (v << 4) | d;
+    }
+    return v;
+}
+
+static void jappend_utf8(std::string& out, uint32_t cp) {
+    if (cp <= 0x7F) {
+        out.push_back((char)cp);
+    } else if (cp <= 0x7FF) {
+        out.push_back((char)(0xC0 | (cp >> 6)));
+        out.push_back((char)(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0xFFFF) {
+        out.push_back((char)(0xE0 | (cp >> 12)));
+        out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back((char)(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0x10FFFF) {
+        out.push_back((char)(0xF0 | (cp >> 18)));
+        out.push_back((char)(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back((char)(0x80 | (cp & 0x3F)));
+    }
+}
+
 static bool jget_str(const std::string& json, const char* key, std::string& out) {
     size_t p = 0;
     if (!jfind_val(json, key, p) || p >= json.size() || json[p] != '"') return false;
@@ -191,6 +224,26 @@ static bool jget_str(const std::string& json, const char* key, std::string& out)
             if      (n == 'n')  out.push_back('\n');
             else if (n == 'r')  out.push_back('\r');
             else if (n == 't')  out.push_back('\t');
+            else if (n == 'b')  out.push_back('\b');
+            else if (n == 'f')  out.push_back('\f');
+            else if (n == 'u') {
+                int cp = jhex4(json, p + 1);
+                if (cp >= 0) {
+                    p += 4;
+                    uint32_t u = (uint32_t)cp;
+                    if (u >= 0xD800 && u <= 0xDBFF && p + 6 < json.size()
+                        && json[p + 1] == '\\' && json[p + 2] == 'u') {
+                        int lo = jhex4(json, p + 3);
+                        if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                            u = 0x10000u + (((u - 0xD800u) << 10) | ((uint32_t)lo - 0xDC00u));
+                            p += 6;
+                        }
+                    }
+                    jappend_utf8(out, u);
+                } else {
+                    out.push_back(n);
+                }
+            }
             else                out.push_back(n);
         } else {
             out.push_back(json[p]);

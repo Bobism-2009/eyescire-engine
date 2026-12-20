@@ -577,7 +577,14 @@ fn ui_draw_widget(slot: int, sx: int, sy: int, sw: int, sh: int) {
         ui_draw_box(slot, sx, sy, sw, sh);
         let txt: string = ent_text(slot);
         if (txt.len() > 0 && sw > 10 && sh > 8 && ui_ent_owns_caption(slot) == 0) {
-            ui_draw_caption(sx, sy, sw, sh, txt, ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_text_chan(slot, 0), ui_text_chan(slot, 1), ui_text_chan(slot, 2), ui_ha(slot), ui_va(slot));
+            let ha: int = ui_ha(slot);
+            let va: int = ui_va(slot);
+            /* Match 3D Play: buttons with default alignment (0) center their caption. */
+            if ((kind == "button" || kind == "ui_button") && ha == 0 && va == 0 && ent_font_ox(slot) == 0 && ent_font_oy(slot) == 0) {
+                ha = 1;
+                va = 1;
+            }
+            ui_draw_caption(sx, sy, sw, sh, txt, ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_text_chan(slot, 0), ui_text_chan(slot, 1), ui_text_chan(slot, 2), ha, va);
         }
     } else if (ent_blit_sprite(slot, sx, sy, sw, sh) == 0) {
         eng_fill_rect_a(sx, sy, sw, sh, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));

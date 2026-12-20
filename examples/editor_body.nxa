@@ -221,6 +221,7 @@ let play_saved_cam_y: float = 0.0;
 let play_saved_cam_zoom: float = 1.0;
 let play_undo_depth: int = 0;          /* undo stack size when Play began */
 let play_snapshot_path: string = "";
+let play_saved_scene_idx: int = 0;
 
 /* drag-box selection */
 let box_select_active: int = 0;
@@ -17964,6 +17965,7 @@ fn enter_play() {
      * Load every DLL, fire script_init once, then flip into play state. */
     if (eng_splash_run() == 0) return;
     play_snapshot_path = eng_exe_dir() + "\\_play_snapshot.scene";
+    play_saved_scene_idx = proj_active_scene();
     eng_scene_save(play_snapshot_path);
     let n: int = proj_script_count();
     let loaded: int = 0;
@@ -17999,6 +18001,9 @@ fn exit_play() {
     phys_end();
     if (play_snapshot_path.len() > 0 && eng_fs_exists(play_snapshot_path) == 1) {
         eng_scene_load(play_snapshot_path);
+        if (proj_loaded() == 1 && play_saved_scene_idx >= 0 && play_saved_scene_idx < proj_scene_count()) {
+            proj_set_active_scene(play_saved_scene_idx);
+        }
     } else if (proj_loaded() == 1 && proj_scene_count() > 0) {
         let p: string = proj_scene_abs(proj_active_scene());
         if (eng_fs_exists(p) == 1) eng_scene_load(p);

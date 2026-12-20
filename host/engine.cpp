@@ -1731,6 +1731,15 @@ static void spin_text(int x, int y, int w, int h, const char* s, int r, int g_, 
     gfx.DrawString(ws.c_str(), -1, &font, rc, &fmt, &brush);
 }
 
+static std::wstring utf8_to_wide(const char* s) {
+    if (!s || !*s) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    if (n <= 1) return {};
+    std::wstring ws((size_t)(n - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, &ws[0], n - 1);
+    return ws;
+}
+
 extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
     if (!g.backDC || !s) return;
     if (fabsf(g_spinDeg) >= 0.05f) {
@@ -1741,7 +1750,8 @@ extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
     SetBkMode(g.backDC, TRANSPARENT);
     SetTextAlign(g.backDC, TA_LEFT | TA_TOP);
     SetTextColor(g.backDC, RGB(r, g_, b));
-    TextOutA(g.backDC, x, y, s, (int)strlen(s));
+    std::wstring ws = utf8_to_wide(s);
+    TextOutW(g.backDC, x, y, ws.c_str(), (int)ws.size());
 }
 
 extern "C" void engine_text_box(int x, int y, int w, int h, const char* s, int r, int g_, int b) {
@@ -1755,7 +1765,8 @@ extern "C" void engine_text_box(int x, int y, int w, int h, const char* s, int r
     SetTextAlign(g.backDC, TA_LEFT | TA_TOP | TA_NOUPDATECP);
     SetTextColor(g.backDC, RGB(r, g_, b));
     RECT box{ x, y, x + w, y + h };
-    DrawTextA(g.backDC, s, -1, &box, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+    std::wstring ws = utf8_to_wide(s);
+    DrawTextW(g.backDC, ws.c_str(), (int)ws.size(), &box, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
 }
 
 extern "C" void engine_text_box_align(int x, int y, int w, int h, const char* s,
@@ -1769,13 +1780,14 @@ extern "C" void engine_text_box_align(int x, int y, int w, int h, const char* s,
     SetBkMode(g.backDC, TRANSPARENT);
     SetTextAlign(g.backDC, TA_LEFT | TA_TOP | TA_NOUPDATECP);
     SetTextColor(g.backDC, RGB(r, g_, b));
+    std::wstring ws = utf8_to_wide(s);
     UINT horiz = DT_LEFT;
     if (ha == 1) horiz = DT_CENTER;
     else if (ha == 2) horiz = DT_RIGHT;
     int yoff = 0;
     if (va != 0) {
         RECT measure{ 0, 0, w, h };
-        DrawTextA(g.backDC, s, -1, &measure, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX | horiz);
+        DrawTextW(g.backDC, ws.c_str(), (int)ws.size(), &measure, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX | horiz);
         int th = measure.bottom - measure.top;
         if (th < h) {
             if (va == 1) yoff = (h - th) / 2;
@@ -1783,7 +1795,7 @@ extern "C" void engine_text_box_align(int x, int y, int w, int h, const char* s,
         }
     }
     RECT box{ x, y + yoff, x + w, y + h };
-    DrawTextA(g.backDC, s, -1, &box, DT_WORDBREAK | DT_TOP | DT_NOPREFIX | horiz);
+    DrawTextW(g.backDC, ws.c_str(), (int)ws.size(), &box, DT_WORDBREAK | DT_TOP | DT_NOPREFIX | horiz);
 }
 
 /* Column-major 5x7, bit 0 at the top. Copied from std/gfx so a 3D export
@@ -1828,22 +1840,52 @@ static const unsigned char kFont5x7[95][5] = {
    two stay identical in layout. */
 template <typename Fill>
 static void pixel_font_walk(int x, int y, const char* s, int scale, Fill&& fill) {
+    static const unsigned char kGlyphMidDot[5] = {0x00, 0x00, 0x18, 0x18, 0x00}; /* U+00B7 · */
+    static const unsigned char kGlyphBullet[5] = {0x00, 0x1C, 0x1C, 0x1C, 0x00}; /* U+2022 • */
     int cx = x, cy = y;
     const int adv = 6 * scale;
     const int lh = 8 * scale;
     const int tab = 24 * scale;
-    for (const unsigned char* p = (const unsigned char*)s; *p; ++p) {
-        unsigned char ch = *p;
-        if (ch == '\n') { cx = x; cy += lh; continue; }
-        if (ch == '\t') {
+    const unsigned char* p = (const unsigned char*)s;
+    while (*p) {
+        uint32_t cp = *p++;
+        if (cp >= 0x80) {
+            /* Decode UTF-8 multi-byte codepoint so non-ASCII chars never emit "??". */
+            if ((cp & 0xE0) == 0xC0 && (p[0] & 0xC0) == 0x80) {
+                cp = ((cp & 0x1Fu) << 6) | (p[0] & 0x3Fu);
+                p += 1;
+            } else if ((cp & 0xF0) == 0xE0 && (p[0] & 0xC0) == 0x80 && (p[1] & 0xC0) == 0x80) {
+                cp = ((cp & 0x0Fu) << 12) | ((p[0] & 0x3Fu) << 6) | (p[1] & 0x3Fu);
+                p += 2;
+            } else if ((cp & 0xF8) == 0xF0 && (p[0] & 0xC0) == 0x80 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
+                cp = ((cp & 0x07u) << 18) | ((p[0] & 0x3Fu) << 12) | ((p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
+                p += 3;
+            } else {
+                cp = '?';
+            }
+        }
+        if (cp == '\n') { cx = x; cy += lh; continue; }
+        if (cp == '\t') {
             int cell = cx - x;
             if (cell < 0) cell = 0;
             cx = x + ((cell / tab) + 1) * tab;
             continue;
         }
-        int glyph = (int)ch;
-        if (glyph < 32 || glyph > 126) glyph = '?';
-        const unsigned char* col = kFont5x7[glyph - 32];
+        const unsigned char* col = nullptr;
+        if (cp == 0x00B7) {
+            col = kGlyphMidDot;
+        } else if (cp == 0x2022) {
+            col = kGlyphBullet;
+        } else {
+            int glyph = (int)cp;
+            if (cp == 0x00A0) glyph = ' ';
+            else if (cp == 0x2013 || cp == 0x2014 || cp == 0x2212) glyph = '-';
+            else if (cp == 0x2018 || cp == 0x2019) glyph = '\'';
+            else if (cp == 0x201C || cp == 0x201D) glyph = '"';
+            else if (cp == 0x00D7) glyph = 'x';
+            else if (cp < 32 || cp > 126) glyph = '?';
+            col = kFont5x7[glyph - 32];
+        }
         for (int i = 0; i < 5; ++i) {
             unsigned char bits = col[i];
             for (int j = 0; j < 8; ++j) {
@@ -6669,6 +6711,10 @@ extern "C" int engine_scene_load(const char* path) {
     }
     std::string text(bytes.begin(), bytes.end());
     std::istringstream f(text);
+    /* If Play physics is live, tear down the old world (Box2D or Jolt) before
+       clearing entities so we can rebuild for the target scene's 2D/3D mode. */
+    bool physWasRunning = jolt_active() || (g.physWorld != nullptr);
+    if (physWasRunning) engine_physics_end();
     engine_tilemap_destroy();
     engine_entity_clear_all();
     /* reset scene gravity to the default; a GRAVITY line overrides it */
@@ -6977,6 +7023,27 @@ extern "C" int engine_scene_load(const char* path) {
     sfx_on_scene_loaded();
     g_gamePaused = 0;
     r3d::ent_maps_invalidate();
+    /* Keep active_scene in sync when a script or tool calls engine_scene_load
+       on one of the project's scenes (ignoring temp snapshots). */
+    if (header_ok && g.projLoaded && !g.projScenes.empty()) {
+        std::error_code ec2;
+        fs::path loaded = fs::weakly_canonical(fs::path(path), ec2);
+        if (ec2) loaded = fs::path(path).lexically_normal();
+        for (int i = 0; i < (int)g.projScenes.size(); ++i) {
+            std::error_code ec3;
+            fs::path rawCand = fs::path(g.projRoot) / g.projScenes[i];
+            fs::path cand = fs::weakly_canonical(rawCand, ec3);
+            if (ec3) cand = rawCand.lexically_normal();
+            std::error_code ec4;
+            bool match = fs::equivalent(loaded, cand, ec4);
+            if (ec4) match = (loaded.generic_string() == cand.generic_string());
+            if (match) {
+                g.projActiveScene = i;
+                break;
+            }
+        }
+    }
+    if (physWasRunning && header_ok) engine_physics_begin();
     return header_ok;
 }
 
@@ -8494,6 +8561,11 @@ static const char* kScriptBinExt = ".so";
 #endif
 
 void proj_note_compiled_scripts() {
+    /* In shipped/exported games, scripts/*.nxa are stripped and only bin/ exists.
+       In editor projects where scripts/ exists, scripts/*.nxa is the source of
+       truth so deleted scripts are never resurrected from stale bin/*.dll. */
+    std::error_code ec;
+    if (fs::is_directory(proj_join(g.projRoot, "scripts"), ec)) return;
     std::vector<std::string> bins;
     proj_scan_dir(proj_join(g.projRoot, "bin"), kScriptBinExt, bins);
     size_t extLen = std::strlen(kScriptBinExt);
