@@ -15,6 +15,6 @@
 #include "input.nxa"
 #include "timing.nxa"
 #include "draw.nxa"
-#include "ui.nxa"
+#include "ui_canvas.nxa"
 #include "shape3d.nxa"
 #include "scene_util.nxa"

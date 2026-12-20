@@ -1,0 +1,649 @@
+#!/usr/bin/env python3
+"""
+Eyescire Engine MCP Server (Model Context Protocol, JSON-RPC 2.0 over stdio).
+
+Bridges AI coding agents (Cursor, Claude Desktop, etc.) directly to a live
+running Eyescire Editor instance over localhost TCP (127.0.0.1:47621 or
+$EYESCIRE_MCP_PORT). Zero external Python dependencies (stdlib only).
+"""
+
+import base64
+import json
+import os
+import pathlib
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any, Dict, List, Optional
+
+HOST = os.environ.get("EYESCIRE_MCP_HOST", "127.0.0.1")
+PORT = int(os.environ.get("EYESCIRE_MCP_PORT", "47621"))
+SERVER_NAME = "eyescire-mcp"
+SERVER_VERSION = "0.1.0"
+PROTOCOL_VERSION = "2024-11-05"
+
+
+def engine_rpc(payload: Dict[str, Any], timeout: float = 5.0) -> Dict[str, Any]:
+    """Send one newline-delimited JSON command to the running Eyescire Engine."""
+    raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+    try:
+        with socket.create_connection((HOST, PORT), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(raw)
+            buf = bytearray()
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                nl = buf.find(b"\n")
+                if nl != -1:
+                    line = buf[:nl].decode("utf-8", errors="replace").strip()
+                    try:
+                        return json.loads(line)
+                    except json.JSONDecodeError as exc:
+                        return {"ok": False, "error": f"Malformed reply from Eyescire Engine: {exc}", "raw": line[:500]}
+    except (ConnectionRefusedError, TimeoutError, OSError) as exc:
+        return {
+            "ok": False,
+            "error": (
+                f"Could not connect to Eyescire Engine at {HOST}:{PORT} ({exc}). "
+                "Make sure Eyescire Editor is running."
+            ),
+        }
+    return {"ok": False, "error": "Empty response from Eyescire Engine."}
+
+
+TOOLS: List[Dict[str, Any]] = [
+    {
+        "name": "eyescire_get_state",
+        "description": "Get live Eyescire Editor state: project name/root, active scene, window size, entity count, 3D backend, physics state, and viewport camera.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_list_entities",
+        "description": "List all active entities in the current Eyescire scene with their slot, id, name, kind, transform, color, physics, parent, script, sprite, and model.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_get_entity",
+        "description": "Inspect a single entity by slot, name, or id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slot": {"type": "integer", "description": "Entity slot index"},
+                "name": {"type": "string", "description": "Entity name"},
+                "id": {"type": "integer", "description": "Entity numeric ID"},
+            },
+        },
+    },
+    {
+        "name": "eyescire_create_entity",
+        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, label, panel, button, sprite2d, empty).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "default": "rect"},
+                "name": {"type": "string", "default": "Entity"},
+                "x": {"type": "integer", "default": 0},
+                "y": {"type": "integer", "default": 0},
+                "z": {"type": "integer", "default": 0},
+                "w": {"type": "integer", "default": 64},
+                "h": {"type": "integer", "default": 64},
+                "depth": {"type": "integer", "default": 0},
+                "r": {"type": "integer", "default": 120},
+                "g": {"type": "integer", "default": 180},
+                "b": {"type": "integer", "default": 240},
+                "a": {"type": "integer", "default": 255},
+                "text": {"type": "string"},
+                "script": {"type": "string"},
+                "sprite": {"type": "string"},
+                "model": {"type": "string"},
+                "has_body": {"type": "integer", "description": "0 or 1"},
+                "body_type": {"type": "integer", "description": "0=static, 1=dynamic, 2=kinematic"},
+            },
+        },
+    },
+    {
+        "name": "eyescire_update_entity",
+        "description": "Modify properties of an existing entity (identified by slot, name, or id) in real time.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slot": {"type": "integer"},
+                "name": {"type": "string", "description": "Current entity name (for lookup)"},
+                "id": {"type": "integer"},
+                "new_name": {"type": "string", "description": "Rename entity"},
+                "kind": {"type": "string"},
+                "x": {"type": "integer"},
+                "y": {"type": "integer"},
+                "z": {"type": "integer"},
+                "w": {"type": "integer"},
+                "h": {"type": "integer"},
+                "depth": {"type": "integer"},
+                "r": {"type": "integer"},
+                "g": {"type": "integer"},
+                "b": {"type": "integer"},
+                "a": {"type": "integer"},
+                "rot": {"type": "integer"},
+                "rot_x": {"type": "integer"},
+                "rot_y": {"type": "integer"},
+                "text": {"type": "string"},
+                "script": {"type": "string"},
+                "sprite": {"type": "string"},
+                "model": {"type": "string"},
+                "has_body": {"type": "integer"},
+                "body_type": {"type": "integer"},
+                "density": {"type": "number"},
+                "friction": {"type": "number"},
+                "restitution": {"type": "number"},
+                "is_camera": {"type": "integer"},
+                "parent": {"type": "integer", "description": "Parent slot (-1 for root)"},
+                "selected": {"type": "integer"},
+            },
+        },
+    },
+    {
+        "name": "eyescire_delete_entity",
+        "description": "Delete an entity (and its children) by slot, name, or id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slot": {"type": "integer"},
+                "name": {"type": "string"},
+                "id": {"type": "integer"},
+            },
+        },
+    },
+    {
+        "name": "eyescire_select_entity",
+        "description": "Select an entity in the live editor viewport/hierarchy.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slot": {"type": "integer"},
+                "name": {"type": "string"},
+                "id": {"type": "integer"},
+                "clear_others": {"type": "integer", "default": 1},
+            },
+        },
+    },
+    {
+        "name": "eyescire_clear_scene",
+        "description": "Clear all entities from the current scene.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_list_scenes",
+        "description": "List all scenes in the open Eyescire project and which one is active.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_switch_scene",
+        "description": "Switch the live editor to another scene by index or filename/relative path.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "index": {"type": "integer"},
+                "scene": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "eyescire_save_scene",
+        "description": "Save the current scene to disk (defaults to the active scene path).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+        },
+    },
+    {
+        "name": "eyescire_load_scene",
+        "description": "Load a .scene file into the live editor.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "eyescire_physics_control",
+        "description": "Start, stop, or step physics simulation, or update gravity.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["start", "stop", "step"]},
+                "gx": {"type": "number"},
+                "gy": {"type": "number"},
+                "dt": {"type": "number", "default": 0.0166667},
+            },
+        },
+    },
+    {
+        "name": "eyescire_get_logs",
+        "description": "Read recent console log lines from the Eyescire Editor.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "default": 50}},
+        },
+    },
+    {
+        "name": "eyescire_log_message",
+        "description": "Write a message to the Eyescire Editor console log.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"message": {"type": "string"}},
+            "required": ["message"],
+        },
+    },
+    {
+        "name": "eyescire_clear_logs",
+        "description": "Clear the Eyescire Editor console log.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_read_script",
+        "description": "Read a .nxa script from the open project's scripts/ directory.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "Script filename or relative path (e.g. player.nxa)"}},
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "eyescire_write_script",
+        "description": "Write/update a .nxa script in the open project's scripts/ directory (editor hot-reloads it automatically). By default also compiles the script with NexaC and returns the compile result (`compile.ok` and `compile.errors`) so the agent sees Nexa/C++ errors immediately.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Script filename or relative path (e.g. player.nxa)"},
+                "content": {"type": "string", "description": "Full Nexa (.nxa) source code"},
+                "check": {"type": "boolean", "default": True, "description": "Compile the script after writing and return diagnostics"},
+            },
+            "required": ["name", "content"],
+        },
+    },
+    {
+        "name": "eyescire_check_script",
+        "description": "Compile a project script with NexaC (same command the editor uses for Play/Build) without running it, and return compile errors. Returns ok=true when the script builds cleanly.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "Script filename or relative path (e.g. player.nxa)"}},
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "eyescire_open_project",
+        "description": "Open an existing Eyescire project in the editor (same as Open Project in the welcome screen). Saves the current scene first. Fails while Play is running. Returns once the editor has loaded it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "Absolute path to the project folder (must contain project.eye)"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "eyescire_create_project",
+        "description": "Create a new project folder from a template and open it in the editor. Refuses to overwrite a folder that already has project.eye.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Absolute path to the new project folder"},
+                "name": {"type": "string", "description": "Display name (defaults to the folder name)"},
+                "template": {"type": "string", "enum": ["empty", "topdown", "3d"], "default": "empty"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "eyescire_create_scene",
+        "description": "Create a new .scene file in the open project's scenes/ folder and add it to the project. Optionally switch the editor to it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Scene name without folder (letters, digits, spaces, - and _)"},
+                "switch": {"type": "boolean", "default": True, "description": "Make it the active scene"},
+            },
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "eyescire_delete_scene",
+        "description": "Remove a scene from the open project and delete its .scene file. Destructive: requires confirm=true. The last remaining scene cannot be deleted.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scene": {"type": "string", "description": "Project-relative path, e.g. scenes/level_2.scene (use eyescire_list_scenes)"},
+                "index": {"type": "integer", "description": "Scene index instead of path"},
+                "confirm": {"type": "boolean", "description": "Must be true"},
+            },
+            "required": ["confirm"],
+        },
+    },
+    {
+        "name": "eyescire_get_watches",
+        "description": "Read runtime values that scripts publish with eng_watch(name, value) / eng_watch_int(name, value) (e.g. player_hp, score, state). Each entry includes the value and the engine frame it was last set on. Optional exact `name` filter.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "Only return this watch"}},
+        },
+    },
+    {
+        "name": "eyescire_clear_watches",
+        "description": "Remove one script watch (by name) or all of them.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "Watch to remove; omit to clear all"}},
+        },
+    },
+    {
+        "name": "eyescire_play_control",
+        "description": "Control the live Eyescire Editor Play Mode: start, stop, pause, resume, step one frame, or query status.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["start", "stop", "pause", "resume", "step", "status"],
+                    "default": "status",
+                }
+            },
+        },
+    },
+    {
+        "name": "eyescire_input_key",
+        "description": "Inject virtual keyboard input into the running game (e.g. W, A, S, D, Space, Enter, Escape, Left, Right, Up, Down, Shift, Ctrl, F1-F12, or numeric vk).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "key": {"type": "string", "description": "Key name such as W, Space, Left, Escape"},
+                "vk": {"type": "integer", "description": "Optional Win32 VK code (overrides key)"},
+                "action": {"type": "string", "enum": ["tap", "down", "up"], "default": "tap"},
+                "hold_frames": {"type": "integer", "default": 6, "description": "Frames to hold for tap/down (0 = hold until up)"},
+            },
+        },
+    },
+    {
+        "name": "eyescire_input_mouse",
+        "description": "Inject virtual mouse input (move, down, up, click, wheel) in window coordinates.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["move", "down", "up", "click", "wheel"], "default": "click"},
+                "x": {"type": "integer"},
+                "y": {"type": "integer"},
+                "button": {"type": "integer", "default": 0, "description": "0=left, 1=right, 2=middle"},
+                "delta": {"type": "integer", "default": 0, "description": "Scroll wheel delta"},
+            },
+        },
+    },
+    {
+        "name": "eyescire_wait_frames",
+        "description": "Wait for N rendered frames (or ms milliseconds) to elapse in the live engine before continuing a playtest.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "frames": {"type": "integer", "default": 15, "description": "Number of frames to wait"},
+                "ms": {"type": "integer", "description": "Optional wall-clock milliseconds to wait instead of frames"},
+            },
+        },
+    },
+    {
+        "name": "eyescire_capture_screenshot",
+        "description": "Capture a PNG screenshot of the live Eyescire Editor window and return it as an image.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "Optional output PNG path"}},
+        },
+    },
+]
+
+
+def _resolve_script_path(script_name: str) -> Optional[pathlib.Path]:
+    st = engine_rpc({"cmd": "get_state"})
+    if not st.get("ok") or not st.get("project_root"):
+        return None
+    root = pathlib.Path(st["project_root"]).resolve()
+    p = pathlib.Path(script_name)
+    cand = (root / "scripts" / p) if not p.is_absolute() and p.parts[:1] != ("scripts",) else (root / p)
+    cand = cand.resolve()
+    if not str(cand).startswith(str(root)):
+        return None
+    return cand
+
+
+def _engine_lib_path() -> pathlib.Path:
+    """Engine import library the editor links scripts against (build/engine.lib)."""
+    env = os.environ.get("EYESCIRE_ENGINE_LIB")
+    if env:
+        return pathlib.Path(env)
+    repo = pathlib.Path(__file__).resolve().parent.parent
+    return repo / "build" / ("engine.lib" if os.name == "nt" else "libengine.so")
+
+
+def _nexac_argv(extra: List[str]) -> List[str]:
+    # NexaC is a .cmd shim on Windows, so it has to go through cmd /c.
+    if os.name == "nt":
+        return ["cmd", "/c", "NexaC", *extra]
+    return ["NexaC", *extra]
+
+
+def check_script_file(p: pathlib.Path, timeout: float = 180.0) -> Dict[str, Any]:
+    """Compile one script to a throwaway DLL, mirroring the editor's build step."""
+    lib = _engine_lib_path()
+    if not lib.is_file():
+        return {"ok": False, "skipped": True,
+                "errors": [f"Engine library not found at {lib}. Build the engine or set EYESCIRE_ENGINE_LIB."]}
+    tmpdir = pathlib.Path(tempfile.mkdtemp(prefix="eyescire_check_"))
+    try:
+        out_dll = tmpdir / (p.stem + (".dll" if os.name == "nt" else ".so"))
+        cmd = _nexac_argv([str(p), "--dll", "--link", str(lib), "-p", "-o", str(out_dll)])
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=timeout, cwd=str(p.parent))
+        except FileNotFoundError:
+            return {"ok": False, "skipped": True, "errors": ["NexaC was not found on PATH."]}
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "errors": [f"NexaC did not finish within {int(timeout)}s."]}
+        lines = [ln.rstrip() for ln in ((proc.stdout or "") + (proc.stderr or "")).splitlines() if ln.strip()]
+        ok = proc.returncode == 0 and out_dll.is_file()
+        if ok:
+            return {"ok": True, "errors": []}
+        errs = [ln for ln in lines if re.search(r"error|not recognized|failed", ln, re.IGNORECASE)]
+        if not errs:
+            errs = lines[-20:]
+        return {"ok": False, "errors": errs[:40]}
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+EDIT_OPS = {
+    "eyescire_open_project": "open_project",
+    "eyescire_create_project": "create_project",
+    "eyescire_create_scene": "create_scene",
+    "eyescire_delete_scene": "delete_scene",
+}
+# The editor answers these on its next frame; allow for a slow scene save or load.
+EDIT_TIMEOUT = 40.0
+
+
+def _tool_error(msg: str) -> Dict[str, Any]:
+    return {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": msg})}], "isError": True}
+
+
+def call_edit_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Project and scene lifecycle: validated here, executed by the editor's main thread."""
+    cmd = EDIT_OPS[name]
+    payload: Dict[str, Any] = {"cmd": cmd}
+    if cmd == "open_project":
+        p = str(args.get("path", ""))
+        if not p or not pathlib.Path(p).is_absolute():
+            return _tool_error("path must be an absolute folder path")
+        payload["path"] = p
+    elif cmd == "create_project":
+        p = str(args.get("path", ""))
+        if not p or not pathlib.Path(p).is_absolute():
+            return _tool_error("path must be an absolute folder path")
+        if (pathlib.Path(p) / "project.eye").exists():
+            return _tool_error("a project already exists in that folder; use eyescire_open_project")
+        payload["path"] = p
+        payload["name"] = str(args.get("name") or pathlib.Path(p).name)
+        payload["template"] = str(args.get("template", "empty"))
+    elif cmd == "create_scene":
+        base = str(args.get("name", "")).strip()
+        if base.lower().endswith(".scene"):
+            base = base[:-6]
+        if not re.fullmatch(r"[A-Za-z0-9 _-]{1,64}", base):
+            return _tool_error("scene name may only use letters, digits, spaces, '-' and '_'")
+        payload["name"] = base + ".scene"
+        payload["switch"] = 1 if args.get("switch", True) else 0
+    elif cmd == "delete_scene":
+        if args.get("confirm") is not True:
+            return _tool_error("deleting a scene removes its file; pass confirm: true to continue")
+        if args.get("index") is not None:
+            payload["index"] = int(args["index"])
+        elif args.get("scene"):
+            rel = str(args["scene"]).replace("\\", "/")
+            if not rel.startswith("scenes/"):
+                rel = "scenes/" + rel
+            payload["scene"] = rel
+        else:
+            return _tool_error("give either scene (project-relative path) or index")
+    res = engine_rpc(payload, timeout=EDIT_TIMEOUT)
+    return {"content": [{"type": "text", "text": json.dumps(res, indent=2)}], "isError": not res.get("ok", False)}
+
+
+def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    if name in EDIT_OPS:
+        return call_edit_tool(name, args)
+
+    if name == "eyescire_check_script":
+        p = _resolve_script_path(args.get("name", ""))
+        if not p or not p.is_file():
+            return {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": "Script not found or no project open"})}], "isError": True}
+        res = check_script_file(p)
+        res["script"] = str(p)
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2)}], "isError": not res["ok"]}
+
+    if name == "eyescire_read_script":
+        p = _resolve_script_path(args.get("name", ""))
+        if not p or not p.is_file():
+            return {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": "Script not found or no project open"})}], "isError": True}
+        return {"content": [{"type": "text", "text": p.read_text(encoding="utf-8", errors="replace")}]}
+
+    if name == "eyescire_write_script":
+        p = _resolve_script_path(args.get("name", ""))
+        if not p:
+            return {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": "No project open or invalid script path"})}], "isError": True}
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(args.get("content", ""), encoding="utf-8")
+        out: Dict[str, Any] = {"ok": True, "path": str(p)}
+        if args.get("check", True):
+            out["compile"] = check_script_file(p)
+            out["compiled"] = out["compile"]["ok"]
+        return {"content": [{"type": "text", "text": json.dumps(out, indent=2)}]}
+
+    if name == "eyescire_wait_frames":
+        if args.get("ms") is not None:
+            ms = max(0, min(30000, int(args["ms"])))
+            time.sleep(ms / 1000.0)
+            st = engine_rpc({"cmd": "get_state"})
+            return {"content": [{"type": "text", "text": json.dumps({"ok": True, "waited_ms": ms, "frame": st.get("frame", 0)})}]}
+        target_delta = max(1, min(1800, int(args.get("frames", 15))))
+        st0 = engine_rpc({"cmd": "get_state"})
+        if not st0.get("ok"):
+            return {"content": [{"type": "text", "text": json.dumps(st0)}], "isError": True}
+        f0 = int(st0.get("frame", 0))
+        deadline = time.monotonic() + 15.0
+        f_cur = f0
+        while f_cur < f0 + target_delta and time.monotonic() < deadline:
+            time.sleep(0.015)
+            st = engine_rpc({"cmd": "get_state"})
+            if not st.get("ok"):
+                break
+            f_cur = int(st.get("frame", f_cur))
+        return {"content": [{"type": "text", "text": json.dumps({"ok": True, "start_frame": f0, "end_frame": f_cur, "elapsed_frames": f_cur - f0})}]}
+
+    if name == "eyescire_capture_screenshot":
+        payload = {"cmd": "capture_screenshot"}
+        if args.get("path"):
+            payload["path"] = args["path"]
+        res = engine_rpc(payload)
+        if not res.get("ok"):
+            return {"content": [{"type": "text", "text": json.dumps(res)}], "isError": True}
+        out_path = pathlib.Path(res["path"])
+        content: List[Dict[str, Any]] = [{"type": "text", "text": json.dumps(res)}]
+        if out_path.is_file():
+            b64 = base64.b64encode(out_path.read_bytes()).decode("ascii")
+            content.append({"type": "image", "data": b64, "mimeType": "image/png"})
+        return {"content": content}
+
+    if not name.startswith("eyescire_"):
+        return {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": f"Unknown tool: {name}"})}], "isError": True}
+
+    cmd = name[len("eyescire_"):]
+    payload = dict(args or {})
+    payload["cmd"] = cmd
+    res = engine_rpc(payload)
+    return {
+        "content": [{"type": "text", "text": json.dumps(res, indent=2)}],
+        "isError": not bool(res.get("ok", False)),
+    }
+
+
+def write_msg(msg: Dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(msg, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def main() -> None:
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            req = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+
+        req_id = req.get("id")
+        method = req.get("method", "")
+        params = req.get("params") or {}
+
+        # Notifications have no id -> no response required
+        if req_id is None:
+            continue
+
+        if method == "initialize":
+            write_msg({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                },
+            })
+        elif method == "ping":
+            write_msg({"jsonrpc": "2.0", "id": req_id, "result": {}})
+        elif method == "tools/list":
+            write_msg({"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
+        elif method == "tools/call":
+            try:
+                result = call_tool(params.get("name", ""), params.get("arguments") or {})
+            except Exception as exc:  # one bad tool call must not take the whole server down
+                result = {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": f"Tool failed: {exc}"})}], "isError": True}
+            write_msg({"jsonrpc": "2.0", "id": req_id, "result": result})
+        else:
+            write_msg({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": f"Method not found: {method}"},
+            })
+
+
+if __name__ == "__main__":
+    main()

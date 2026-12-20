@@ -428,6 +428,12 @@ EYESCIRE_API int engine_hit_at(int x, int y);  /* topmost slot at point or -1 */
 
 EYESCIRE_API void        engine_log(const char* msg);
 EYESCIRE_API void        engine_alert(const char* title, const char* msg);
+EYESCIRE_API int         engine_mcp_take_play_cmd();
+EYESCIRE_API void        engine_mcp_set_play_state(int playing, int paused);
+EYESCIRE_API void        engine_watch_set(const char* name, const char* value);
+EYESCIRE_API const char* engine_mcp_edit_take();
+EYESCIRE_API const char* engine_mcp_edit_arg(int i);
+EYESCIRE_API void        engine_mcp_edit_done(int ok, const char* message);
 EYESCIRE_API int         engine_log_count();
 EYESCIRE_API const char* engine_log_get(int i);  /* i == 0 is oldest in window */
 EYESCIRE_API void        engine_log_clear();

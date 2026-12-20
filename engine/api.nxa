@@ -456,6 +456,12 @@ extern "C" int    engine_hit_at(int, int);
 
 extern "C" void        engine_log(const char*);
 extern "C" void        engine_alert(const char*, const char*);
+extern "C" int         engine_mcp_take_play_cmd();
+extern "C" void        engine_mcp_set_play_state(int, int);
+extern "C" void        engine_watch_set(const char*, const char*);
+extern "C" const char* engine_mcp_edit_take();
+extern "C" const char* engine_mcp_edit_arg(int);
+extern "C" void        engine_mcp_edit_done(int, const char*);
 extern "C" int         engine_log_count();
 extern "C" const char* engine_log_get(int);
 extern "C" void        engine_log_clear();
@@ -1770,6 +1776,18 @@ fn eng_log_get(i: int): string {
     return s;
 }
 fn eng_log_clear() { inline_cpp! { engine_log_clear(); } }
+fn eng_mcp_take_play_cmd(): int { let r: int = 0; inline_cpp! { r = engine_mcp_take_play_cmd(); } return r; }
+fn eng_mcp_set_play_state(playing: int, paused: int) { inline_cpp! { engine_mcp_set_play_state(playing, paused); } }
+
+// Publish a named runtime value for agents to read over MCP (get_watches).
+// Example: eng_watch("player_hp", "3");  eng_watch_int("score", score);
+// Editor side of MCP project/scene operations (see mcp_bridge.inl).
+fn eng_mcp_edit_take(): string { let s: string = ""; inline_cpp! { s = engine_mcp_edit_take(); } return s; }
+fn eng_mcp_edit_arg(i: int): string { let s: string = ""; inline_cpp! { s = engine_mcp_edit_arg(i); } return s; }
+fn eng_mcp_edit_done(ok: int, msg: string) { inline_cpp! { engine_mcp_edit_done(ok, msg.c_str()); } }
+
+fn eng_watch(name: string, value: string) { inline_cpp! { engine_watch_set(name.c_str(), value.c_str()); } }
+fn eng_watch_int(name: string, value: int) { inline_cpp! { engine_watch_set(name.c_str(), std::to_string(value).c_str()); } }
 
 // ----- scene serialization --------------------------------------------------
 

@@ -3366,6 +3366,35 @@ static void ensure_ov_dib(int w, int h) {
     g_ovH = h;
 }
 
+static void ensure_ov_window() {
+    if (g_ov && IsWindow(g_ov)) return;
+    static bool reg = false;
+    if (!reg) {
+        WNDCLASSEXA wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = DefWindowProcA;
+        wc.hInstance = GetModuleHandleA(nullptr);
+        wc.lpszClassName = "EyescireOverlay";
+        RegisterClassExA(&wc);
+        reg = true;
+    }
+    g_ov = CreateWindowExA(
+        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+        "EyescireOverlay", "", WS_POPUP,
+        0, 0, 16, 16, g.hwnd, nullptr, GetModuleHandleA(nullptr), nullptr);
+}
+
+extern "C" void r3d_overlay_sync_pos() {
+    if (!g_ov || !IsWindow(g_ov) || !IsWindowVisible(g_ov)) return;
+    if (!g.hwnd || IsIconic(g.hwnd) || !IsWindowVisible(g.hwnd)) {
+        ShowWindow(g_ov, SW_HIDE);
+        return;
+    }
+    POINT pt{ r3d::C.sx, r3d::C.sy };
+    ClientToScreen(g.hwnd, &pt);
+    SetWindowPos(g_ov, nullptr, pt.x, pt.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 void r3d::overlay_present() {
     if (!g_glFrame) {
         glb::hide_view();
@@ -3374,10 +3403,14 @@ void r3d::overlay_present() {
         return;
     }
     g_glFrame = false;
-    if (!g.hwnd || T.w < 2 || T.h < 2) { view_hole(0, 0, 0, 0, 0); return; }
+    if (!g.hwnd || T.w < 2 || T.h < 2) {
+        if (g_ov && IsWindowVisible(g_ov)) ShowWindow(g_ov, SW_HIDE);
+        view_hole(0, 0, 0, 0, 0);
+        return;
+    }
     view_hole(1, C.sx, C.sy, T.w, T.h);
     ensure_ov_dib(T.w, T.h);
-    const void* bits = nullptr;
+    bool any = false;
     if (g_ovBits) {
         /* A panel clip still selected here would copy only that panel, so a
            menu drawn across the view would lose its fill inside the picture. */
@@ -3388,15 +3421,32 @@ void r3d::overlay_present() {
         auto* px = (uint32_t*)g_ovBits;
         uint32_t key = ((uint32_t)g_frameClearR << 16) | ((uint32_t)g_frameClearG << 8) | (uint32_t)g_frameClearB;
         int n = T.w * T.h;
-        bool any = false;
         for (int i = 0; i < n; ++i) {
             uint32_t p = px[i] & 0x00FFFFFFu;
             if (p == key) px[i] = 0;
             else { px[i] = p | 0xFF000000u; any = true; }
         }
-        if (any) bits = g_ovBits;
     }
-    glb::show_window(bits, T.w, T.h);
+    /* Present the 3D scene without running HUD/popups through Filament's ACES
+       tone-mapper, then composite the exact GDI overlay pixels via DWM. */
+    glb::show_window(nullptr, T.w, T.h);
+    if (any && !IsIconic(g.hwnd) && IsWindowVisible(g.hwnd)) {
+        ensure_ov_window();
+        if (g_ov) {
+            POINT ptDst{ C.sx, C.sy };
+            ClientToScreen(g.hwnd, &ptDst);
+            POINT ptSrc{ 0, 0 };
+            SIZE sz{ T.w, T.h };
+            BLENDFUNCTION bf{};
+            bf.BlendOp = AC_SRC_OVER;
+            bf.SourceConstantAlpha = 255;
+            bf.AlphaFormat = AC_SRC_ALPHA;
+            if (!IsWindowVisible(g_ov)) ShowWindow(g_ov, SW_SHOWNOACTIVATE);
+            UpdateLayeredWindow(g_ov, nullptr, &ptDst, &sz, g_ovDC, &ptSrc, 0, &bf, ULW_ALPHA);
+        }
+    } else if (g_ov && IsWindowVisible(g_ov)) {
+        ShowWindow(g_ov, SW_HIDE);
+    }
 }
 #else
 void r3d::overlay_present() {}

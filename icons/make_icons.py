@@ -616,10 +616,16 @@ def build_all():
     ic.save("button")
 
     ic = Icon()
-    ic.gfill_rrect((3.2, 8.6, 20.8, 19.2), 2.0)
-    ic.gfill_rrect((7.6, 5.4, 14.6, 10.2), 1.1)
-    ic.gpunch_ellipse((8.2, 10.0, 15.8, 17.6))
-    ic.gring((9.3, 11.1, 14.7, 16.5), 1.15)
+    # Option 4: DSLR / Front Lens (trapezoid prism hump + rounded body + circular lens + pupil)
+    ic.fill_poly([
+        (px(7.2), px(7.6)),
+        (px(9.0), px(4.6)),
+        (px(15.0), px(4.6)),
+        (px(16.8), px(7.6)),
+    ])
+    ic.gfill_rrect((2.8, 7.2, 21.2, 19.6), 2.5)
+    ic.gpunch_ellipse((8.0, 9.2, 16.0, 17.2))
+    ic.gfill_ellipse((9.8, 11.0, 14.2, 15.4))
     ic.save("camera")
 
     ic = Icon()

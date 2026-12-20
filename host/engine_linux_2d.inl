@@ -82,6 +82,8 @@ static void env_reset();
 static int env_try_load_line(const std::string& line);
 static void env_apply_day();
 static void part_reset();
+static void mcp_tick();
+static void mcp_shutdown();
 namespace r3d { void overlay_present(); void ent_maps_invalidate(); }
 extern "C" void engine_tilemap_destroy();
 extern "C" void engine_music_stop();
@@ -102,6 +104,7 @@ extern "C" int engine_init(int w, int h, const char* title) {
 }
 
 extern "C" void engine_shutdown() {
+    mcp_shutdown();
     sfx_shutdown();
     engine_music_stop();
     engine_tilemap_destroy();
@@ -117,6 +120,8 @@ extern "C" void engine_shutdown() {
 }
 
 extern "C" int engine_pump() {
+    mcp_tick();
+    if (!eyescire_linux::g_lx.dpy) return g.quit ? 0 : 1;
     if (!eyescire_linux::poll()) {
         g.quit = true;
         return 0;

@@ -8,6 +8,8 @@
 #endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <mmsystem.h>
 #include <commdlg.h>
@@ -868,6 +870,8 @@ static void compose_frame() {
     }
 }
 
+extern "C" void r3d_overlay_sync_pos();
+
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CLOSE:
@@ -875,9 +879,16 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g.quit = true;
             return 0;
 
+        case WM_MOVE:
+        case WM_WINDOWPOSCHANGED:
+            r3d_overlay_sync_pos();
+            if (msg == WM_MOVE) return 0;
+            break;
+
         case WM_SIZE:
             release_front_buffer();
             update_display_layout();
+            r3d_overlay_sync_pos();
             return 0;
 
         case WM_LBUTTONDBLCLK:
@@ -1315,8 +1326,11 @@ static void env_reset();
 static void env_apply_day();
 static void env_save_header(std::ostream& f);
 static int  env_try_load_line(const std::string& line);
+static void mcp_tick();
+static void mcp_shutdown();
 
 extern "C" void engine_shutdown() {
+    mcp_shutdown();
     engine_music_stop();
     sfx_shutdown();
     engine_tilemap_destroy();
@@ -1374,6 +1388,7 @@ extern "C" int engine_pump() {
         DispatchMessageA(&msg);
         if (g.quit) break;
     }
+    if (!g.quit) mcp_tick();
     return g.quit ? 0 : 1;
 }
 
@@ -2200,13 +2215,14 @@ static Gdiplus::Bitmap* tint_bitmap(int id, Gdiplus::Bitmap* src, int w, int h, 
                     const unsigned char* row = sp + (size_t)yy * sd.Stride;
                     for (int xx = x0; xx < x1; ++xx, ++n) {
                         const unsigned char* p = row + (size_t)xx * 4; /* BGRA */
-                        sumB += p[0]; sumG += p[1]; sumR += p[2]; sumA += p[3];
+                        unsigned long pa = p[3];
+                        sumB += p[0] * pa; sumG += p[1] * pa; sumR += p[2] * pa; sumA += pa;
                     }
                 }
                 unsigned int a = (unsigned int)(sumA / n);
-                unsigned int cr = (unsigned int)((sumR / n) * (unsigned long)r / 255);
-                unsigned int cg = (unsigned int)((sumG / n) * (unsigned long)g / 255);
-                unsigned int cb = (unsigned int)((sumB / n) * (unsigned long)b / 255);
+                unsigned int cr = sumA ? (unsigned int)((sumR / sumA) * (unsigned long)r / 255) : 0;
+                unsigned int cg = sumA ? (unsigned int)((sumG / sumA) * (unsigned long)g / 255) : 0;
+                unsigned int cb = sumA ? (unsigned int)((sumB / sumA) * (unsigned long)b / 255) : 0;
                 unsigned char* d = dp + (size_t)oy * dd.Stride + (size_t)ox * 4;
                 d[0] = (unsigned char)(cb * a / 255); /* premultiplied BGRA */
                 d[1] = (unsigned char)(cg * a / 255);
@@ -12709,3 +12725,4 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "particles.inl"
 #include "environ.inl"
 #include "render3d.inl"
+#include "mcp_bridge.inl"

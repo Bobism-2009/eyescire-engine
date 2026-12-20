@@ -14,7 +14,7 @@
 #include "../engine/color.nxa"
 #include "../engine/rect.nxa"
 #include "../engine/timing.nxa"
-#include "../engine/ui.nxa"
+#include "../engine/ui_canvas.nxa"
 #include "../engine/shape3d.nxa"
 
 let WIN_W: int = 1280;
