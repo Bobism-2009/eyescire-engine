@@ -346,6 +346,8 @@ let compile_current: string = "";
 let compile_target:  string = "play";
 let compile_failed:  int    = 0;
 let force_rebuild:   int    = 0;   /* 1 = ignore mtime cache for the next compile_begin */
+let mcp_last_build_error: string = "";
+let mcp_export_pending:   int    = 0;
 
 let console_scroll: int = 0;
 
@@ -1261,14 +1263,43 @@ fn mcp_op_delete_scene(rel: string, index_text: string) {
     else                              eng_mcp_edit_done(0, "delete failed for " + name);
 }
 
+fn mcp_export_finish(ok: int, msg: string) {
+    if (mcp_export_pending == 0) return;
+    mcp_export_pending = 0;
+    if (ok == 0 && msg.len() > 0) {
+        mcp_last_build_error = msg;
+        eng_mcp_set_build_state(compile_active, mcp_last_build_error);
+    }
+    eng_mcp_edit_done(ok, msg);
+}
+
+fn mcp_op_export_project(preset_s: string, dest: string) {
+    let why: string = mcp_block_reason();
+    if (why.len() > 0) { eng_mcp_edit_done(0, why); return; }
+    if (proj_loaded() == 0) { eng_mcp_edit_done(0, "no project is open"); return; }
+    let preset: int = 0;
+    if (preset_s == "web" || preset_s == "html" || preset_s == "1") preset = 1;
+    else if (preset_s != "desktop" && preset_s != "windows" && preset_s != "0" && preset_s.len() > 0) {
+        eng_mcp_edit_done(0, "unknown export preset '" + preset_s + "' (use desktop or web)");
+        return;
+    }
+    export_preset = preset;
+    if (dest.len() > 0) export_dest = dest;
+    else                export_dest = export_default_dir(preset);
+    mcp_export_pending = 1;
+    if (preset == 1) build_web_begin();
+    else             build_game_begin();
+}
+
 fn mcp_edit_dispatch() {
     let op: string = eng_mcp_edit_take();
     if (op.len() == 0) return;
-    if (op == "open_project")        mcp_op_open_project(eng_mcp_edit_arg(0));
-    else if (op == "create_project") mcp_op_create_project(eng_mcp_edit_arg(0), eng_mcp_edit_arg(1), eng_mcp_edit_arg(2));
-    else if (op == "create_scene")   mcp_op_create_scene(eng_mcp_edit_arg(0), eng_mcp_edit_arg(1));
-    else if (op == "delete_scene")   mcp_op_delete_scene(eng_mcp_edit_arg(0), eng_mcp_edit_arg(1));
-    else                             eng_mcp_edit_done(0, "unknown editor operation: " + op);
+    if (op == "open_project")          mcp_op_open_project(eng_mcp_edit_arg(0));
+    else if (op == "create_project")   mcp_op_create_project(eng_mcp_edit_arg(0), eng_mcp_edit_arg(1), eng_mcp_edit_arg(2));
+    else if (op == "create_scene")     mcp_op_create_scene(eng_mcp_edit_arg(0), eng_mcp_edit_arg(1));
+    else if (op == "delete_scene")     mcp_op_delete_scene(eng_mcp_edit_arg(0), eng_mcp_edit_arg(1));
+    else if (op == "export_project")   mcp_op_export_project(eng_mcp_edit_arg(0), eng_mcp_edit_arg(1));
+    else                               eng_mcp_edit_done(0, "unknown editor operation: " + op);
 }
 
 fn save_active_scene() {
@@ -1587,7 +1618,7 @@ let welcome_action: string = "recent";  /* recent | new | open | about */
 let welcome_recent_scroll: int = 0;
 let welcome_search: string = "";
 
-let EYESCIRE_VERSION: string = "0.2.0";
+let EYESCIRE_VERSION: string = "0.3.0";
 
 fn welcome_bg() {
     draw_fill_rect(rect(0, 0, WIN_W, WIN_H), col_ui_bg());
@@ -2134,11 +2165,13 @@ fn compile_script_index(i: int): int {
         let nlines: int = len(lines);
         let shown: int = 0;
         let k: int = 0;
+        let first_err: string = "";
         while (k < nlines && shown < 12) {
             let ln: string = lines[k];
             if (match_substr(ln, "error") == 1 || match_substr(ln, "Error") == 1
                 || match_substr(ln, "not recognized") == 1) {
                 eng_log("    " + ln);
+                if (first_err.len() == 0) first_err = ln;
                 shown = shown + 1;
             }
             k = k + 1;
@@ -2147,10 +2180,16 @@ fn compile_script_index(i: int): int {
             k = 0;
             while (k < nlines && k < 12) {
                 let ln2: string = lines[k];
-                if (ln2.len() > 0) eng_log("    " + ln2);
+                if (ln2.len() > 0) {
+                    eng_log("    " + ln2);
+                    if (first_err.len() == 0) first_err = ln2;
+                }
                 k = k + 1;
             }
         }
+        if (first_err.len() > 0) mcp_last_build_error = proj_script_name(i) + ": " + first_err;
+        else                     mcp_last_build_error = "compile failed: " + proj_script_name(i);
+        eng_mcp_set_build_state(compile_active, mcp_last_build_error);
         return 0;
     }
     eng_log("[build] ok " + proj_script_name(i));
@@ -2167,18 +2206,23 @@ fn compile_begin(target: string) {
     proj_rescan_scripts();
     let n: int = proj_script_count();
     compile_target = target;
+    mcp_last_build_error = "";
     /* release every script DLL so the linker can overwrite bin/*.dll. */
     eng_dll_unload_all();
     if (n == 0) {
         compile_active = 0;
+        eng_mcp_set_build_state(0, "");
         if (target == "play") play_pending = 1;
         else if (target == "export") do_export();
         return;
     }
     /* scripts link against engine.lib next to the editor */
     if (eng_fs_exists(eng_engine_lib()) == 0) {
-        eng_log("[build] can't compile scripts: engine.lib is missing next to the editor (" + eng_engine_lib() + ")");
+        mcp_last_build_error = "engine.lib is missing next to the editor (" + eng_engine_lib() + ")";
+        eng_mcp_set_build_state(0, mcp_last_build_error);
+        eng_log("[build] can't compile scripts: " + mcp_last_build_error);
         dock_tab = "console";
+        if (target == "export") mcp_export_finish(0, mcp_last_build_error);
         return;
     }
     compile_active  = 1;
@@ -2186,6 +2230,7 @@ fn compile_begin(target: string) {
     compile_total   = n;
     compile_failed  = 0;
     compile_current = proj_script_name(0);
+    eng_mcp_set_build_state(1, "");
 }
 
 fn compile_overlay_draw() {
@@ -2230,6 +2275,7 @@ fn compile_step() {
     if (compile_index >= compile_total) {
         compile_active = 0;
         force_rebuild  = 0;     /* one-shot: clears after each build cycle */
+        eng_mcp_set_build_state(0, mcp_last_build_error);
         if (compile_failed == 0) {
             if      (compile_target == "play")   play_pending = 1;
             else if (compile_target == "export") do_export();
@@ -2237,6 +2283,7 @@ fn compile_step() {
             eng_log("[build] one or more scripts failed - nothing was played or exported.");
             dock_tab = "console";
             console_scroll = 0;
+            if (compile_target == "export") mcp_export_finish(0, "script build failed: " + mcp_last_build_error);
         }
         return;
     }
@@ -8276,6 +8323,12 @@ fn play_snap_to_camera() {
         return;
     }
     let v: Rect = game_view_rect();
+    if (v.w < 4 || v.h < 4) {
+        cam_x = 0.0;
+        cam_y = 0.0;
+        cam_zoom = 1.0;
+        return;
+    }
     let ex: int = ent_x(cam_slot);
     let ey: int = ent_y(cam_slot);
     let ew: int = ent_w(cam_slot);
@@ -8283,19 +8336,21 @@ fn play_snap_to_camera() {
     if (ew < 4) ew = 4;
     if (eh < 4) eh = 4;
     /* Pin the camera's outer rect to the viewport: one axis fills edge-to-edge,
-     * the other is centered (cropped if aspects differ). */
-    let zoom_x: float = v.w / ew;
-    let zoom_y: float = v.h / eh;
+     * the other is centered (cropped if aspects differ). Use float division and
+     * clamp cam_zoom BEFORE dividing so cam_x / cam_y can never become -inf. */
+    let zoom_x: float = (v.w * 1.0) / ew;
+    let zoom_y: float = (v.h * 1.0) / eh;
     if (v.w * eh <= v.h * ew) {
         cam_zoom = zoom_x;
+        if (cam_zoom < 0.05) cam_zoom = 0.05;
         cam_x = ex;
         cam_y = ey + eh / 2.0 - v.h / (2.0 * cam_zoom);
     } else {
         cam_zoom = zoom_y;
+        if (cam_zoom < 0.05) cam_zoom = 0.05;
         cam_x = ex + ew / 2.0 - v.w / (2.0 * cam_zoom);
         cam_y = ey;
     }
-    if (cam_zoom < 0.05) cam_zoom = 0.05;
 }
 
 fn camera_gizmo_color(slot: int): Color {
@@ -15416,6 +15471,7 @@ fn do_export_web() {
     if (eng_fs_exists(tpl) == 0) {
         eng_log("[web] templates missing at " + tpl);
         eng_log("[web] expected export/web/ next to the engine repo");
+        mcp_export_finish(0, "web templates missing at " + tpl);
         return;
     }
 
@@ -15430,19 +15486,19 @@ fn do_export_web() {
     eng_fs_make_dir(proj_path_join(web_dir, "scripts"));
 
     if (eng_fs_copy_file(proj_path_join(tpl, "index.html"), proj_path_join(web_dir, "index.html")) == 0) {
-        eng_log("[web] FAILED to copy index.html"); return;
+        eng_log("[web] FAILED to copy index.html"); mcp_export_finish(0, "failed to copy index.html"); return;
     }
     if (eng_fs_copy_file(proj_path_join(tpl, "game.html"), proj_path_join(web_dir, "game.html")) == 0) {
-        eng_log("[web] FAILED to copy game.html"); return;
+        eng_log("[web] FAILED to copy game.html"); mcp_export_finish(0, "failed to copy game.html"); return;
     }
     if (eng_fs_copy_file(proj_path_join(tpl, "EyescirePlayer.js"), proj_path_join(web_dir, "EyescirePlayer.js")) == 0) {
-        eng_log("[web] FAILED to copy EyescirePlayer.js"); return;
+        eng_log("[web] FAILED to copy EyescirePlayer.js"); mcp_export_finish(0, "failed to copy EyescirePlayer.js"); return;
     }
     if (eng_fs_copy_file(proj_path_join(tpl, "boot.js"), proj_path_join(web_dir, "boot.js")) == 0) {
-        eng_log("[web] FAILED to copy boot.js"); return;
+        eng_log("[web] FAILED to copy boot.js"); mcp_export_finish(0, "failed to copy boot.js"); return;
     }
     if (eng_fs_copy_file(proj_path_join(tpl, "planck.min.js"), proj_path_join(web_dir, "planck.min.js")) == 0) {
-        eng_log("[web] FAILED to copy planck.min.js (physics)"); return;
+        eng_log("[web] FAILED to copy planck.min.js (physics)"); mcp_export_finish(0, "failed to copy planck.min.js"); return;
     }
 
     let trim: int = pref_int("export_used", 1);
@@ -15451,6 +15507,7 @@ fn do_export_web() {
 
     if (web_write_game_data(web_dir) == 0) {
         eng_log("[web] FAILED to export scene data");
+        mcp_export_finish(0, "failed to export scene data");
         return;
     }
 
@@ -15474,8 +15531,9 @@ fn do_export_web() {
 
     eng_log("[web] DONE -> " + proj_path_join(web_dir, "index.html"));
     eng_log("[web] Tip: run a local server in the web folder (e.g. npx serve .)");
-    if (pref_int("export_open_folder", 1) == 1) eng_run_command("explorer \"" + web_dir + "\"");
+    if (mcp_export_pending == 0 && pref_int("export_open_folder", 1) == 1) eng_run_command("explorer \"" + web_dir + "\"");
     export_dest = "";
+    mcp_export_finish(1, "exported web build to " + web_dir);
 }
 
 /* EyescirePlayer3D.exe (examples/player3d.nxa), next to the editor */
@@ -16573,11 +16631,14 @@ fn extdev_draw() {
 fn build_game_begin() {
     if (proj_loaded() == 0) {
         eng_log("[export] no project open");
+        mcp_export_finish(0, "no project open");
         return;
     }
     if (scene_render3d() == 1) {
         if (eng_fs_exists(player3d_exe_path()) == 0) {
-            eng_log("[export] EyescirePlayer3D.exe not found at " + player3d_exe_path() + " (rebuild with build.cmd)");
+            let em: string = "EyescirePlayer3D.exe not found at " + player3d_exe_path() + " (rebuild with build.cmd)";
+            eng_log("[export] " + em);
+            mcp_export_finish(0, em);
             return;
         }
         save_active_scene();
@@ -16586,13 +16647,17 @@ fn build_game_begin() {
     }
     let launcher: string = eng_runtime_exe_path();
     if (eng_fs_exists(launcher) == 0) {
-        eng_log("[export] EyescirePlayer.exe not found at " + launcher);
+        let em: string = "EyescirePlayer.exe not found at " + launcher;
+        eng_log("[export] " + em);
         eng_log("[export] (rebuild with build.cmd: it makes EyescirePlayer.exe and EyescirePlayer.dll)");
+        mcp_export_finish(0, em);
         return;
     }
     let player_dll: string = eng_player_dll_path();
     if (eng_fs_exists(player_dll) == 0) {
-        eng_log("[export] EyescirePlayer.dll not found at " + player_dll);
+        let em: string = "EyescirePlayer.dll not found at " + player_dll;
+        eng_log("[export] " + em);
+        mcp_export_finish(0, em);
         return;
     }
     save_active_scene();
@@ -16641,6 +16706,10 @@ fn export_set_console(path: string, on: int): int {
 fn export_fail(msg: string) {
     eng_log("[export] " + msg);
     dock_tab = "console";
+    if (mcp_export_pending == 1) {
+        mcp_export_finish(0, msg);
+        return;
+    }
     inline_cpp! {
         engine_alert("Eyescire Export", msg.c_str());
     }
@@ -16755,7 +16824,7 @@ fn do_export() {
     let manifest_src: string = proj_path_join(root, "project.eye");
     let manifest_dst: string = proj_path_join(dist_dir, "project.eye");
     if (eng_content_ship_file(manifest_src, manifest_dst, enc) == 0) {
-        eng_log("[export] FAILED to copy project.eye"); return;
+        export_fail("FAILED to copy project.eye"); return;
     }
 
     let trim: int = pref_int("export_used", 1);
@@ -16816,8 +16885,9 @@ fn do_export() {
     if (eng_fs_exists(logo_src) == 1) eng_fs_copy_file(logo_src, proj_path_join(icons_dst, "eyescire.png"));
 
     eng_log("[export] DONE -> " + runtime_dst);
-    if (pref_int("export_open_folder", 1) == 1) eng_run_command("explorer \"" + dist_dir + "\"");
+    if (mcp_export_pending == 0 && pref_int("export_open_folder", 1) == 1) eng_run_command("explorer \"" + dist_dir + "\"");
     export_dest = "";
+    mcp_export_finish(1, "exported desktop build to " + runtime_dst);
 }
 
 /* ----- toolbar pill button helpers ----- */
@@ -18420,6 +18490,7 @@ fn edit_frame() {
     let mcp_playing: int = 0;
     if (app_state == "play") mcp_playing = 1;
     eng_mcp_set_play_state(mcp_playing, play_paused);
+    eng_mcp_set_build_state(compile_active, mcp_last_build_error);
     let mcp_pcmd: int = eng_mcp_take_play_cmd();
     /* Same path as the toolbar Play button: save, compile scripts to bin/, then
        the main loop enters play (so scripts written over MCP get rebuilt first). */

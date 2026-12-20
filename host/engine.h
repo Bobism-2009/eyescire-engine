@@ -430,6 +430,7 @@ EYESCIRE_API void        engine_log(const char* msg);
 EYESCIRE_API void        engine_alert(const char* title, const char* msg);
 EYESCIRE_API int         engine_mcp_take_play_cmd();
 EYESCIRE_API void        engine_mcp_set_play_state(int playing, int paused);
+EYESCIRE_API void        engine_mcp_set_build_state(int active, const char* last_error);
 EYESCIRE_API void        engine_watch_set(const char* name, const char* value);
 EYESCIRE_API const char* engine_mcp_edit_take();
 EYESCIRE_API const char* engine_mcp_edit_arg(int i);

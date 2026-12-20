@@ -9428,8 +9428,8 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
     std::string fname = name;
     if (!ends_with(fname, ".prefab")) fname += ".prefab";
     std::string dir = proj_join(g.projRoot, "prefabs");
-    fs::create_directories(dir);
     std::string full = proj_join(dir, fname);
+    fs::create_directories(fs::path(full).parent_path());
     std::ofstream f(full, std::ios::binary);
     if (!f) return 0;
     const Entity& e = g.entities[slot];
@@ -10233,9 +10233,9 @@ extern "C" void engine_project_recent_clear() {
 
 extern "C" void engine_view_set(float cam_x, float cam_y, float zoom,
                                 int view_x, int view_y, int view_w, int view_h) {
-    g.viewCamX = cam_x;
-    g.viewCamY = cam_y;
-    g.viewZoom = (zoom < 0.05f) ? 0.05f : zoom;
+    g.viewCamX = std::isfinite(cam_x) ? cam_x : 0.0f;
+    g.viewCamY = std::isfinite(cam_y) ? cam_y : 0.0f;
+    g.viewZoom = (!std::isfinite(zoom) || zoom < 0.05f) ? 0.05f : zoom;
     g.viewX = view_x;
     g.viewY = view_y;
     g.viewW = view_w;

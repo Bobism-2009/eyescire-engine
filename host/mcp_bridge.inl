@@ -56,6 +56,8 @@ static uint64_t g_frameCount = 0;
 static int  g_playCmd = 0;     /* 1=start, 2=stop, 3=pause, 4=resume, 5=step */
 static int  g_isPlaying = 0;
 static int  g_isPaused  = 0;
+static int  g_compileActive = 0;
+static std::string g_lastBuildError;
 
 /* Virtual keyboard holds injected by MCP (persist across frames until released). */
 static bool g_vkeyHeld[256] = {};
@@ -214,18 +216,19 @@ static int resolve_slot(const std::string& req) {
     return -1;
 }
 
-static std::string entity_to_json(int s) {
+static std::string entity_to_json(int s, bool full = false) {
     const Entity& e = g.entities[s];
-    char buf[512];
+    char buf[768];
     std::string o = "{";
     std::snprintf(buf, sizeof(buf),
         "\"slot\":%d,\"id\":%d,\"parent\":%d,\"x\":%d,\"y\":%d,\"z\":%d,"
         "\"w\":%d,\"h\":%d,\"depth\":%d,\"r\":%d,\"g\":%d,\"b\":%d,\"a\":%d,"
-        "\"rot\":%d,\"rot_x\":%d,\"rot_y\":%d,\"selected\":%s,\"shown\":%s,"
+        "\"rot\":%d,\"rot_x\":%d,\"rot_y\":%d,\"selected\":%s,\"visible\":%s,\"shown\":%s,"
         "\"is_camera\":%s,\"has_body\":%s,\"body_type\":%d",
         s, e.id, e.parentSlot, e.x, e.y, e.z, e.w, e.h, e.depth,
         e.r, e.g, e.b, e.a, e.rotDeg, e.rotX, e.rotY,
         e.selected ? "true" : "false",
+        e.visible ? "true" : "false",
         entity_shown(s) ? "true" : "false",
         e.isCamera ? "true" : "false",
         e.hasBody ? "true" : "false",
@@ -237,8 +240,163 @@ static std::string entity_to_json(int s) {
     o += ",\"script\":" + jesc(e.script);
     o += ",\"sprite\":" + jesc(e.sprite);
     o += ",\"model\":"  + jesc(e.model);
+
+    if (full || e.hasBody) {
+        std::snprintf(buf, sizeof(buf),
+            ",\"density\":%.3f,\"friction\":%.3f,\"restitution\":%.3f,"
+            "\"gravity_scale\":%.3f,\"fixed_rotation\":%s,\"hitbox\":%d",
+            (double)e.density, (double)e.friction, (double)e.restitution,
+            (double)e.gravityScale, e.fixedRotation ? "true" : "false", e.hitbox);
+        o += buf;
+    }
+
+    bool is_light = e.kind.rfind("light_", 0) == 0;
+    if (full || is_light) {
+        std::snprintf(buf, sizeof(buf),
+            ",\"light_intensity\":%d,\"light_range\":%d,\"light_angle\":%d,\"light_tilt\":%d",
+            e.lightIntensity, e.lightRange, e.lightAngle, e.lightTilt);
+        o += buf;
+    }
+
+    bool has_pbr = !e.texAlbedo.empty() || !e.texNormal.empty() || !e.texRough.empty() ||
+                   !e.texMetal.empty() || !e.texHeight.empty() || !e.texAO.empty() ||
+                   e.matRough != 55 || e.matMetal != 0 || e.matBump != 100 || e.matTile != 4;
+    if (full || has_pbr) {
+        std::snprintf(buf, sizeof(buf),
+            ",\"mat_rough\":%d,\"mat_metal\":%d,\"mat_bump\":%d,\"mat_tile\":%d",
+            e.matRough, e.matMetal, e.matBump, e.matTile);
+        o += buf;
+        o += ",\"tex_albedo\":" + jesc(e.texAlbedo);
+        o += ",\"tex_normal\":" + jesc(e.texNormal);
+        o += ",\"tex_rough\":"  + jesc(e.texRough);
+        o += ",\"tex_metal\":"  + jesc(e.texMetal);
+        o += ",\"tex_height\":" + jesc(e.texHeight);
+        o += ",\"tex_ao\":"     + jesc(e.texAO);
+    }
+
+    if (full || !e.sound.empty()) {
+        o += ",\"sound\":" + jesc(e.sound);
+        std::snprintf(buf, sizeof(buf), ",\"sound_loop\":%s,\"sound_range\":%d",
+            e.soundLoop ? "true" : "false", e.soundRange);
+        o += buf;
+    }
+
+    if (full || e.kind == "emitter") {
+        std::snprintf(buf, sizeof(buf),
+            ",\"emit_rate\":%d,\"emit_life\":%d,\"emit_speed\":%d,"
+            "\"emit_spread\":%d,\"emit_size\":%d,\"emit_hd\":%s",
+            e.emitRate, e.emitLife, e.emitSpeed, e.emitSpread, e.emitSize,
+            e.emitHD ? "true" : "false");
+        o += buf;
+    }
+
+    bool has_anim = e.pixel != 0 || e.aa != -1 || e.animCols != 1 || e.animRows != 1 ||
+                    !e.animFrames.empty() || !e.animMotion.empty() || !e.animHover.empty();
+    if (full || has_anim) {
+        std::snprintf(buf, sizeof(buf),
+            ",\"pixel\":%d,\"aa\":%d,\"anim_fps\":%d,\"anim_loop\":%s,\"anim_cols\":%d,\"anim_rows\":%d",
+            e.pixel, e.aa, e.animFps, e.animLoop ? "true" : "false", e.animCols, e.animRows);
+        o += buf;
+        o += ",\"anim_frames\":" + jesc(e.animFrames);
+        o += ",\"anim_motion\":" + jesc(e.animMotion);
+        o += ",\"anim_hover\":"  + jesc(e.animHover);
+    }
+
+    bool has_ui = e.fontPx != 0 || e.uiValue != 0 || e.uiRadius != -1 || e.uiBorder != -1 ||
+                  e.uiAlign != 0 || e.uiShadow != 0 || e.btnToggle != 0 || e.btnToggled != 0 ||
+                  !e.btnScript.empty() || !e.btnFn.empty();
+    if (full || has_ui) {
+        std::snprintf(buf, sizeof(buf),
+            ",\"font_px\":%d,\"ui_value\":%d,\"ui_radius\":%d,\"ui_border\":%d,"
+            "\"ui_align\":%d,\"ui_shadow\":%d,\"btn_toggle\":%s,\"btn_toggled\":%s",
+            e.fontPx, e.uiValue, e.uiRadius, e.uiBorder, e.uiAlign, e.uiShadow,
+            e.btnToggle ? "true" : "false", e.btnToggled ? "true" : "false");
+        o += buf;
+        o += ",\"btn_script\":" + jesc(e.btnScript);
+        o += ",\"btn_fn\":"     + jesc(e.btnFn);
+    }
+
     o += "}";
     return o;
+}
+
+static void apply_entity_props(int s, const std::string& req) {
+    int iv = 0; double dv = 0; std::string sv;
+    if (jget_int(req, "rot", iv))            engine_entity_set_rot(s, iv);
+    if (jget_int(req, "rot_x", iv))          engine_entity_set_rot_x(s, iv);
+    if (jget_int(req, "rot_y", iv))          engine_entity_set_rot_y(s, iv);
+    if (jget_int(req, "visible", iv))        engine_entity_set_visible(s, iv);
+    if (jget_str(req, "text", sv))           engine_entity_set_text(s, sv.c_str());
+    if (jget_str(req, "script", sv))         engine_entity_set_script(s, sv.c_str());
+    if (jget_str(req, "sprite", sv))         engine_entity_set_sprite(s, sv.c_str());
+    if (jget_str(req, "model", sv))          engine_entity_set_model(s, sv.c_str());
+    /* Physics */
+    if (jget_int(req, "has_body", iv))       engine_entity_set_body(s, iv);
+    if (jget_int(req, "body_type", iv))      engine_entity_set_body_type(s, iv);
+    if (jget_num(req, "density", dv))        engine_entity_set_density(s, (float)dv);
+    if (jget_num(req, "friction", dv))       engine_entity_set_friction(s, (float)dv);
+    if (jget_num(req, "restitution", dv))    engine_entity_set_restitution(s, (float)dv);
+    if (jget_num(req, "gravity_scale", dv))  engine_entity_set_gravity_scale(s, (float)dv);
+    if (jget_int(req, "fixed_rotation", iv)) engine_entity_set_fixed_rotation(s, iv);
+    if (jget_int(req, "hitbox", iv))         engine_entity_set_hitbox(s, iv);
+    double vx = 0, vy = 0, vz = 0;
+    bool has_vx = jget_num(req, "vx", vx), has_vy = jget_num(req, "vy", vy), has_vz = jget_num(req, "vz", vz);
+    if (has_vx || has_vy || has_vz) {
+        if (has_vz) engine_entity_set_velocity3(s, (float)vx, (float)vy, (float)vz);
+        else        engine_entity_set_velocity(s, (float)vx, (float)vy);
+    }
+    /* Camera & hierarchy */
+    if (jget_int(req, "is_camera", iv))      engine_entity_set_camera(s, iv);
+    if (jget_int(req, "parent", iv))         engine_entity_set_parent(s, iv);
+    if (jget_int(req, "selected", iv))       engine_entity_set_selected(s, iv);
+    /* Lights */
+    if (jget_int(req, "light_intensity", iv))engine_entity_set_light_intensity(s, iv);
+    if (jget_int(req, "light_range", iv))    engine_entity_set_light_range(s, iv);
+    if (jget_int(req, "light_angle", iv))    engine_entity_set_light_angle(s, iv);
+    if (jget_int(req, "light_tilt", iv))     engine_entity_set_light_tilt(s, iv);
+    /* Materials / PBR */
+    if (jget_str(req, "tex_albedo", sv))     engine_entity_set_tex_albedo(s, sv.c_str());
+    if (jget_str(req, "tex_normal", sv))     engine_entity_set_tex_normal(s, sv.c_str());
+    if (jget_str(req, "tex_rough", sv))      engine_entity_set_tex_rough(s, sv.c_str());
+    if (jget_str(req, "tex_metal", sv))      engine_entity_set_tex_metal(s, sv.c_str());
+    if (jget_str(req, "tex_height", sv))     engine_entity_set_tex_height(s, sv.c_str());
+    if (jget_str(req, "tex_ao", sv))         engine_entity_set_tex_ao(s, sv.c_str());
+    if (jget_int(req, "mat_rough", iv))      engine_entity_set_mat_rough(s, iv);
+    if (jget_int(req, "mat_metal", iv))      engine_entity_set_mat_metal(s, iv);
+    if (jget_int(req, "mat_bump", iv))       engine_entity_set_mat_bump(s, iv);
+    if (jget_int(req, "mat_tile", iv))       engine_entity_set_mat_tile(s, iv);
+    /* Audio */
+    if (jget_str(req, "sound", sv))          engine_entity_set_sound(s, sv.c_str());
+    if (jget_int(req, "sound_loop", iv))     engine_entity_set_sound_loop(s, iv);
+    if (jget_int(req, "sound_range", iv))    engine_entity_set_sound_range(s, iv);
+    /* Emitter */
+    if (jget_int(req, "emit_rate", iv))      engine_entity_set_emit_rate(s, iv);
+    if (jget_int(req, "emit_life", iv))      engine_entity_set_emit_life(s, iv);
+    if (jget_int(req, "emit_speed", iv))     engine_entity_set_emit_speed(s, iv);
+    if (jget_int(req, "emit_spread", iv))    engine_entity_set_emit_spread(s, iv);
+    if (jget_int(req, "emit_size", iv))      engine_entity_set_emit_size(s, iv);
+    if (jget_int(req, "emit_hd", iv))        engine_entity_set_emit_hd(s, iv);
+    /* Animation & rendering */
+    if (jget_int(req, "pixel", iv))          engine_entity_set_pixel(s, iv);
+    if (jget_int(req, "aa", iv))             engine_entity_set_aa(s, iv);
+    if (jget_int(req, "anim_fps", iv))       engine_entity_set_anim_fps(s, iv);
+    if (jget_int(req, "anim_loop", iv))      engine_entity_set_anim_loop(s, iv);
+    if (jget_int(req, "anim_cols", iv))      engine_entity_set_anim_cols(s, iv);
+    if (jget_int(req, "anim_rows", iv))      engine_entity_set_anim_rows(s, iv);
+    if (jget_str(req, "anim_frames", sv))    engine_entity_set_anim_frames(s, sv.c_str());
+    if (jget_str(req, "anim_motion", sv))    engine_entity_set_anim_motion(s, sv.c_str());
+    if (jget_str(req, "anim_hover", sv))     engine_entity_set_anim_hover(s, sv.c_str());
+    /* UI / Buttons */
+    if (jget_int(req, "font_px", iv))        engine_entity_set_font_px(s, iv);
+    if (jget_int(req, "ui_value", iv))       engine_entity_set_ui_value(s, iv);
+    if (jget_int(req, "ui_radius", iv))      engine_entity_set_ui_radius(s, iv);
+    if (jget_int(req, "ui_border", iv))      engine_entity_set_ui_border(s, iv);
+    if (jget_int(req, "ui_align", iv))       engine_entity_set_ui_align(s, iv);
+    if (jget_int(req, "ui_shadow", iv))      engine_entity_set_ui_shadow(s, iv);
+    if (jget_int(req, "btn_toggle", iv))     engine_entity_set_button_toggle(s, iv);
+    if (jget_int(req, "btn_toggled", iv))    engine_entity_set_button_toggled(s, iv);
+    if (jget_str(req, "btn_script", sv))     engine_entity_set_button_script(s, sv.c_str());
+    if (jget_str(req, "btn_fn", sv))         engine_entity_set_button_fn(s, sv.c_str());
 }
 
 static bool save_backbuffer_png(const std::string& path) {
@@ -335,6 +493,9 @@ static std::string handle_request(const std::string& req) {
             finite_or_zero((double)g.viewCamX), finite_or_zero((double)g.viewCamY),
             finite_or_zero((double)g.viewZoom));
         std::string o = buf;
+        o += ",\"compile_active\":";
+        o += g_compileActive ? "true" : "false";
+        o += ",\"last_build_error\":" + jesc(g_lastBuildError);
         o += ",\"project_name\":" + jesc(g.projName);
         o += ",\"project_root\":" + jesc(g.projRoot);
         o += ",\"active_scene\":" + jesc(active_scene);
@@ -350,7 +511,7 @@ static std::string handle_request(const std::string& req) {
             if (!g.entities[s].active) continue;
             if (!first) o.push_back(',');
             first = false;
-            o += entity_to_json(s);
+            o += entity_to_json(s, false);
         }
         o += "]}";
         return o;
@@ -359,7 +520,7 @@ static std::string handle_request(const std::string& req) {
     if (cmd == "get_entity") {
         int s = resolve_slot(req);
         if (s < 0) return "{\"ok\":false,\"error\":\"entity not found\"}";
-        return "{\"ok\":true,\"entity\":" + entity_to_json(s) + "}";
+        return "{\"ok\":true,\"entity\":" + entity_to_json(s, true) + "}";
     }
 
     if (cmd == "create_entity") {
@@ -377,54 +538,36 @@ static std::string handle_request(const std::string& req) {
         if (z != 0) engine_entity_set_z(s, z);
         if (depth > 0) engine_entity_set_depth(s, depth);
         if (a != 255) g.entities[s].a = std::clamp(a, 0, 255);
-        std::string txt, scr, spr, mdl;
-        if (jget_str(req, "text", txt))   engine_entity_set_text(s, txt.c_str());
-        if (jget_str(req, "script", scr)) engine_entity_set_script(s, scr.c_str());
-        if (jget_str(req, "sprite", spr)) engine_entity_set_sprite(s, spr.c_str());
-        if (jget_str(req, "model", mdl))  g.entities[s].model = mdl;
-        int hb = 0, bt = 0;
-        if (jget_int(req, "has_body", hb))  engine_entity_set_body(s, hb);
-        if (jget_int(req, "body_type", bt)) engine_entity_set_body_type(s, bt);
-        return "{\"ok\":true,\"entity\":" + entity_to_json(s) + "}";
+        apply_entity_props(s, req);
+        engine_undo_save_create(s);
+        return "{\"ok\":true,\"entity\":" + entity_to_json(s, true) + "}";
     }
 
     if (cmd == "update_entity") {
         int s = resolve_slot(req);
         if (s < 0) return "{\"ok\":false,\"error\":\"entity not found\"}";
-        int iv = 0; double dv = 0; std::string sv;
-        if (jget_str(req, "new_name", sv)) g.entities[s].name = sv;
-        if (jget_str(req, "kind", sv))     g.entities[s].kind = sv;
+        engine_undo_save_modify(s);
+        int iv = 0; std::string sv;
+        if (jget_str(req, "new_name", sv)) engine_entity_set_name(s, sv.c_str());
+        if (jget_str(req, "kind", sv))     engine_entity_set_kind(s, sv.c_str());
         if (jget_int(req, "x", iv))        engine_entity_set_x(s, iv);
         if (jget_int(req, "y", iv))        engine_entity_set_y(s, iv);
         if (jget_int(req, "z", iv))        engine_entity_set_z(s, iv);
-        if (jget_int(req, "w", iv))        g.entities[s].w = std::max(1, iv);
-        if (jget_int(req, "h", iv))        g.entities[s].h = std::max(1, iv);
+        if (jget_int(req, "w", iv))        engine_entity_set_w(s, std::max(1, iv));
+        if (jget_int(req, "h", iv))        engine_entity_set_h(s, std::max(1, iv));
         if (jget_int(req, "depth", iv))    engine_entity_set_depth(s, iv);
         if (jget_int(req, "r", iv))        g.entities[s].r = std::clamp(iv, 0, 255);
         if (jget_int(req, "g", iv))        g.entities[s].g = std::clamp(iv, 0, 255);
         if (jget_int(req, "b", iv))        g.entities[s].b = std::clamp(iv, 0, 255);
-        if (jget_int(req, "a", iv))        g.entities[s].a = std::clamp(iv, 0, 255);
-        if (jget_int(req, "rot", iv))      engine_entity_set_rot(s, iv);
-        if (jget_int(req, "rot_x", iv))    engine_entity_set_rot_x(s, iv);
-        if (jget_int(req, "rot_y", iv))    engine_entity_set_rot_y(s, iv);
-        if (jget_str(req, "text", sv))     engine_entity_set_text(s, sv.c_str());
-        if (jget_str(req, "script", sv))   engine_entity_set_script(s, sv.c_str());
-        if (jget_str(req, "sprite", sv))   engine_entity_set_sprite(s, sv.c_str());
-        if (jget_str(req, "model", sv))    g.entities[s].model = sv;
-        if (jget_int(req, "has_body", iv)) engine_entity_set_body(s, iv);
-        if (jget_int(req, "body_type", iv))engine_entity_set_body_type(s, iv);
-        if (jget_num(req, "density", dv))  engine_entity_set_density(s, (float)dv);
-        if (jget_num(req, "friction", dv)) engine_entity_set_friction(s, (float)dv);
-        if (jget_num(req, "restitution", dv)) engine_entity_set_restitution(s, (float)dv);
-        if (jget_int(req, "is_camera", iv))engine_entity_set_camera(s, iv);
-        if (jget_int(req, "parent", iv))   engine_entity_set_parent(s, iv);
-        if (jget_int(req, "selected", iv)) engine_entity_set_selected(s, iv);
-        return "{\"ok\":true,\"entity\":" + entity_to_json(s) + "}";
+        if (jget_int(req, "a", iv))        engine_entity_set_alpha(s, iv);
+        apply_entity_props(s, req);
+        return "{\"ok\":true,\"entity\":" + entity_to_json(s, true) + "}";
     }
 
     if (cmd == "delete_entity") {
         int s = resolve_slot(req);
         if (s < 0) return "{\"ok\":false,\"error\":\"entity not found\"}";
+        engine_undo_save_delete(s);
         engine_entity_destroy(s);
         return "{\"ok\":true,\"deleted_slot\":" + std::to_string(s) + "}";
     }
@@ -653,8 +796,197 @@ static std::string handle_request(const std::string& req) {
         return "{\"ok\":true,\"remaining\":" + std::to_string((unsigned long long)g_watches.size()) + "}";
     }
 
+    if (cmd == "list_assets") {
+        if (!g.projLoaded) return "{\"ok\":false,\"error\":\"no project is open\"}";
+        engine_project_rescan_assets();
+        std::string o = "{\"ok\":true,\"assets\":[";
+        for (size_t i = 0; i < g.projAssets.size(); ++i) {
+            if (i) o.push_back(',');
+            o += jesc("assets/" + g.projAssets[i]);
+        }
+        o += "]}";
+        return o;
+    }
+
+    if (cmd == "list_scripts") {
+        if (!g.projLoaded) return "{\"ok\":false,\"error\":\"no project is open\"}";
+        engine_project_rescan_scripts();
+        std::string o = "{\"ok\":true,\"scripts\":[";
+        for (size_t i = 0; i < g.projScripts.size(); ++i) {
+            if (i) o.push_back(',');
+            o += jesc(g.projScripts[i]);
+        }
+        o += "]}";
+        return o;
+    }
+
+    if (cmd == "list_prefabs") {
+        if (!g.projLoaded) return "{\"ok\":false,\"error\":\"no project is open\"}";
+        engine_project_rescan_prefabs();
+        std::string o = "{\"ok\":true,\"prefabs\":[";
+        for (size_t i = 0; i < g.projPrefabs.size(); ++i) {
+            if (i) o.push_back(',');
+            o += jesc(g.projPrefabs[i]);
+        }
+        o += "]}";
+        return o;
+    }
+
+    if (cmd == "create_prefab") {
+        if (!g.projLoaded) return "{\"ok\":false,\"error\":\"no project is open\"}";
+        int s = resolve_slot(req);
+        if (s < 0) return "{\"ok\":false,\"error\":\"entity not found\"}";
+        std::string prefab;
+        if (!jget_str(req, "prefab", prefab) || prefab.empty())
+            return "{\"ok\":false,\"error\":\"missing prefab name\"}";
+        for (char& c : prefab) if (c == '\\') c = '/';
+        if (prefab.rfind("prefabs/", 0) == 0) prefab = prefab.substr(8);
+        if (prefab.empty() || prefab[0] == '/' || prefab.find("..") != std::string::npos)
+            return "{\"ok\":false,\"error\":\"invalid prefab name\"}";
+        if (!ends_with(prefab, ".prefab")) prefab += ".prefab";
+        if (!engine_project_save_prefab(prefab.c_str(), s))
+            return "{\"ok\":false,\"error\":\"failed to save prefab\"}";
+        return "{\"ok\":true,\"prefab\":" + jesc(prefab) + ",\"path\":" + jesc("prefabs/" + prefab) + "}";
+    }
+
+    if (cmd == "spawn_prefab") {
+        if (!g.projLoaded) return "{\"ok\":false,\"error\":\"no project is open\"}";
+        engine_project_rescan_prefabs();
+        int idx = -1;
+        if (!jget_int(req, "index", idx)) {
+            std::string prefab;
+            if (jget_str(req, "prefab", prefab) && !prefab.empty()) {
+                for (char& c : prefab) if (c == '\\') c = '/';
+                if (prefab.rfind("prefabs/", 0) == 0) prefab = prefab.substr(8);
+                std::string with_ext = ends_with(prefab, ".prefab") ? prefab : (prefab + ".prefab");
+                for (int i = 0; i < (int)g.projPrefabs.size(); ++i) {
+                    if (g.projPrefabs[i] == prefab || g.projPrefabs[i] == with_ext) {
+                        idx = i; break;
+                    }
+                }
+            }
+        }
+        if (idx < 0 || idx >= (int)g.projPrefabs.size())
+            return "{\"ok\":false,\"error\":\"prefab not found\"}";
+        int x = 0, y = 0, z = 0;
+        jget_int(req, "x", x);
+        jget_int(req, "y", y);
+        int slot = engine_project_spawn_prefab(idx, x, y);
+        if (slot < 0) return "{\"ok\":false,\"error\":\"failed to spawn prefab\"}";
+        if (jget_int(req, "z", z)) engine_entity_set_z(slot, z);
+        std::string new_name;
+        if (jget_str(req, "name", new_name) && !new_name.empty())
+            engine_entity_set_name(slot, new_name.c_str());
+        engine_undo_save_create(slot);
+        return "{\"ok\":true,\"prefab\":" + jesc(g.projPrefabs[idx]) + ",\"entity\":" + entity_to_json(slot, true) + "}";
+    }
+
+    if (cmd == "import_asset") {
+        if (!g.projLoaded) return "{\"ok\":false,\"error\":\"no project is open\"}";
+        std::string path, subdir;
+        if (!jget_str(req, "path", path) || path.empty())
+            return "{\"ok\":false,\"error\":\"missing path\"}";
+        jget_str(req, "subdir", subdir);
+        if (!engine_project_import_asset_into(path.c_str(), subdir.empty() ? nullptr : subdir.c_str()))
+            return "{\"ok\":false,\"error\":\"failed to import asset (check that path exists and subdir is valid)\"}";
+        return "{\"ok\":true,\"asset\":" + jesc(g_lastImport) + "}";
+    }
+
+    if (cmd == "undo") {
+        int did = engine_undo();
+        return std::string("{\"ok\":true,\"undone\":") + (did ? "true" : "false") +
+               ",\"undo_depth\":" + std::to_string(engine_undo_depth()) +
+               ",\"redo_depth\":" + std::to_string(engine_redo_depth()) + "}";
+    }
+
+    if (cmd == "redo") {
+        int did = engine_redo();
+        return std::string("{\"ok\":true,\"redone\":") + (did ? "true" : "false") +
+               ",\"undo_depth\":" + std::to_string(engine_undo_depth()) +
+               ",\"redo_depth\":" + std::to_string(engine_redo_depth()) + "}";
+    }
+
+    if (cmd == "get_project_settings") {
+        if (!g.projLoaded) return "{\"ok\":false,\"error\":\"no project is open\"}";
+        const char* ss = engine_project_start_scene();
+        std::string o = "{\"ok\":true,\"name\":" + jesc(g.projName) +
+                        ",\"root\":" + jesc(g.projRoot) +
+                        ",\"start_scene\":" + jesc(ss ? ss : "") +
+                        ",\"prefs\":{";
+        for (int i = 0; i < kPrefCount; ++i) {
+            if (i) o.push_back(',');
+            o += jesc(kPrefKey[i]) + ":" + std::to_string(engine_pref_int(kPrefKey[i], kPrefDef[i]));
+        }
+        o += "}}";
+        return o;
+    }
+
+    if (cmd == "update_project_settings") {
+        if (!g.projLoaded) return "{\"ok\":false,\"error\":\"no project is open\"}";
+        std::string sv;
+        if (jget_str(req, "name", sv) && !sv.empty())
+            engine_project_set_name(sv.c_str());
+        if (jget_str(req, "start_scene", sv) && !sv.empty())
+            engine_project_set_start_scene(sv.c_str());
+        int iv = 0;
+        for (int i = 0; i < kPrefCount; ++i) {
+            if (jget_int(req, kPrefKey[i], iv))
+                engine_pref_set_int(kPrefKey[i], iv);
+        }
+        return handle_request("{\"cmd\":\"get_project_settings\"}");
+    }
+
+    if (cmd == "get_scene_settings") {
+        char buf[384];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"render3d\":%s,\"clear_r\":%d,\"clear_g\":%d,\"clear_b\":%d,"
+            "\"fov\":%.2f,\"sky\":%d,\"gravity_x\":%.3f,\"gravity_y\":%.3f,\"physics_ppm\":%.3f",
+            engine_scene_render3d() ? "true" : "false",
+            engine_scene_clear_r(), engine_scene_clear_g(), engine_scene_clear_b(),
+            (double)engine_scene_fov(), engine_scene_sky(),
+            (double)engine_physics_gravity_x(), (double)engine_physics_gravity_y(),
+            (double)engine_physics_ppm());
+        std::string o = buf;
+        o += ",\"r3d_backend\":" + jesc(engine_r3d_backend_name());
+        o += ",\"sky_faces\":[";
+        for (int f = 0; f < 6; ++f) {
+            if (f) o.push_back(',');
+            const char* fp = engine_scene_sky_face(f);
+            o += jesc(fp ? fp : "");
+        }
+        o += "]}";
+        return o;
+    }
+
+    if (cmd == "update_scene_settings") {
+        int iv = 0; double dv = 0; std::string sv;
+        if (jget_int(req, "render3d", iv)) engine_scene_set_render3d(iv);
+        int cr = engine_scene_clear_r(), cg = engine_scene_clear_g(), cb = engine_scene_clear_b();
+        bool chg_c = false;
+        if (jget_int(req, "clear_r", iv)) { cr = iv; chg_c = true; }
+        if (jget_int(req, "clear_g", iv)) { cg = iv; chg_c = true; }
+        if (jget_int(req, "clear_b", iv)) { cb = iv; chg_c = true; }
+        if (chg_c) engine_scene_set_clear(cr, cg, cb);
+        if (jget_num(req, "fov", dv)) engine_scene_set_fov((float)dv);
+        if (jget_int(req, "sky", iv)) engine_scene_set_sky(iv);
+        static const char* kSkyKeys[6] = {
+            "sky_right", "sky_left", "sky_up", "sky_down", "sky_front", "sky_back"
+        };
+        for (int f = 0; f < 6; ++f) {
+            if (jget_str(req, kSkyKeys[f], sv)) engine_scene_set_sky_face(f, sv.c_str());
+        }
+        double gx = engine_physics_gravity_x(), gy = engine_physics_gravity_y();
+        bool chg_g = false;
+        if (jget_num(req, "gravity_x", dv)) { gx = dv; chg_g = true; }
+        if (jget_num(req, "gravity_y", dv)) { gy = dv; chg_g = true; }
+        if (chg_g) engine_physics_set_gravity((float)gx, (float)gy);
+        if (jget_num(req, "physics_ppm", dv) && dv > 0.0) engine_physics_set_ppm((float)dv);
+        return handle_request("{\"cmd\":\"get_scene_settings\"}");
+    }
+
     if (cmd == "open_project" || cmd == "create_project" ||
-        cmd == "create_scene" || cmd == "delete_scene") {
+        cmd == "create_scene" || cmd == "delete_scene" ||
+        cmd == "export_project") {
         if (g_edit.pending)
             return "{\"ok\":false,\"error\":\"another project or scene operation is still running\"}";
         EditOp next;
@@ -675,12 +1007,16 @@ static std::string handle_request(const std::string& req) {
             int sw = 1;
             jget_int(req, "switch", sw);
             next.args[1] = sw ? "1" : "0";
-        } else { /* delete_scene: by project-relative path or by index */
+        } else if (cmd == "delete_scene") { /* by project-relative path or by index */
             jget_str(req, "scene", next.args[0]);
             int idx = -1;
             if (jget_int(req, "index", idx)) next.args[1] = std::to_string(idx);
             if (next.args[0].empty() && next.args[1].empty())
                 return "{\"ok\":false,\"error\":\"missing scene or index\"}";
+        } else { /* export_project: preset ("desktop"|"web"), optional dest path */
+            if (!jget_str(req, "preset", next.args[0]) || next.args[0].empty())
+                next.args[0] = "desktop";
+            jget_str(req, "dest", next.args[1]);
         }
         next.pending = true;
         next.since = std::chrono::steady_clock::now();
@@ -824,6 +1160,10 @@ extern "C" int engine_mcp_take_play_cmd() {
 extern "C" void engine_mcp_set_play_state(int playing, int paused) {
     mcp::g_isPlaying = playing ? 1 : 0;
     mcp::g_isPaused  = paused ? 1 : 0;
+}
+extern "C" void engine_mcp_set_build_state(int active, const char* last_error) {
+    mcp::g_compileActive = active ? 1 : 0;
+    mcp::g_lastBuildError = last_error ? last_error : "";
 }
 
 /* Editor side of the deferred project/scene operations. Call engine_mcp_edit_take()

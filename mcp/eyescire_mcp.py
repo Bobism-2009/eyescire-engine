@@ -58,20 +58,87 @@ def engine_rpc(payload: Dict[str, Any], timeout: float = 5.0) -> Dict[str, Any]:
     return {"ok": False, "error": "Empty response from Eyescire Engine."}
 
 
+_ENTITY_EXTRA_PROPS: Dict[str, Any] = {
+    "rot": {"type": "integer", "description": "Roll around Z in degrees"},
+    "rot_x": {"type": "integer", "description": "Pitch around X in degrees (3D)"},
+    "rot_y": {"type": "integer", "description": "Yaw around Y in degrees (3D)"},
+    "visible": {"type": "integer", "description": "0=hidden, 1=visible"},
+    "text": {"type": "string"},
+    "script": {"type": "string"},
+    "sprite": {"type": "string"},
+    "model": {"type": "string"},
+    "has_body": {"type": "integer", "description": "0 or 1"},
+    "body_type": {"type": "integer", "description": "0=static, 1=dynamic, 2=kinematic"},
+    "density": {"type": "number"},
+    "friction": {"type": "number"},
+    "restitution": {"type": "number"},
+    "gravity_scale": {"type": "number"},
+    "fixed_rotation": {"type": "integer", "description": "0 or 1"},
+    "hitbox": {"type": "integer", "description": "0=box/circle, 1..5=mesh outline detail"},
+    "vx": {"type": "number", "description": "Linear velocity X"},
+    "vy": {"type": "number", "description": "Linear velocity Y"},
+    "vz": {"type": "number", "description": "Linear velocity Z (3D)"},
+    "is_camera": {"type": "integer", "description": "1 sets as main scene camera"},
+    "parent": {"type": "integer", "description": "Parent slot (-1 for root)"},
+    "selected": {"type": "integer"},
+    "light_intensity": {"type": "integer", "description": "Light intensity percent"},
+    "light_range": {"type": "integer", "description": "Light range in px (point/spot)"},
+    "light_angle": {"type": "integer", "description": "Spot cone angle in degrees"},
+    "light_tilt": {"type": "integer", "description": "Light tilt into screen in degrees"},
+    "tex_albedo": {"type": "string", "description": "PBR albedo texture path"},
+    "tex_normal": {"type": "string", "description": "PBR normal map path"},
+    "tex_rough": {"type": "string", "description": "PBR roughness map path"},
+    "tex_metal": {"type": "string", "description": "PBR metallic map path"},
+    "tex_height": {"type": "string", "description": "PBR height/displacement map path"},
+    "tex_ao": {"type": "string", "description": "PBR ambient occlusion map path"},
+    "mat_rough": {"type": "integer", "description": "Scalar PBR roughness 0..100"},
+    "mat_metal": {"type": "integer", "description": "Scalar PBR metallic 0..100"},
+    "mat_bump": {"type": "integer", "description": "Normal map strength 0..100+"},
+    "mat_tile": {"type": "integer", "description": "UV tiling factor"},
+    "sound": {"type": "string", "description": "Attached audio asset path"},
+    "sound_loop": {"type": "integer", "description": "0 or 1"},
+    "sound_range": {"type": "integer", "description": "3D/2D falloff range in px"},
+    "emit_rate": {"type": "integer", "description": "Particles per second"},
+    "emit_life": {"type": "integer", "description": "Particle lifetime in ms"},
+    "emit_speed": {"type": "integer", "description": "Particle speed in px/s"},
+    "emit_spread": {"type": "integer", "description": "Particle spread in degrees"},
+    "emit_size": {"type": "integer", "description": "Particle size in px"},
+    "emit_hd": {"type": "integer", "description": "0=2D, 1=HD 3D particle cloud"},
+    "pixel": {"type": "integer", "description": "0=smooth, 1=nearest-neighbor pixel art"},
+    "aa": {"type": "integer", "description": "-1=project default, 0=off, 1=on"},
+    "anim_fps": {"type": "integer"},
+    "anim_loop": {"type": "integer", "description": "0 or 1"},
+    "anim_cols": {"type": "integer"},
+    "anim_rows": {"type": "integer"},
+    "anim_frames": {"type": "string"},
+    "anim_motion": {"type": "string"},
+    "anim_hover": {"type": "string"},
+    "font_px": {"type": "integer"},
+    "ui_value": {"type": "integer", "description": "0..100 for sliders/bars"},
+    "ui_radius": {"type": "integer"},
+    "ui_border": {"type": "integer"},
+    "ui_align": {"type": "integer"},
+    "ui_shadow": {"type": "integer"},
+    "btn_toggle": {"type": "integer"},
+    "btn_toggled": {"type": "integer"},
+    "btn_script": {"type": "string"},
+    "btn_fn": {"type": "string"},
+}
+
 TOOLS: List[Dict[str, Any]] = [
     {
         "name": "eyescire_get_state",
-        "description": "Get live Eyescire Editor state: project name/root, active scene, window size, entity count, 3D backend, physics state, and viewport camera.",
+        "description": "Get live Eyescire Editor state: project name/root, active scene, window size, entity count, 3D backend, physics state, viewport camera, compile_active, and last_build_error.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "eyescire_list_entities",
-        "description": "List all active entities in the current Eyescire scene with their slot, id, name, kind, transform, color, physics, parent, script, sprite, and model.",
+        "description": "List all active entities in the current Eyescire scene with their slot, id, name, kind, transform, color, physics, parent, script, sprite, model, and active components.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "eyescire_get_entity",
-        "description": "Inspect a single entity by slot, name, or id.",
+        "description": "Inspect a single entity by slot, name, or id (returns full transform, physics, materials/PBR, light, audio, emitter, animation, and UI properties).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -83,7 +150,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_create_entity",
-        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, label, panel, button, sprite2d, empty).",
+        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty) with optional physics, PBR material, light, audio, emitter, animation, or UI properties.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -99,18 +166,13 @@ TOOLS: List[Dict[str, Any]] = [
                 "g": {"type": "integer", "default": 180},
                 "b": {"type": "integer", "default": 240},
                 "a": {"type": "integer", "default": 255},
-                "text": {"type": "string"},
-                "script": {"type": "string"},
-                "sprite": {"type": "string"},
-                "model": {"type": "string"},
-                "has_body": {"type": "integer", "description": "0 or 1"},
-                "body_type": {"type": "integer", "description": "0=static, 1=dynamic, 2=kinematic"},
+                **_ENTITY_EXTRA_PROPS,
             },
         },
     },
     {
         "name": "eyescire_update_entity",
-        "description": "Modify properties of an existing entity (identified by slot, name, or id) in real time.",
+        "description": "Modify properties of an existing entity (identified by slot, name, or id) in real time, including transform, physics, PBR materials, lights, audio, emitter, animation, and UI properties.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -129,21 +191,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "g": {"type": "integer"},
                 "b": {"type": "integer"},
                 "a": {"type": "integer"},
-                "rot": {"type": "integer"},
-                "rot_x": {"type": "integer"},
-                "rot_y": {"type": "integer"},
-                "text": {"type": "string"},
-                "script": {"type": "string"},
-                "sprite": {"type": "string"},
-                "model": {"type": "string"},
-                "has_body": {"type": "integer"},
-                "body_type": {"type": "integer"},
-                "density": {"type": "number"},
-                "friction": {"type": "number"},
-                "restitution": {"type": "number"},
-                "is_camera": {"type": "integer"},
-                "parent": {"type": "integer", "description": "Parent slot (-1 for root)"},
-                "selected": {"type": "integer"},
+                **_ENTITY_EXTRA_PROPS,
             },
         },
     },
@@ -324,6 +372,145 @@ TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "eyescire_list_assets",
+        "description": "Rescan and list all files under the open project's assets/ folder (returned as project-relative paths like assets/player.png for sprite/model/sound/texture fields).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_list_scripts",
+        "description": "Rescan and list all .nxa scripts under the open project's scripts/ folder.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_list_prefabs",
+        "description": "Rescan and list all .prefab files under the open project's prefabs/ folder.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_create_prefab",
+        "description": "Save an existing scene entity (by slot, name, or id) as a reusable .prefab file in the open project's prefabs/ folder.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prefab": {"type": "string", "description": "Prefab name or relative path under prefabs/ (e.g. coin or items/coin.prefab)"},
+                "slot": {"type": "integer", "description": "Entity slot index"},
+                "name": {"type": "string", "description": "Entity name"},
+                "id": {"type": "integer", "description": "Entity numeric ID"},
+            },
+            "required": ["prefab"],
+        },
+    },
+    {
+        "name": "eyescire_spawn_prefab",
+        "description": "Instantiate a .prefab from the open project's prefabs/ folder into the active scene.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prefab": {"type": "string", "description": "Prefab name (e.g. coin or coin.prefab; use eyescire_list_prefabs)"},
+                "index": {"type": "integer", "description": "Prefab index instead of name"},
+                "x": {"type": "integer", "default": 0},
+                "y": {"type": "integer", "default": 0},
+                "z": {"type": "integer"},
+                "name": {"type": "string", "description": "Optional override name for the spawned entity"},
+            },
+        },
+    },
+    {
+        "name": "eyescire_import_asset",
+        "description": "Copy a local file or folder (image, audio, 3D model, font, etc.) into the open project's assets/ folder, rescan assets, and return the project-relative asset path (e.g. assets/hero.png).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Absolute path to the source file or folder to import"},
+                "subdir": {"type": "string", "description": "Optional subfolder inside assets/ (e.g. sprites or audio/sfx)"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "eyescire_undo",
+        "description": "Undo the last scene entity edit (create, modify, or delete) and return remaining undo/redo stack depths.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_redo",
+        "description": "Redo the last undone scene entity edit and return remaining undo/redo stack depths.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_get_project_settings",
+        "description": "Read open project settings: project name, root, start_scene, and all project preferences (play_w, play_h, renderer, music, sfx, fog_*, grid, show_grid, snap, autosave, export_*).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_update_project_settings",
+        "description": "Update open project settings (project name, start_scene, or any integer preference key returned by eyescire_get_project_settings such as play_w, play_h, renderer, music, sfx, fog_r/g/b/dist, grid, show_grid, snap, autosave, export_protect, export_used, export_console).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Project display name in project.eye"},
+                "start_scene": {"type": "string", "description": "Project-relative start scene path (e.g. scenes/main.scene)"},
+                "play_w": {"type": "integer"},
+                "play_h": {"type": "integer"},
+                "renderer": {"type": "integer", "description": "33=OpenGL 3.3, 14=Vulkan 1.4, 11=OpenGL 1.1"},
+                "music": {"type": "integer", "description": "Music volume 0..100"},
+                "sfx": {"type": "integer", "description": "SFX volume 0..100"},
+                "fog_r": {"type": "integer"},
+                "fog_g": {"type": "integer"},
+                "fog_b": {"type": "integer"},
+                "fog_dist": {"type": "integer"},
+                "grid": {"type": "integer", "description": "Grid step in px"},
+                "show_grid": {"type": "integer", "description": "0 or 1"},
+                "snap": {"type": "integer", "description": "0 or 1"},
+                "autosave": {"type": "integer", "description": "0 or 1"},
+                "export_protect": {"type": "integer", "description": "0=off, 1=std, 2=strong, 3=secure"},
+                "export_used": {"type": "integer", "description": "0 or 1"},
+                "export_console": {"type": "integer", "description": "0 or 1"},
+            },
+            "additionalProperties": True,
+        },
+    },
+    {
+        "name": "eyescire_get_scene_settings",
+        "description": "Get scene-wide render, environment, and physics settings: render3d, clear color (RGB), camera FOV, sky mode/faces, gravity, physics_ppm, and 3D backend.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_update_scene_settings",
+        "description": "Update scene-wide render, environment, or physics settings (render3d, clear_r/g/b, fov, sky 0..4, sky_right/left/up/down/front/back, gravity_x/y, physics_ppm).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "render3d": {"type": "integer", "description": "0=2D, 1=3D"},
+                "clear_r": {"type": "integer", "description": "Background red 0..255"},
+                "clear_g": {"type": "integer", "description": "Background green 0..255"},
+                "clear_b": {"type": "integer", "description": "Background blue 0..255"},
+                "fov": {"type": "number", "description": "3D camera FOV in degrees (20..120)"},
+                "sky": {"type": "integer", "description": "0=day, 1=sunset, 2=night, 3=custom cubemap, 4=solid"},
+                "sky_right": {"type": "string"},
+                "sky_left": {"type": "string"},
+                "sky_up": {"type": "string"},
+                "sky_down": {"type": "string"},
+                "sky_front": {"type": "string"},
+                "sky_back": {"type": "string"},
+                "gravity_x": {"type": "number"},
+                "gravity_y": {"type": "number"},
+                "physics_ppm": {"type": "number", "description": "Pixels per meter"},
+            },
+        },
+    },
+    {
+        "name": "eyescire_export_project",
+        "description": "Export the open project to a standalone Windows desktop build or HTML5 web build. Compiles scripts if needed and bundles runtime + scenes + assets. Fails while Play is running.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "preset": {"type": "string", "enum": ["desktop", "web"], "default": "desktop", "description": "Target preset: desktop (standalone .exe) or web (HTML)"},
+                "dest": {"type": "string", "description": "Optional absolute output folder (defaults to <project>/dist/<name>)"},
+            },
+        },
+    },
+    {
         "name": "eyescire_get_watches",
         "description": "Read runtime values that scripts publish with eng_watch(name, value) / eng_watch_int(name, value) (e.g. player_hp, score, state). Each entry includes the value and the engine frame it was last set on. Optional exact `name` filter.",
         "inputSchema": {
@@ -465,9 +652,11 @@ EDIT_OPS = {
     "eyescire_create_project": "create_project",
     "eyescire_create_scene": "create_scene",
     "eyescire_delete_scene": "delete_scene",
+    "eyescire_export_project": "export_project",
 }
 # The editor answers these on its next frame; allow for a slow scene save or load.
 EDIT_TIMEOUT = 40.0
+EXPORT_TIMEOUT = 120.0
 
 
 def _tool_error(msg: str) -> Dict[str, Any]:
@@ -512,7 +701,18 @@ def call_edit_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             payload["scene"] = rel
         else:
             return _tool_error("give either scene (project-relative path) or index")
-    res = engine_rpc(payload, timeout=EDIT_TIMEOUT)
+    elif cmd == "export_project":
+        preset = str(args.get("preset", "desktop")).strip().lower()
+        if preset not in ("desktop", "web"):
+            return _tool_error("preset must be 'desktop' or 'web'")
+        payload["preset"] = preset
+        if args.get("dest"):
+            dest = str(args["dest"])
+            if not pathlib.Path(dest).is_absolute():
+                return _tool_error("dest must be an absolute folder path")
+            payload["dest"] = dest
+    timeout = EXPORT_TIMEOUT if cmd == "export_project" else EDIT_TIMEOUT
+    res = engine_rpc(payload, timeout=timeout)
     return {"content": [{"type": "text", "text": json.dumps(res, indent=2)}], "isError": not res.get("ok", False)}
 
 

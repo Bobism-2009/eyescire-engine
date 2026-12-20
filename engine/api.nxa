@@ -458,6 +458,7 @@ extern "C" void        engine_log(const char*);
 extern "C" void        engine_alert(const char*, const char*);
 extern "C" int         engine_mcp_take_play_cmd();
 extern "C" void        engine_mcp_set_play_state(int, int);
+extern "C" void        engine_mcp_set_build_state(int, const char*);
 extern "C" void        engine_watch_set(const char*, const char*);
 extern "C" const char* engine_mcp_edit_take();
 extern "C" const char* engine_mcp_edit_arg(int);
@@ -1778,6 +1779,7 @@ fn eng_log_get(i: int): string {
 fn eng_log_clear() { inline_cpp! { engine_log_clear(); } }
 fn eng_mcp_take_play_cmd(): int { let r: int = 0; inline_cpp! { r = engine_mcp_take_play_cmd(); } return r; }
 fn eng_mcp_set_play_state(playing: int, paused: int) { inline_cpp! { engine_mcp_set_play_state(playing, paused); } }
+fn eng_mcp_set_build_state(active: int, err: string) { inline_cpp! { engine_mcp_set_build_state(active, err.c_str()); } }
 
 // Publish a named runtime value for agents to read over MCP (get_watches).
 // Example: eng_watch("player_hp", "3");  eng_watch_int("score", score);
