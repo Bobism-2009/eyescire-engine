@@ -3119,6 +3119,7 @@ extern "C" void engine_r3d_line_over(double x1, double y1, double z1, double x2,
 
 static bool g_glFrame = false;
 static HWND g_ov = nullptr;
+static bool g_ovAny = false;
 
 /* Drop the 3D child for this present. A later full-window draw (the compile
    card) would otherwise leave the view hole, which stays black until the
@@ -3427,6 +3428,7 @@ void r3d::overlay_present() {
             else { px[i] = p | 0xFF000000u; any = true; }
         }
     }
+    g_ovAny = any;
     /* Present the 3D scene without running HUD/popups through Filament's ACES
        tone-mapper, then composite the exact GDI overlay pixels via DWM. */
     glb::show_window(nullptr, T.w, T.h);
@@ -3453,6 +3455,16 @@ void r3d::overlay_present() {}
 #endif
 
 /* What the last frame actually drew with. Empty before the first frame. */
+static bool r3d_view_visible(int& sx, int& sy, int& w, int& h) {
+#ifdef _WIN32
+    if (r3d::glb::S.wnd && IsWindowVisible(r3d::glb::S.wnd) && r3d::T.w > 1 && r3d::T.h > 1) {
+        sx = r3d::C.sx; sy = r3d::C.sy; w = r3d::T.w; h = r3d::T.h;
+        return true;
+    }
+#endif
+    sx = sy = w = h = 0;
+    return false;
+}
 extern "C" void engine_r3d_capture_arm() { r3d::glb::g_armCapture = 1; }
 extern "C" int engine_r3d_frame_wh(int* w, int* h) {
     if (w) *w = r3d::glb::g_capW;

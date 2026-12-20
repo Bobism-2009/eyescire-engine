@@ -500,6 +500,8 @@ extern "C" float  engine_entity_gravity_scale(int);
 extern "C" void   engine_entity_set_gravity_scale(int, float);
 extern "C" int    engine_entity_fixed_rotation(int);
 extern "C" void   engine_entity_set_fixed_rotation(int, int);
+extern "C" int    engine_entity_ccd(int);
+extern "C" void   engine_entity_set_ccd(int, int);
 extern "C" int    engine_entity_ui_value(int);
 extern "C" void   engine_entity_set_ui_value(int, int);
 extern "C" const char* engine_ascii_char(int);
@@ -514,6 +516,8 @@ extern "C" void   engine_entity_apply_force(int, float, float);
 extern "C" void   engine_entity_apply_force3(int, float, float, float);
 extern "C" void   engine_entity_apply_impulse(int, float, float);
 extern "C" void   engine_entity_apply_impulse3(int, float, float, float);
+extern "C" void   engine_entity_add_velocity(int, float, float);
+extern "C" void   engine_entity_add_velocity3(int, float, float, float);
 extern "C" void   engine_entity_set_velocity(int, float, float);
 extern "C" void   engine_entity_set_velocity3(int, float, float, float);
 extern "C" float  engine_entity_velocity_x(int);
@@ -1841,6 +1845,8 @@ fn ent_gravity_scale(slot: int): float { let r: float = 0.0; inline_cpp! { r = e
 fn ent_set_gravity_scale(slot: int, v: float) { inline_cpp! { engine_entity_set_gravity_scale(slot, v); } }
 fn ent_fixed_rotation(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_fixed_rotation(slot); } return r; }
 fn ent_set_fixed_rotation(slot: int, on: int) { inline_cpp! { engine_entity_set_fixed_rotation(slot, on); } }
+fn ent_ccd(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_ccd(slot); } return r; }
+fn ent_set_ccd(slot: int, on: int) { inline_cpp! { engine_entity_set_ccd(slot, on); } }
 fn ent_ui_value(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_ui_value(slot); } return r; }
 fn ent_set_ui_value(slot: int, v: int) { inline_cpp! { engine_entity_set_ui_value(slot, v); } }
 fn eng_ascii(code: int): string { let s: string = ""; inline_cpp! { s = engine_ascii_char(code); } return s; }
@@ -1852,10 +1858,15 @@ fn ent_hitbox_cy(slot: int, i: int): float { let r: float = 0.0; inline_cpp! { r
 fn ent_hitbox_hw(slot: int, i: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_hitbox_hw(slot, i); } return r; }
 fn ent_hitbox_hh(slot: int, i: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_hitbox_hh(slot, i); } return r; }
 
+// Force/impulse units: kg * px/s^2 and kg * px/s (divided by PPM into SI N / N*s;
+// mass = density * volume_m3, so small 3D shapes at high PPM have small mass).
+// For mass-independent pixel/s kicks (same units as ent_set_velocity3), use ent_add_velocity / ent_add_velocity3.
 fn ent_apply_force(slot: int, fx: float, fy: float) { inline_cpp! { engine_entity_apply_force(slot, fx, fy); } }
 fn ent_apply_force3(slot: int, fx: float, fy: float, fz: float) { inline_cpp! { engine_entity_apply_force3(slot, fx, fy, fz); } }
 fn ent_apply_impulse(slot: int, ix: float, iy: float) { inline_cpp! { engine_entity_apply_impulse(slot, ix, iy); } }
 fn ent_apply_impulse3(slot: int, ix: float, iy: float, iz: float) { inline_cpp! { engine_entity_apply_impulse3(slot, ix, iy, iz); } }
+fn ent_add_velocity(slot: int, dvx: float, dvy: float) { inline_cpp! { engine_entity_add_velocity(slot, dvx, dvy); } }
+fn ent_add_velocity3(slot: int, dvx: float, dvy: float, dvz: float) { inline_cpp! { engine_entity_add_velocity3(slot, dvx, dvy, dvz); } }
 fn ent_set_velocity(slot: int, vx: float, vy: float) { inline_cpp! { engine_entity_set_velocity(slot, vx, vy); } }
 fn ent_set_velocity3(slot: int, vx: float, vy: float, vz: float) { inline_cpp! { engine_entity_set_velocity3(slot, vx, vy, vz); } }
 fn ent_velocity_x(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_velocity_x(slot); } return r; }

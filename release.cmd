@@ -56,6 +56,9 @@ copy /y build\editor.exe           release\ >nul
 copy /y build\EyescirePlayer.exe   release\ >nul
 copy /y build\EyescirePlayer.dll   release\ >nul
 copy /y build\EyescirePlayer3D.exe release\ >nul
+if exist build\EyescirePlayer      copy /y build\EyescirePlayer      release\ >nul
+if exist build\libEyescirePlayer.so copy /y build\libEyescirePlayer.so release\ >nul
+if exist build\libengine.so        copy /y build\libengine.so        release\ >nul
 copy /y build\engine.dll           release\ >nul
 copy /y build\engine.lib           release\ >nul
 if exist build\filament_bridge.dll (

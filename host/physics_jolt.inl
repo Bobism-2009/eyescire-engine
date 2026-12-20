@@ -132,21 +132,15 @@ static void jolt_to_scene(RVec3Arg p, float ppm, float& cx, float& cy, float& cz
     cz = -(float)p.GetZ() * ppm;
 }
 
-/* Match orient_matrix: scene roll/pitch/yaw → Jolt quaternion.
-   Scene rotation is applied in a Y-down / Z-into frame; convert the resulting
-   basis into Jolt's Y-up frame by flipping Y and Z on each basis vector. */
+/* Match orient_matrix: orient_matrix already produces a right-handed Y-up /
+   Z-out rotation matrix (identical to Filament, OpenGL, and Vulkan), which is
+   the exact same coordinate frame Jolt uses. Do not flip Y/Z again. */
 static Quat scene_orient_to_jolt(int rotX, int rotY, int rotDeg) {
     float m[16];
     orient_matrix(m, rotX, rotY, rotDeg);
-    /* Column vectors of the scene rotation (column-major mat4). */
-    Vec3 sx(m[0], m[1], m[2]);
-    Vec3 sy(m[4], m[5], m[6]);
-    Vec3 sz(m[8], m[9], m[10]);
-    /* Flip Y and Z components to enter Jolt space. */
-    auto flip = [](Vec3Arg v) { return Vec3(v.GetX(), -v.GetY(), -v.GetZ()); };
-    Vec3 jx = flip(sx);
-    Vec3 jy = flip(sy);
-    Vec3 jz = flip(sz);
+    Vec3 jx(m[0], m[1], m[2]);
+    Vec3 jy(m[4], m[5], m[6]);
+    Vec3 jz(m[8], m[9], m[10]);
     /* Re-orthonormalize in case of float drift. */
     jx = jx.Normalized();
     jz = jx.Cross(jy).Normalized();
@@ -163,15 +157,11 @@ static void jolt_orient_to_scene(QuatArg q, int& rotX, int& rotY, int& rotDeg) {
     Vec3 jx = mat.GetAxisX();
     Vec3 jy = mat.GetAxisY();
     Vec3 jz = mat.GetAxisZ();
-    auto flip = [](Vec3Arg v) { return Vec3(v.GetX(), -v.GetY(), -v.GetZ()); };
-    Vec3 sx = flip(jx);
-    Vec3 sy = flip(jy);
-    Vec3 sz = flip(jz);
     float m[16];
     mat4_ident(m);
-    m[0] = sx.GetX(); m[1] = sx.GetY(); m[2] = sx.GetZ();
-    m[4] = sy.GetX(); m[5] = sy.GetY(); m[6] = sy.GetZ();
-    m[8] = sz.GetX(); m[9] = sz.GetY(); m[10] = sz.GetZ();
+    m[0] = jx.GetX(); m[1] = jx.GetY(); m[2] = jx.GetZ();
+    m[4] = jy.GetX(); m[5] = jy.GetY(); m[6] = jy.GetZ();
+    m[8] = jz.GetX(); m[9] = jz.GetY(); m[10] = jz.GetZ();
     orient_extract(m, &rotX, &rotY, &rotDeg);
 }
 
@@ -297,6 +287,9 @@ static void jolt_create_body(int slot) {
     }
     if (e.fixedRotation) {
         settings.mAllowedDOFs = EAllowedDOFs::TranslationX | EAllowedDOFs::TranslationY | EAllowedDOFs::TranslationZ;
+    }
+    if (motion == EMotionType::Dynamic && e.ccd) {
+        settings.mMotionQuality = EMotionQuality::LinearCast;
     }
 
     BodyInterface& bi = g_jolt.system->GetBodyInterface();
@@ -537,6 +530,12 @@ static void jolt_set_fixed_rotation(Entity& e, int on) {
     for (int s = 0; s < (int)g.entities.size(); ++s) {
         if (&g.entities[s] == &e) { jolt_rebuild_body(s); return; }
     }
+}
+
+static void jolt_set_ccd(Entity& e, int on) {
+    if (!g_jolt.system || !jolt_has(e)) return;
+    g_jolt.system->GetBodyInterface().SetMotionQuality(
+        jolt_id(e), on ? EMotionQuality::LinearCast : EMotionQuality::Discrete);
 }
 
 } // namespace

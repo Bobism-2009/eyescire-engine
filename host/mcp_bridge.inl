@@ -56,6 +56,9 @@ static uint64_t g_frameCount = 0;
 static int  g_playCmd = 0;     /* 1=start, 2=stop, 3=pause, 4=resume, 5=step */
 static int  g_isPlaying = 0;
 static int  g_isPaused  = 0;
+static int  g_playStarting = 0; /* 1 while a start request is queued/compiling before playing==1 */
+static int  g_playStopping = 0; /* 1 while a stop request is queued before playing==0 */
+static bool g_playLoopSeen = false;
 static int  g_compileActive = 0;
 static std::string g_lastBuildError;
 
@@ -103,6 +106,7 @@ static std::vector<Client> g_clients;
    the editor's main thread. A request is parked here, the editor takes it right
    after engine_pump(), runs it, and engine_mcp_edit_done() sends the reply. */
 static const char* kDeferred = "\x01" "deferred";
+static const char* kDeferredShot = "\x01" "shot";
 static const double kEditTimeoutSec = 20.0;
 struct EditOp {
     bool pending = false;    /* a request is waiting for the editor */
@@ -113,6 +117,16 @@ struct EditOp {
     std::chrono::steady_clock::time_point since;
 };
 static EditOp g_edit;
+
+/* 3D screenshots (Filament / Vulkan / GL 3.3) arm GPU readback on the next
+   r3d::overlay_present(), then composite the 3D viewport + HUD into the PNG. */
+struct ShotOp {
+    bool pending = false;
+    std::string path;
+    Sock waitSock = kBadSock;
+    int framesLeft = 0;
+};
+static ShotOp g_shot;
 
 /* Script-published runtime state (eng_watch in scripts). Scripts are DLLs, so
    the engine cannot read their variables; instead each script pushes named
@@ -242,11 +256,20 @@ static std::string entity_to_json(int s, bool full = false) {
     o += ",\"model\":"  + jesc(e.model);
 
     if (full || e.hasBody) {
+        double vx = (double)engine_entity_velocity_x(s);
+        double vy = (double)engine_entity_velocity_y(s);
+        double vz = (double)engine_entity_velocity_z(s);
+        if (!std::isfinite(vx)) vx = 0.0;
+        if (!std::isfinite(vy)) vy = 0.0;
+        if (!std::isfinite(vz)) vz = 0.0;
         std::snprintf(buf, sizeof(buf),
             ",\"density\":%.3f,\"friction\":%.3f,\"restitution\":%.3f,"
-            "\"gravity_scale\":%.3f,\"fixed_rotation\":%s,\"hitbox\":%d",
+            "\"gravity_scale\":%.3f,\"fixed_rotation\":%s,\"ccd\":%s,\"hitbox\":%d,"
+            "\"vx\":%.3f,\"vy\":%.3f,\"vz\":%.3f",
             (double)e.density, (double)e.friction, (double)e.restitution,
-            (double)e.gravityScale, e.fixedRotation ? "true" : "false", e.hitbox);
+            (double)e.gravityScale, e.fixedRotation ? "true" : "false",
+            e.ccd ? "true" : "false", e.hitbox,
+            vx, vy, vz);
         o += buf;
     }
 
@@ -338,6 +361,7 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_num(req, "restitution", dv))    engine_entity_set_restitution(s, (float)dv);
     if (jget_num(req, "gravity_scale", dv))  engine_entity_set_gravity_scale(s, (float)dv);
     if (jget_int(req, "fixed_rotation", iv)) engine_entity_set_fixed_rotation(s, iv);
+    if (jget_int(req, "ccd", iv))            engine_entity_set_ccd(s, iv);
     if (jget_int(req, "hitbox", iv))         engine_entity_set_hitbox(s, iv);
     double vx = 0, vy = 0, vz = 0;
     bool has_vx = jget_num(req, "vx", vx), has_vy = jget_num(req, "vy", vy), has_vz = jget_num(req, "vz", vz);
@@ -399,15 +423,50 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_str(req, "btn_fn", sv))         engine_entity_set_button_fn(s, sv.c_str());
 }
 
-static bool save_backbuffer_png(const std::string& path) {
+static bool save_backbuffer_png(const std::string& path, bool composite3d = false) {
 #ifdef _WIN32
     if (!g.backDC || g.width < 1 || g.height < 1) return false;
     Gdiplus::Bitmap bmp(g.width, g.height, PixelFormat32bppARGB);
     if (bmp.GetLastStatus() != Gdiplus::Ok) return false;
-    Gdiplus::Graphics gfx(&bmp);
-    HDC dstDC = gfx.GetHDC();
-    BitBlt(dstDC, 0, 0, g.width, g.height, g.backDC, 0, 0, SRCCOPY);
-    gfx.ReleaseHDC(dstDC);
+    {
+        Gdiplus::Graphics gfx(&bmp);
+        HDC dstDC = gfx.GetHDC();
+        BitBlt(dstDC, 0, 0, g.width, g.height, g.backDC, 0, 0, SRCCOPY);
+        gfx.ReleaseHDC(dstDC);
+    }
+    int sx = 0, sy = 0, vw = 0, vh = 0;
+    if (composite3d && r3d_view_visible(sx, sy, vw, vh) &&
+        !r3d::glb::g_capRGBA.empty() && r3d::glb::g_capW > 0 && r3d::glb::g_capH > 0) {
+        Gdiplus::Rect lockRc(0, 0, g.width, g.height);
+        Gdiplus::BitmapData bd{};
+        if (bmp.LockBits(&lockRc, Gdiplus::ImageLockModeRead | Gdiplus::ImageLockModeWrite,
+                         PixelFormat32bppARGB, &bd) == Gdiplus::Ok) {
+            int cw = r3d::glb::g_capW, ch = r3d::glb::g_capH;
+            const unsigned char* src = r3d::glb::g_capRGBA.data();
+            bool hasOv = (g_ovAny && g_ovBits && g_ovW == vw && g_ovH == vh);
+            const uint32_t* ov = hasOv ? (const uint32_t*)g_ovBits : nullptr;
+            int copyW = std::min(vw, cw);
+            int copyH = std::min(vh, ch);
+            for (int row = 0; row < copyH; ++row) {
+                int dy = sy + row;
+                if (dy < 0 || dy >= g.height) continue;
+                uint32_t* dstRow = (uint32_t*)((unsigned char*)bd.Scan0 + (ptrdiff_t)dy * bd.Stride);
+                const unsigned char* sRow = src + (size_t)row * (size_t)cw * 4;
+                const uint32_t* oRow = ov ? (ov + (size_t)row * (size_t)vw) : nullptr;
+                for (int col = 0; col < copyW; ++col) {
+                    int dx = sx + col;
+                    if (dx < 0 || dx >= g.width) continue;
+                    uint32_t r = sRow[col * 4 + 0];
+                    uint32_t gr = sRow[col * 4 + 1];
+                    uint32_t b = sRow[col * 4 + 2];
+                    uint32_t px = 0xFF000000u | (r << 16) | (gr << 8) | b;
+                    if (oRow && (oRow[col] >> 24) != 0) px = oRow[col] | 0xFF000000u;
+                    dstRow[dx] = px;
+                }
+            }
+            bmp.UnlockBits(&bd);
+        }
+    }
     /* Find PNG encoder CLSID */
     UINT num = 0, size = 0;
     Gdiplus::GetImageEncodersSize(&num, &size);
@@ -690,15 +749,32 @@ static std::string handle_request(const std::string& req) {
     if (cmd == "play_control") {
         std::string action = "status";
         jget_str(req, "action", action);
-        if      (action == "start")  g_playCmd = 1;
-        else if (action == "stop")   g_playCmd = 2;
-        else if (action == "pause")  g_playCmd = 3;
-        else if (action == "resume") g_playCmd = 4;
-        else if (action == "step")   g_playCmd = 5;
+        bool queued = false;
+        if (action == "start") {
+            g_playCmd = 1;
+            queued = true;
+            g_playStopping = 0;
+            if (!g_isPlaying && g.projLoaded) g_playStarting = 1;
+        } else if (action == "stop") {
+            g_playCmd = 2;
+            queued = true;
+            g_playStarting = 0;
+            if (g_isPlaying) g_playStopping = 1;
+        } else if (action == "pause")  { g_playCmd = 3; queued = true; }
+        else if (action == "resume") { g_playCmd = 4; queued = true; }
+        else if (action == "step")   { g_playCmd = 5; queued = true; }
+        if (!g.projLoaded) { g_playStarting = 0; g_playStopping = 0; }
+        bool pending = queued || (g_playCmd != 0) || (g_compileActive != 0) ||
+                       (g_playStarting != 0 && !g_isPlaying) ||
+                       (g_playStopping != 0 && g_isPlaying != 0);
         return std::string("{\"ok\":true,\"action\":") + jesc(action) +
-               ",\"playing\":" + (g_isPlaying ? "true" : "false") +
-               ",\"paused\":"  + (g_isPaused  ? "true" : "false") +
-               ",\"frame\":"   + std::to_string((unsigned long long)g_frameCount) + "}";
+               ",\"playing\":"        + (g_isPlaying ? "true" : "false") +
+               ",\"paused\":"         + (g_isPaused  ? "true" : "false") +
+               ",\"pending\":"        + (pending     ? "true" : "false") +
+               ",\"compile_active\":" + (g_compileActive ? "true" : "false") +
+               ",\"last_build_error\":" + jesc(g_lastBuildError) +
+               ",\"editor_loop\":"    + (g_playLoopSeen ? "true" : "false") +
+               ",\"frame\":"          + std::to_string((unsigned long long)g_frameCount) + "}";
     }
 
     if (cmd == "input_key") {
@@ -764,7 +840,15 @@ static std::string handle_request(const std::string& req) {
             fs::path p = fs::temp_directory_path() / "eyescire_mcp_screenshot.png";
             path = p.string();
         }
-        bool ok = save_backbuffer_png(path);
+        int sx = 0, sy = 0, vw = 0, vh = 0;
+        if (!g_shot.pending && r3d_view_visible(sx, sy, vw, vh)) {
+            engine_r3d_capture_arm();
+            g_shot.pending = true;
+            g_shot.path = path;
+            g_shot.framesLeft = 3;
+            return kDeferredShot;
+        }
+        bool ok = save_backbuffer_png(path, false);
         return ok ? ("{\"ok\":true,\"path\":" + jesc(path) +
                      ",\"width\":" + std::to_string(g.width) +
                      ",\"height\":" + std::to_string(g.height) + "}")
@@ -1013,7 +1097,7 @@ static std::string handle_request(const std::string& req) {
             if (jget_int(req, "index", idx)) next.args[1] = std::to_string(idx);
             if (next.args[0].empty() && next.args[1].empty())
                 return "{\"ok\":false,\"error\":\"missing scene or index\"}";
-        } else { /* export_project: preset ("desktop"|"web"), optional dest path */
+        } else { /* export_project: preset ("desktop"|"web"|"linux"), optional dest path */
             if (!jget_str(req, "preset", next.args[0]) || next.args[0].empty())
                 next.args[0] = "desktop";
             jget_str(req, "dest", next.args[1]);
@@ -1083,6 +1167,35 @@ static void tick() {
     if (!g_started) start();
     if (g_listen == kBadSock) return;
 
+    /* Complete a deferred 3D screenshot once r3d readback has filled g_capRGBA
+       (or after framesLeft expires, falling back to 2D backbuffer). */
+    if (g_shot.pending) {
+        --g_shot.framesLeft;
+        if (r3d::glb::g_armCapture == 0 || g_shot.framesLeft <= 0) {
+            bool ok = save_backbuffer_png(g_shot.path, true);
+            std::string json = ok
+                ? ("{\"ok\":true,\"path\":" + jesc(g_shot.path) +
+                   ",\"width\":" + std::to_string(g.width) +
+                   ",\"height\":" + std::to_string(g.height) + "}")
+                : "{\"ok\":false,\"error\":\"screenshot capture failed\"}";
+            if (g_shot.waitSock != kBadSock) {
+                for (auto& c : g_clients) {
+                    if (c.sock != g_shot.waitSock) continue;
+                    c.waiting = false;
+                    std::string out = json + "\n";
+                    size_t sent = 0;
+                    while (sent < out.size()) {
+                        int w = (int)::send(c.sock, out.data() + sent, (int)(out.size() - sent), 0);
+                        if (w <= 0) break;
+                        sent += (size_t)w;
+                    }
+                    break;
+                }
+            }
+            g_shot = ShotOp{};
+        }
+    }
+
     /* A parked editor operation that nobody picked up (e.g. headless host, no
        editor loop) must not hang the client forever. */
     if (g_edit.pending && !g_edit.taken) {
@@ -1130,6 +1243,12 @@ static void tick() {
                 g_edit.waitSock = cl.sock;
                 break;
             }
+            if (resp == kDeferredShot) {
+                /* Reply comes next frame after r3d readback completes. */
+                cl.waiting = true;
+                g_shot.waitSock = cl.sock;
+                break;
+            }
             resp += "\n";
             size_t sent = 0;
             while (sent < resp.size()) {
@@ -1158,12 +1277,18 @@ extern "C" int engine_mcp_take_play_cmd() {
     return c;
 }
 extern "C" void engine_mcp_set_play_state(int playing, int paused) {
+    mcp::g_playLoopSeen = true;
     mcp::g_isPlaying = playing ? 1 : 0;
     mcp::g_isPaused  = paused ? 1 : 0;
+    if (mcp::g_isPlaying)  mcp::g_playStarting = 0;
+    if (!mcp::g_isPlaying) mcp::g_playStopping = 0;
 }
 extern "C" void engine_mcp_set_build_state(int active, const char* last_error) {
     mcp::g_compileActive = active ? 1 : 0;
     mcp::g_lastBuildError = last_error ? last_error : "";
+    if (!mcp::g_compileActive && !mcp::g_lastBuildError.empty()) {
+        mcp::g_playStarting = 0;
+    }
 }
 
 /* Editor side of the deferred project/scene operations. Call engine_mcp_edit_take()

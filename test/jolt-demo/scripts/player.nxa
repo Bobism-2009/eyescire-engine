@@ -1,6 +1,4 @@
 // Jolt demo player — move on X/Z, jump on Y, shove / rain / blast.
-// Note: --dll scripts export string params as const char*, so avoid
-// passing string variables / concatenations into eng_log / ent_create.
 #include <eyescire/script>
 
 let speed: float = 900.0;

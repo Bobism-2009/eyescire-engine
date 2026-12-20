@@ -1,6 +1,7 @@
 // Slim include for game script DLLs.
-// Full editor modules (color hex, draw helpers, scene_load) stay out of
-// --dll builds because Nexa exports string parameters as const char*.
+// Note: in NexaC 0.1.18+ --dll builds, string variables and concatenations with
+// variables/numbers ("score=" + n) work across engine calls; only avoid
+// concatenating two raw string literals ("a" + "b") directly in a call arg.
 
 #include <std/math>
 #include "api.nxa"

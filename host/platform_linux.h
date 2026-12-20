@@ -149,6 +149,12 @@ inline int init(int w, int h, const char* title) {
         g_lx.dpy, root, 40, 40, (unsigned)w, (unsigned)h, 0,
         BlackPixel(g_lx.dpy, g_lx.screen), BlackPixel(g_lx.dpy, g_lx.screen));
     XStoreName(g_lx.dpy, g_lx.win, title ? title : "Eyescire Engine");
+    if (XWMHints* hints = XAllocWMHints()) {
+        hints->flags = InputHint;
+        hints->input = True;
+        XSetWMHints(g_lx.dpy, g_lx.win, hints);
+        XFree(hints);
+    }
     XSelectInput(g_lx.dpy, g_lx.win,
         ExposureMask | KeyPressMask | KeyReleaseMask |
         ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
@@ -209,16 +215,36 @@ inline int poll() {
                 KeySym ks = 0;
                 int n = XLookupString(&ev.xkey, buf, sizeof(buf) - 1, &ks, nullptr);
                 int vk = keysym_to_vk(ks);
+                if (vk == 0) {
+                    KeySym base = XLookupKeysym(&ev.xkey, 0);
+                    vk = keysym_to_vk(base);
+                }
                 if (vk > 0 && vk < 256) g_lx.keyDown[vk] = true;
                 if (n > 0 && (unsigned char)buf[0] >= 32) g_lx.textInput.append(buf, (size_t)n);
                 break;
             }
             case KeyRelease: {
+                /* Filter X11 synthetic auto-repeat (KeyRelease immediately followed by KeyPress
+                   with identical timestamp and keycode) so held keys never flicker off. */
+                if (XEventsQueued(g_lx.dpy, QueuedAfterReading) > 0) {
+                    XEvent next{};
+                    XPeekEvent(g_lx.dpy, &next);
+                    if (next.type == KeyPress &&
+                        next.xkey.time == ev.xkey.time &&
+                        next.xkey.keycode == ev.xkey.keycode) {
+                        XNextEvent(g_lx.dpy, &next); /* consume paired repeat KeyPress */
+                        break;
+                    }
+                }
                 KeySym ks = XLookupKeysym(&ev.xkey, 0);
                 int vk = keysym_to_vk(ks);
                 if (vk > 0 && vk < 256) g_lx.keyDown[vk] = false;
                 break;
             }
+            case FocusOut:
+                std::memset(g_lx.keyDown, 0, sizeof(g_lx.keyDown));
+                std::memset(g_lx.mouseDown, 0, sizeof(g_lx.mouseDown));
+                break;
             case MotionNotify:
                 g_lx.rawDx += ev.xmotion.x - g_lx.mouseX;
                 g_lx.rawDy += ev.xmotion.y - g_lx.mouseY;
@@ -226,6 +252,7 @@ inline int poll() {
                 g_lx.mouseY = ev.xmotion.y;
                 break;
             case ButtonPress:
+                XSetInputFocus(g_lx.dpy, g_lx.win, RevertToParent, CurrentTime);
                 if (ev.xbutton.button == 1) g_lx.mouseDown[0] = true;
                 else if (ev.xbutton.button == 3) g_lx.mouseDown[1] = true;
                 else if (ev.xbutton.button == 2) g_lx.mouseDown[2] = true;

@@ -476,6 +476,8 @@ EYESCIRE_API float engine_entity_gravity_scale(int slot);
 EYESCIRE_API void  engine_entity_set_gravity_scale(int slot, float v);
 EYESCIRE_API int   engine_entity_fixed_rotation(int slot);
 EYESCIRE_API void  engine_entity_set_fixed_rotation(int slot, int on);
+EYESCIRE_API int   engine_entity_ccd(int slot);
+EYESCIRE_API void  engine_entity_set_ccd(int slot, int on);
 EYESCIRE_API int   engine_entity_ui_value(int slot);         /* 0..100, slider and progress bar */
 EYESCIRE_API void  engine_entity_set_ui_value(int slot, int v);
 EYESCIRE_API const char* engine_ascii_char(int code);
@@ -491,8 +493,12 @@ EYESCIRE_API float engine_entity_hitbox_hh(int slot, int i);
    2D uses Box2D (X/Y). RENDER 3D uses Jolt (X/Y/Z); *3 / velocity_z apply on that path. */
 EYESCIRE_API void  engine_entity_apply_force(int slot, float fx, float fy);
 EYESCIRE_API void  engine_entity_apply_force3(int slot, float fx, float fy, float fz);
+/* Impulse units: kg * px/s (divided by PPM into SI N*s, where mass = density * volume_m3).
+   For mass-independent pixel/s kicks (same units as set_velocity), use add_velocity / add_velocity3. */
 EYESCIRE_API void  engine_entity_apply_impulse(int slot, float ix, float iy);
 EYESCIRE_API void  engine_entity_apply_impulse3(int slot, float ix, float iy, float iz);
+EYESCIRE_API void  engine_entity_add_velocity(int slot, float dvx, float dvy);
+EYESCIRE_API void  engine_entity_add_velocity3(int slot, float dvx, float dvy, float dvz);
 EYESCIRE_API void  engine_entity_set_velocity(int slot, float vx, float vy);
 EYESCIRE_API void  engine_entity_set_velocity3(int slot, float vx, float vy, float vz);
 EYESCIRE_API float engine_entity_velocity_x(int slot);

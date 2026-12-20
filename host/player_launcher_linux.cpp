@@ -39,7 +39,11 @@ int main() {
     }
     int r = run();
     if (r == 0) {
-        std::fprintf(stderr, "[EyescirePlayer] No project.eye found next to EyescirePlayer.\n");
+        std::fprintf(stderr, "[EyescirePlayer] No project.eye found next to %s.\n", dir.c_str());
+    } else if (r == -3) {
+        std::fprintf(stderr, "[EyescirePlayer] Found project.eye in %s, but proj_open() failed.\n", dir.c_str());
+    } else if (r == -4) {
+        std::fprintf(stderr, "[EyescirePlayer] Could not create the game window (check DISPLAY / X11).\n");
     }
     dlclose(mod);
     return r > 0 ? 0 : 1;

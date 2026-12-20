@@ -354,6 +354,7 @@ struct Entity {
     float       restitution   = 0.0f;
     float       gravityScale  = 1.0f;
     bool        fixedRotation = false;
+    bool        ccd           = true;   /* Continuous Collision Detection (Jolt LinearCast) */
     /* 0 = the rectangle (or circle). 1..5 = a mesh outline; higher follows the
        model more closely. Scene field 53. */
     int         hitbox        = 0;
@@ -633,13 +634,15 @@ static float g_spinDeg = 0.f;
 static int g_spinCx = 0;
 static int g_spinCy = 0;
 
-/* Prepend a rotation around the spin point, so it happens after the
-   drawing's own placement. */
+/* Rotate everything drawn so far around the spin point, in device space.
+   MatrixOrderAppend puts these steps after the drawing's own placement. The
+   default (Prepend) order applies them to the drawing first, which moves the
+   turned output off its widget. */
 static void spin_prepend(Gdiplus::Graphics* gfx) {
     if (!gfx || fabsf(g_spinDeg) < 0.05f) return;
-    gfx->TranslateTransform((Gdiplus::REAL)-g_spinCx, (Gdiplus::REAL)-g_spinCy);
-    gfx->RotateTransform(g_spinDeg);
-    gfx->TranslateTransform((Gdiplus::REAL)g_spinCx, (Gdiplus::REAL)g_spinCy);
+    gfx->TranslateTransform((Gdiplus::REAL)-g_spinCx, (Gdiplus::REAL)-g_spinCy, Gdiplus::MatrixOrderAppend);
+    gfx->RotateTransform(g_spinDeg, Gdiplus::MatrixOrderAppend);
+    gfx->TranslateTransform((Gdiplus::REAL)g_spinCx, (Gdiplus::REAL)g_spinCy, Gdiplus::MatrixOrderAppend);
 }
 /* GDI+ takes the DC clip when its context is built and does not put it back.
    Text and plain rectangles would then paint past a panel. This region is
@@ -1820,11 +1823,11 @@ static const unsigned char kFont5x7[95][5] = {
     {0x00,0x41,0x36,0x08,0x00}, {0x08,0x04,0x08,0x10,0x08}
 };
 
-extern "C" void engine_text_px(int x, int y, const char* s, int r, int g_, int b, int scale) {
-    if (!g.backDC || !s) return;
-    if (scale < 1) scale = 1;
-    if (scale > 64) scale = 64;
-    HBRUSH brush = fill_brush(r, g_, b);
+/* Walks the 5x7 pixel font and calls fill(px, py, size) for every lit cell.
+   Shared by the plain GDI path and the rotated (hover-tilt) GDI+ path so the
+   two stay identical in layout. */
+template <typename Fill>
+static void pixel_font_walk(int x, int y, const char* s, int scale, Fill&& fill) {
     int cx = x, cy = y;
     const int adv = 6 * scale;
     const int lh = 8 * scale;
@@ -1845,16 +1848,40 @@ extern "C" void engine_text_px(int x, int y, const char* s, int r, int g_, int b
             unsigned char bits = col[i];
             for (int j = 0; j < 8; ++j) {
                 if (!(bits & (1u << j))) continue;
-                RECT rc;
-                rc.left = cx + i * scale;
-                rc.top = cy + j * scale;
-                rc.right = rc.left + scale;
-                rc.bottom = rc.top + scale;
-                FillRect(g.backDC, &rc, brush);
+                fill(cx + i * scale, cy + j * scale, scale);
             }
         }
         cx += adv;
     }
+}
+
+extern "C" void engine_text_px(int x, int y, const char* s, int r, int g_, int b, int scale) {
+    if (!g.backDC || !s) return;
+    if (scale < 1) scale = 1;
+    if (scale > 64) scale = 64;
+    if (fabsf(g_spinDeg) >= 0.05f) {
+        /* Hover / rotation is live: draw the pixels through GDI+ with the same
+           spin transform the other text paths use, so the label turns with its widget. */
+        Gdiplus::Graphics gfx(g.backDC);
+        spin_prepend(&gfx);
+        Gdiplus::SolidBrush brush(Gdiplus::Color(255, (BYTE)r, (BYTE)g_, (BYTE)b));
+        pixel_font_walk(x, y, s, scale, [&](int px, int py, int sz) {
+            gfx.FillRectangle(&brush, px, py, sz, sz);
+        });
+        /* GDI+ holds its drawing until flushed; GDI draws after this would
+           otherwise paint over the rotated text. */
+        gfx.Flush(Gdiplus::FlushIntentionSync);
+        return;
+    }
+    HBRUSH brush = fill_brush(r, g_, b);
+    pixel_font_walk(x, y, s, scale, [&](int px, int py, int sz) {
+        RECT rc;
+        rc.left = px;
+        rc.top = py;
+        rc.right = px + sz;
+        rc.bottom = py + sz;
+        FillRect(g.backDC, &rc, brush);
+    });
 }
 
 extern "C" int engine_text_width(const char* s) {
@@ -3979,7 +4006,7 @@ extern "C" int engine_music_play(const char* path, int loop) {
 
     std::string resolved = asset_resolve(path);
     if (!fs::exists(resolved)) {
-        std::string fallback = std::string(engine_exe_dir()) + "\\" + path;
+        std::string fallback = (fs::path(engine_exe_dir()) / path).string();
         if (fs::exists(fallback)) resolved = fallback;
         else {
             log_push(std::string("[music] missing: ") + path);
@@ -5104,6 +5131,45 @@ std::vector<std::string> split_pipe(const std::string& s) {
     return out;
 }
 
+/* Scene v9+ / Prefab v2+ lossless escaping for '|', '\', '\n', '\r' so string
+   fields containing pipes (e.g. HUD labels "WASD | Space | R") never corrupt
+   columns on reload. Older files (v<=8 / prefab v1) still use raw split_pipe. */
+std::string pipe_esc(const std::string& s) {
+    std::string o;
+    o.reserve(s.size());
+    for (char c : s) {
+        if      (c == '\\') o += "\\\\";
+        else if (c == '|')  o += "\\|";
+        else if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else                o.push_back(c);
+    }
+    return o;
+}
+
+std::vector<std::string> split_pipe_escaped(const std::string& s) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (c == '\\' && i + 1 < s.size()) {
+            char n = s[++i];
+            if      (n == '|')  cur.push_back('|');
+            else if (n == '\\') cur.push_back('\\');
+            else if (n == 'n')  cur.push_back('\n');
+            else if (n == 'r')  cur.push_back('\r');
+            else { cur.push_back('\\'); cur.push_back(n); }
+        } else if (c == '|') {
+            out.push_back(std::move(cur));
+            cur.clear();
+        } else {
+            cur.push_back(c);
+        }
+    }
+    out.push_back(std::move(cur));
+    return out;
+}
+
 } // namespace
 
 /* ============================================================ */
@@ -6071,6 +6137,16 @@ extern "C" void engine_entity_set_fixed_rotation(int s, int on) {
     if (jolt_active()) jolt_set_fixed_rotation(g.entities[s], on);
     else if (g.entities[s].body) g.entities[s].body->SetFixedRotation(on != 0);
 }
+extern "C" int engine_entity_ccd(int s) {
+    if (!active_slot(s)) return 0;
+    return g.entities[s].ccd ? 1 : 0;
+}
+extern "C" void engine_entity_set_ccd(int s, int on) {
+    if (!active_slot(s)) return;
+    g.entities[s].ccd = on != 0;
+    if (jolt_active()) jolt_set_ccd(g.entities[s], on);
+    else if (g.entities[s].body) g.entities[s].body->SetBullet(on != 0);
+}
 
 /* ---- script-facing body controls (only meaningful while sim is active) ---- */
 extern "C" void engine_entity_apply_force(int s, float fx, float fy) {
@@ -6096,6 +6172,30 @@ extern "C" void engine_entity_apply_impulse3(int s, float ix, float iy, float iz
     if (jolt_active()) jolt_apply_impulse(g.entities[s], ix, iy, iz);
     else if (g.entities[s].body)
         g.entities[s].body->ApplyLinearImpulseToCenter(b2Vec2(ix / g.pixelsPerMeter, iy / g.pixelsPerMeter), true);
+}
+extern "C" void engine_entity_add_velocity(int s, float dvx, float dvy) {
+    if (!active_slot(s)) return;
+    if (jolt_active()) {
+        float ox = 0, oy = 0, oz = 0;
+        jolt_get_velocity(g.entities[s], ox, oy, oz);
+        jolt_set_velocity(g.entities[s], ox + dvx, oy + dvy, oz);
+    } else if (g.entities[s].body) {
+        b2Vec2 v = g.entities[s].body->GetLinearVelocity();
+        g.entities[s].body->SetLinearVelocity(b2Vec2(v.x + dvx / g.pixelsPerMeter, v.y + dvy / g.pixelsPerMeter));
+        g.entities[s].body->SetAwake(true);
+    }
+}
+extern "C" void engine_entity_add_velocity3(int s, float dvx, float dvy, float dvz) {
+    if (!active_slot(s)) return;
+    if (jolt_active()) {
+        float ox = 0, oy = 0, oz = 0;
+        jolt_get_velocity(g.entities[s], ox, oy, oz);
+        jolt_set_velocity(g.entities[s], ox + dvx, oy + dvy, oz + dvz);
+    } else if (g.entities[s].body) {
+        b2Vec2 v = g.entities[s].body->GetLinearVelocity();
+        g.entities[s].body->SetLinearVelocity(b2Vec2(v.x + dvx / g.pixelsPerMeter, v.y + dvy / g.pixelsPerMeter));
+        g.entities[s].body->SetAwake(true);
+    }
 }
 extern "C" void engine_entity_set_velocity(int s, float vx, float vy) {
     if (!active_slot(s)) return;
@@ -6499,7 +6599,7 @@ extern "C" int engine_scene_save(const char* path) {
     if (!path) return 0;
     std::ofstream f(path, std::ios::binary);
     if (!f) return 0;
-    f << "EYESCIRE_SCENE 8\n";
+    f << "EYESCIRE_SCENE 9\n";
     f << "NEXT_ID " << g.nextEntityId << "\n";
     f << "GRAVITY " << g.gravityX << " " << g.gravityY << "\n";
     f << "PPM " << g.pixelsPerMeter << "\n";
@@ -6520,16 +6620,16 @@ extern "C" int engine_scene_save(const char* path) {
         int parentId = 0;
         if (e.parentSlot >= 0 && active_slot(e.parentSlot))
             parentId = g.entities[e.parentSlot].id;
-        f << "ENTITY " << e.id << "|" << e.name << "|" << e.kind << "|"
+        f << "ENTITY " << e.id << "|" << pipe_esc(e.name) << "|" << pipe_esc(e.kind) << "|"
           << e.x << "|" << e.y << "|" << e.w << "|" << e.h << "|"
           << e.r << "|" << e.g << "|" << e.b << "|"
-          << e.sprite << "|" << e.text << "|" << e.script << "|"
+          << pipe_esc(e.sprite) << "|" << pipe_esc(e.text) << "|" << pipe_esc(e.script) << "|"
           << parentId << "|" << e.rotDeg << "|"
           << (e.isCamera ? 1 : 0) << "|"
           << (e.hasBody ? 1 : 0) << "|" << e.bodyType << "|"
           << e.density << "|" << e.friction << "|" << e.restitution << "|"
           << e.gravityScale << "|" << (e.fixedRotation ? 1 : 0) << "|"
-          << e.z << "|" << e.depth << "|" << e.model << "|"
+          << e.z << "|" << e.depth << "|" << pipe_esc(e.model) << "|"
           << e.lightIntensity << "|" << e.lightRange << "|"
           << e.lightAngle << "|" << e.lightTilt << "|"
           << (e.visible ? 1 : 0) << "|"
@@ -6539,21 +6639,21 @@ extern "C" int engine_scene_save(const char* path) {
           << e.btnToggle << "|" << e.btnToggled << "|"
           << e.btnOn.r << "|" << e.btnOn.g << "|" << e.btnOn.b << "|" << e.btnOn.custom << "|"
           << e.btnOnHover.r << "|" << e.btnOnHover.g << "|" << e.btnOnHover.b << "|" << e.btnOnHover.custom << "|"
-          << e.a << "|" << e.btnScript << "|" << e.btnFn << "|" << e.hitbox << "|"
+          << e.a << "|" << pipe_esc(e.btnScript) << "|" << pipe_esc(e.btnFn) << "|" << e.hitbox << "|"
           << e.uiValue << "|" << e.rotX << "|" << e.rotY << "|"
-          << e.sound << "|" << (e.soundLoop ? 1 : 0) << "|" << e.soundRange << "|"
+          << pipe_esc(e.sound) << "|" << (e.soundLoop ? 1 : 0) << "|" << e.soundRange << "|"
           << e.emitRate << "|" << e.emitLife << "|" << e.emitSpeed << "|"
           << e.emitSpread << "|" << e.emitSize << "|" << (e.emitHD ? 1 : 0) << "|"
-          << pub_encode(e.pubs) << "|" << e.aa << "|"
-          << e.texAlbedo << "|" << e.texNormal << "|" << e.texRough << "|"
-          << e.texMetal << "|" << e.texHeight << "|" << e.texAO << "|"
+          << pipe_esc(pub_encode(e.pubs)) << "|" << e.aa << "|"
+          << pipe_esc(e.texAlbedo) << "|" << pipe_esc(e.texNormal) << "|" << pipe_esc(e.texRough) << "|"
+          << pipe_esc(e.texMetal) << "|" << pipe_esc(e.texHeight) << "|" << pipe_esc(e.texAO) << "|"
           << e.matRough << "|" << e.matMetal << "|" << e.matBump << "|" << e.matTile << "|"
           << e.fontPx << "|" << e.fontOx << "|" << e.fontOy << "|"
           << e.uiRadius << "|" << e.uiBorder << "|" << e.uiAlign << "|"
           << e.uiShadow << "|" << e.uiText << "|" << (e.pixel ? 1 : 0) << "|"
           << e.animFps << "|" << (e.animLoop ? 1 : 0) << "|"
-          << e.animCols << "|" << e.animRows << "|" << e.animFrames << "|"
-          << e.animMotion << "|" << e.animHover << "\n";
+          << e.animCols << "|" << e.animRows << "|" << pipe_esc(e.animFrames) << "|"
+          << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "|" << (e.ccd ? 1 : 0) << "\n";
     }
     return 1;
 }
@@ -6583,12 +6683,17 @@ extern "C" int engine_scene_load(const char* path) {
     env_reset();
     std::string line;
     int header_ok = 0;
+    int scene_ver = 0;
     struct PendingParent { int slot; int parentId; };
     std::vector<PendingParent> pending;
     while (std::getline(f, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
-        if (line.rfind("EYESCIRE_SCENE", 0) == 0) { header_ok = 1; continue; }
+        if (line.rfind("EYESCIRE_SCENE", 0) == 0) {
+            header_ok = 1;
+            if (line.size() > 15) { try { scene_ver = std::stoi(line.substr(15)); } catch (...) {} }
+            continue;
+        }
         if (env_try_load_line(line)) continue;
         if (line.rfind("NEXT_ID ", 0) == 0) {
             try { g.nextEntityId = std::stoi(line.substr(8)); } catch (...) {}
@@ -6636,7 +6741,7 @@ extern "C" int engine_scene_load(const char* path) {
             continue;
         }
         if (line.rfind("ENTITY ", 0) == 0) {
-            auto parts = split_pipe(line.substr(7));
+            auto parts = (scene_ver >= 9) ? split_pipe_escaped(line.substr(7)) : split_pipe(line.substr(7));
             if (parts.size() < 10) continue;
             for (int si = 0; si < (int)g.entities.size(); ++si) {
                 Entity& e = g.entities[si];
@@ -6831,6 +6936,7 @@ extern "C" int engine_scene_load(const char* path) {
                 if (parts.size() >= 92) e.animFrames = anim_clean_list(parts[91].c_str());
                 if (parts.size() >= 93) e.animMotion = parts[92];
                 if (parts.size() >= 94) e.animHover = motion_clean(parts[93].c_str());
+                if (parts.size() >= 95) { try { e.ccd = std::stoi(parts[94]) != 0; } catch (...) {} }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
                    later resizes only change the box. */
@@ -6970,7 +7076,7 @@ extern "C" int engine_fs_remove_file(const char* path) {
 static std::string settings_file_path() {
     if (g.projLoaded && !g.projRoot.empty())
         return (fs::path(g.projRoot) / "settings.cfg").string();
-    return std::string(engine_exe_dir()) + "\\settings.cfg";
+    return (fs::path(engine_exe_dir()) / "settings.cfg").string();
 }
 
 static int parse_setting_int(const std::string& line, const char* key, int def) {
@@ -7031,7 +7137,7 @@ extern "C" int engine_settings_uiscale() { return g.settingsUiScale; }
 static std::string worlds_root_dir() {
     if (g.projLoaded && !g.projRoot.empty())
         return (fs::path(g.projRoot) / "worlds").string();
-    return std::string(engine_exe_dir()) + "\\worlds";
+    return (fs::path(engine_exe_dir()) / "worlds").string();
 }
 
 static std::string default_world_folder_name(int n) {
@@ -7210,7 +7316,7 @@ extern "C" int engine_worlds_delete(int i) {
 static std::string players_root_dir() {
     if (g.projLoaded && !g.projRoot.empty())
         return (fs::path(g.projRoot) / "players").string();
-    return std::string(engine_exe_dir()) + "\\players";
+    return (fs::path(engine_exe_dir()) / "players").string();
 }
 
 static std::string default_player_folder_name(int n) {
@@ -7561,28 +7667,44 @@ extern "C" const char* engine_exe_dir() {
 extern "C" const char* engine_engine_lib() {
     static std::string cached;
     if (!cached.empty()) return cached.c_str();
+#ifdef _WIN32
     cached = std::string(engine_exe_dir()) + "\\engine.lib";
+#else
+    cached = std::string(engine_exe_dir()) + "/libengine.so";
+#endif
     return cached.c_str();
 }
 
 extern "C" const char* engine_engine_dll_path() {
     static std::string cached;
     if (!cached.empty()) return cached.c_str();
+#ifdef _WIN32
     cached = std::string(engine_exe_dir()) + "\\engine.dll";
+#else
+    cached = std::string(engine_exe_dir()) + "/libengine.so";
+#endif
     return cached.c_str();
 }
 
 extern "C" const char* engine_runtime_exe_path() {
     static std::string cached;
     if (!cached.empty()) return cached.c_str();
+#ifdef _WIN32
     cached = std::string(engine_exe_dir()) + "\\EyescirePlayer.exe";
+#else
+    cached = std::string(engine_exe_dir()) + "/EyescirePlayer";
+#endif
     return cached.c_str();
 }
 
 extern "C" const char* engine_player_dll_path() {
     static std::string cached;
     if (!cached.empty()) return cached.c_str();
+#ifdef _WIN32
     cached = std::string(engine_exe_dir()) + "\\EyescirePlayer.dll";
+#else
+    cached = std::string(engine_exe_dir()) + "/libEyescirePlayer.so";
+#endif
     return cached.c_str();
 }
 
@@ -7771,9 +7893,16 @@ extern "C" int engine_dll_call_sig(int handle, const char* sym, const char* sig)
 static std::string ext_join(const std::string& a, const std::string& b) {
     if (a.empty()) return b;
     if (b.empty()) return a;
+    std::string bb = b;
+#ifndef _WIN32
+    for (char& c : bb) if (c == '\\') c = '/';
+    char sep = '/';
+#else
+    char sep = '\\';
+#endif
     char last = a.back();
-    if (last == '\\' || last == '/') return a + b;
-    return a + "\\" + b;
+    if (last == '\\' || last == '/') return a + bb;
+    return a + sep + bb;
 }
 
 static std::string ext_json_str(const std::string& src, const char* key) {
@@ -8285,9 +8414,16 @@ namespace {
 std::string proj_join(const std::string& a, const std::string& b) {
     if (a.empty()) return b;
     if (b.empty()) return a;
+    std::string bb = b;
+#ifndef _WIN32
+    for (char& c : bb) if (c == '\\') c = '/';
+    char sep = '/';
+#else
+    char sep = '\\';
+#endif
     char last = a.back();
-    if (last == '\\' || last == '/') return a + b;
-    return a + "\\" + b;
+    if (last == '\\' || last == '/') return a + bb;
+    return a + sep + bb;
 }
 
 bool ends_with(const std::string& s, const std::string& suffix) {
@@ -8348,15 +8484,23 @@ void proj_scan_dir(const std::string& dir,
     proj_scan_tree(fs::path(dir), { suf }, out);
 }
 
-/* Export ships bin/<name>.dll and leaves the .nxa source behind. A script
-   still has to be found so script_init runs and can load its pictures. */
+/* Export ships bin/<name>.dll (Windows) or bin/<name>.so (Linux) and leaves the
+   .nxa source behind. A script still has to be found so script_init runs and can
+   load its pictures. */
+#ifdef _WIN32
+static const char* kScriptBinExt = ".dll";
+#else
+static const char* kScriptBinExt = ".so";
+#endif
+
 void proj_note_compiled_scripts() {
-    std::vector<std::string> dlls;
-    proj_scan_dir(proj_join(g.projRoot, "bin"), ".dll", dlls);
-    for (const std::string& rel : dlls) {
-        if (rel.size() < 5) continue;
+    std::vector<std::string> bins;
+    proj_scan_dir(proj_join(g.projRoot, "bin"), kScriptBinExt, bins);
+    size_t extLen = std::strlen(kScriptBinExt);
+    for (const std::string& rel : bins) {
+        if (rel.size() <= extLen) continue;
         std::string name = rel;
-        name.replace(name.size() - 4, 4, ".nxa");
+        name.replace(name.size() - extLen, extLen, ".nxa");
         bool have = false;
         for (const std::string& s : g.projScripts) {
             if (same_rel(s, name)) { have = true; break; }
@@ -8876,7 +9020,7 @@ extern "C" void engine_splash_remove(int i) {
 
 static std::string splash_logo_path() {
     std::error_code ec;
-    std::string beside = std::string(engine_exe_dir()) + "\\icons\\eyescire.png";
+    std::string beside = (fs::path(engine_exe_dir()) / "icons" / "eyescire.png").string();
     if (fs::exists(beside, ec)) return beside;
     fs::path up = fs::path(engine_exe_dir()) / ".." / "icons" / "eyescire.png";
     fs::path canon = fs::weakly_canonical(up, ec);
@@ -9389,9 +9533,9 @@ extern "C" const char* engine_project_script_dll(int i) {
     if (i < 0 || i >= (int)g.projScripts.size()) return "";
     std::string base = g.projScripts[i];
     if (base.size() > 4 && base.compare(base.size() - 4, 4, ".nxa") == 0) {
-        base.replace(base.size() - 4, 4, ".dll");
+        base.replace(base.size() - 4, 4, kScriptBinExt);
     } else {
-        base += ".dll";
+        base += kScriptBinExt;
     }
     g.projTmp = proj_join(proj_join(g.projRoot, "bin"), base);
     return g.projTmp.c_str();
@@ -9433,20 +9577,20 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
     std::ofstream f(full, std::ios::binary);
     if (!f) return 0;
     const Entity& e = g.entities[slot];
-    f << "EYESCIRE_PREFAB 1\n";
-    f << "PREFAB " << e.kind << "|" << e.name << "|"
+    f << "EYESCIRE_PREFAB 2\n";
+    f << "PREFAB " << pipe_esc(e.kind) << "|" << pipe_esc(e.name) << "|"
       << e.w << "|" << e.h << "|"
       << e.r << "|" << e.g << "|" << e.b << "|"
-      << e.sprite << "|" << e.text << "|" << e.script << "|"
-      << e.depth << "|" << e.model << "|" << e.a << "|"
-      << e.btnScript << "|" << e.btnFn << "|" << e.hitbox << "|" << e.uiValue << "|"
-      << e.sound << "|" << (e.soundLoop ? 1 : 0) << "|" << e.soundRange << "|"
+      << pipe_esc(e.sprite) << "|" << pipe_esc(e.text) << "|" << pipe_esc(e.script) << "|"
+      << e.depth << "|" << pipe_esc(e.model) << "|" << e.a << "|"
+      << pipe_esc(e.btnScript) << "|" << pipe_esc(e.btnFn) << "|" << e.hitbox << "|" << e.uiValue << "|"
+      << pipe_esc(e.sound) << "|" << (e.soundLoop ? 1 : 0) << "|" << e.soundRange << "|"
       << e.emitRate << "|" << e.emitLife << "|" << e.emitSpeed << "|"
       << e.emitSpread << "|" << e.emitSize << "|" << (e.emitHD ? 1 : 0) << "|"
-      << pub_encode(e.pubs) << "|" << e.aa << "|" << (e.pixel ? 1 : 0) << "|"
+      << pipe_esc(pub_encode(e.pubs)) << "|" << e.aa << "|" << (e.pixel ? 1 : 0) << "|"
       << e.animFps << "|" << (e.animLoop ? 1 : 0) << "|"
-      << e.animCols << "|" << e.animRows << "|" << e.animFrames << "|"
-      << e.animMotion << "|" << e.animHover << "\n";
+      << e.animCols << "|" << e.animRows << "|" << pipe_esc(e.animFrames) << "|"
+      << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "\n";
 
     auto it = std::find(g.projPrefabs.begin(), g.projPrefabs.end(), fname);
     if (it == g.projPrefabs.end()) {
@@ -9463,10 +9607,15 @@ extern "C" int engine_project_spawn_prefab(int i, int x, int y) {
     if (bytes.empty()) return -1;
     std::istringstream f(std::string(bytes.begin(), bytes.end()));
     std::string line;
+    int prefab_ver = 1;
     while (std::getline(f, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("EYESCIRE_PREFAB", 0) == 0) {
+            if (line.size() > 16) { try { prefab_ver = std::stoi(line.substr(16)); } catch (...) {} }
+            continue;
+        }
         if (line.rfind("PREFAB ", 0) == 0) {
-            auto parts = split_pipe(line.substr(7));
+            auto parts = (prefab_ver >= 2) ? split_pipe_escaped(line.substr(7)) : split_pipe(line.substr(7));
             if (parts.size() < 7) return -1;
             std::string kind = parts[0];
             std::string name = parts[1];
@@ -9873,11 +10022,13 @@ static void export_enqueue(int idx) {
     if (ext != ".nxa" && ext != ".ebp") g_exportUsed.push_back(g_xcat[idx].rel);
     if (export_scannable(ext)) g_xqueue.push_back(idx);
     if (ext == ".nxa" && key.rfind("scripts/", 0) == 0 && key.size() > 12) {
-        std::string dll = "bin/" + key.substr(8);
-        dll.replace(dll.size() - 4, 4, ".dll");
-        auto it = g_xby.find(dll);
-        if (it != g_xby.end()) export_enqueue(it->second);
-        else log_push("[export] no compiled dll for " + g_xcat[idx].rel);
+        std::string binBase = "bin/" + key.substr(8, key.size() - 12);
+        auto itDll = g_xby.find(binBase + ".dll");
+        auto itSo  = g_xby.find(binBase + ".so");
+        if (itDll != g_xby.end()) export_enqueue(itDll->second);
+        if (itSo  != g_xby.end()) export_enqueue(itSo->second);
+        if (itDll == g_xby.end() && itSo == g_xby.end())
+            log_push("[export] no compiled script binary for " + g_xcat[idx].rel);
     }
 }
 

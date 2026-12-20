@@ -120,8 +120,10 @@ extern "C" void engine_shutdown() {
 }
 
 extern "C" int engine_pump() {
-    mcp_tick();
-    if (!eyescire_linux::g_lx.dpy) return g.quit ? 0 : 1;
+    if (!eyescire_linux::g_lx.dpy) {
+        mcp_tick();
+        return g.quit ? 0 : 1;
+    }
     if (!eyescire_linux::poll()) {
         g.quit = true;
         return 0;
@@ -156,6 +158,7 @@ extern "C" int engine_pump() {
             g.typedTail = next;
         }
     }
+    mcp_tick();
     return g.quit ? 0 : 1;
 }
 

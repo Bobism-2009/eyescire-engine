@@ -22,6 +22,9 @@ if exist "release\filament_bridge.dll" copy /y "release\filament_bridge.dll" "in
 copy /y "release\EyescirePlayer3D.exe" "installer\payload\" >nul
 copy /y "release\EyescirePlayer.exe"   "installer\payload\" >nul
 copy /y "release\EyescirePlayer.dll"   "installer\payload\" >nul
+if exist "release\EyescirePlayer"       copy /y "release\EyescirePlayer"       "installer\payload\" >nul
+if exist "release\libEyescirePlayer.so" copy /y "release\libEyescirePlayer.so" "installer\payload\" >nul
+if exist "release\libengine.so"         copy /y "release\libengine.so"         "installer\payload\" >nul
 copy /y "release\libc++.dll"           "installer\payload\" >nul
 if errorlevel 1 (echo failed to copy libc++.dll & exit /b 1)
 copy /y "release\libunwind.dll"        "installer\payload\" >nul

@@ -160,26 +160,151 @@ fn apply_engine_view() {
     eng_view_set(cam_x, cam_y, cam_zoom, gv_x, gv_y, gv_w, gv_h);
 }
 
+let R3D_UNIT: float = 0.03125; /* 1/32 world units per scene px — matches V3_UNIT in editor & player3d */
+let gc_ex: float = 0.0;
+let gc_ey: float = 0.0;
+let gc_ez: float = 10.0;
+let gc_tx: float = 0.0;
+let gc_ty: float = 0.0;
+let gc_tz: float = 0.0;
+
+fn rt_sin(deg: float): float {
+    let r: float = 0.0;
+    inline_cpp! { r = std::sin(deg * 0.017453292519943295); }
+    return r;
+}
+fn rt_cos(deg: float): float {
+    let r: float = 0.0;
+    inline_cpp! { r = std::cos(deg * 0.017453292519943295); }
+    return r;
+}
+fn rt_tan(deg: float): float {
+    let r: float = 1.0;
+    inline_cpp! { r = std::tan(deg * 0.017453292519943295); }
+    return r;
+}
+fn rt_cam_signed(deg: int): int {
+    let d: int = deg % 360;
+    if (d > 180) d = d - 360;
+    if (d < -180) d = d + 360;
+    return d;
+}
+
+fn rt_is_mesh3d(slot: int): int {
+    let k: string = ent_kind(slot);
+    if (k == "cube" || k == "sphere" || k == "cylinder" || k == "cone" || k == "capsule" || k == "plane" || k == "mesh" || k == "model") return 1;
+    return 0;
+}
+
+fn rt_compute_cam3d(aspect: float) {
+    let slot: int = ent_find_main_camera();
+    if (slot < 0) {
+        let t: float = rt_tan(scene_fov() * 0.5);
+        let dist: float = (360.0 * R3D_UNIT) / t;
+        let dist_w: float = (640.0 * R3D_UNIT) / (t * aspect);
+        if (dist_w > dist) dist = dist_w;
+        gc_tx = 640.0 * R3D_UNIT;
+        gc_ty = 0.0 - 360.0 * R3D_UNIT;
+        gc_tz = 0.0;
+        gc_ex = gc_tx;
+        gc_ey = gc_ty;
+        gc_ez = gc_tz + dist;
+        return;
+    }
+    let cw: float = ent_w(slot);
+    let ch: float = ent_h(slot);
+    if (cw < 4.0) cw = 4.0;
+    if (ch < 4.0) ch = 4.0;
+    if (ent_text(slot) == "look") {
+        let ex: float = ent_x(slot) + cw / 2.0;
+        let ey: float = ent_y(slot) + ch / 2.0;
+        let ez: float = ent_z(slot) + ent_depth(slot) / 2.0;
+        let pitch: float = ent_look_pitch(slot);
+        if (pitch > 89.0) pitch = 89.0;
+        if (pitch < -89.0) pitch = -89.0;
+        let yaw: float = ent_look_yaw(slot);
+        let lx: float = rt_cos(pitch) * rt_cos(yaw);
+        let ly: float = 0.0 - rt_sin(pitch);
+        let lz: float = rt_cos(pitch) * rt_sin(yaw);
+        let reach: float = 400.0;
+        ex = ex + lx * 42.0;
+        ey = ey + ly * 42.0;
+        ez = ez + lz * 42.0;
+        gc_ex = ex * R3D_UNIT;
+        gc_ey = 0.0 - ey * R3D_UNIT;
+        gc_ez = 0.0 - ez * R3D_UNIT;
+        gc_tx = (ex + lx * reach) * R3D_UNIT;
+        gc_ty = 0.0 - (ey + ly * reach) * R3D_UNIT;
+        gc_tz = 0.0 - (ez + lz * reach) * R3D_UNIT;
+        return;
+    }
+    let cx: float = ent_x(slot) + cw / 2.0;
+    let cy: float = ent_y(slot) + ch / 2.0;
+    let cz: float = ent_z(slot);
+    let tilt: int = rt_cam_signed(ent_rot(slot));
+    if (tilt > 80) tilt = 80;
+    if (tilt < -80) tilt = -80;
+    let turn: int = ent_rot_y(slot);
+    let tf: float = rt_tan(scene_fov() * 0.5);
+    let dist: float = (ch * 0.5 * R3D_UNIT) / tf;
+    let dist_w: float = (cw * 0.5 * R3D_UNIT) / (tf * aspect);
+    if (dist_w > dist) dist = dist_w;
+    gc_tx = cx * R3D_UNIT;
+    gc_ty = 0.0 - cy * R3D_UNIT;
+    gc_tz = 0.0 - cz * R3D_UNIT;
+    let cosp: float = rt_cos(tilt);
+    gc_ex = gc_tx + rt_sin(turn) * cosp * dist;
+    gc_ey = gc_ty + rt_sin(tilt) * dist;
+    gc_ez = gc_tz + rt_cos(turn) * cosp * dist;
+}
+
 fn draw_scene() {
     game_view_fit();
     eng_clear(18, 19, 22);
-    eng_fill_rect(gv_x, gv_y, gv_w, gv_h, scene_clear_r(), scene_clear_g(), scene_clear_b());
     snap_to_main_camera();
     apply_engine_view();
-    eng_set_clip(gv_x, gv_y, gv_w, gv_h);
-    if (tilemap_active() == 1) tilemap_draw(1);
-    draw_world();
-    draw_ui_overlay();
-    dispatch_draw();
-    eng_clear_clip();
+    if (scene_render3d() == 1) {
+        let aspect: float = gv_w;
+        if (gv_h > 0) aspect = aspect / gv_h;
+        rt_compute_cam3d(aspect);
+        r3d_begin(gv_x, gv_y, gv_w, gv_h, gc_ex, gc_ey, gc_ez, gc_tx, gc_ty, gc_tz,
+                  scene_fov(), scene_clear_r(), scene_clear_g(), scene_clear_b());
+        let i: int = ent_iter_next(0);
+        while (i >= 0) {
+            if (rt_is_mesh3d(i) == 1 && ent_shown(i) == 1) r3d_entity(i);
+            i = ent_iter_next(i + 1);
+        }
+        r3d_end(-1, 0, 0);
+        /* Keep chroma-key clear color (18,19,22) untouched in gv so r3d overlay composites HUD above 3D. */
+        eng_set_clip(gv_x, gv_y, gv_w, gv_h);
+        draw_ui_overlay();
+        dispatch_draw();
+        eng_clear_clip();
+    } else {
+        eng_fill_rect(gv_x, gv_y, gv_w, gv_h, scene_clear_r(), scene_clear_g(), scene_clear_b());
+        eng_set_clip(gv_x, gv_y, gv_w, gv_h);
+        if (tilemap_active() == 1) tilemap_draw(1);
+        draw_world();
+        draw_ui_overlay();
+        dispatch_draw();
+        eng_clear_clip();
+    }
+}
+
+fn script_bin_ext(): string {
+    let ep: string = eng_engine_dll_path();
+    let n: int = ep.len();
+    if (n >= 3 && ep.substring(n - 3, 3) == ".so") return ".so";
+    return ".dll";
 }
 
 fn dispatch_scripts() {
+    let ext: string = script_bin_ext();
     let s: int = ent_iter_next(0);
     while (s >= 0) {
         let sc: string = ent_script(s);
         if (sc.len() > 0) {
-            let dll_name: string = sc.replace(".nxa", ".dll");
+            let dll_name: string = sc.replace(".nxa", ext);
             let dll: string = proj_path_join(proj_path_join(proj_root(), "bin"), dll_name);
             if (eng_fs_exists(dll) == 1) {
                 let h: int = eng_dll_load(dll);
@@ -195,11 +320,12 @@ fn dispatch_scripts() {
 }
 
 fn dispatch_draw() {
+    let ext: string = script_bin_ext();
     let s: int = ent_iter_next(0);
     while (s >= 0) {
         let sc: string = ent_script(s);
         if (sc.len() > 0) {
-            let dll_name: string = sc.replace(".nxa", ".dll");
+            let dll_name: string = sc.replace(".nxa", ext);
             let dll: string = proj_path_join(proj_path_join(proj_root(), "bin"), dll_name);
             if (eng_fs_exists(dll) == 1) {
                 let h: int = eng_dll_load(dll);
@@ -219,7 +345,7 @@ fn dispatch_draw() {
    calls it from main(). */
 fn player_main(): int {
     let exe_dir: string = eng_exe_dir();
-    let manifest: string = exe_dir + "\\project.eye";
+    let manifest: string = proj_path_join(exe_dir, "project.eye");
     if (eng_fs_exists(manifest) == 0) {
         return 0;
     }

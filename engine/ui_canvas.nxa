@@ -231,7 +231,10 @@ fn ui_button_call(slot: int) {
         }
     }
     if (sym.len() == 0) return;
-    let dll_rel: string = sc.substring(0, sc.len() - 4) + ".dll";
+    let ep: string = eng_engine_dll_path();
+    let bin_ext: string = ".dll";
+    if (ep.len() >= 3 && ep.substring(ep.len() - 3, 3) == ".so") bin_ext = ".so";
+    let dll_rel: string = sc.substring(0, sc.len() - 4) + bin_ext;
     let dll: string = proj_path_join(proj_path_join(proj_root(), "bin"), dll_rel);
     if (eng_fs_exists(dll) == 0) {
         eng_log("[button] missing " + dll_rel);

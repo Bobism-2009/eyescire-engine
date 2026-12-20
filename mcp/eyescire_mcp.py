@@ -59,7 +59,7 @@ def engine_rpc(payload: Dict[str, Any], timeout: float = 5.0) -> Dict[str, Any]:
 
 
 _ENTITY_EXTRA_PROPS: Dict[str, Any] = {
-    "rot": {"type": "integer", "description": "Roll around Z in degrees"},
+    "rot": {"type": "integer", "description": "Clockwise roll around Z in degrees (+rot slopes a horizontal ramp down-right)"},
     "rot_x": {"type": "integer", "description": "Pitch around X in degrees (3D)"},
     "rot_y": {"type": "integer", "description": "Yaw around Y in degrees (3D)"},
     "visible": {"type": "integer", "description": "0=hidden, 1=visible"},
@@ -74,6 +74,7 @@ _ENTITY_EXTRA_PROPS: Dict[str, Any] = {
     "restitution": {"type": "number"},
     "gravity_scale": {"type": "number"},
     "fixed_rotation": {"type": "integer", "description": "0 or 1"},
+    "ccd": {"type": "integer", "description": "Continuous Collision Detection for dynamic bodies (1=LinearCast default, 0=discrete)"},
     "hitbox": {"type": "integer", "description": "0=box/circle, 1..5=mesh outline detail"},
     "vx": {"type": "number", "description": "Linear velocity X"},
     "vy": {"type": "number", "description": "Linear velocity Y"},
@@ -150,18 +151,18 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_create_entity",
-        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty) with optional physics, PBR material, light, audio, emitter, animation, or UI properties.",
+        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty). Coordinates x, y, z are the min-corner (left, top, front) rather than center; +Y is down, +Z is into screen, and depth=0 falls back to w (to center on Z=0, pass z = -depth/2 or -w/2).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "kind": {"type": "string", "default": "rect"},
                 "name": {"type": "string", "default": "Entity"},
-                "x": {"type": "integer", "default": 0},
-                "y": {"type": "integer", "default": 0},
-                "z": {"type": "integer", "default": 0},
+                "x": {"type": "integer", "default": 0, "description": "Left edge X in scene px"},
+                "y": {"type": "integer", "default": 0, "description": "Top edge Y in scene px (+Y is down)"},
+                "z": {"type": "integer", "default": 0, "description": "Front/min-Z edge in scene px (to center on Z=0, set z = -depth/2, or -w/2 when depth=0)"},
                 "w": {"type": "integer", "default": 64},
                 "h": {"type": "integer", "default": 64},
-                "depth": {"type": "integer", "default": 0},
+                "depth": {"type": "integer", "default": 0, "description": "3D Z extent in px (0 uses w)"},
                 "r": {"type": "integer", "default": 120},
                 "g": {"type": "integer", "default": 180},
                 "b": {"type": "integer", "default": 240},
@@ -172,7 +173,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_update_entity",
-        "description": "Modify properties of an existing entity (identified by slot, name, or id) in real time, including transform, physics, PBR materials, lights, audio, emitter, animation, and UI properties.",
+        "description": "Modify properties of an existing entity (identified by slot, name, or id) in real time. Coordinates x, y, z are min-corner (left, top, front) and depth=0 falls back to w (center on Z=0 with z = -depth/2 or -w/2).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -181,12 +182,12 @@ TOOLS: List[Dict[str, Any]] = [
                 "id": {"type": "integer"},
                 "new_name": {"type": "string", "description": "Rename entity"},
                 "kind": {"type": "string"},
-                "x": {"type": "integer"},
-                "y": {"type": "integer"},
-                "z": {"type": "integer"},
+                "x": {"type": "integer", "description": "Left edge X in scene px"},
+                "y": {"type": "integer", "description": "Top edge Y in scene px (+Y is down)"},
+                "z": {"type": "integer", "description": "Front/min-Z edge in scene px (center on Z=0 with z = -depth/2, or -w/2 when depth=0)"},
                 "w": {"type": "integer"},
                 "h": {"type": "integer"},
-                "depth": {"type": "integer"},
+                "depth": {"type": "integer", "description": "3D Z extent in px (0 uses w)"},
                 "r": {"type": "integer"},
                 "g": {"type": "integer"},
                 "b": {"type": "integer"},
@@ -304,7 +305,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_write_script",
-        "description": "Write/update a .nxa script in the open project's scripts/ directory (editor hot-reloads it automatically). By default also compiles the script with NexaC and returns the compile result (`compile.ok` and `compile.errors`) so the agent sees Nexa/C++ errors immediately.",
+        "description": "Write/update a .nxa script in the open project's scripts/ directory (editor hot-reloads it automatically). By default also compiles with NexaC and returns `compile.ok` and `compile.errors`. Tip: string variables and concatenations like `\"x=\" + n` work in --dll scripts (just avoid concatenating two raw string literals like `\"a\" + \"b\"` directly in a call arg). For pixel/s velocity kicks use ent_add_velocity3(slot, dvx, dvy, dvz).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -501,11 +502,11 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_export_project",
-        "description": "Export the open project to a standalone Windows desktop build or HTML5 web build. Compiles scripts if needed and bundles runtime + scenes + assets. Fails while Play is running.",
+        "description": "Export the open project to a standalone Windows desktop build, Linux desktop build, or HTML5 web build. Compiles scripts if needed and bundles runtime + scenes + assets. Fails while Play is running.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "preset": {"type": "string", "enum": ["desktop", "web"], "default": "desktop", "description": "Target preset: desktop (standalone .exe) or web (HTML)"},
+                "preset": {"type": "string", "enum": ["desktop", "web", "linux"], "default": "desktop", "description": "Target preset: desktop (Windows standalone .exe), linux (Linux standalone x86_64 ELF), or web (HTML)"},
                 "dest": {"type": "string", "description": "Optional absolute output folder (defaults to <project>/dist/<name>)"},
             },
         },
@@ -528,7 +529,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_play_control",
-        "description": "Control the live Eyescire Editor Play Mode: start, stop, pause, resume, step one frame, or query status.",
+        "description": "Control the live Eyescire Editor Play Mode: start, stop, pause, resume, step one frame, or query status. By default (wait=true), waits until the state transition (including script compilation on start) completes and returns the post-transition state.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -536,7 +537,12 @@ TOOLS: List[Dict[str, Any]] = [
                     "type": "string",
                     "enum": ["start", "stop", "pause", "resume", "step", "status"],
                     "default": "status",
-                }
+                },
+                "wait": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Wait for start/stop/pause/resume transition to finish before returning (false returns immediately with pending=true)",
+                },
             },
         },
     },
@@ -703,8 +709,8 @@ def call_edit_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             return _tool_error("give either scene (project-relative path) or index")
     elif cmd == "export_project":
         preset = str(args.get("preset", "desktop")).strip().lower()
-        if preset not in ("desktop", "web"):
-            return _tool_error("preset must be 'desktop' or 'web'")
+        if preset not in ("desktop", "web", "linux"):
+            return _tool_error("preset must be 'desktop', 'web', or 'linux'")
         payload["preset"] = preset
         if args.get("dest"):
             dest = str(args["dest"])
@@ -745,6 +751,58 @@ def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             out["compile"] = check_script_file(p)
             out["compiled"] = out["compile"]["ok"]
         return {"content": [{"type": "text", "text": json.dumps(out, indent=2)}]}
+
+    if name == "eyescire_play_control":
+        action = str(args.get("action", "status"))
+        wait = bool(args.get("wait", True))
+        res = engine_rpc({"cmd": "play_control", "action": action})
+        if not res.get("ok"):
+            return {"content": [{"type": "text", "text": json.dumps(res, indent=2)}], "isError": True}
+        if wait and res.get("editor_loop") and action in ("start", "stop", "pause", "resume"):
+            timeout_s = 45.0 if action == "start" else 5.0
+            deadline = time.monotonic() + timeout_s
+            # Give the editor at least one frame to pick up g_playCmd.
+            saw_compile = False
+            while time.monotonic() < deadline:
+                time.sleep(0.05)
+                st = engine_rpc({"cmd": "get_state"})
+                if not st.get("ok"):
+                    break
+                playing = bool(st.get("playing"))
+                paused = bool(st.get("paused"))
+                compiling = bool(st.get("compile_active"))
+                if compiling:
+                    saw_compile = True
+                err = str(st.get("last_build_error") or "")
+                done = False
+                failed = False
+                if action == "start":
+                    if playing:
+                        done = True
+                    elif not compiling and err and (saw_compile or time.monotonic() > deadline - timeout_s + 0.4):
+                        done = True
+                        failed = True
+                elif action == "stop" and not playing:
+                    done = True
+                elif action == "pause" and (paused or not playing):
+                    done = True
+                elif action == "resume" and (not paused or not playing):
+                    done = True
+                if done:
+                    out = {
+                        "ok": not failed,
+                        "action": action,
+                        "playing": playing,
+                        "paused": paused,
+                        "pending": False,
+                        "compile_active": compiling,
+                        "last_build_error": err,
+                        "frame": st.get("frame", 0),
+                    }
+                    if failed:
+                        out["error"] = "script build failed: " + err
+                    return {"content": [{"type": "text", "text": json.dumps(out, indent=2)}], "isError": failed}
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2)}], "isError": False}
 
     if name == "eyescire_wait_frames":
         if args.get("ms") is not None:
