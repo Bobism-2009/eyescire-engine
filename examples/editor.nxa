@@ -19,6 +19,8 @@ fn main() {
         return;
     }
     set_target_fps(60);
+    /* Only the editor exposes the MCP bridge; exported players leave it off. */
+    eng_mcp_enable(1);
 
     let recent_path: string = eng_exe_dir() + "\\eyescire_recent.txt";
     proj_recent_set_file(recent_path);

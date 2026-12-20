@@ -1,205 +1,341 @@
 # Eyescire Engine
 
-A Unity/Godot-flavored 2D and 3D scene editor + runtime, written in
-[Nexa](https://github.com/bobism-2009/Nexa-Lang). The engine is two layers:
+A 2D and 3D game editor and runtime in the spirit of Unity and Godot, written
+in [Nexa](https://github.com/bobism-2009/Nexa-Lang) on top of a native C++
+engine. You build scenes in the editor, write game logic as Nexa scripts or
+visual blueprints, press Play, and export to Windows, Linux or the web.
 
-- **`host/host.cpp`** - a tiny Win32 + GDI runtime exposing a flat C ABI
-  (window, drawing, input, images, time). About 350 lines of C++ that get
-  compiled once to `host.o`.
-- **`engine/*.nxa`** - the engine layer in pure Nexa: color, vec, rect,
-  input, timing, draw, scene. The only inline C++ in any `.nxa` file is the
-  `extern "C"` prototype block in `engine/host.nxa`.
+Current version: **0.4.0** (`installer/VERSION`).
 
-Apps (`examples/*.nxa`) `#include "../engine/engine.nxa"`, drive the host
-through the Nexa wrappers, and never touch the C++ runtime directly.
+## How it fits together
 
-## Layout
+The engine has two layers:
+
+- **`engine.dll`** (`libengine.so` on Linux), built from `host/engine.cpp`.
+  It owns everything stateful: the window and back buffer, input, the entity
+  store, undo/redo, the console, scene and project files, 2D physics (Box2D),
+  3D physics (Jolt), 3D rendering, audio, particles, sky and weather, script
+  and extension DLL loading, export content protection and the MCP bridge.
+  Its public surface is a flat C ABI declared in `host/engine.h`.
+- **Nexa code** in `engine/` and `examples/`. `engine/api.nxa` is the only
+  file that declares the `extern "C"` functions (in one `inline_cpp!` block)
+  and wraps each one as a Nexa `eng_*` function. Everything else is plain
+  Nexa built on those wrappers.
+
+The editor, the players and every game script link against the same
+`engine.lib`, so a script calls the same API the editor does and sees the
+same state.
+
+Nexa can't put structs in arrays, so the Nexa side reads and writes
+entities through slot-indexed accessors (`ent_x(slot)`, `ent_set_x(...)`).
+The `Entity` structs themselves live in `engine.dll`.
+
+## Repository layout
 
 ```
-host/
-  host.h           native runtime declarations (C ABI)
-  host.cpp         Win32 + GDI implementation
-engine/
-  host.nxa         extern "C" decls + thin Nexa wrappers (only inline_cpp!)
-  color.nxa        Color struct, palette, hex parse / format, UI palette
-  rect.nxa         Rect struct, hit-test, intersection, inset
-  input.nxa        VK_* constants, key_*/mouse_* helpers, modifier helpers
-  timing.nxa       eng_set_target_fps, frame_begin/frame_end, dt
-  draw.nxa         Color/Rect-aware wrappers around host_*
-  scene.nxa        parallel-array entity store + .scene save/load
-  engine.nxa       umbrella include (pulls in everything above)
-  theme.nxa        editor-only look (not in engine.nxa): NexaC std/ui's
-                   "modern" style + "dark" theme on the engine renderer
+host/                       native engine (C++17)
+  engine.cpp                core: window, drawing, input, entities, scenes,
+                            Box2D, files, DLL loading, projects, tilemap
+  engine.h                  public C ABI shared by editor, players, scripts
+  render3d.inl              editor 3D view: OpenGL (MSAA FBO) + software fallback
+  render3d33.inl            OpenGL 3.3 path
+  render3d_vk.inl           Vulkan path
+  filament_bridge.cpp/.h    Filament renderer, built separately with MSVC
+  filament_draw.inl, filament_load.inl
+  physics_jolt.inl          Jolt Physics for 3D scenes
+  blueprint.inl             blueprint graph -> Nexa code generator
+  content_crypt.inl         export encryption (see "Content protection")
+  mcp_bridge.inl            localhost JSON bridge for AI agents
+  sfx.inl, sky.inl, environ.inl, particles.inl
+  engine_linux_2d.inl, platform_linux.h, win32_compat_linux.h,
+  player_launcher_linux.cpp Linux (X11 + Cairo + GLX) port
+engine/                     Nexa engine layer
+  api.nxa                   extern "C" declarations + eng_* wrappers
+  engine.nxa                umbrella include for apps
+  script.nxa                slim include for game scripts and extensions
+  color, rect, input, timing, draw, ui_canvas, shape3d, scene_util, theme
 examples/
-  smoke.nxa        engine smoke test (window, panels, palette, primitives)
-  editor.nxa       Eyescire Editor: hierarchy + viewport + inspector
-  runtime.nxa      Eyescire Runtime: load .scene + WASD/arrow movement
-scenes/
-  current.scene    last scene authored by the editor (line-based text)
-build/
-  *.exe            compiled apps
-build.cmd          one-shot build (host.o + every example)
+  editor.nxa                editor entry point (main() only)
+  editor_body.nxa           the editor itself
+  blueprint.nxa             blueprint editor
+  runtime.nxa               2D player -> EyescirePlayer.dll
+  player_launcher.nxa       EyescirePlayer.exe (loads the player DLL)
+  player3d.nxa              EyescirePlayer3D.exe (std/gfx3d)
+  smoke.nxa, ext_hello.nxa, dll_probe.nxa   samples and probes
+mcp/eyescire_mcp.py         MCP server (stdio) for Cursor, Claude, etc.
+export/web/                 web player template (canvas + planck.js)
+installer/                  setup.nxa (GUI installer), pack.nxa, VERSION
+icons/                      editor icons, app icon, icon generators (Python)
+test/jolt-demo/             sample 3D project
+test/modern-ui/             UI skin experiments
+third_party/                box2d, jolt, filament (submodule)
+backup/                     snapshots from before the UI rework
+build.cmd / build.sh        build for Windows / Linux
+release.cmd                 assemble release\ from build\
+installer.cmd               build EyescireSetup.exe from release\
 ```
+
+`editor.nxa` contains only `main()`. NexaC only resolves names across
+*included* files: anything defined in the main file is invisible to the
+files it includes. That's why the editor body is a separate file.
 
 ## Requirements
 
-- Windows 10/11
-- `clang++` on PATH (any modern LLVM; tested with llvm-mingw / UCRT64)
-- `NexaC` on PATH (tested with the patched build in this repo, see "Patches"
-  below)
+**Windows 10/11**
 
-## Build & run
+- `clang++`, `llvm-ar` and `windres` on PATH (llvm-mingw / UCRT64). The
+  build copies `libc++.dll` and `libunwind.dll` from beside the compiler.
+- `NexaC` on PATH.
+- Optional: MSVC + CMake to build `filament_bridge.dll`
+  (`host/filament_bridge/CMakeLists.txt`, against a Filament build in
+  `third_party/filament/out-win`).
+- Optional: Python 3 for the MCP server and the icon generators.
+
+**Linux (Debian/Ubuntu)**
+
+```sh
+sudo apt install clang llvm pkg-config libx11-dev libcairo2-dev libgl-dev zenity
+```
+
+Clone with submodules if you need Filament:
+
+```sh
+git clone --recurse-submodules <repo>
+```
+
+## Build
 
 ```cmd
 build.cmd
 ```
 
-That step compiles `host\host.cpp` to `host.o`, then builds each example
-with:
+1. Builds Box2D into `bin\box2d.lib` and Jolt into `bin\jolt.lib`. This
+   happens only once; delete the `.lib` to rebuild.
+2. Compiles `host\engine.cpp` into `bin\engine.dll` + `engine.lib` and
+   copies them into `build\`.
+3. Copies the C++ runtime DLLs and `icons\*.png`, and compiles the app icon
+   resource.
+4. Builds the apps:
+   - `build\editor.exe`
+   - `build\EyescirePlayer.dll` (from `runtime.nxa`, emitted as C++ and
+     linked as a DLL; not `NexaC --dll`)
+   - `build\EyescirePlayer3D.exe`
+   - `build\EyescirePlayer.exe`
+5. Syncs `engine\*.nxa` into `%USERPROFILE%\.nexa\packages\eyescire\`, so
+   project scripts' `#include <eyescire/script>` sees the current API.
+
+On Linux, `./build.sh` builds `libengine.so`, and with NexaC installed also
+`build/editor` and `libEyescirePlayer.so`. Without NexaC it falls back to
+pre-emitted C++ in `build/`, if that's there.
+
+Packaging:
+
+```cmd
+release.cmd      rem copies exactly the files the editor needs into release\
+installer.cmd    rem builds EyescireSetup.exe from release\
+```
+
+## Projects
+
+A project is a folder with a `project.eye` manifest:
 
 ```
-NexaC examples\<app>.nxa --link host\host.o --link -lgdi32 --link -luser32 -p -o build\<app>.exe
+EYESCIRE_PROJECT 1
+NAME Jolt Demo
+START scenes/main.scene
+SCENE scenes/main.scene
 ```
 
-`-p` is `--preserve-names`, which keeps Nexa parameter and local names
-intact in the generated C++ so the `extern "C"` wrappers in
-`engine/host.nxa` can reference them directly.
+| Path | What it holds |
+|------|---------------|
+| `scenes/*.scene` | scenes |
+| `prefabs/` | prefabs |
+| `assets/` | images, models (.obj), textures, sounds, fonts |
+| `scripts/*.nxa` | game scripts (source of truth while editing) |
+| `bin/` | compiled script DLLs |
+| `extensions/<id>/` | plugin DLLs |
+| `editor.cfg` | editor-only preferences (never shipped) |
+| `game.cfg` | runtime preferences written at export |
+| `splash.cfg` | splash screen layers |
 
-Then:
+### Scene format
 
-- `build\smoke.exe` - shows the engine drawing (panels, palette, mouse
-  cursor, frame counter)
-- `build\editor.exe` - the scene editor
-- `build\runtime.exe` - load `scenes\current.scene` and play it
+Scenes are line-based UTF-8 text, currently **version 9**:
+
+```
+EYESCIRE_SCENE 9
+NEXT_ID 11
+GRAVITY 0 2940
+PPM 150
+CLEAR r g b
+FOV 60
+SKY day|sunset|night|solid|custom f0|f1|...|f5
+RENDER 3D                     (3D scenes only)
+...environment lines...
+ENTITY id|name|kind|x|y|w|h|r|g|b|sprite|text|script|parent|rot|...
+```
+
+Each `ENTITY` line holds every entity field, separated by `|` (escaped
+inside strings). The fields cover:
+
+- **Transform:** parent, z/depth, x/y rotation
+- **Physics:** body type, density, friction, restitution, gravity scale, CCD
+- **Rendering:** model, lights, PBR texture maps and material values,
+  sprite animation
+- **UI:** button colors and states, font, alignment
+- **Audio and particles:** sound, particle emitter
+- **Scripting:** public script variables
+
+`engine_scene_save` in `host/engine.cpp` is the reference for field order.
+Older versions still load.
 
 ## The editor
 
-A focused 2D and 3D scene editor:
-
-- **Toolbar** (top): kind cycle (`<>`), `New <kind>`, `Delete`, `Save`,
-  `Load`, plus the current scene path
-- **Hierarchy** (left, scrollable with the wheel): every active entity,
-  with name, kind tag, and color swatch; click to select
-- **Viewport** (center): grid + entities; click to select, drag to move,
-  hover gets an outline, the selection gets handles + accent ring
-- **Inspector** (right): id (read-only), name, kind (cycle), x/y/w/h, plus
-  per-kind extras (`text` for `label`, `sprite path` for `sprite`); 12-color
-  palette swatch and a current-color preview
-- **Status bar** (bottom): entity count, current selection, transient
-  feedback for save/load/create/delete
-
-### Look
-
-The editor follows NexaC's `std/ui` library ("modern" style, "dark" theme):
-its palette (`col_ui_*` in `engine/color.nxa`), 6 px rounding, soft shadows,
-accent-filled primary buttons, and an accent focus ring on inputs. `std/ui`
-itself only draws into its own `gfx` window, so the editor reproduces the look
-on the engine window through `engine/theme.nxa`. Chrome text is Segoe UI; code,
-the console, and game content stay on Consolas, the runtime's font, so the
-viewport matches the shipped game. Game `ui_panel` / `ui_button` entities get
-the same rounded shape in the editor, the native player (`ui_draw_box`), and
-the web player (`drawUiBox`). The player launcher uses `std/ui` directly for
-its "can't start this game" window.
+- **Toolbar:** select, move, rotate and scale tools; local/world space; grid
+  snapping; Play / Pause / Stop.
+- **Hierarchy:** entities and their parent/child tree. Supports multi-select
+  (Ctrl+click) and box select.
+- **Viewport:** 2D, or 3D with gizmos. Play runs in its own tab, so you can
+  switch back to the scene view.
+- **Inspector:** per-kind properties, physics, lights, materials, audio,
+  particles, UI styling, and a script's public variables.
+- **Project panel:** scenes, prefabs, assets, scripts and blueprints, with a
+  built-in script editor.
+- **Settings:** display, VSync, anti-aliasing, renderer, UI scale,
+  autosave, extensions.
 
 ### 3D
 
-A scene can render in 3D: select nothing, then set **Rendering** to **3D** in
-the Inspector. The editor viewport then shows the scene in 3D, and Play runs
-it there through the game camera. Exported games use `EyescirePlayer3D.exe`
-(`examples/player3d.nxa`), a NexaC `std/gfx3d` OpenGL window; **Play in 3D
-Window** (Project > Scripts panel) runs that player from the editor. The
-editor can't host std/gfx3d's window, so `engine.dll` draws the 3D view
-itself (`host/render3d.inl`): OpenGL into an off-screen multisampled buffer
-that is copied under the editor's 2D chrome, with a software rasterizer as
-the fallback. It follows the player's shapes and camera. Both run everything
-through `engine.dll` (scene, scripts, physics, input).
+To render a scene in 3D, select nothing, then set **Rendering** to **3D** in
+the Inspector.
 
-- 3D view: click selects (selected entities get an outline). Dragging moves
-  the selection on x/y (mouse left/right = x, up/down = y; hold Shift for one
-  axis) and Ctrl+drag moves it in depth (Z). Hold the right button to look
-  around, with WASD/QE to fly (Shift = faster); Alt+drag orbits, middle-drag
-  pans, the wheel zooms, F frames the selection. **2D layout** (top right)
-  switches to the flat editor for precise work.
-- The 2D layout is the front view: x/y are unchanged (and stay Box2D's
-  physics plane, so 3D scenes are 2.5D). Every entity gains **Z** (px into
-  the screen) and **Depth** (px; 0 = the kind's natural depth).
-- Right-click > Create > 3D Object: **Cube**, **Sphere**, **Cylinder**,
-  **Model (.obj)**. Other visible entities are extruded into boxes; UI
-  entities stay flat on top (std/gfx's 2D layer, with its 5x7 font).
-- Lights: Right-click > Create > 3D Object > **Light**: **Directional** (a
-  sun), **Point** (all around, fades by its Range), **Spot** (a cone) and
-  **Ambient** (even fill). Color is the entity color; the Inspector's Light
-  section has Intensity, Range, Cone angle and Tilt. Directional and spot
-  lights shine down the screen, turned by Rotation and aimed into the screen
-  by Tilt. A scene without lights gets a default sun. The editor view lights
-  per vertex (up to 8 lights). `EyescirePlayer3D` has one directional light
-  to work with (std/gfx3d), so it lights each object by what the lights add
-  up to at its center: no light pools across a single big object.
-- The main camera frames its rect at its Z like the 2D view; its
-  **Rotation** tilts the 3D view down (+) or up (-).
-- Scripts can use `ent_z` / `ent_set_z` / `ent_depth` / `ent_set_depth`.
-- Scene files are v8 (`RENDER 3D` plus `|z|depth|model` and the four light
-  fields on each entity);
-  older scenes load unchanged. Web export flattens 3D scenes for now.
+- The editor draws the 3D view inside `engine.dll`, using OpenGL with a
+  software fallback, or Filament when `filament_bridge.dll` is present.
+- Play and 3D exports run through `EyescirePlayer3D.exe`.
+- The 2D layout is the front view, and x/y stay Box2D's physics plane. In 3D
+  scenes, Jolt takes over physics.
+- Every entity has **Z** (px into the screen) and **Depth**.
+- **Right-click > Create > 3D Object** adds:
+  - shapes: Cube, Sphere, Cylinder, Capsule, Model (.obj)
+  - lights: Directional, Point, Spot, Ambient
+- Navigation:
+  - Hold the right mouse button to look around, with WASD/QE to fly.
+  - Alt+drag orbits, middle-drag pans, the wheel zooms, and F frames the
+    selection.
+  - Ctrl+drag moves the selection in depth.
+- Scenes can use skyboxes (built-in or a custom cube), a day/night cycle,
+  rain and snow.
 
-### Hotkeys
+## Scripting
 
-| Key            | Action                                  |
-|----------------|-----------------------------------------|
-| Click viewport | Select entity (or deselect on empty)    |
-| Drag           | Move selected entity                    |
-| Arrows         | Nudge selected entity (Shift = +-10)    |
-| Alt + Arrows   | Resize selected entity                  |
-| `N`            | New entity of the current kind          |
-| `Del`          | Delete selected entity                  |
-| `Esc`          | Deselect / cancel text edit             |
-| `Ctrl+S`       | Save scene to `scenes\current.scene`    |
-| `Ctrl+L`       | Load scene from `scenes\current.scene`  |
-| Click a field  | Begin editing (Enter commits, Esc undo) |
+Game scripts are Nexa files in the project's `scripts/` folder:
 
-Text fields accept printable ASCII and Backspace; numeric fields (x/y/w/h)
-limit input to digits and `-`.
+```nexa
+#include <eyescire/script>
 
-## The runtime
+fn script_init() {
+    eng_log("hello");
+}
 
-A minimal scene player. It loads `scenes\current.scene`, drives the
-following per-frame logic, and renders:
-
-- The entity named `player` (kind `rect`) responds to WASD or the arrow
-  keys with float-based movement, clamped to the window.
-- Any `rect` entity whose name starts with `coin` is treated as a pickup;
-  AABB collision with the player removes it and bumps a HUD counter.
-
-This is the seed of a per-entity scripting model: today the runtime
-dispatches behavior off the entity name; the next step is an
-`ent_script: string` field selected per-entity in the inspector and matched
-against a small library of `script_*` Nexa handlers in `runtime.nxa`.
-
-## Scene format
-
-`scenes\*.scene` is line-based text, parsed in `engine/scene.nxa`:
-
-```
-EYESCIRE_SCENE 1
-NEXT_ID 8
-ENTITY <id>|<name>|<kind>|<x>|<y>|<w>|<h>|<r>|<g>|<b>|<sprite_path>|<text>
+fn script_update() {
+    /* runs every frame while playing */
+}
 ```
 
-`|` is the field separator (chosen because no kind/name uses it).
-`sprite_path` is empty for `rect`/`label`; `text` is empty for
-`rect`/`sprite`. The scene file is plain UTF-8 and round-trips through the
-editor.
+- On Play, each script is compiled with `NexaC --dll --link engine.lib` and
+  loaded into the editor. The entity API is `ent_*` (create, find,
+  position, z/depth, physics, ...); the rest is `eng_*`.
+- Variables a script marks as public appear in the Inspector of the entity
+  using it.
+- **Blueprints** are node graphs saved in their own format and translated
+  into Nexa when the game runs or is built.
 
-## Why this layout
+## Extensions
 
-- **Nexa scripts only.** Every scripting/UI/scene file is `.nxa`. The C++
-  side never grows; it is pure I/O glue (window, GDI, input, files).
-- **One inline_cpp! file.** All `extern "C"` declarations live in
-  `engine/host.nxa`. Each Nexa wrapper there forwards arguments and copies
-  the return into a typed local; the rest of the engine is plain Nexa.
-- **No arrays of structs.** Nexa cannot hold structs in arrays, so the
-  scene store uses a fixed bank of parallel arrays (`ent_active[]`,
-  `ent_x[]`, `ent_name[]`, ...) accessed through `scene_*` helpers.
-- **Immediate-mode UI.** `ui_button` / `ui_field` redraw and read input
-  every frame against a small set of state globals (`selected_slot`,
-  `editing_field`, `edit_buffer`, ...).
+Extensions are native DLLs in `extensions/<id>/`, with hooks `ext_init`,
+`ext_editor`, `ext_update` and `ext_shutdown` (see `examples/ext_hello.nxa`).
+
+- **Installing:** use Settings > Extensions > Install DLL. **New Extension**
+  creates a local starter project and builds it.
+- **Permissions:** installed DLLs start **Sandboxed**, which blocks the
+  engine's process, DLL-loading and out-of-project file APIs. **Full**
+  removes those blocks.
+- **This is not a security boundary.** The sandbox only gates calls into
+  the engine API. An extension is native code in the editor process and can
+  call Windows directly. Only install extensions you trust.
+
+## Exporting
+
+**Project > Export...** (Ctrl+E) has three presets:
+
+- **Windows Desktop:** `EyescirePlayer.exe` + `EyescirePlayer.dll` for 2D,
+  `EyescirePlayer3D.exe` for 3D, plus `engine.dll` and the runtime DLLs.
+  `filament_bridge.dll` ships only with 3D games.
+- **Linux Desktop:** the matching `.so` builds.
+- **Web (HTML):** `export/web/` with planck.js. 3D scenes are flattened to
+  2D for now.
+
+Export options:
+
+- **Only used files:** ship just the launch scene and what it references.
+- **Console window:** on or off.
+- **Content protection** for Windows exports:
+
+| Tier | What it does |
+|------|--------------|
+| Off | plain files |
+| Standard | ChaCha20-encrypted payload; key embedded in the `.exe` trailer |
+| Strong | + integrity tag; key split between the `.exe` and `engine.dll` |
+| Secure | + per-file keys, a second encryption pass, a three-way key split, and a tamper seal over the `.exe`/`engine.dll` |
+
+- **Encrypted files:** `project.eye`, scenes, prefabs, `assets/`, script and
+  extension DLLs, and `game.cfg` / `splash.cfg` / `extensions.cfg`.
+- **Never shipped:** script sources, blueprints, `editor.cfg` and extension
+  metadata.
+- **Limits:** protection deters casual inspection. It is not DRM.
+
+## AI agents (MCP)
+
+The editor can be driven by AI coding agents.
+
+- `engine.dll` listens on `127.0.0.1:47621` (override with
+  `EYESCIRE_MCP_PORT`) and accepts one JSON command per line. It's polled
+  once per frame on the main thread.
+- The bridge runs only in the editor, which turns it on at startup with
+  `eng_mcp_enable(1)`. Exported games never open the port.
+- Rules for turning the bridge on:
+  - The call must come from the main executable.
+  - It must happen before the first `engine_pump()`, so script and
+    extension DLLs, which load later, can't open it.
+  - Both players call `eng_mcp_lockout()` first thing. After that, any
+    attempt to enable the bridge logs a message and closes the game.
+- Each request line must be a JSON object. Any other line, such as an HTTP
+  request from a web page, closes the connection without running anything.
+- `mcp/eyescire_mcp.py` is a dependency-free MCP server (JSON-RPC over
+  stdio) that wraps the bridge. It exposes about 40 `eyescire_*` tools:
+  - entities and scenes
+  - scripts: read, write, and compile-check
+  - projects, prefabs, assets, settings, undo/redo
+  - export
+  - play control, key and mouse input, frame waits, screenshots
+
+Cursor config (`.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "eyescire": {
+      "command": "python",
+      "args": ["mcp/eyescire_mcp.py"],
+      "env": { "EYESCIRE_MCP_PORT": "47621" }
+    }
+  }
+}
+```
+
+Start the editor first; the MCP server connects to it when it is called.
+
+## Roadmap
+
+`Eyescire Engine Updates.txt` tracks planned features. Finished items are
+marked with ✔.

@@ -456,6 +456,8 @@ extern "C" int    engine_hit_at(int, int);
 
 extern "C" void        engine_log(const char*);
 extern "C" void        engine_alert(const char*, const char*);
+extern "C" void        engine_mcp_enable(int);
+extern "C" void        engine_mcp_lockout();
 extern "C" int         engine_mcp_take_play_cmd();
 extern "C" void        engine_mcp_set_play_state(int, int);
 extern "C" void        engine_mcp_set_build_state(int, const char*);
@@ -1781,6 +1783,10 @@ fn eng_log_get(i: int): string {
     return s;
 }
 fn eng_log_clear() { inline_cpp! { engine_log_clear(); } }
+/* Editor only: open the MCP localhost bridge. Players never call this. */
+fn eng_mcp_enable(on: int) { inline_cpp! { engine_mcp_enable(on); } }
+/* Players: call first, before loading any DLL. Later enables close the game. */
+fn eng_mcp_lockout() { inline_cpp! { engine_mcp_lockout(); } }
 fn eng_mcp_take_play_cmd(): int { let r: int = 0; inline_cpp! { r = engine_mcp_take_play_cmd(); } return r; }
 fn eng_mcp_set_play_state(playing: int, paused: int) { inline_cpp! { engine_mcp_set_play_state(playing, paused); } }
 fn eng_mcp_set_build_state(active: int, err: string) { inline_cpp! { engine_mcp_set_build_state(active, err.c_str()); } }

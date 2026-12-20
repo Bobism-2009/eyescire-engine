@@ -428,6 +428,11 @@ EYESCIRE_API int engine_hit_at(int x, int y);  /* topmost slot at point or -1 */
 
 EYESCIRE_API void        engine_log(const char* msg);
 EYESCIRE_API void        engine_alert(const char* title, const char* msg);
+/* MCP bridge is off by default; only the editor turns it on. Shipped players
+   never call this, so exported games don't open the localhost port. */
+EYESCIRE_API void        engine_mcp_enable(int on);
+/* One-way lock for exported players: any later enable closes the game. */
+EYESCIRE_API void        engine_mcp_lockout();
 EYESCIRE_API int         engine_mcp_take_play_cmd();
 EYESCIRE_API void        engine_mcp_set_play_state(int playing, int paused);
 EYESCIRE_API void        engine_mcp_set_build_state(int active, const char* last_error);

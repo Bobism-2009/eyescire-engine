@@ -344,6 +344,9 @@ fn dispatch_draw() {
    EyescirePlayer.dll exports it as `player_run` (see below); the exe build
    calls it from main(). */
 fn player_main(): int {
+    /* Exported game: the MCP bridge must never open. Lock it before any
+       script or extension DLL is loaded. */
+    eng_mcp_lockout();
     let exe_dir: string = eng_exe_dir();
     let manifest: string = proj_path_join(exe_dir, "project.eye");
     if (eng_fs_exists(manifest) == 0) {

@@ -20,7 +20,7 @@ rem
 rem The runtime DLLs are taken from the toolchain that compiled engine.dll,
 rem so their versions always match it.
 rem
-rem NOTE: never "copy ... release\libc++.dll" — COPY treats ++ as concatenate.
+rem NOTE: never "copy ... release\libc++.dll" - COPY treats ++ as concatenate.
 rem Always copy into the directory so the source basename is preserved.
 rem -----------------------------------------------------------------------
 

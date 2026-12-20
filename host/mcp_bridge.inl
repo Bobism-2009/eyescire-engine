@@ -19,6 +19,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <link.h>
 #endif
 
 namespace mcp {
@@ -50,6 +51,45 @@ static bool sock_wouldblock() {
 
 static Sock g_listen = kBadSock;
 static bool g_started = false;
+/* Off until the editor calls engine_mcp_enable(1): exported games never listen. */
+static bool g_enabled = false;
+/* Set once by the players (engine_mcp_lockout) before any game DLL loads:
+   from then on nothing in this process may turn the bridge on. */
+static bool g_locked = false;
+/* A blocked enable in a locked (player) process: close the game, and keep
+   asking every frame in case something tries to clear the quit flag. */
+static bool g_tampered = false;
+/* Enabling is only allowed during startup, before the first engine_pump().
+   The editor enables right after engine_init(); script and extension DLLs
+   load later, so they can't get in even by faking their return address. */
+static bool g_startup_over = false;
+
+/* 1 if addr lies inside the process's main executable (not engine.dll, a
+   script / extension DLL, or anything injected). */
+static bool addr_in_main_exe(void* addr) {
+#ifdef _WIN32
+    HMODULE m = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCWSTR)addr, &m))
+        return false;
+    return m != nullptr && m == GetModuleHandleW(nullptr);
+#else
+    struct Probe { uintptr_t a; bool hit; } pr{ (uintptr_t)addr, false };
+    /* The first object dl_iterate_phdr reports is the main program. */
+    dl_iterate_phdr([](struct dl_phdr_info* info, size_t, void* data) -> int {
+        Probe* p = (Probe*)data;
+        for (int i = 0; i < info->dlpi_phnum; ++i) {
+            const ElfW(Phdr)& ph = info->dlpi_phdr[i];
+            if (ph.p_type != PT_LOAD) continue;
+            uintptr_t lo = (uintptr_t)info->dlpi_addr + (uintptr_t)ph.p_vaddr;
+            if (p->a >= lo && p->a < lo + (uintptr_t)ph.p_memsz) { p->hit = true; break; }
+        }
+        return 1; /* stop after the main program */
+    }, &pr);
+    return pr.hit;
+#endif
+}
 static int  g_port = 47621;
 
 static uint64_t g_frameCount = 0;
@@ -1217,6 +1257,9 @@ static void tick() {
         g.keyDown[vk] = true;
     }
 
+    g_startup_over = true;
+    if (g_tampered) { engine_quit(); return; }
+    if (!g_enabled) return;
     if (!g_started) start();
     if (g_listen == kBadSock) return;
 
@@ -1289,6 +1332,14 @@ static void tick() {
             cl.inbuf.erase(0, nl + 1);
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty()) continue;
+            /* Requests are JSON objects only. Anything else (e.g. an HTTP
+               request line from a web page's fetch) closes the connection
+               before a later body line can be run as a command. */
+            size_t first = line.find_first_not_of(" \t");
+            if (first == std::string::npos || line[first] != '{') {
+                dead = true;
+                break;
+            }
             std::string resp = handle_request(line);
             if (resp == kDeferred) {
                 /* Reply comes later from edit_complete(); keep later lines queued. */
@@ -1323,6 +1374,47 @@ static void tick() {
 
 static void mcp_tick()     { mcp::tick(); }
 static void mcp_shutdown() { mcp::shutdown(); }
+
+/* Turning the bridge on is allowed only from the main executable (the editor
+   calls it from main()), only before the first engine_pump(), and never
+   after engine_mcp_lockout(). Turning it off is always allowed. */
+extern "C" void engine_mcp_enable(int on) {
+    if (!on) {
+        mcp::g_enabled = false;
+        mcp::shutdown();
+        return;
+    }
+    void* caller = __builtin_return_address(0);
+    if (mcp::g_locked) {
+        /* Exported game: nothing legitimate ever asks for this. Close the game. */
+        engine_log("[mcp] enable blocked in an exported game - closing");
+        mcp::g_enabled = false;
+        mcp::shutdown();
+        mcp::g_tampered = true;
+        engine_quit();
+        return;
+    }
+    /* Editor (or other unlocked host): refuse, but don't close it and lose
+       unsaved work. The return-address check stops plain calls from DLLs; the
+       startup window also stops a DLL that tail-calls to fake its caller. */
+    if (mcp::g_startup_over) {
+        engine_log("[mcp] enable refused: only allowed at startup");
+        return;
+    }
+    if (!mcp::addr_in_main_exe(caller)) {
+        engine_log("[mcp] enable refused: caller is not the main executable");
+        return;
+    }
+    mcp::g_enabled = true;
+}
+
+/* One-way: after this, engine_mcp_enable(1) closes the game. Players call it
+   first thing, before loading any script or extension DLL. */
+extern "C" void engine_mcp_lockout() {
+    mcp::g_locked = true;
+    mcp::g_enabled = false;
+    mcp::shutdown();
+}
 
 extern "C" int engine_mcp_take_play_cmd() {
     int c = mcp::g_playCmd;

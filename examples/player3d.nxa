@@ -271,6 +271,9 @@ fn show_error(title: string, detail: string) {
 }
 
 fn main() {
+    /* Exported game: the MCP bridge must never open. Lock it before any
+       script or extension DLL is loaded. */
+    eng_mcp_lockout();
     if (eng_init(WIN_W, WIN_H, "Eyescire") == 0) return;
     let rend: int = pref_int("renderer", 33);
     if (pref_int("filament", 1) == 1) r3d_renderer("Filament");
