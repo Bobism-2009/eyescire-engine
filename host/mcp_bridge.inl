@@ -405,6 +405,11 @@ static std::string entity_to_json(int s, bool full = false) {
             e.scatterMask.empty() ? 0 : 1);
         o += buf;
     }
+    if (full || e.kind == "light_probe_volume") {
+        std::snprintf(buf, sizeof(buf), ",\"gi_strength\":%d,\"gi_live\":%d,\"gi_detail\":%d,\"gi_show\":%d,\"gi_progress\":%d",
+                      e.giStrength, e.giLive, e.giDetail, e.giShow, r3d::fil_gi_progress(e.id));
+        o += buf;
+    }
     if (full || e.kind == "water") {
         std::snprintf(buf, sizeof(buf),
             ",\"water_clarity\":%d,\"water_waves\":%d,\"water_speed\":%d,\"water_flow_dir\":%d,\"water_flow\":%d",
@@ -528,6 +533,10 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "grass_dry", iv))      engine_entity_set_scatter(s, 4, iv);
     if (jget_int(req, "rock_density", iv))   engine_entity_set_scatter(s, 5, iv);
     if (jget_int(req, "rock_size", iv))      engine_entity_set_scatter(s, 6, iv);
+    if (jget_int(req, "gi_strength", iv))    engine_entity_set_gi(s, 0, iv);
+    if (jget_int(req, "gi_live", iv))        engine_entity_set_gi(s, 1, iv);
+    if (jget_int(req, "gi_detail", iv))      engine_entity_set_gi(s, 2, iv);
+    if (jget_int(req, "gi_show", iv))        engine_entity_set_gi(s, 3, iv);
     /* Audio */
     if (jget_str(req, "sound", sv))          engine_entity_set_sound(s, sv.c_str());
     if (jget_int(req, "sound_loop", iv))     engine_entity_set_sound_loop(s, iv);
@@ -871,6 +880,11 @@ static std::string handle_request(const std::string& req) {
         }
         o += "]}";
         return o;
+    }
+
+    if (cmd == "bake_light_probes") {
+        engine_gi_bake();
+        return "{\"ok\":true}";
     }
 
     if (cmd == "bake_reflection_probe") {

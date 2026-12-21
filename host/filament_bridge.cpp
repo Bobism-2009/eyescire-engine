@@ -52,6 +52,7 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <deque>
 #include <utility>
 #include <vector>
 
@@ -83,6 +84,12 @@ struct App {
     Renderer* renderer = nullptr;
     View* view = nullptr;
     Scene* scene = nullptr;
+    /* Bounce-light captures draw this copy of the scene's layer-1 meshes and
+       lights, with a cheap sun (one small shadow map instead of four big
+       cascades): a probe sees the room 6 times, so that cost adds up. */
+    Scene* giScene = nullptr;
+    bool giActive = false;                   /* volumes this frame: fill giScene */
+    bool meshCull = false;                   /* next add_mesh has true bounds: cull it */
     Camera* camera = nullptr;
     utils::Entity cameraEntity;
 
@@ -267,6 +274,14 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
     /* Lit surfaces take screen-space reflections when the view has them on,
        and fall back to the sky or probe where a ray misses. */
     if (shading == Shading::LIT) b.reflectionMode(filamat::MaterialBuilder::ReflectionMode::SCREEN_SPACE);
+    /* Bounce light: the probe grids, and sky light that indoor openness can
+       dim (ambient occlusion also dims the sky's reflections). */
+    if (shading == Shading::LIT) {
+        b.parameter("gi", backend::SamplerType::SAMPLER_3D);
+        b.parameter("giVol", 80, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
+        b.parameter("giCount", backend::UniformType::FLOAT);
+        b.specularAmbientOcclusion(filamat::MaterialBuilder::SpecularAmbientOcclusion::SIMPLE);
+    }
     if (uv) b.require(VertexAttribute::UV0);
     /* Custom material.normal needs a tangent frame or bumps look painted-on. */
     if (uv && shading == Shading::LIT && sampler)
@@ -569,13 +584,14 @@ void add_mesh(VertexBuffer* vb, IndexBuffer* ib, uint32_t count, const mat4f& xf
         .boundingBox({ { -1, -1, -1 }, { 1, 1, 1 } })
         .material(0, mi)
         .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, vb, ib, 0, count)
-        .culling(false)
+        .culling(A->meshCull)
         .castShadows(castShadow != 0)
         .receiveShadows(true)
         .priority((uint8_t)priority)
         .layerMask(0xFF, (uint8_t)layer)
         .build(*A->engine, e);
     A->scene->addEntity(e);
+    if (A->giActive && A->giScene && (layer & 1)) A->giScene->addEntity(e);
     track_entity(e);
     A->mats.push_back(mi);
     if (!keep) {
@@ -608,6 +624,8 @@ struct EmisScope { ~EmisScope() { g_emis = EmisPending{}; g_matSet = false; } };
 
 Texture* cached_rgb(const void* key, const unsigned char* rgb, int w, int h, bool srgb);
 
+void gi_bind(MaterialInstance* mi);   /* filament_gi.inl */
+
 MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
     bool fade = a < 250;
     Material* mat = textured ? (fade ? A->texFade : A->tex) : (fade ? A->litFade : A->lit);
@@ -632,6 +650,7 @@ MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
             ? cached_rgb(g_emis.map, g_emis.map, g_emis.w, g_emis.h, true) : nullptr;
         mi->setParameter("emissiveMap", em ? em : A->white, A->samp);
     }
+    gi_bind(mi);
     return mi;
 }
 
@@ -720,6 +739,7 @@ void destroy_frame() {
     if (!A || !A->engine) return;
     for (utils::Entity e : A->ents) {
         A->scene->remove(e);
+        if (A->giScene) A->giScene->remove(e);
         A->engine->destroy(e);
         utils::EntityManager::get().destroy(e);
     }
@@ -1368,6 +1388,7 @@ void refl_shutdown() {
 }
 
 #include "filament_scatter.inl"
+#include "filament_gi.inl"
 
 } // namespace
 
@@ -1427,7 +1448,7 @@ extern "C" int fb_init(void* hwnd) {
         clear.clearColor = { 0, 0, 0, 1 };
         A->renderer->setClearOptions(clear);
 
-        const char* litCode =
+        const std::string litStr = std::string(kGiShader) +
             "void material(inout MaterialInputs material) {"
             "  prepareMaterial(material);"
             "  material.baseColor = materialParams.baseColor;"
@@ -1435,13 +1456,15 @@ extern "C" int fb_init(void* hwnd) {
             "  material.metallic = materialParams.metallic;"
             "  material.reflectance = materialParams.reflectance;"
             "  material.emissive = vec4(materialParams.emissive.rgb, 0.0);"
+            "  giApply(material);"
             "}";
+        const char* litCode = litStr.c_str();
         /* Filament's lit path: tangent-space normal before prepareMaterial,
            then the standard inputs. prepareMaterial turns that normal into the
            shading normal with the mesh tangent frame. A missing map is a
            white or flat texture, so the factors still apply. Height is not a
            material input; the mesh vertices are already displaced. */
-        const char* texCode =
+        const std::string texStr = std::string(kGiShader) +
             "void material(inout MaterialInputs material) {"
             "  vec2 uv = getUV0() * max(materialParams.tile, 0.25);"
             "  vec3 n = texture(materialParams_normalMap, uv).xyz * 2.0 - 1.0;"
@@ -1453,7 +1476,9 @@ extern "C" int fb_init(void* hwnd) {
             "  material.metallic = texture(materialParams_metallicMap, uv).r * materialParams.metallic;"
             "  material.reflectance = 0.5;"
             "  material.emissive = vec4(materialParams.emissive.rgb * texture(materialParams_emissiveMap, uv).rgb, 0.0);"
+            "  giApply(material);"
             "}";
+        const char* texCode = texStr.c_str();
         const char* unlitCode =
             "void material(inout MaterialInputs material) {"
             "  prepareMaterial(material);"
@@ -1559,6 +1584,7 @@ extern "C" void fb_shutdown(void) {
         destroy_mesh(A->grid);
         refl_shutdown();
         scatter_shutdown();
+        gi_shutdown();
         for (auto& kv : A->models) destroy_mesh(kv.second);
         A->models.clear();
         for (auto& kv : A->textures) if (kv.second.tex) A->engine->destroy(kv.second.tex);
@@ -1844,6 +1870,145 @@ extern "C" void fb_scatter(int id, const float xform[16], const unsigned char* m
     scatter_draw(id, xform, mask, mw, mh, rev, p);
 }
 
+/* Bounce light. Once a frame: fb_gi_begin2 with the scene serial (a new scene
+   forgets every volume) and the bake serial (a new one re-bakes them all),
+   then fb_gi_volume2 for each volume: xform maps the -1..1 box to world, p is
+   strength (1 = 100%), live (0/1), detail (1..3); key changes when what is in
+   the volume changes, which re-bakes it. fb_gi_load hands in a saved bake
+   (used when id, key and grid match); fb_gi_export reads a finished one out.
+   fb_gi_show draws a volume's probes this frame (editor). */
+extern "C" void fb_gi_begin2(int serial, int bakeSerial) {
+    if (!A || !A->engine) return;
+    ++g_gi.frame;
+    g_gi.show.clear();
+    g_gi.solids.clear();
+    if (serial != g_gi.serial) {
+        for (GiRead* r : g_gi.reads) r->gen = -1;   /* still arriving: ignored */
+        for (const GiVol& v : g_gi.vols) gi_stash(v);
+        g_gi.vols.clear();
+        g_gi.serial = serial;
+    }
+    for (GiVol& v : g_gi.vols)
+        if (v.bakeSerial != bakeSerial) { if (v.bakeSerial >= 0) gi_restart(v); v.bakeSerial = bakeSerial; }
+    /* volumes gone for a while are dropped (their bake kept aside) */
+    for (const GiVol& v : g_gi.vols) if (g_gi.frame - v.lastFrame > 120) gi_stash(v);
+    g_gi.vols.erase(std::remove_if(g_gi.vols.begin(), g_gi.vols.end(),
+        [](const GiVol& v) { return g_gi.frame - v.lastFrame > 120; }), g_gi.vols.end());
+    g_gi.rowsFrame = -1;
+    A->giActive = false;
+}
+
+extern "C" void fb_gi_volume2(int id, const float xform[16], const float p[4], unsigned long long key) {
+    if (!A || !A->engine || !xform || !p || !gi_ready()) return;
+    int active = 0;
+    for (const GiVol& v : g_gi.vols) if (v.lastFrame == g_gi.frame) ++active;
+    if (active >= kGiMaxVol) return;
+    GiVol* v = nullptr;
+    for (GiVol& x : g_gi.vols) if (x.id == id) { v = &x; break; }
+    bool fresh = false;
+    if (!v) { g_gi.vols.push_back(GiVol{}); v = &g_gi.vols.back(); v->id = id; fresh = true; }
+    v->lastFrame = g_gi.frame;
+    A->giActive = A->giScene != nullptr;
+    v->strength = std::max(0.f, p[0]);
+    v->live = p[1] > 0.5f ? 1 : 0;
+    int detail = std::clamp((int)std::lround(p[2]), 1, 3);
+    /* moving, resizing or a new detail rebuilds the grid */
+    uint64_t sk = 1469598103934665603ull;
+    auto mix = [&](const void* d, size_t n) {
+        const unsigned char* c = (const unsigned char*)d;
+        for (size_t i = 0; i < n; ++i) { sk ^= c[i]; sk *= 1099511628211ull; }
+    };
+    for (int i = 0; i < 16; ++i) { float q = std::round(xform[i] * 1000.f); mix(&q, sizeof q); }
+    mix(&detail, sizeof detail);
+    bool rebuilt = false;
+    if (sk != v->shapeKey || v->sh.empty()) {
+        int oldZ = v->n[2];
+        v->shapeKey = sk;
+        v->detail = detail;
+        v->xf = mat_from(xform);
+        v->inv = inverse(v->xf);
+        gi_size(*v, float3{ length(v->xf[0].xyz), length(v->xf[1].xyz), length(v->xf[2].xyz) });
+        gi_alloc(*v);
+        if (v->n[2] != oldZ) v->zOff = -1;
+        rebuilt = true;
+    }
+    if (v->zOff < 0 && !gi_place(*v)) return;
+    if (rebuilt || key != v->contentKey) {
+        bool first = rebuilt || fresh;
+        v->contentKey = key;
+        if (!gi_adopt_saved(*v) && !first) gi_restart(*v);
+    }
+}
+
+extern "C" void fb_gi_load(int id, unsigned long long key, const int n[3], const float* data, int floats) {
+    if (!A || !n || !data || floats <= 0) return;
+    GiSaved s;
+    s.key = key;
+    s.n[0] = n[0]; s.n[1] = n[1]; s.n[2] = n[2];
+    s.data.assign(data, data + floats);
+    g_gi.saved[id] = std::move(s);
+    /* a volume already here takes it at once */
+    for (GiVol& v : g_gi.vols)
+        if (v.id == id && v.contentKey == key) gi_adopt_saved(v);
+}
+
+/* A finished bake: returns the float count (kGiFloats a probe) and fills key
+   and n; writes into out only when it has room. 0 = nothing finished. */
+extern "C" int fb_gi_export(int id, unsigned long long* key, int n[3], float* out, int cap) {
+    if (!A) return 0;
+    for (const GiVol& v : g_gi.vols) {
+        if (v.id != id || v.pass < kGiDone || !v.hasData) continue;
+        int count = gi_count(v);
+        int floats = count * kGiFloats;
+        if (key) *key = v.contentKey;
+        if (n) { n[0] = v.n[0]; n[1] = v.n[1]; n[2] = v.n[2]; }
+        if (out && cap >= floats) {
+            for (int i = 0; i < count; ++i) {
+                float* d = out + (size_t)i * kGiFloats;
+                std::copy(v.sh.begin() + (ptrdiff_t)i * 16, v.sh.begin() + (ptrdiff_t)i * 16 + 16, d);
+                std::copy(v.reach.begin() + (ptrdiff_t)i * 6, v.reach.begin() + (ptrdiff_t)i * 6 + 6, d + 16);
+                d[22] = v.valid[(size_t)i] ? 1.f : 0.f;
+                d[23] = 0.f;
+            }
+        }
+        return floats;
+    }
+    return 0;
+}
+
+/* 0..100 while baking, 100 when done (and live), -1 when unknown. */
+extern "C" int fb_gi_progress(int id) {
+    if (!A) return -1;
+    for (const GiVol& v : g_gi.vols) {
+        if (v.id != id) continue;
+        if (v.pass >= kGiDone) return 100;
+        int count = std::max(1, gi_count(v));
+        int start = v.startPass;
+        int total = (std::max(kGiPasses + 1, v.pass + 1) - start) * count;   /* most bakes settle by then */
+        int done = (v.pass - start) * count + v.cursor;
+        return std::clamp(done * 100 / std::max(1, total), 0, 99);
+    }
+    return -1;
+}
+
+/* Live volumes: something changed in this world-space box (a light moved,
+   a lamp changed color, a crate was pushed). Probes there, plus a margin of
+   reach, are captured first; the rest catch up in the background. */
+extern "C" void fb_gi_dirty(int id, const float lo[3], const float hi[3], float reach) {
+    if (!A || !lo || !hi) return;
+    for (GiVol& v : g_gi.vols) {
+        if (v.id != id || !v.live || v.pass < kGiDone) continue;
+        float3 c{ (lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f };
+        float r = 0.5f * length(float3{ hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2] }) + std::max(0.f, reach);
+        gi_mark_dirty(v, c, r);
+    }
+}
+
+extern "C" void fb_gi_show(int id) {
+    if (!A) return;
+    g_gi.show.push_back(id);
+}
+
 extern "C" void fb_sun(float dx, float dy, float dz, float r, float g, float b, float lux, int shadows) {
     if (!A || !A->engine) return;
     float3 d = norm3(dx, dy, dz);
@@ -1886,6 +2051,25 @@ extern "C" void fb_sun(float dx, float dy, float dz, float r, float g, float b, 
         .build(*A->engine, e);
     A->scene->addEntity(e);
     track_entity(e);
+    if (A->giActive && A->giScene) {
+        if (!cast) { A->giScene->addEntity(e); return; }
+        /* the captures' sun: one 1024 map over the near 60 units */
+        LightManager::ShadowOptions gso;
+        gso.mapSize = 1024;
+        gso.shadowCascades = 1;
+        gso.shadowNearHint = 0.5f;
+        gso.shadowFarHint = 60.0f;
+        utils::Entity ge = em.create();
+        LightManager::Builder(LightManager::Type::DIRECTIONAL)
+            .color(LinearColor{ r, g, b })
+            .intensity(lux > 1.f ? lux : 1.f)
+            .direction(d)
+            .castShadows(true)
+            .shadowOptions(gso)
+            .build(*A->engine, ge);
+        A->giScene->addEntity(ge);
+        track_entity(ge);
+    }
 }
 
 extern "C" void fb_point(float x, float y, float z, float r, float g, float b, float candela, float radius) {
@@ -1901,6 +2085,7 @@ extern "C" void fb_point(float x, float y, float z, float r, float g, float b, f
         .castShadows(false)
         .build(*A->engine, e);
     A->scene->addEntity(e);
+    if (A->giActive && A->giScene) A->giScene->addEntity(e);
     track_entity(e);
 }
 
@@ -1922,6 +2107,7 @@ extern "C" void fb_spot(float x, float y, float z, float dx, float dy, float dz,
         .castShadows(false)
         .build(*A->engine, e);
     A->scene->addEntity(e);
+    if (A->giActive && A->giScene) A->giScene->addEntity(e);
     track_entity(e);
 }
 
@@ -2021,8 +2207,11 @@ extern "C" void fb_prim(int kind, const float xform[16], int r, int g, int b, in
     MaterialInstance* mi = mode == 0 ? lit_mi(r, g, b, a, 0) : mode == 2 ? hull_mi(r, g, b) : unlit_mi(r, g, b, a, 0);
     int cast = (mode == 0 && a >= 250) ? cast_shadow : 0;
     int pri = mode == 2 ? 3 : mode == 0 ? (a < 250 ? 5 : 4) : 6;
+    if (mode == 0 && a >= 250 && (A->drawLayer & 1)) gi_note_solid(kind, xform);
+    A->meshCull = true;                      /* unit shapes sit inside the -1..1 bounds */
     add_mesh(A->unit[kind].vb, A->unit[kind].ib, A->unit[kind].count, mat_from(xform), mi, cast, pri, true,
              mode == 0 ? A->drawLayer : 2);
+    A->meshCull = false;
 }
 
 extern "C" void fb_prim_maps(int kind, const float xform[16], int r, int g, int b, int a,
@@ -2054,8 +2243,11 @@ extern "C" void fb_prim_maps(int kind, const float xform[16], int r, int g, int 
     MaterialInstance* mi = lit_mi(r, g, b, a, 1);
     apply_maps(mi, albedo, aw, ah, normal, nw, nh, metal, mw, mh, rough, rw, rh, height, hw, hh);
     int cast = a >= 250 ? cast_shadow : 0;
+    if (a >= 250 && (A->drawLayer & 1)) gi_note_solid(kind, xform);
+    A->meshCull = true;
     add_mesh(A->unit[kind].vb, A->unit[kind].ib, A->unit[kind].count, mat_from(xform), mi, cast,
              a < 250 ? 5 : 4, true, A->drawLayer);
+    A->meshCull = false;
 }
 
 extern "C" void fb_model(const void* key,
@@ -2321,6 +2513,8 @@ extern "C" void fb_overlay(const void* bgra, int w, int h) {
 
 extern "C" int fb_draw(int capture) {
     if (!A || !A->renderer || !A->swap) return 0;
+    gi_collect();
+    gi_draw_probes();
     flush_lines();
     draw_overlay();
     mirror_prepare();
@@ -2332,6 +2526,7 @@ extern "C" int fb_draw(int capture) {
         captured = true;
         A->probeDue = false;
     }
+    gi_capture();
     for (auto& s : A->mslot) if (s.used && s.view) A->renderer->render(s.view);
     A->renderer->render(A->view);
     if (A->uiView && !A->uiEnts.empty()) A->renderer->render(A->uiView);

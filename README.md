@@ -279,6 +279,33 @@ the Inspector.
     `ent_set_grass_density`, `ent_set_grass_height`, `ent_set_grass_flowers`,
     `ent_set_grass_dry`, `ent_set_rock_density`, `ent_set_rock_size`,
     `ent_scatter_fill`, `scatter_paint`, `set_wind_strength`, `set_wind_dir`.
+- **Bounce light for indoor scenes** (Filament only). Create > 3D Object >
+  Light Probe Volume and fit the box around a room (loosely is fine). Probes
+  in a grid look around the room, so inside it light bounces off sunlit
+  floors, walls and glowing (emissive) objects, several bounces deep, and sky
+  light only comes in through windows and other openings. Probes that end up
+  inside a wall are left out and probes do not light what they cannot see, so
+  light does not leak through walls into the next room. Walls and roofs that
+  touch a volume also cast sun shadows (thin slabs elsewhere are still treated
+  as floors that cast none).
+  - Inspector > Bounce Light: **Strength** (0-300%), **Baked** or **Live**,
+    **Detail** (Coarse, Normal, Fine probe spacing) and **Probes** shown in
+    the editor while the volume is selected.
+  - **Baked**: worked out once, nearest room first (about 10-15 s for a room;
+    the old light stays up while a change re-bakes). The editor re-bakes by
+    itself when the room changes. The result is saved next to the scene as
+    `<scene>.light` and ships with an export, so a game opens with its light
+    ready and starting Play costs nothing.
+  - **Live**: keeps updating near whatever changed (a moving light, a door, a
+    glowing object), close to the camera first; a still scene costs about
+    1-2 fps.
+  - Up to 16 volumes at a time, each up to 32 probes a side (4096 probes).
+    The volume is invisible in Play; the editor draws its outline, its probes
+    and a diamond at its center to select it by.
+  - Scripts: `gi_bake`, `ent_gi_progress` (0-100), `ent_set_gi_strength`,
+    `ent_set_gi_live`, `ent_set_gi_detail`, `ent_set_gi_show` (and the matching
+    getters). MCP: `eyescire_bake_light_probes`, the `gi_*` fields of
+    `update_entity` and `gi_progress` on entities.
 
 ## Scripting
 

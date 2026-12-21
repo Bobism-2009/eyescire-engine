@@ -376,8 +376,243 @@ static void fil_scatter(const Entity& e) {
                  painted ? kScatterMask : 0, painted ? kScatterMask : 0, e.scatterRev, p);
 }
 
+/* A Light Probe Volume's box as a -1..1 -> world matrix (its cube shape,
+   which spans -0.5..0.5, at twice the size). */
+static bool gi_frame(const Entity& e, float out[16]) {
+    Entity c = e;
+    c.kind = "cube";
+    c.scatterMask.clear();
+    float shape[16];
+    int k = 1;
+    const Model* m = nullptr;
+    if (!fil_shape(c, shape, &k, &m)) return false;
+    for (int i = 0; i < 16; ++i) out[i] = shape[i];
+    for (int col = 0; col < 3; ++col)
+        for (int r = 0; r < 3; ++r) out[col * 4 + r] *= 0.5f;
+    return true;
+}
+
+/* Editor marker: the box's edges, and its probes when asked. */
+static void fil_gi_marker(const Entity& e) {
+    float xf[16];
+    if (!gi_frame(e, xf) || !p_fb_line) return;
+    V3 c = v3(xf[12], xf[13], xf[14]);
+    V3 ax[3] = { v3(xf[0], xf[1], xf[2]), v3(xf[4], xf[5], xf[6]), v3(xf[8], xf[9], xf[10]) };
+    int r = e.selected ? 255 : e.r, g = e.selected ? 214 : e.g, b = e.selected ? 120 : e.b;
+    auto corner = [&](int i) {
+        return c + ax[0] * ((i & 1) ? 1.f : -1.f) + ax[1] * ((i & 2) ? 1.f : -1.f) + ax[2] * ((i & 4) ? 1.f : -1.f);
+    };
+    for (int i = 0; i < 8; ++i)
+        for (int bit = 1; bit < 8; bit <<= 1) {
+            if (i & bit) continue;
+            V3 p = corner(i), q = corner(i | bit);
+            p_fb_line(p.x, p.y, p.z, q.x, q.y, q.z, r, g, b, e.selected ? 255 : 170, 0);
+        }
+    if (e.giShow && e.selected && p_fb_gi_show) p_fb_gi_show(e.id);   /* probes only for the one being edited */
+}
+
+/* Scene-px boxes of this frame's light probe volumes, a wall's thickness
+   bigger. A thin slab normally casts no shadow (it is taken for a floor);
+   one that touches a volume is a room's wall or roof and must keep the sun
+   out. */
+struct FilGiBox { float x0, y0, z0, x1, y1, z1; };
+static std::vector<FilGiBox> g_filGiBoxes;
+
+static float fil_depth_px(const Entity& e) { return (float)entity_visual_depth(e); }
+
+static bool fil_in_gi_box(const Entity& e) {
+    float x0 = (float)e.x, y0 = (float)e.y, z0 = (float)e.z;
+    float x1 = x0 + (float)e.w, y1 = y0 + (float)e.h, z1 = z0 + fil_depth_px(e);
+    for (const FilGiBox& b : g_filGiBoxes)
+        if (x0 <= b.x1 && x1 >= b.x0 && y0 <= b.y1 && y1 >= b.y0 && z0 <= b.z1 && z1 >= b.z0) return true;
+    return false;
+}
+
+/* What a volume's light depends on, as one number: the box and detail, the
+   sky and time of day, the lights that can reach it and the still things
+   around it (within its own size on each side). Moving things are left out
+   (dynamic bodies, scripted entities), so a game does not re-bake when the
+   player walks in. A new key re-bakes the volume; in the editor it must hold
+   for a moment first, so dragging a wall does not restart the bake each
+   frame, and during Play it is frozen. */
+struct FilGiKey { unsigned long long now = 0, cand = 0; int stable = 0; bool set = false; };
+static std::unordered_map<int, FilGiKey> g_filGiKeys;
+static int g_filGiSerialSeen = -1;
+
+static unsigned long long fil_gi_key(const Entity& vol, const float* xf) {
+    unsigned long long k = 1469598103934665603ull;
+    auto mix = [&](const void* d, size_t n) {
+        const unsigned char* c = (const unsigned char*)d;
+        for (size_t i = 0; i < n; ++i) { k ^= c[i]; k *= 1099511628211ull; }
+    };
+    auto mixi = [&](int v) { mix(&v, sizeof v); };
+    auto mixs = [&](const std::string& v) { mix(v.data(), v.size()); mixi((int)v.size()); };
+    for (int i = 0; i < 16; ++i) mixi((int)std::lround(xf[i] * 1000.f));
+    mixi(vol.giDetail);
+    mixi(g.skyMode); mixi(g.clearR); mixi(g.clearG); mixi(g.clearB);
+    for (int i = 0; i < 6; ++i) mixs(g.skyFace[i]);
+    mixi(g_env.dayCycle); mixi((int)std::lround(g_env.dayTime * 200.f));
+    float vx0 = (float)vol.x, vy0 = (float)vol.y, vz0 = (float)vol.z;
+    float vx1 = vx0 + (float)vol.w, vy1 = vy0 + (float)vol.h, vz1 = vz0 + fil_depth_px(vol);
+    float px = (float)vol.w, py = (float)vol.h, pz = fil_depth_px(vol);
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        const Entity& e = g.entities[s];
+        if (!e.active || !entity_shown(s) || &e == &vol) continue;
+        bool light = e.kind.rfind("light_", 0) == 0;
+        bool solid = e.kind == "cube" || e.kind == "sphere" || e.kind == "cylinder" || e.kind == "capsule"
+                  || e.kind == "model" || e.kind == "water" || e.kind == "mirror";
+        if (!light && !solid) continue;
+        if (!e.script.empty()) continue;
+        if (e.hasBody && e.bodyType == 1) continue;
+        if (!(light && (e.kind == "light_directional" || e.kind == "light_ambient"))) {
+            float r = light ? (float)e.lightRange : 0.f;
+            float x0 = (float)e.x - r, y0 = (float)e.y - r, z0 = (float)e.z - r;
+            float x1 = (float)(e.x + e.w) + r, y1 = (float)(e.y + e.h) + r, z1 = (float)e.z + fil_depth_px(e) + r;
+            if (x1 < vx0 - px || x0 > vx1 + px || y1 < vy0 - py || y0 > vy1 + py || z1 < vz0 - pz || z0 > vz1 + pz) continue;
+        }
+        mixs(e.kind);
+        mixi(e.x); mixi(e.y); mixi(e.z); mixi(e.w); mixi(e.h); mixi(e.depth);
+        mixi(e.rotDeg); mixi(e.rotX); mixi(e.rotY);
+        mixi(e.r); mixi(e.g); mixi(e.b); mixi(e.a);
+        mixi(e.emisR); mixi(e.emisG); mixi(e.emisB); mixi(e.emisStr); mixi(e.emisLight);
+        mixi(e.matRough); mixi(e.matMetal);
+        if (light) { mixi(e.lightIntensity); mixi(e.lightRange); mixi(e.lightAngle); mixi(e.lightTilt); }
+        mixs(e.model); mixs(e.texAlbedo); mixs(e.texEmissive);
+    }
+    return k;
+}
+
+/* Live volumes: what changed since last frame, as world boxes with how far
+   the change reaches (a light: its range; something glowing: a room's
+   worth; anything else: a little). Moving things count here, unlike in the
+   bake key. */
+struct FilGiChange { float lo[3], hi[3], reach; };
+static std::unordered_map<int, unsigned long long> g_filGiEntHash;
+static unsigned long long g_filGiEnvHash = 0;
+
+static void fil_gi_changes(std::vector<FilGiChange>& out, bool& everything) {
+    everything = false;
+    unsigned long long envH = 1469598103934665603ull;
+    auto mixTo = [](unsigned long long& k, const void* d, size_t n) {
+        const unsigned char* c = (const unsigned char*)d;
+        for (size_t i = 0; i < n; ++i) { k ^= c[i]; k *= 1099511628211ull; }
+    };
+    int envv[6] = { g.skyMode, g.clearR, g.clearG, g.clearB, g_env.dayCycle, (int)std::lround(g_env.dayTime * 400.f) };
+    mixTo(envH, envv, sizeof envv);
+    if (envH != g_filGiEnvHash) { everything = g_filGiEnvHash != 0; g_filGiEnvHash = envH; }
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        const Entity& e = g.entities[s];
+        if (!e.active) continue;
+        bool light = e.kind.rfind("light_", 0) == 0;
+        bool solid = e.kind == "cube" || e.kind == "sphere" || e.kind == "cylinder" || e.kind == "capsule"
+                  || e.kind == "model";
+        if (!light && !solid) continue;
+        unsigned long long h = 1469598103934665603ull;
+        int v[22] = { e.x, e.y, e.z, e.w, e.h, e.depth, e.rotDeg, e.rotX, e.rotY, e.r, e.g, e.b, e.a,
+                      e.emisR, e.emisG, e.emisB, e.emisStr, e.lightIntensity, e.lightRange, e.lightTilt,
+                      e.lightAngle, entity_shown(s) ? 1 : 0 };
+        mixTo(h, v, sizeof v);
+        auto it = g_filGiEntHash.find(e.id);
+        if (it != g_filGiEntHash.end() && it->second == h) continue;
+        bool fresh = it == g_filGiEntHash.end();
+        g_filGiEntHash[e.id] = h;
+        if (fresh) continue;                 /* first sight is not a change */
+        if (light && (e.kind == "light_directional" || e.kind == "light_ambient")) { everything = true; continue; }
+        FilGiChange c;
+        float d = fil_depth_px(e);
+        c.lo[0] = e.x * kUnit;            c.hi[0] = (e.x + e.w) * kUnit;
+        c.lo[1] = -(e.y + e.h) * kUnit;   c.hi[1] = -e.y * kUnit;
+        c.lo[2] = -(e.z + d) * kUnit;     c.hi[2] = -e.z * kUnit;
+        c.reach = light ? e.lightRange * kUnit : (e.emisStr > 0 ? 6.f + e.emisStr * 0.03f : 3.f);
+        out.push_back(c);
+    }
+}
+
+static void fil_gi() {
+    g_filGiBoxes.clear();
+    if (!p_fb_gi_begin2 || !p_fb_gi_volume2) return;
+    p_fb_gi_begin2(g_giSerial, g_giBakeSerial);
+    if (g_filGiSerialSeen != g_giSerial) {
+        g_filGiSerialSeen = g_giSerial;
+        g_filGiKeys.clear();
+        g_filGiEntHash.clear();
+        g_filGiEnvHash = 0;
+    }
+    const bool frozen = jolt_active() || g.physWorld != nullptr;   /* Play / exported game */
+    std::vector<FilGiChange> giChanges;
+    bool giEverything = false;
+    bool anyVolume = false;
+    for (const Entity& e : g.entities) if (e.active && e.kind == "light_probe_volume") { anyVolume = true; break; }
+    if (anyVolume) fil_gi_changes(giChanges, giEverything);
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        const Entity& e = g.entities[s];
+        if (!e.active || e.kind != "light_probe_volume" || !entity_shown(s)) continue;
+        float xf[16];
+        if (!gi_frame(e, xf)) continue;
+        FilGiKey& K = g_filGiKeys[e.id];
+        if (!K.set || !frozen) {
+            unsigned long long k = fil_gi_key(e, xf);
+            if (!K.set) { K.now = K.cand = k; K.set = true; }
+            else if (k != K.now) {
+                if (k != K.cand) { K.cand = k; K.stable = 0; }
+                else if (++K.stable >= 20) K.now = k;
+            } else K.cand = k;
+        }
+        /* a saved bake goes over once per scene load */
+        auto it = g_giSaved.find(e.id);
+        if (it != g_giSaved.end() && it->second.sentSerial != g_giSerial && p_fb_gi_load) {
+            it->second.sentSerial = g_giSerial;
+            p_fb_gi_load(e.id, it->second.key, it->second.n, it->second.data.data(), (int)it->second.data.size());
+        }
+        float p[4] = { e.giStrength / 100.f, (float)e.giLive, (float)e.giDetail, 0.f };
+        p_fb_gi_volume2(e.id, xf, p, K.now);
+        if (e.giLive && p_fb_gi_dirty) {
+            if (giEverything) {
+                float lo[3] = { xf[12], xf[13], xf[14] }, hi[3] = { xf[12], xf[13], xf[14] };
+                p_fb_gi_dirty(e.id, lo, hi, 1e6f);
+            }
+            for (const FilGiChange& c : giChanges) p_fb_gi_dirty(e.id, c.lo, c.hi, c.reach);
+        }
+        /* rotation ignored: the unrotated box, padded, is close enough here */
+        const float pad = 96.f;
+        g_filGiBoxes.push_back({ (float)e.x - pad, (float)e.y - pad, (float)e.z - pad,
+                                 (float)(e.x + e.w) + pad, (float)(e.y + e.h) + pad,
+                                 (float)e.z + fil_depth_px(e) + pad });
+    }
+}
+
+static int fil_gi_progress(int id) {
+    if (!g_useFilament || !p_fb_gi_progress) return -1;
+    return p_fb_gi_progress(id);
+}
+
+/* Finished bakes to write next to the scene: from the renderer, or the one
+   loaded with the scene while it still fits what is there. */
+static void fil_gi_save(std::vector<std::pair<int, GiSavedBake>>& out) {
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        const Entity& e = g.entities[s];
+        if (!e.active || e.kind != "light_probe_volume") continue;
+        GiSavedBake b;
+        if (p_fb_gi_export) {
+            int floats = p_fb_gi_export(e.id, &b.key, b.n, nullptr, 0);
+            if (floats > 0) {
+                b.data.resize((size_t)floats);
+                if (p_fb_gi_export(e.id, &b.key, b.n, b.data.data(), floats) == floats) {
+                    out.push_back({ e.id, std::move(b) });
+                    continue;
+                }
+            }
+        }
+        auto it = g_giSaved.find(e.id);
+        auto kt = g_filGiKeys.find(e.id);
+        if (it != g_giSaved.end() && (kt == g_filGiKeys.end() || kt->second.now == it->second.key))
+            out.push_back({ e.id, it->second });
+    }
+}
+
 static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, int ob) {
     if (!p_fb_prim || !p_fb_model || !p_fb_tris) return;
+    if (e.kind == "light_probe_volume") return;   /* nothing to see; the editor draws a marker */
     float shape[16];
     int kind = 1;
     const Model* model = nullptr;
@@ -413,7 +648,8 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
     float c0 = std::sqrt(shape[0] * shape[0] + shape[1] * shape[1] + shape[2] * shape[2]);
     float c1 = std::sqrt(shape[4] * shape[4] + shape[5] * shape[5] + shape[6] * shape[6]);
     float c2 = std::sqrt(shape[8] * shape[8] + shape[9] * shape[9] + shape[10] * shape[10]);
-    int cast = (!outline && a >= 250 && g_shadows && !fil_is_floor(c0, c1, c2)) ? 1 : 0;
+    bool floorLike = fil_is_floor(c0, c1, c2) && !(g_filGiBoxes.size() && fil_in_gi_box(e));
+    int cast = (!outline && a >= 250 && g_shadows && !floorLike) ? 1 : 0;
     int mode = outline ? 2 : 0;
     if (!outline && e.kind == "reflection_probe") {
         /* Editor only (layer 2), so the probe never captures its own marker. */
@@ -799,6 +1035,7 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
                g_aa, g_shadows, g_fog, g_fogR, g_fogG, g_fogB, dist);
     fil_post();
     fil_probe();
+    fil_gi();
     fil_wind();
     fil_sky_submit();
     fil_lights();

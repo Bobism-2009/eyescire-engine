@@ -2821,6 +2821,7 @@ static void draw_entity_mesh(const Entity& e, int s, int pickable) {
     env_tint_rgb(tinted.r, tinted.g, tinted.b);
     if (g_useFilament) { fil_entity(tinted, s, 0, 0, 0, 0); return; }
     if (e.kind == "reflection_probe") return;   /* marker is Filament-only */
+    if (e.kind == "light_probe_volume") return;
     if (g_useVk) { glb::vk_entity(tinted, s); return; }
     if (g_useGL) { glb::entity(tinted, s); return; }
     float w = (float)e.w, h = (float)e.h, d = (float)depth_of(e);
@@ -2854,6 +2855,15 @@ static void draw_entity_mesh(const Entity& e, int s, int pickable) {
         xf.scale = v3(w * kUnit, h * kUnit, d * kUnit);
         mesh_box(xf, cr, cg, cb, s);
     }
+}
+
+/* Editor marker for a Light Probe Volume: its box edges, and its probes if
+   the volume shows them. Filament only; games never call this. */
+extern "C" void engine_r3d_gi_marker(int s) {
+    using namespace r3d;
+    if (!C.valid || !active_slot(s) || !g_useFilament) return;
+    if (g.entities[s].kind != "light_probe_volume") return;
+    fil_gi_marker(g.entities[s]);
 }
 
 extern "C" void engine_r3d_entity(int s) {
@@ -3247,6 +3257,8 @@ extern "C" int engine_r3d_pick(int x, int y) {
     float best_t = 1e30f;
     for (int s : g_drawn) {
         if (!active_slot(s)) continue;
+        /* a volume is a room-sized box: clicks go through it to what is inside */
+        if (g.entities[s].kind == "light_probe_volume") continue;
         float t = ray_entity(g.entities[s], C.eye, dir);
         if (t >= 0 && t < best_t) { best_t = t; best = s; }
     }

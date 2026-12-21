@@ -174,6 +174,20 @@ FB_API void fb_benders(const float* xyzr, int count);
 FB_API void fb_scatter(int id, const float xform[16], const unsigned char* mask,
                        int mw, int mh, int rev, const float p[8]);
 
+/* Bounce light (Light Probe Volumes): once a frame fb_gi_begin2(scene serial,
+   bake serial), then fb_gi_volume2 per volume (xform maps -1..1 to world;
+   p = strength, live, detail 1..3, unused; key = what is in the volume, a new
+   one re-bakes). fb_gi_load hands in a saved bake, fb_gi_export reads a
+   finished one (kGiFloats = 24 floats a probe), fb_gi_progress is 0..100.
+   fb_gi_show(id) draws its probes (editor). */
+FB_API void fb_gi_begin2(int serial, int bakeSerial);
+FB_API void fb_gi_volume2(int id, const float xform[16], const float p[4], unsigned long long key);
+FB_API void fb_gi_load(int id, unsigned long long key, const int n[3], const float* data, int floats);
+FB_API int fb_gi_export(int id, unsigned long long* key, int n[3], float* out, int cap);
+FB_API int fb_gi_progress(int id);
+FB_API void fb_gi_dirty(int id, const float lo[3], const float hi[3], float reach);
+FB_API void fb_gi_show(int id);
+
 #ifdef __cplusplus
 }
 #endif

@@ -113,6 +113,10 @@ _ENTITY_EXTRA_PROPS: Dict[str, Any] = {
     "grass_dry": {"type": "integer", "description": "Scatter: share of dry straw-coloured blades 0..100"},
     "rock_density": {"type": "integer", "description": "Scatter: rock density 0..100"},
     "rock_size": {"type": "integer", "description": "Scatter: largest rock size 0..100 (about 0.2..6 world units)"},
+    "gi_strength": {"type": "integer", "description": "light_probe_volume only: bounce light strength 0..300 (%), 100 = natural"},
+    "gi_live": {"type": "integer", "description": "light_probe_volume only: 1 = keeps updating while running (moving lights, doors), 0 = baked"},
+    "gi_detail": {"type": "integer", "description": "light_probe_volume only: probe spacing 1 coarse (4 units) .. 3 fine (1.5 units)"},
+    "gi_show": {"type": "integer", "description": "light_probe_volume only: 1 = draw its probes as small balls in the editor"},
     "tex_emissive": {"type": "string", "description": "Glow map path; white parts glow, black parts do not"},
     "sound": {"type": "string", "description": "Attached audio asset path"},
     "sound_loop": {"type": "integer", "description": "0 or 1"},
@@ -169,7 +173,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_create_entity",
-        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty, mirror, reflection_probe, water). Water is a surface on the top face of its box, colored by r/g/b. A mirror reflects from its front (+Z toward the default camera) face; a reflection_probe is the point the scene is captured from for reflections. Coordinates x, y, z are the min-corner (left, top, front) rather than center; +Y is down, +Z is into screen, and depth=0 falls back to w (to center on Z=0, pass z = -depth/2 or -w/2).",
+        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty, mirror, reflection_probe, water, light_probe_volume). A light_probe_volume is a box (fit it around a room) that gives what is inside bounce light and blocks sky light; it is invisible in Play. Water is a surface on the top face of its box, colored by r/g/b. A mirror reflects from its front (+Z toward the default camera) face; a reflection_probe is the point the scene is captured from for reflections. Coordinates x, y, z are the min-corner (left, top, front) rather than center; +Y is down, +Z is into screen, and depth=0 falls back to w (to center on Z=0, pass z = -depth/2 or -w/2).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -310,6 +314,11 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "eyescire_bake_reflection_probe",
         "description": "Recapture the scene's reflection probe (kind reflection_probe; the first one in the scene is used) from where it stands now. Scene loads capture it on their own. Filament only.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_bake_light_probes",
+        "description": "Bake every Light Probe Volume (kind light_probe_volume) again from the scene as it is now: bounce light and how open each spot is to the sky. A finished bake is saved with the scene (<scene>.light) and loads with it; the editor re-bakes on its own when a room changes, and live volumes keep updating. Watch gi_progress (0-100) on the entity to see when a bake is done. Filament only.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {

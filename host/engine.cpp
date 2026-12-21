@@ -288,6 +288,14 @@ struct Entity {
     int         rockSize     = 35;
     std::vector<uint8_t> scatterMask;
     int         scatterRev   = 0;
+    /* Light Probe Volume (kind "light_probe_volume"): bounce light inside its
+       box. giStrength 0..300 (%), giLive 1 keeps updating while the game
+       runs, giDetail 1..3 sets how close the probes are, giShow draws them in
+       the editor. Scene fields 114..117. */
+    int         giStrength   = 100;
+    int         giLive       = 0;
+    int         giDetail     = 2;
+    int         giShow       = 1;
     /* Canvas font size for labels and UI captions. 0 means unset.
        The rectangle clips the words; it does not scale them. Scene field 78. */
     int         fontPx     = 0;
@@ -2616,6 +2624,69 @@ static int g_reflSsrDist = 10;   /* SSR ray length, world units (32 px) */
 /* Bumped on every scene load and Bake; the bridge recaptures the scene's
    reflection probe when it changes. */
 static int g_probeSerial = 1;
+static int g_giSerial = 1;      /* a new scene: light probe volumes start over */
+static int g_giBakeSerial = 1;  /* a new value re-bakes every light probe volume */
+/* Finished bakes read from "<scene>.light", handed to the renderer once per
+   scene load (keyed by volume entity id). */
+struct GiSavedBake {
+    unsigned long long key = 0;
+    int n[3] = { 0, 0, 0 };
+    std::vector<float> data;
+    int sentSerial = -1;
+};
+static std::unordered_map<int, GiSavedBake> g_giSaved;
+namespace r3d {
+static int fil_gi_progress(int id);
+static void fil_gi_save(std::vector<std::pair<int, GiSavedBake>>& out);
+}
+
+/* "<scene>.light": EGIL, version, count, then per volume id, key, n[3],
+   float count and the floats. */
+static void gi_load_sidecar(const std::string& scenePath) {
+    g_giSaved.clear();
+    auto bytes = content_read_bytes(scenePath + ".light");
+    if (bytes.size() < 12 || std::memcmp(bytes.data(), "EGIL", 4) != 0) return;
+    size_t at = 4;
+    auto rd = [&](void* dst, size_t n) {
+        if (at + n > bytes.size()) return false;
+        std::memcpy(dst, bytes.data() + at, n);
+        at += n;
+        return true;
+    };
+    int ver = 0, count = 0;
+    if (!rd(&ver, 4) || ver != 1 || !rd(&count, 4)) return;
+    for (int i = 0; i < count && i < 64; ++i) {
+        int id = 0, floats = 0;
+        GiSavedBake b;
+        if (!rd(&id, 4) || !rd(&b.key, 8) || !rd(b.n, 12) || !rd(&floats, 4)) return;
+        if (floats < 0 || floats > 32 * 32 * 32 * 24) return;
+        b.data.resize((size_t)floats);
+        if (!rd(b.data.data(), (size_t)floats * 4)) return;
+        g_giSaved[id] = std::move(b);
+    }
+}
+
+static void gi_save_sidecar(const std::string& scenePath) {
+    std::vector<std::pair<int, GiSavedBake>> out;
+    r3d::fil_gi_save(out);
+    std::string path = scenePath + ".light";
+    std::error_code ec;
+    if (out.empty()) { fs::remove(path, ec); return; }
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return;
+    int ver = 1, count = (int)out.size();
+    f.write("EGIL", 4);
+    f.write((const char*)&ver, 4);
+    f.write((const char*)&count, 4);
+    for (auto& [id, b] : out) {
+        int floats = (int)b.data.size();
+        f.write((const char*)&id, 4);
+        f.write((const char*)&b.key, 8);
+        f.write((const char*)b.n, 12);
+        f.write((const char*)&floats, 4);
+        f.write((const char*)b.data.data(), (std::streamsize)floats * 4);
+    }
+}
 
 static void pp_reset() {
     g_ppBloom = 0; g_ppBloomStr = 10;
@@ -4405,6 +4476,37 @@ extern "C" void engine_entity_set_emis_strength(int s, int v) {
 }
 /* Recapture the reflection probe from where it stands now. */
 extern "C" void engine_refl_probe_bake(void) { ++g_probeSerial; }
+/* Bake every Light Probe Volume again from the scene as it is now. */
+extern "C" void engine_gi_bake(void) { ++g_giBakeSerial; }
+/* 0..100 while a volume bakes, 100 when done, -1 when not drawn (no Filament). */
+extern "C" int engine_entity_gi_progress(int s) {
+    if (!active_slot(s)) return -1;
+    return r3d::fil_gi_progress(g.entities[s].id);
+}
+/* Light Probe Volume settings: 0 strength (0..300 %), 1 live (0/1),
+   2 detail (1..3), 3 show probes in the editor (0/1). */
+static int* gi_field(int s, int which) {
+    if (!active_slot(s)) return nullptr;
+    Entity& e = g.entities[s];
+    switch (which) {
+    case 0: return &e.giStrength;
+    case 1: return &e.giLive;
+    case 2: return &e.giDetail;
+    case 3: return &e.giShow;
+    default: return nullptr;
+    }
+}
+extern "C" int engine_entity_gi(int s, int which) {
+    int* f = gi_field(s, which);
+    return f ? *f : 0;
+}
+extern "C" void engine_entity_set_gi(int s, int which, int v) {
+    int* f = gi_field(s, which);
+    if (!f) return;
+    if (which == 0) *f = std::clamp(v, 0, 300);
+    else if (which == 2) *f = std::clamp(v, 1, 3);
+    else *f = v ? 1 : 0;
+}
 
 extern "C" int engine_entity_emis_light(int s) { return active_slot(s) ? g.entities[s].emisLight : 0; }
 extern "C" void engine_entity_set_emis_light(int s, int v) {
@@ -6993,8 +7095,11 @@ extern "C" int engine_scene_save(const char* path) {
           << e.waterFlowDir << "|" << e.waterFlow << "|"
           << e.scatterOn << "|" << e.grassDensity << "|" << e.grassHeight << "|"
           << e.flowerMix << "|" << e.dryMix << "|" << e.rockDensity << "|" << e.rockSize << "|"
-          << scatter_mask_encode(e.scatterMask) << "\n";
+          << scatter_mask_encode(e.scatterMask) << "|"
+          << e.giStrength << "|" << e.giLive << "|" << e.giDetail << "|" << e.giShow << "\n";
     }
+    f.close();
+    gi_save_sidecar(path);
     return 1;
 }
 
@@ -7026,6 +7131,8 @@ extern "C" int engine_scene_load(const char* path) {
     g.render3d = false;
     env_reset();
     ++g_probeSerial;
+    ++g_giSerial;
+    gi_load_sidecar(path);
     std::string line;
     int header_ok = 0;
     int scene_ver = 0;
@@ -7307,6 +7414,10 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(112, e.rockSize, 0, 100);
                     if (parts.size() >= 114) e.scatterMask = scatter_mask_decode(parts[113]);
                     e.scatterRev = ++g_scatterRevSeq;
+                    ival(114, e.giStrength, 0, 300);
+                    ival(115, e.giLive, 0, 1);
+                    ival(116, e.giDetail, 1, 3);
+                    ival(117, e.giShow, 0, 1);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then

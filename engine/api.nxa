@@ -300,6 +300,11 @@ extern "C" int    engine_entity_emis_strength(int);
 extern "C" void   engine_entity_set_emis_strength(int, int);
 extern "C" int    engine_entity_emis_light(int);
 extern "C" void   engine_refl_probe_bake();
+extern "C" void   engine_gi_bake();
+extern "C" int    engine_entity_gi_progress(int slot);
+extern "C" void   engine_r3d_gi_marker(int);
+extern "C" int    engine_entity_gi(int, int);
+extern "C" void   engine_entity_set_gi(int, int, int);
 extern "C" int    engine_entity_water(int, int);
 extern "C" void   engine_entity_set_water(int, int, int);
 extern "C" void   engine_entity_set_emis_light(int, int);
@@ -1457,6 +1462,25 @@ fn ent_emissive_light(slot: int): int { let r: int = 0; inline_cpp! { r = engine
 fn ent_set_emissive_light(slot: int, on: int) { inline_cpp! { engine_entity_set_emis_light(slot, on); } }
 /* Recapture the scene's reflection probe (Filament). Scene loads do it on their own. */
 fn refl_probe_bake() { inline_cpp! { engine_refl_probe_bake(); } }
+/* Bounce light: bake every Light Probe Volume again (after lights move,
+   a door opens, and so on). Live volumes keep updating by themselves. */
+fn gi_bake() { inline_cpp! { engine_gi_bake(); } }
+/* 0..100 while a light probe volume bakes, 100 when done, -1 without Filament. */
+fn ent_gi_progress(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_gi_progress(slot); } return r; }
+/* Editor: draw a Light Probe Volume's box (and its probes) in the 3D view. */
+fn r3d_gi_marker(slot: int) { inline_cpp! { engine_r3d_gi_marker(slot); } }
+/* Light Probe Volume settings: 0 strength (0..300 %), 1 live, 2 detail (1..3),
+   3 show probes in the editor. */
+fn ent_gi_get(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_gi(slot, which); } return r; }
+fn ent_gi_set(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_gi(slot, which, v); } }
+fn ent_gi_strength(slot: int): int { return ent_gi_get(slot, 0); }
+fn ent_set_gi_strength(slot: int, pct: int) { ent_gi_set(slot, 0, pct); }
+fn ent_gi_live(slot: int): int { return ent_gi_get(slot, 1); }
+fn ent_set_gi_live(slot: int, on: int) { ent_gi_set(slot, 1, on); }
+fn ent_gi_detail(slot: int): int { return ent_gi_get(slot, 2); }
+fn ent_set_gi_detail(slot: int, level: int) { ent_gi_set(slot, 2, level); }
+fn ent_gi_show(slot: int): int { return ent_gi_get(slot, 3); }
+fn ent_set_gi_show(slot: int, on: int) { ent_gi_set(slot, 3, on); }
 fn ent_tex_emissive(slot: int): string {
     let s: string = "";
     inline_cpp! { s = engine_entity_tex_emissive(slot); }

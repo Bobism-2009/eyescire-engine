@@ -4930,6 +4930,79 @@ fn insp_scatter(s: int, x: int, yy: int, w: int): int {
     return yy + 16;
 }
 
+/* Two to three choices in a row of buttons; returns the picked index. */
+fn insp_choice_row(label: string, x: int, yy: int, w: int, a: string, b: string, c: string, cur: int): int {
+    draw_text(x, th_text_y(yy, 26), label, col_text_main());
+    let n: int = 2;
+    if (c != "") n = 3;
+    let bx: int = x + 92;
+    let bw: int = (w - 92 - (n - 1) * 6) / n;
+    let picked: int = cur;
+    let i: int = 0;
+    while (i < n) {
+        let k: string = "secondary";
+        if (i == cur) k = "primary";
+        let t: string = a;
+        if (i == 1) t = b;
+        if (i == 2) t = c;
+        if (ui_button_kind(rect(bx + i * (bw + 6), yy, bw, 26), t, k) == 1) picked = i;
+        i = i + 1;
+    }
+    return picked;
+}
+
+/* Inspector > Bounce Light: strength, baked or live, probe detail, probes
+   shown in the editor, and Bake. */
+fn insp_gi(s: int, x: int, yy: int, w: int): int {
+    draw_text(x, th_text_y(yy, 28), "Strength", col_text_main());
+    let tx: int = x + 92;
+    let tw: int = w - 92 - 64;
+    if (tw < 40) tw = 40;
+    let v: int = ent_gi_strength(s);
+    let held_before: int = ui_hslider_held("gi_str");
+    let nv: int = ui_hslider("gi_str", tx, yy, tw, v, 0, 300, 100, 1);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_set_gi_strength(s, nv);
+    }
+    draw_text_right(x + w - 60, yy, 60, 28, "" + ent_gi_strength(s) + "%", col_text_dim());
+    yy = yy + 34;
+    let live: int = insp_choice_row("Update", x, yy, w, "Baked", "Live", "", ent_gi_live(s));
+    if (live != ent_gi_live(s)) { undo_save_modify(s); ent_set_gi_live(s, live); }
+    yy = yy + 34;
+    let det: int = insp_choice_row("Detail", x, yy, w, "Coarse", "Normal", "Fine", ent_gi_detail(s) - 1);
+    if (det + 1 != ent_gi_detail(s)) { undo_save_modify(s); ent_set_gi_detail(s, det + 1); }
+    yy = yy + 34;
+    let sh: int = insp_choice_row("Probes", x, yy, w, "Hidden", "Shown", "", ent_gi_show(s));
+    if (sh != ent_gi_show(s)) { undo_save_modify(s); ent_set_gi_show(s, sh); }
+    yy = yy + 34;
+    if (ui_button_primary(rect(x, yy, w, 28), "Bake") == 1) gi_bake();
+    yy = yy + 34;
+    let pr: int = ent_gi_progress(s);
+    let st: string = "Needs the Filament renderer (Settings).";
+    if (pr >= 0 && pr < 100) st = "Baking... " + pr + "%";
+    if (pr >= 100) {
+        st = "Baked. Saved with the scene.";
+        if (ent_gi_live(s) == 1) st = "Live: updating as things change.";
+    }
+    th_font(12);
+    draw_text(x, yy, st, col_text_main());
+    th_font(14);
+    yy = yy + 22;
+    th_font(11);
+    draw_text(x, yy - 4, "Fit the box to the inside of a room. There,", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "light bounces off walls and glowing things,", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "and sky light only comes in through openings.", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "Baked: re-bakes by itself when you change", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "the room. Live: follows moving lights.", col_text_dim());
+    th_font(14);
+    return yy + 16;
+}
+
 fn insp_water(s: int, x: int, yy: int, w: int): int {
     yy = insp_water_row(s, 0, "water_clear", "Clarity", x, yy, w, 100, 55, "%");
     yy = insp_water_row(s, 1, "water_wave", "Waves", x, yy, w, 100, 30, "%");
@@ -7828,6 +7901,14 @@ fn inspector_draw_one(s: int) {
         yy = insp_module(x, yy, w, "water", "Water");
         if (insp_mod_open == 1) {
             yy = insp_water(s, x, yy, w);
+            yy = yy + 8;
+        }
+    }
+
+    if (ent_kind(s) == "light_probe_volume") {
+        yy = insp_module(x, yy, w, "gi", "Bounce Light");
+        if (insp_mod_open == 1) {
+            yy = insp_gi(s, x, yy, w);
             yy = yy + 8;
         }
     }
@@ -10885,6 +10966,7 @@ fn view3d_active(): int {
 /* entities that become meshes (not UI, empties or cameras) */
 fn ent_is_mesh3d(slot: int): int {
     if (ent_is_empty(slot) == 1) return 0;
+    if (ent_kind(slot) == "light_probe_volume") return 0;
     if (ent_is_ui(slot) == 1) return 0;
     if (ent_is_camera_ent(slot) == 1) return 0;
     if (ent_is_light(slot) == 1) return 0;
@@ -11067,6 +11149,8 @@ fn view3d_draw_meshes(show_cameras: int) {
         if (ent_is_mesh3d(i) == 1 && ent_shown(i) == 1) r3d_entity(i);
         /* the probe's chrome ball is an editor marker, gone in Play */
         if (ent_kind(i) == "reflection_probe" && ent_shown(i) == 1 && viewport_mode != "play") r3d_entity(i);
+        /* a light probe volume's box and probes, also only while editing */
+        if (ent_kind(i) == "light_probe_volume" && ent_shown(i) == 1 && viewport_mode != "play") r3d_gi_marker(i);
         i = ent_iter_next(i + 1);
     }
     if (show_cameras == 0) return;
@@ -11260,6 +11344,48 @@ fn view3d_camera_at(mx: int, my: int): int {
     return -1;
 }
 
+/* A light probe volume is picked by the diamond at its center, so clicks
+   inside its box still reach the room. */
+fn view3d_gi_at(mx: int, my: int): int {
+    if (viewport_mode == "play") return -1;
+    let i: int = ent_iter_next(0);
+    while (i >= 0) {
+        if (ent_kind(i) == "light_probe_volume" && ent_shown(i) == 1) {
+            if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
+                let gpx: int = r3d_px();
+                let gpy: int = r3d_py();
+                if (dist_sq(gpx, gpy, mx, my) <= 196) return i;
+            }
+        }
+        i = ent_iter_next(i + 1);
+    }
+    return -1;
+}
+
+fn view3d_draw_gi_icons() {
+    if (viewport_mode == "play") return;
+    let v: Rect = game_view_rect();
+    eng_set_clip(v.x, v.y, v.w, v.h);
+    let i: int = ent_iter_next(0);
+    while (i >= 0) {
+        if (ent_kind(i) == "light_probe_volume" && ent_shown(i) == 1) {
+            if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
+                let px: int = r3d_px();
+                let py: int = r3d_py();
+                let c: Color = rgb(255, 196, 120);
+                if (ent_selected(i) == 1) c = col_accent();
+                eng_line(px - 7, py, px, py - 7, c.r, c.g, c.b);
+                eng_line(px, py - 7, px + 7, py, c.r, c.g, c.b);
+                eng_line(px + 7, py, px, py + 7, c.r, c.g, c.b);
+                eng_line(px, py + 7, px - 7, py, c.r, c.g, c.b);
+                eng_line(px - 2, py, px + 2, py, c.r, c.g, c.b);
+            }
+        }
+        i = ent_iter_next(i + 1);
+    }
+    eng_clear_clip();
+}
+
 fn view3d_emitter_at(mx: int, my: int): int {
     let i: int = ent_iter_next(0);
     while (i >= 0) {
@@ -11302,6 +11428,8 @@ fn view3d_pick(mx: int, my: int): int {
     if (l >= 0) return l;
     let em: int = view3d_emitter_at(mx, my);
     if (em >= 0) return em;
+    let gv: int = view3d_gi_at(mx, my);
+    if (gv >= 0) return gv;
     return r3d_pick(mx, my);
 }
 
@@ -11361,6 +11489,7 @@ fn viewport3d_overlay() {
        3D picture (and washes out screen-space gizmo shafts). */
     let ac: Color = col_accent();
     view3d_draw_light_icons();
+    view3d_draw_gi_icons();
     view3d_draw_camera_icons();
     view3d_draw_gizmo();
 
@@ -13679,7 +13808,7 @@ fn cm_draw_3d_submenu(): int {
 
     let dw: int = 180;
     let item_h: int = 22;
-    let dh: int = 6 + item_h * 14 + 26 * 2 + 6;
+    let dh: int = 6 + item_h * 15 + 26 * 2 + 6;
 
     let rx: int = context_sub2_x;
     let ry: int = context_sub2_y;
@@ -13696,7 +13825,7 @@ fn cm_draw_3d_submenu(): int {
     /* reflections: the third group, under the lights */
     let fy: int = ry + 4 + item_h * 11 + 26;
     chrome_hsep(rx + 8, fy + 5, dw - 16);
-    th_caption(rx + 12, fy + 11, "REFLECTION & WATER");
+    th_caption(rx + 12, fy + 11, "PROBES & WATER");
     let fhover: int = 0;
     if (point_in_rect(mx, my, rect(rx, fy, dw, 26))) fhover = 1;
     fy = fy + 26;
@@ -13717,6 +13846,16 @@ fn cm_draw_3d_submenu(): int {
         let rcy: int = cm_spawn_y();
         context_menu_close();
         cm_finish_create(spawn_probe_at(rcx, rcy));
+        return 1;
+    }
+    fy = fy + item_h;
+    let grow: Rect = rect(rx + 2, fy, dw - 4, item_h);
+    if (point_in_rect(mx, my, grow)) fhover = 1;
+    if (menu_item(grow.x, grow.y, grow.w, "Light Probe Volume", "") == 1) {
+        let gcx: int = cm_spawn_x();
+        let gcy: int = cm_spawn_y();
+        context_menu_close();
+        cm_finish_create(spawn_gi_volume_at(gcx, gcy));
         return 1;
     }
     fy = fy + item_h;
@@ -15510,6 +15649,23 @@ fn spawn_water_at(x_screen: int, y_screen: int): int {
     let sz: int = spawn_wz - 320;
     if (view3d_active() == 1) ent_set_z(s, sz);
     if (scene_render3d() == 0) eng_log("[3d] tip: water only shows in 3D scenes (Inspector, nothing selected: Rendering 3D)");
+    return s;
+}
+
+/* A room-sized box (20 x 10 x 20 units) that gives what is inside it bounce
+   light. Its color is the editor outline. */
+fn spawn_gi_volume_at(x_screen: int, y_screen: int): int {
+    spawn_locate(x_screen, y_screen);
+    let ew: int = 640;
+    let eh: int = 320;
+    let wx: int = spawn_wx - ew / 2;
+    let wy: int = spawn_wy - eh / 2;
+    let s: int = ent_create("light_probe_volume", "Light Probe Volume", wx, wy, ew, eh, 255, 196, 120);
+    if (s < 0) return s;
+    ent_set_depth(s, 640);
+    let sz: int = spawn_wz - 320;
+    if (view3d_active() == 1) ent_set_z(s, sz);
+    if (scene_render3d() == 0) eng_log("[3d] tip: light probe volumes only work in 3D scenes (Inspector, nothing selected: Rendering 3D)");
     return s;
 }
 
