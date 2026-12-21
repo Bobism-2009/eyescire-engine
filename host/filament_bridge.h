@@ -120,6 +120,13 @@ enum {
 };
 FB_API void fb_post(const float* v, int n);
 
+/* Glow for the next lit draw only (fb_prim, fb_prim_maps, fb_model or a lit
+   fb_tris); every one of those calls clears it. rgb is linear and already
+   multiplied by strength, so values past 1 feed bloom. map is an optional RGB
+   picture (row 0 at the bottom, like the other maps) multiplied by rgb; null
+   glows everywhere. A map needs UVs, so fb_tris ignores it. */
+FB_API void fb_emissive(float r, float g, float b, const unsigned char* map, int mw, int mh);
+
 #ifdef __cplusplus
 }
 #endif

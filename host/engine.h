@@ -925,6 +925,18 @@ EYESCIRE_API int  engine_entity_mat_rough(int slot);
 EYESCIRE_API void engine_entity_set_mat_rough(int slot, int v);
 EYESCIRE_API int  engine_entity_mat_metal(int slot);
 EYESCIRE_API void engine_entity_set_mat_metal(int slot, int v);
+/* Emission (Filament): glow color 0..255, strength in hundredths (0 off,
+   100 = 1x, 1000 = 10x), optional point light, optional map of what glows. */
+EYESCIRE_API int  engine_entity_emis_r(int slot);
+EYESCIRE_API int  engine_entity_emis_g(int slot);
+EYESCIRE_API int  engine_entity_emis_b(int slot);
+EYESCIRE_API void engine_entity_set_emis_color(int slot, int r, int g, int b);
+EYESCIRE_API int  engine_entity_emis_strength(int slot);
+EYESCIRE_API void engine_entity_set_emis_strength(int slot, int v);
+EYESCIRE_API int  engine_entity_emis_light(int slot);
+EYESCIRE_API void engine_entity_set_emis_light(int slot, int on);
+EYESCIRE_API const char* engine_entity_tex_emissive(int slot);
+EYESCIRE_API void engine_entity_set_tex_emissive(int slot, const char* path);
 EYESCIRE_API int  engine_entity_mat_bump(int slot);
 EYESCIRE_API void engine_entity_set_mat_bump(int slot, int v);
 EYESCIRE_API int  engine_entity_mat_tile(int slot);

@@ -255,6 +255,16 @@ struct Entity {
     int         matMetal   = 0;
     int         matBump    = 100;
     int         matTile    = 4;
+    /* Emission (Filament). Glow color 0..255 and strength in hundredths
+       (0 = off, 100 = 1x, max 1000 = 10x). emisLight adds a matching point
+       light at the center. texEmissive marks which parts glow; it is
+       multiplied by the glow color. Scene fields 95..100. */
+    int         emisR      = 255;
+    int         emisG      = 255;
+    int         emisB      = 255;
+    int         emisStr    = 0;
+    int         emisLight  = 0;
+    std::string texEmissive;
     /* Canvas font size for labels and UI captions. 0 means unset.
        The rectangle clips the words; it does not scale them. Scene field 78. */
     int         fontPx     = 0;
@@ -4295,6 +4305,29 @@ extern "C" const char* engine_entity_tex_ao(int s) {
 extern "C" void engine_entity_set_tex_ao(int s, const char* v) {
     if (active_slot(s)) entity_set_tex_path(g.entities[s].texAO, v);
 }
+extern "C" int engine_entity_emis_r(int s) { return active_slot(s) ? g.entities[s].emisR : 255; }
+extern "C" int engine_entity_emis_g(int s) { return active_slot(s) ? g.entities[s].emisG : 255; }
+extern "C" int engine_entity_emis_b(int s) { return active_slot(s) ? g.entities[s].emisB : 255; }
+extern "C" void engine_entity_set_emis_color(int s, int r, int g_, int b) {
+    if (!active_slot(s)) return;
+    g.entities[s].emisR = std::clamp(r, 0, 255);
+    g.entities[s].emisG = std::clamp(g_, 0, 255);
+    g.entities[s].emisB = std::clamp(b, 0, 255);
+}
+extern "C" int engine_entity_emis_strength(int s) { return active_slot(s) ? g.entities[s].emisStr : 0; }
+extern "C" void engine_entity_set_emis_strength(int s, int v) {
+    if (active_slot(s)) g.entities[s].emisStr = std::clamp(v, 0, 1000);
+}
+extern "C" int engine_entity_emis_light(int s) { return active_slot(s) ? g.entities[s].emisLight : 0; }
+extern "C" void engine_entity_set_emis_light(int s, int v) {
+    if (active_slot(s)) g.entities[s].emisLight = v ? 1 : 0;
+}
+extern "C" const char* engine_entity_tex_emissive(int s) {
+    return active_slot(s) ? g.entities[s].texEmissive.c_str() : "";
+}
+extern "C" void engine_entity_set_tex_emissive(int s, const char* v) {
+    if (active_slot(s)) entity_set_tex_path(g.entities[s].texEmissive, v);
+}
 extern "C" int engine_entity_mat_rough(int s) {
     return active_slot(s) ? g.entities[s].matRough : 55;
 }
@@ -6796,7 +6829,9 @@ extern "C" int engine_scene_save(const char* path) {
           << e.uiShadow << "|" << e.uiText << "|" << (e.pixel ? 1 : 0) << "|"
           << e.animFps << "|" << (e.animLoop ? 1 : 0) << "|"
           << e.animCols << "|" << e.animRows << "|" << pipe_esc(e.animFrames) << "|"
-          << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "|" << (e.ccd ? 1 : 0) << "\n";
+          << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "|" << (e.ccd ? 1 : 0) << "|"
+          << e.emisR << "|" << e.emisG << "|" << e.emisB << "|" << e.emisStr << "|"
+          << e.emisLight << "|" << pipe_esc(e.texEmissive) << "\n";
     }
     return 1;
 }
@@ -7084,6 +7119,18 @@ extern "C" int engine_scene_load(const char* path) {
                 if (parts.size() >= 93) e.animMotion = parts[92];
                 if (parts.size() >= 94) e.animHover = motion_clean(parts[93].c_str());
                 if (parts.size() >= 95) { try { e.ccd = std::stoi(parts[94]) != 0; } catch (...) {} }
+                {
+                    auto ival = [&](size_t i, int& out, int lo, int hi) {
+                        if (parts.size() <= i) return;
+                        try { out = std::clamp(std::stoi(parts[i]), lo, hi); } catch (...) {}
+                    };
+                    ival(95, e.emisR, 0, 255);
+                    ival(96, e.emisG, 0, 255);
+                    ival(97, e.emisB, 0, 255);
+                    ival(98, e.emisStr, 0, 1000);
+                    ival(99, e.emisLight, 0, 1);
+                    if (parts.size() >= 101) e.texEmissive = parts[100];
+                }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
                    later resizes only change the box. */

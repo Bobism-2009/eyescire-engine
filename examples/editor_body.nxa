@@ -145,7 +145,7 @@ let settings_fog_d: string = "";
 let settings_scroll: int = 0;
 let settings_nav_scroll: int = 0;
 let settings_bottom: int = 0;
-let settings_drag_key: string = "";   /* pref key of the slider being dragged */
+let ui_slider_drag: string = "";      /* id of the slider being dragged */
 let settings_clip_y0: int = 0;
 let settings_clip_y1: int = 100000;
 let autosave_acc: float = 0.0;
@@ -341,6 +341,13 @@ let pick_v: int = 220;
 let pick_drag: int = 0;   /* 1 = saturation/value, 2 = hue, 3 = opacity */
 let pick_slot: int = -1;
 let pick_undo: int = 0;
+/* Glow color picker (Inspector > Glow), same layout as the albedo picker. */
+let glow_h: int = 0;
+let glow_s: int = 0;
+let glow_v: int = 255;
+let glow_drag: int = 0;   /* 1 = saturation/value, 2 = hue */
+let glow_slot: int = -1;
+let glow_undo: int = 0;   /* 1 once this drag saved an undo step */
 
 let edit_target: string = "";
 let edit_buf: string = "";
@@ -3633,6 +3640,7 @@ let insp_buf_tex_rough:  string = "";
 let insp_buf_tex_metal:  string = "";
 let insp_buf_tex_height: string = "";
 let insp_buf_tex_ao:     string = "";
+let insp_buf_tex_emis:   string = "";
 let insp_buf_mat_rough:  string = "55";
 let insp_buf_mat_metal:  string = "0";
 let insp_buf_mat_bump:   string = "100";
@@ -3674,6 +3682,7 @@ let mat_field_rough_x: int = 0; let mat_field_rough_y: int = 0; let mat_field_ro
 let mat_field_metal_x: int = 0; let mat_field_metal_y: int = 0; let mat_field_metal_w: int = 0; let mat_field_metal_h: int = 0;
 let mat_field_height_x: int = 0; let mat_field_height_y: int = 0; let mat_field_height_w: int = 0; let mat_field_height_h: int = 0;
 let mat_field_ao_x: int = 0; let mat_field_ao_y: int = 0; let mat_field_ao_w: int = 0; let mat_field_ao_h: int = 0;
+let mat_field_emis_x: int = 0; let mat_field_emis_y: int = 0; let mat_field_emis_w: int = 0; let mat_field_emis_h: int = 0;
 
 fn parse_int_or(s: string, def: int): int {
     if (s.len() == 0) return def;
@@ -3874,6 +3883,7 @@ fn refresh_inspector_buffers(s: int) {
         insp_buf_tex_metal  = ent_tex_metal(s);
         insp_buf_tex_height = ent_tex_height(s);
         insp_buf_tex_ao     = ent_tex_ao(s);
+        insp_buf_tex_emis   = ent_tex_emissive(s);
         insp_buf_mat_rough  = "" + ent_mat_rough(s);
         insp_buf_mat_metal  = "" + ent_mat_metal(s);
         insp_buf_mat_bump   = "" + ent_mat_bump(s);
@@ -4526,11 +4536,12 @@ fn mat_field_store(kind: string, r: Rect) {
     else if (kind == "metal") { mat_field_metal_x = r.x; mat_field_metal_y = r.y; mat_field_metal_w = r.w; mat_field_metal_h = r.h; }
     else if (kind == "height") { mat_field_height_x = r.x; mat_field_height_y = r.y; mat_field_height_w = r.w; mat_field_height_h = r.h; }
     else if (kind == "ao") { mat_field_ao_x = r.x; mat_field_ao_y = r.y; mat_field_ao_w = r.w; mat_field_ao_h = r.h; }
+    else if (kind == "emissive") { mat_field_emis_x = r.x; mat_field_emis_y = r.y; mat_field_emis_w = r.w; mat_field_emis_h = r.h; }
 }
 
 fn mat_field_clear_all() {
     mat_field_albedo_w = 0; mat_field_normal_w = 0; mat_field_rough_w = 0;
-    mat_field_metal_w = 0; mat_field_height_w = 0; mat_field_ao_w = 0;
+    mat_field_metal_w = 0; mat_field_height_w = 0; mat_field_ao_w = 0; mat_field_emis_w = 0;
 }
 
 fn mat_drop_highlight(r: Rect) {
@@ -4557,6 +4568,7 @@ fn insp_mat_row(s: int, x: int, yy: int, w: int, label: string, edit_id: string,
         else if (kind == "metal") { ent_set_tex_metal(s, next); insp_buf_tex_metal = ent_tex_metal(s); }
         else if (kind == "height") { ent_set_tex_height(s, next); insp_buf_tex_height = ent_tex_height(s); }
         else if (kind == "ao") { ent_set_tex_ao(s, next); insp_buf_tex_ao = ent_tex_ao(s); }
+        else if (kind == "emissive") { ent_set_tex_emissive(s, next); insp_buf_tex_emis = ent_tex_emissive(s); }
     }
     if (ui_button(rect(x + w - 84, yy + 16, 84, 24), "Browse...") == 1) {
         let initial: string = "";
@@ -4570,6 +4582,7 @@ fn insp_mat_row(s: int, x: int, yy: int, w: int, label: string, edit_id: string,
             else if (kind == "metal") { ent_set_tex_metal(s, chosen); insp_buf_tex_metal = ent_tex_metal(s); }
             else if (kind == "height") { ent_set_tex_height(s, chosen); insp_buf_tex_height = ent_tex_height(s); }
             else if (kind == "ao") { ent_set_tex_ao(s, chosen); insp_buf_tex_ao = ent_tex_ao(s); }
+            else if (kind == "emissive") { ent_set_tex_emissive(s, chosen); insp_buf_tex_emis = ent_tex_emissive(s); }
         }
     }
     yy = yy + 44;
@@ -4580,6 +4593,7 @@ fn insp_mat_row(s: int, x: int, yy: int, w: int, label: string, edit_id: string,
     else if (kind == "metal") cur = insp_buf_tex_metal;
     else if (kind == "height") cur = insp_buf_tex_height;
     else if (kind == "ao") cur = insp_buf_tex_ao;
+    else if (kind == "emissive") cur = insp_buf_tex_emis;
     if (cur.len() > 0) {
         if (ui_button(rect(x, yy, 90, 22), "Clear") == 1) {
             undo_save_modify(s);
@@ -4589,6 +4603,7 @@ fn insp_mat_row(s: int, x: int, yy: int, w: int, label: string, edit_id: string,
             else if (kind == "metal") { ent_set_tex_metal(s, ""); insp_buf_tex_metal = ""; }
             else if (kind == "height") { ent_set_tex_height(s, ""); insp_buf_tex_height = ""; }
             else if (kind == "ao") { ent_set_tex_ao(s, ""); insp_buf_tex_ao = ""; }
+            else if (kind == "emissive") { ent_set_tex_emissive(s, ""); insp_buf_tex_emis = ""; }
         }
         yy = yy + 28;
     }
@@ -4652,6 +4667,177 @@ fn insp_materials(s: int, x: int, yy: int, w: int): int {
     yy = insp_mat_row(s, x, yy, w, "Metallic Map", "insp_tex_metal", "metal", insp_buf_tex_metal);
     yy = insp_mat_row(s, x, yy, w, "Height / Displacement", "insp_tex_height", "height", insp_buf_tex_height);
     yy = insp_mat_row(s, x, yy, w, "Ambient Occlusion", "insp_tex_ao", "ao", insp_buf_tex_ao);
+    return yy;
+}
+
+/* Glow strength as text: 100 -> "1.00x". */
+fn glow_text(pct: int): string {
+    let whole: int = pct / 100;
+    let frac: int = pct - whole * 100;
+    let fs: string = "" + frac;
+    if (frac < 10) fs = "0" + fs;
+    return "" + whole + "." + fs + "x";
+}
+
+fn glow_write_rgb(slot: int, r: int, gv: int, b: int) {
+    if (r == ent_emissive_r(slot) && gv == ent_emissive_g(slot) && b == ent_emissive_b(slot)) return;
+    if (glow_undo == 0) {
+        undo_save_modify(slot);
+        glow_undo = 1;
+    }
+    ent_set_emissive_color(slot, r, gv, b);
+}
+
+/* Inspector > Glow: on/off, strength, color, cast light, and a map of what glows. */
+fn insp_glow(s: int, x: int, yy: int, w: int): int {
+    th_font(11);
+    draw_text(x, yy, "Filament only. Past 1x it feeds bloom (Settings > Graphics).", col_text_dim());
+    th_font(14);
+    yy = yy + 20;
+    let pct: int = ent_emissive_pct(s);
+    let k0: string = "secondary";
+    let k1: string = "secondary";
+    if (pct > 0) k1 = "primary";
+    else k0 = "primary";
+    draw_text(x, th_text_y(yy, 24), "Glow", col_text_main());
+    if (ui_button_kind(rect(x + w - 152, yy, 72, 24), "Off", k0) == 1 && pct > 0) {
+        undo_save_modify(s);
+        ent_set_emissive_pct(s, 0);
+    }
+    if (ui_button_kind(rect(x + w - 76, yy, 72, 24), "On", k1) == 1 && pct == 0) {
+        undo_save_modify(s);
+        ent_set_emissive_color(s, ent_r(s), ent_g(s), ent_b(s));
+        ent_set_emissive_pct(s, 100);
+        glow_slot = -1;
+    }
+    yy = yy + 32;
+    pct = ent_emissive_pct(s);
+    if (pct <= 0) return yy;
+
+    /* Strength. Dragging to 0 would switch the glow off, so the slider stops at 0.01x. */
+    draw_text(x, th_text_y(yy, 28), "Strength", col_text_main());
+    let tx: int = x + 76;
+    let tw: int = w - 76 - 64;
+    if (tw < 40) tw = 40;
+    let held_before: int = ui_hslider_held("glow_str");
+    let np: int = ui_hslider("glow_str", tx, yy, tw, pct, 1, 1000, 100, 1);
+    if (np != pct) {
+        if (held_before == 0 || glow_undo == 0) {
+            undo_save_modify(s);
+            glow_undo = 1;
+        }
+        ent_set_emissive_pct(s, np);
+        pct = ent_emissive_pct(s);
+    }
+    draw_text_right(x + w - 60, yy, 60, 28, glow_text(pct), col_text_dim());
+    yy = yy + 34;
+
+    /* Color: saturation/value box and hue bar, like the albedo picker. */
+    chrome_field_label(x, yy, "Glow color");
+    yy = yy + 16;
+    let rr: int = ent_emissive_r(s);
+    let gg: int = ent_emissive_g(s);
+    let bb: int = ent_emissive_b(s);
+    if (glow_slot != s) {
+        glow_drag = 0;
+        glow_undo = 0;
+        glow_slot = s;
+    }
+    if (glow_drag == 0) {
+        let sat: int = eng_rgb_sat(rr, gg, bb);
+        if (sat > 0) glow_h = eng_rgb_hue(rr, gg, bb);
+        glow_s = sat;
+        glow_v = eng_rgb_val(rr, gg, bb);
+    }
+    let hue_w: int = 16;
+    let gap: int = 8;
+    let sv_w: int = w - hue_w - gap;
+    if (sv_w < 8) sv_w = 8;
+    let sv_h: int = 96;
+    let svx: int = x;
+    let svy: int = yy;
+    let hx: int = x + sv_w + gap;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (glow_drag == 0 && pick_drag == 0 && mouse_pressed(MOUSE_LEFT)) {
+        if (point_in_rect(mx, my, rect(svx, svy, sv_w, sv_h))) glow_drag = 1;
+        else if (point_in_rect(mx, my, rect(hx, svy, hue_w, sv_h))) glow_drag = 2;
+    }
+    if (glow_drag == 1 && mouse_down(MOUSE_LEFT)) {
+        let px: int = mx - svx;
+        let py: int = my - svy;
+        if (px < 0) px = 0;
+        if (py < 0) py = 0;
+        if (px > sv_w - 1) px = sv_w - 1;
+        if (py > sv_h - 1) py = sv_h - 1;
+        glow_s = px * 255 / (sv_w - 1);
+        glow_v = 255 - py * 255 / (sv_h - 1);
+        glow_write_rgb(s, eng_hsv_r(glow_h, glow_s, glow_v), eng_hsv_g(glow_h, glow_s, glow_v), eng_hsv_b(glow_h, glow_s, glow_v));
+    } else if (glow_drag == 2 && mouse_down(MOUSE_LEFT)) {
+        let py: int = my - svy;
+        if (py < 0) py = 0;
+        if (py > sv_h - 1) py = sv_h - 1;
+        glow_h = py * 359 / (sv_h - 1);
+        glow_write_rgb(s, eng_hsv_r(glow_h, glow_s, glow_v), eng_hsv_g(glow_h, glow_s, glow_v), eng_hsv_b(glow_h, glow_s, glow_v));
+    }
+    rr = ent_emissive_r(s);
+    gg = ent_emissive_g(s);
+    bb = ent_emissive_b(s);
+    eng_picker_sv(svx, svy, sv_w, sv_h, glow_h);
+    eng_picker_hue(hx, svy, hue_w, sv_h);
+    eng_outline_rect(svx - 1, svy - 1, sv_w + 2, sv_h + 2, 1, 70, 74, 82);
+    eng_outline_rect(hx - 1, svy - 1, hue_w + 2, sv_h + 2, 1, 70, 74, 82);
+    let cx: int = svx + glow_s * (sv_w - 1) / 255;
+    let cy: int = svy + (255 - glow_v) * (sv_h - 1) / 255;
+    eng_outline_rect(cx - 6, cy - 6, 13, 13, 2, 0, 0, 0);
+    eng_outline_rect(cx - 4, cy - 4, 9, 9, 1, 255, 255, 255);
+    let mark: int = svy + glow_h * (sv_h - 1) / 359;
+    eng_fill_rect(hx - 2, mark - 1, hue_w + 4, 3, 255, 255, 255);
+    eng_outline_rect(hx - 3, mark - 2, hue_w + 6, 5, 1, 0, 0, 0);
+    yy = svy + sv_h + gap;
+
+    eng_fill_rect(x, yy, 24, 24, rr, gg, bb);
+    eng_outline_rect(x - 1, yy - 1, 26, 26, 1, 70, 74, 82);
+    let hex: string = col_to_hex(rgb(rr, gg, bb));
+    let got: string = ui_field("insp_glow_hex", rect(x + 32, yy, w - 32 - 132, 24), hex);
+    let body: int = got.len();
+    if (body > 0 && got.substring(0, 1) == "#") body = body - 1;
+    if (body >= 6) {
+        let c: Color = col_from_hex(got);
+        if (c.r != rr || c.g != gg || c.b != bb) {
+            undo_save_modify(s);
+            ent_set_emissive_color(s, c.r, c.g, c.b);
+        }
+    }
+    if (ui_button(rect(x + w - 124, yy, 124, 24), "Object color") == 1) {
+        undo_save_modify(s);
+        ent_set_emissive_color(s, ent_r(s), ent_g(s), ent_b(s));
+        glow_slot = -1;
+    }
+    yy = yy + 34;
+
+    let light: int = ent_emissive_light(s);
+    let l0: string = "secondary";
+    let l1: string = "secondary";
+    if (light == 1) l1 = "primary";
+    else l0 = "primary";
+    draw_text(x, th_text_y(yy, 24), "Cast light", col_text_main());
+    if (ui_button_kind(rect(x + w - 152, yy, 72, 24), "Off", l0) == 1 && light == 1) {
+        undo_save_modify(s);
+        ent_set_emissive_light(s, 0);
+    }
+    if (ui_button_kind(rect(x + w - 76, yy, 72, 24), "On", l1) == 1 && light == 0) {
+        undo_save_modify(s);
+        ent_set_emissive_light(s, 1);
+    }
+    yy = yy + 28;
+    th_font(11);
+    draw_text(x, yy, "Adds a point light in the glow color at the object's center.", col_text_dim());
+    th_font(14);
+    yy = yy + 20;
+
+    if (edit_target != "insp_tex_emis" && insp_buf_tex_emis != ent_tex_emissive(s)) insp_buf_tex_emis = ent_tex_emissive(s);
+    yy = insp_mat_row(s, x, yy, w, "Glow Map (white glows, black does not)", "insp_tex_emis", "emissive", insp_buf_tex_emis);
     return yy;
 }
 
@@ -7544,6 +7730,11 @@ fn inspector_draw_one(s: int) {
             yy = insp_materials(s, x, yy, w);
             yy = yy + 8;
         }
+        yy = insp_module(x, yy, w, "glow", "Glow");
+        if (insp_mod_open == 1) {
+            yy = insp_glow(s, x, yy, w);
+            yy = yy + 8;
+        }
     }
 
     yy = insp_module(x, yy, w, "snd", "Sound");
@@ -7881,6 +8072,8 @@ fn inspector_draw() {
     if (held == 0) {
         pick_drag = 0;
         pick_undo = 0;
+        glow_drag = 0;
+        glow_undo = 0;
     }
     let r: Rect = right_rect();
     chrome_panel(r);
@@ -12401,6 +12594,7 @@ fn mat_apply_drop(s: int, kind: string, path: string) {
     else if (kind == "metal") { ent_set_tex_metal(s, path); insp_buf_tex_metal = ent_tex_metal(s); }
     else if (kind == "height") { ent_set_tex_height(s, path); insp_buf_tex_height = ent_tex_height(s); }
     else if (kind == "ao") { ent_set_tex_ao(s, path); insp_buf_tex_ao = ent_tex_ao(s); }
+    else if (kind == "emissive") { ent_set_tex_emissive(s, path); insp_buf_tex_emis = ent_tex_emissive(s); }
     eng_log("[drop] map " + kind + " <- " + path);
 }
 
@@ -12508,6 +12702,8 @@ fn drag_asset_drop_at(mx: int, my: int) {
             if (mt.w > 0 && point_in_rect(mx, my, mt)) { mat_apply_drop(s_one, "metal", drop_path); return; }
             if (ht.w > 0 && point_in_rect(mx, my, ht)) { mat_apply_drop(s_one, "height", drop_path); return; }
             if (ao.w > 0 && point_in_rect(mx, my, ao)) { mat_apply_drop(s_one, "ao", drop_path); return; }
+            let em: Rect = rect(mat_field_emis_x, mat_field_emis_y, mat_field_emis_w, mat_field_emis_h);
+            if (em.w > 0 && point_in_rect(mx, my, em)) { mat_apply_drop(s_one, "emissive", drop_path); return; }
         }
     }
 
@@ -18921,6 +19117,46 @@ fn settings_value_text(v: int, fmt: int): string {
     return "" + whole2 + "." + fs;
 }
 
+/* Horizontal integer slider, lo..hi, track from tx, tw wide, 28 tall at y.
+   Drag to set; right-click resets to def. live 0 draws it without input.
+   Returns the new value (v when nothing changed). */
+fn ui_hslider(id: string, tx: int, y: int, tw: int, v: int, lo: int, hi: int, def: int, live: int): int {
+    let hit: Rect = rect(tx - 8, y, tw + 16, 28);
+    let over: int = 0;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), hit)) over = 1;
+    let nv: int = v;
+    if (live == 1 && over == 1 && ui_slider_drag.len() == 0) {
+        if (mouse_pressed(MOUSE_LEFT)) ui_slider_drag = id;
+        if (mouse_pressed(MOUSE_RIGHT)) nv = def;
+    }
+    if (ui_slider_drag == id) {
+        if (mouse_down(MOUSE_LEFT)) {
+            let mx: int = eng_mouse_x() - tx;
+            if (mx < 0) mx = 0;
+            if (mx > tw) mx = tw;
+            nv = lo + ((hi - lo) * mx + tw / 2) / tw;
+        } else {
+            ui_slider_drag = "";
+        }
+    }
+    let shown: int = nv;
+    if (shown < lo) shown = lo;
+    if (shown > hi) shown = hi;
+    let fx: int = tx + ((shown - lo) * tw) / (hi - lo);
+    th_fill(rect(tx, y + 12, tw, 4), 2, col_panel_lit());
+    if (fx > tx) th_fill(rect(tx, y + 12, fx - tx, 4), 2, col_accent());
+    let kc: Color = col_text_main();
+    if (over == 1 || ui_slider_drag == id) kc = col_accent();
+    th_fill(rect(fx - 7, y + 7, 14, 14), 7, kc);
+    return nv;
+}
+
+/* 1 while the slider with this id is being dragged. */
+fn ui_hslider_held(id: string): int {
+    if (ui_slider_drag == id) return 1;
+    return 0;
+}
+
 /* Integer slider bound to a pref, lo..hi. Drag to set; right-click resets to def. */
 fn settings_slider(x: int, y: int, w: int, label: string, key: string, def: int, lo: int, hi: int, fmt: int) {
     draw_text(x, th_text_y(y, 28), label, col_text_main());
@@ -18928,39 +19164,14 @@ fn settings_slider(x: int, y: int, w: int, label: string, key: string, def: int,
     let tx: int = x + 200;
     let tw: int = w - 200 - 96;
     if (tw < 80) tw = 80;
-    let hit: Rect = rect(tx - 8, y, tw + 16, 28);
     let live: int = 1;
     if (settings_block_ui == 1) live = 0;
     if (splash_row_visible(y, 28) == 0) live = 0;
-    let over: int = 0;
-    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), hit)) over = 1;
-    if (live == 1 && over == 1 && settings_drag_key.len() == 0) {
-        if (mouse_pressed(MOUSE_LEFT)) settings_drag_key = key;
-        if (mouse_pressed(MOUSE_RIGHT) && v != def) {
-            pref_set_int(key, def);
-            v = pref_int(key, def);
-        }
+    let nv: int = ui_hslider("pref_" + key, tx, y, tw, v, lo, hi, def, live);
+    if (nv != v) {
+        pref_set_int(key, nv);
+        v = pref_int(key, def);
     }
-    if (settings_drag_key == key) {
-        if (mouse_down(MOUSE_LEFT)) {
-            let mx: int = eng_mouse_x() - tx;
-            if (mx < 0) mx = 0;
-            if (mx > tw) mx = tw;
-            let nv: int = lo + ((hi - lo) * mx + tw / 2) / tw;
-            if (nv != v) {
-                pref_set_int(key, nv);
-                v = pref_int(key, def);
-            }
-        } else {
-            settings_drag_key = "";
-        }
-    }
-    let fx: int = tx + ((v - lo) * tw) / (hi - lo);
-    th_fill(rect(tx, y + 12, tw, 4), 2, col_panel_lit());
-    if (fx > tx) th_fill(rect(tx, y + 12, fx - tx, 4), 2, col_accent());
-    let kc: Color = col_text_main();
-    if (over == 1 || settings_drag_key == key) kc = col_accent();
-    th_fill(rect(fx - 7, y + 7, 14, 14), 7, kc);
     draw_text_right(x + w - 84, y, 84, 28, settings_value_text(v, fmt), col_text_dim());
 }
 

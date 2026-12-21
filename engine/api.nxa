@@ -292,6 +292,16 @@ extern "C" const char* engine_entity_tex_height(int);
 extern "C" void   engine_entity_set_tex_height(int, const char*);
 extern "C" const char* engine_entity_tex_ao(int);
 extern "C" void   engine_entity_set_tex_ao(int, const char*);
+extern "C" int    engine_entity_emis_r(int);
+extern "C" int    engine_entity_emis_g(int);
+extern "C" int    engine_entity_emis_b(int);
+extern "C" void   engine_entity_set_emis_color(int, int, int, int);
+extern "C" int    engine_entity_emis_strength(int);
+extern "C" void   engine_entity_set_emis_strength(int, int);
+extern "C" int    engine_entity_emis_light(int);
+extern "C" void   engine_entity_set_emis_light(int, int);
+extern "C" const char* engine_entity_tex_emissive(int);
+extern "C" void   engine_entity_set_tex_emissive(int, const char*);
 extern "C" int    engine_entity_mat_rough(int);
 extern "C" void   engine_entity_set_mat_rough(int, int);
 extern "C" int    engine_entity_mat_metal(int);
@@ -1413,6 +1423,31 @@ fn ent_tex_ao(slot: int): string {
     return s;
 }
 fn ent_set_tex_ao(slot: int, v: string) { inline_cpp! { engine_entity_set_tex_ao(slot, v.c_str()); } }
+/* Emission (glow, Filament). Color is 0..255. Strength is a multiplier,
+   0 = off, 1.0 = the glow color, up to 10.0 (above 1 feeds bloom). */
+fn ent_emissive_r(slot: int): int { let r: int = 255; inline_cpp! { r = engine_entity_emis_r(slot); } return r; }
+fn ent_emissive_g(slot: int): int { let r: int = 255; inline_cpp! { r = engine_entity_emis_g(slot); } return r; }
+fn ent_emissive_b(slot: int): int { let r: int = 255; inline_cpp! { r = engine_entity_emis_b(slot); } return r; }
+fn ent_set_emissive_color(slot: int, r: int, g: int, b: int) { inline_cpp! { engine_entity_set_emis_color(slot, r, g, b); } }
+fn ent_emissive(slot: int): float {
+    let r: float = 0.0;
+    inline_cpp! { r = engine_entity_emis_strength(slot) / 100.0; }
+    return r;
+}
+fn ent_set_emissive(slot: int, strength: float) {
+    inline_cpp! { engine_entity_set_emis_strength(slot, (int)(strength * 100.0 + (strength >= 0 ? 0.5 : -0.5))); }
+}
+/* Strength in hundredths (100 = 1x), for editors that work in integers. */
+fn ent_emissive_pct(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_emis_strength(slot); } return r; }
+fn ent_set_emissive_pct(slot: int, v: int) { inline_cpp! { engine_entity_set_emis_strength(slot, v); } }
+fn ent_emissive_light(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_emis_light(slot); } return r; }
+fn ent_set_emissive_light(slot: int, on: int) { inline_cpp! { engine_entity_set_emis_light(slot, on); } }
+fn ent_tex_emissive(slot: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_entity_tex_emissive(slot); }
+    return s;
+}
+fn ent_set_tex_emissive(slot: int, v: string) { inline_cpp! { engine_entity_set_tex_emissive(slot, v.c_str()); } }
 fn ent_mat_rough(slot: int): int { let r: int = 55; inline_cpp! { r = engine_entity_mat_rough(slot); } return r; }
 fn ent_set_mat_rough(slot: int, v: int) { inline_cpp! { engine_entity_set_mat_rough(slot, v); } }
 fn ent_mat_metal(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_mat_metal(slot); } return r; }

@@ -400,6 +400,27 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
         g = 255;
         b = 255;
     }
+    /* Glow for this draw only; the bridge clears it after the next draw call.
+       The color is sRGB 0..255, sent linear and scaled by strength. A map on
+       a primitive needs the mapped path, which has UVs. */
+    /* If this entity returns before drawing, do not let its glow reach the next one. */
+    bool emisSent = false;
+    struct EmisGuard {
+        bool& sent;
+        ~EmisGuard() { if (sent && p_fb_emissive) p_fb_emissive(0, 0, 0, nullptr, 0, 0); }
+    } emisGuard{ emisSent };
+    if (!outline && p_fb_emissive && e.emisStr > 0) {
+        auto lin = [](int c) {
+            float v = std::clamp(c, 0, 255) / 255.0f;
+            return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+        };
+        float k = e.emisStr / 100.0f;
+        const MapImg* em = ent_emis_map(e);
+        p_fb_emissive(lin(e.emisR) * k, lin(e.emisG) * k, lin(e.emisB) * k,
+                      em ? em->rgb.data() : nullptr, em ? em->w : 0, em ? em->h : 0);
+        emisSent = true;
+        if (em && kind >= 1 && kind <= 3) haveMaps = true;
+    }
     if (!outline && p_fb_mat_params) {
         float rough = (float)e.matRough / 100.f;
         float metal = (float)e.matMetal / 100.f;

@@ -390,6 +390,14 @@ static std::string entity_to_json(int s, bool full = false) {
         o += ",\"tex_ao\":"     + jesc(e.texAO);
     }
 
+    if (full || e.emisStr > 0 || !e.texEmissive.empty()) {
+        std::snprintf(buf, sizeof(buf),
+            ",\"emis_r\":%d,\"emis_g\":%d,\"emis_b\":%d,\"emis_strength\":%d,\"emis_light\":%d",
+            e.emisR, e.emisG, e.emisB, e.emisStr, e.emisLight);
+        o += buf;
+        o += ",\"tex_emissive\":" + jesc(e.texEmissive);
+    }
+
     if (full || !e.sound.empty()) {
         o += ",\"sound\":" + jesc(e.sound);
         std::snprintf(buf, sizeof(buf), ",\"sound_loop\":%s,\"sound_range\":%d",
@@ -482,6 +490,18 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "mat_metal", iv))      engine_entity_set_mat_metal(s, iv);
     if (jget_int(req, "mat_bump", iv))       engine_entity_set_mat_bump(s, iv);
     if (jget_int(req, "mat_tile", iv))       engine_entity_set_mat_tile(s, iv);
+    {
+        const Entity& ce = g.entities[s];
+        int er = ce.emisR, eg = ce.emisG, eb = ce.emisB;
+        bool ec = false;
+        if (jget_int(req, "emis_r", iv)) { er = iv; ec = true; }
+        if (jget_int(req, "emis_g", iv)) { eg = iv; ec = true; }
+        if (jget_int(req, "emis_b", iv)) { eb = iv; ec = true; }
+        if (ec) engine_entity_set_emis_color(s, er, eg, eb);
+    }
+    if (jget_int(req, "emis_strength", iv))  engine_entity_set_emis_strength(s, iv);
+    if (jget_int(req, "emis_light", iv))     engine_entity_set_emis_light(s, iv);
+    if (jget_str(req, "tex_emissive", sv))   engine_entity_set_tex_emissive(s, sv.c_str());
     /* Audio */
     if (jget_str(req, "sound", sv))          engine_entity_set_sound(s, sv.c_str());
     if (jget_int(req, "sound_loop", iv))     engine_entity_set_sound_loop(s, iv);

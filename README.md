@@ -225,6 +225,12 @@ the Inspector.
   - Ctrl+drag moves the selection in depth.
 - Scenes can use skyboxes (built-in or a custom cube), a day/night cycle,
   rain and snow.
+- **Glow (emissive materials)** (Filament only, Inspector > Glow): a glow
+  color and a strength from 0 to 10x for any 3D object. Past 1x the glow
+  feeds bloom. **Cast light** adds a point light in the glow color at the
+  object's center, and a **Glow Map** limits the glow to the map's bright
+  parts. Scripts can drive it with `ent_set_emissive`, `ent_set_emissive_color`
+  and `ent_set_emissive_light` (and the matching getters).
 - **Post-processing** (Filament only, Settings > Graphics): bloom, ambient
   occlusion, color grading (tone mapper, exposure, contrast, saturation,
   vignette) and the anti-aliasing type (MSAA, FXAA or TAA). These are project

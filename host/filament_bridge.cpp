@@ -197,6 +197,7 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         b.parameter("roughness", backend::UniformType::FLOAT);
         b.parameter("metallic", backend::UniformType::FLOAT);
         b.parameter("reflectance", backend::UniformType::FLOAT);
+        b.parameter("emissive", backend::UniformType::FLOAT4);
     } else if (shading == Shading::LIT && sampler) {
         b.parameter("albedo", backend::SamplerType::SAMPLER_2D);
         b.parameter("normalMap", backend::SamplerType::SAMPLER_2D);
@@ -207,6 +208,8 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         b.parameter("metallic", backend::UniformType::FLOAT);
         b.parameter("bumpScale", backend::UniformType::FLOAT);
         b.parameter("tile", backend::UniformType::FLOAT);
+        b.parameter("emissive", backend::UniformType::FLOAT4);
+        b.parameter("emissiveMap", backend::SamplerType::SAMPLER_2D);
     } else if (!sampler) {
         b.parameter("color", backend::UniformType::FLOAT4);
     } else if (std::strcmp(name, "EyescireSprite") == 0) {
@@ -398,6 +401,19 @@ static float g_matBump = 1.0f;
 static float g_matTile = 4.0f;
 static float g_matTri = 0.0f;
 
+/* Pending glow for the next lit draw (fb_emissive). */
+struct EmisPending {
+    float r = 0, g = 0, b = 0;
+    const unsigned char* map = nullptr;
+    int w = 0, h = 0;
+};
+static EmisPending g_emis;
+static bool emis_map_pending() { return g_emis.map && g_emis.w > 0 && g_emis.h > 0; }
+/* Clears the pending glow when a draw entry point returns, on every path. */
+struct EmisScope { ~EmisScope() { g_emis = EmisPending{}; } };
+
+Texture* cached_rgb(const void* key, const unsigned char* rgb, int w, int h, bool srgb);
+
 MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
     bool fade = a < 250;
     Material* mat = textured ? (fade ? A->texFade : A->tex) : (fade ? A->litFade : A->lit);
@@ -406,6 +422,7 @@ MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
     mi->setParameter("baseColor", RgbaType::sRGB, c);
     mi->setParameter("roughness", textured ? g_matRough : 0.72f);
     mi->setParameter("metallic", textured ? g_matMetal : 0.0f);
+    mi->setParameter("emissive", float4{ g_emis.r, g_emis.g, g_emis.b, 0.f });
     if (!textured) mi->setParameter("reflectance", 0.5f);
     else {
         /* White metal and roughness stand in for a missing map, so the
@@ -416,6 +433,9 @@ MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
         mi->setParameter("normalMap", A->flatN, A->samp);
         mi->setParameter("roughnessMap", A->white, A->samp);
         mi->setParameter("metallicMap", A->white, A->samp);
+        Texture* em = emis_map_pending()
+            ? cached_rgb(g_emis.map, g_emis.map, g_emis.w, g_emis.h, true) : nullptr;
+        mi->setParameter("emissiveMap", em ? em : A->white, A->samp);
     }
     return mi;
 }
@@ -840,6 +860,7 @@ extern "C" int fb_init(void* hwnd) {
             "  material.roughness = materialParams.roughness;"
             "  material.metallic = materialParams.metallic;"
             "  material.reflectance = materialParams.reflectance;"
+            "  material.emissive = vec4(materialParams.emissive.rgb, 0.0);"
             "}";
         /* Filament's lit path: tangent-space normal before prepareMaterial,
            then the standard inputs. prepareMaterial turns that normal into the
@@ -857,6 +878,7 @@ extern "C" int fb_init(void* hwnd) {
             "  material.roughness = texture(materialParams_roughnessMap, uv).r * materialParams.roughness;"
             "  material.metallic = texture(materialParams_metallicMap, uv).r * materialParams.metallic;"
             "  material.reflectance = 0.5;"
+            "  material.emissive = vec4(materialParams.emissive.rgb * texture(materialParams_emissiveMap, uv).rgb, 0.0);"
             "}";
         const char* unlitCode =
             "void material(inout MaterialInputs material) {"
@@ -1112,6 +1134,15 @@ extern "C" void fb_post(const float* v, int n) {
     }
 }
 
+extern "C" void fb_emissive(float r, float g, float b, const unsigned char* map, int mw, int mh) {
+    g_emis.r = r > 0.f ? r : 0.f;
+    g_emis.g = g > 0.f ? g : 0.f;
+    g_emis.b = b > 0.f ? b : 0.f;
+    g_emis.map = map;
+    g_emis.w = map ? mw : 0;
+    g_emis.h = map ? mh : 0;
+}
+
 extern "C" void fb_sun(float dx, float dy, float dz, float r, float g, float b, float lux, int shadows) {
     if (!A || !A->engine) return;
     float3 d = norm3(dx, dy, dz);
@@ -1251,6 +1282,7 @@ extern "C" void fb_sky(const unsigned char* const faces[6], const int wh[12], co
 
 extern "C" void fb_prim(int kind, const float xform[16], int r, int g, int b, int a,
                         int cast_shadow, int mode) {
+    EmisScope emisScope;
     if (!A || !A->engine || kind < 1 || kind > 3 || !A->unit[kind].vb) return;
     if (a < 8) return;
     /* mode 2 is a selection hull (see hull_mi). mode 1 is an unlit depth-tested mesh. */
@@ -1267,6 +1299,7 @@ extern "C" void fb_prim_maps(int kind, const float xform[16], int r, int g, int 
                              const unsigned char* metal, int mw, int mh,
                              const unsigned char* rough, int rw, int rh,
                              const unsigned char* height, int hw, int hh) {
+    EmisScope emisScope;
     if (!A || !A->engine || kind < 1 || kind > 3 || !A->unit[kind].vb) return;
     if (a < 8) return;
     if (mode != 0) {
@@ -1277,7 +1310,8 @@ extern "C" void fb_prim_maps(int kind, const float xform[16], int r, int g, int 
                || (normal && nw > 0 && nh > 0)
                || (metal && mw > 0 && mh > 0)
                || (rough && rw > 0 && rh > 0)
-               || (height && hw > 0 && hh > 0);
+               || (height && hw > 0 && hh > 0)
+               || emis_map_pending();
     if (!mapped) {
         fb_prim(kind, xform, r, g, b, a, cast_shadow, mode);
         return;
@@ -1299,6 +1333,7 @@ extern "C" void fb_model(const void* key,
                          const unsigned char* metal, int mw, int mh,
                          const unsigned char* rough, int rw, int rh,
                          const unsigned char* height, int hw, int hh) {
+    EmisScope emisScope;
     if (!A || !A->engine || !key || count < 3 || a < 8) return;
     GpuMesh& mesh = A->models[key];
     if (!cache_mesh(mesh, pos, nrm, uv, count)) return;
@@ -1306,7 +1341,8 @@ extern "C" void fb_model(const void* key,
                || (normal && nw > 0 && nh > 0)
                || (metal && mw > 0 && mh > 0)
                || (rough && rw > 0 && rh > 0)
-               || (height && hw > 0 && hh > 0);
+               || (height && hw > 0 && hh > 0)
+               || (emis_map_pending() && uv);
     static const unsigned char kWhite[3] = { 255, 255, 255 };
     if (mapped && !(albedo && aw > 0 && ah > 0)) { albedo = kWhite; aw = 1; ah = 1; }
     MaterialInstance* mi = lit_mi(r, g, b, a, mapped ? 1 : 0);
@@ -1328,6 +1364,7 @@ extern "C" void fb_model_forget(const void* key) {
 extern "C" void fb_tris(const float* pos, const float* nrm, int count, const float xform[16],
                         int r, int g, int b, int a,
                         int lit, int depth_test, int depth_write, int cast_shadow) {
+    EmisScope emisScope;
     if (!A || !A->engine || !pos || count < 3 || a < 1) return;
     (void)depth_write;
     if (lit && nrm) {

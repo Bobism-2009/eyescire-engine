@@ -900,8 +900,17 @@ static void ent_maps_cache_clear() {
     g_entMapCache.clear();
 }
 
+/* Emissive maps by path, shared by every entity that uses the picture.
+   A path that will not load is retried a few times, then left empty. */
+struct EmisMapRec {
+    MapImg img;
+    int tries = 0;
+};
+static std::unordered_map<std::string, EmisMapRec> g_emisMaps;
+
 void ent_maps_invalidate() {
     g_entMapCache.clear();
+    g_emisMaps.clear();
 }
 
 static void ent_load_map_path(const std::string& rel, MapImg& out) {
@@ -944,6 +953,16 @@ static void ent_merge_model_maps(const Entity& e, const Model& model, EntMapSet&
     if (out.rough.w <= 0) out.rough = model.rough;
     if (out.metal.w <= 0) out.metal = model.metal;
     if (out.height.w <= 0) out.height = model.height;
+}
+
+static const MapImg* ent_emis_map(const Entity& e) {
+    if (e.texEmissive.empty()) return nullptr;
+    EmisMapRec& r = g_emisMaps[e.texEmissive];
+    if (r.img.w <= 0 && r.tries < 3) {
+        ++r.tries;
+        ent_load_map_path(e.texEmissive, r.img);
+    }
+    return r.img.w > 0 ? &r.img : nullptr;
 }
 
 static bool ent_maps_any(const EntMapSet& m) {
@@ -1374,6 +1393,29 @@ static void add_default_lights() {
     lamp.range = dist * 1.1f;
     lamp.dir = v3(0, -1, 0);
     g_lights.push_back(lamp);
+}
+
+/* Glowing objects with "Cast light" on get a point light at their center,
+   in the glow color. Added after the defaults, so a scene lit only by glowing
+   objects still gets the starter sun and lamp. 1x glow matches a light at 100%. */
+static void add_emissive_lights() {
+    for (const Entity& e : g.entities) {
+        if (!e.active || e.emisStr <= 0 || !e.emisLight) continue;
+        if (light_type(e.kind) >= 0) continue;
+        if (!entity_shown((int)(&e - g.entities.data()))) continue;
+        float d = (float)depth_of(e);
+        Light l{};
+        l.type = 1;
+        l.pos = v3((e.x + e.w * 0.5f) * kUnit, -(e.y + e.h * 0.5f) * kUnit, -(e.z + d * 0.5f) * kUnit);
+        float k = e.emisStr / 100.0f / 255.0f;
+        l.r = e.emisR * k;
+        l.g = e.emisG * k;
+        l.b = e.emisB * k;
+        float size = std::max({ (float)e.w, (float)e.h, d }) * kUnit;
+        l.range = std::max(1.0f, size * 4.0f);
+        l.dir = v3(0, -1, 0);
+        g_lights.push_back(l);
+    }
 }
 
 /* ----- OpenGL backend -------------------------------------------------------------
@@ -2725,6 +2767,7 @@ extern "C" void engine_r3d_begin(int x, int y, int w, int h,
     engine_env_set_focus((float)tx / kUnit, -(float)ty / kUnit, -(float)tz / kUnit);
     collect_lights();
     add_default_lights();
+    add_emissive_lights();
     g_useVk = false;
     g_useGL = false;
     g_useFilament = false;
