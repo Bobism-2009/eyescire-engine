@@ -190,6 +190,28 @@ struct App {
     float sunDir[3] = { 0, -1, 0 }; /* the way the light travels */
     float sunCol[3] = { 0, 0, 0 };  /* 0 when there is no sun this frame */
 
+    /* Grass and rocks (filament_scatter.inl). Grass is layer 8: only the
+       main view draws it. */
+    Material* grassMat = nullptr;
+    Material* rockMat = nullptr;
+    GpuMesh grassLod[3];
+    GpuMesh rockMesh[6];
+    bool scatterTried = false, scatterOk = false;
+    struct ScatterRec {
+        Texture* mask = nullptr;            /* RG8: grass, rock */
+        int rev = -1, mw = 0, mh = 0;
+        std::vector<unsigned char> maskCopy;
+        uint64_t rockKey = 0;
+        Texture* rockData = nullptr;        /* RGBA32F, 4 x rocks */
+        int rockStart[6] = {}, rockCount[6] = {};
+        int lastFrame = 0;
+    };
+    std::unordered_map<int, ScatterRec> scatter;
+    int frameNo = 0;
+    float windStr = 0.f, windDir[2] = { 1.f, 0.f };
+    float benders[8][4] = {};
+    int benderCount = 0;
+
     float fov = 60.f, aspect = 1.f;
     double3 eye{ 0, 0, 0 }, target{ 0, 0, -1 }, up{ 0, 1, 0 };
     FogOptions fog;
@@ -1345,6 +1367,8 @@ void refl_shutdown() {
     }
 }
 
+#include "filament_scatter.inl"
+
 } // namespace
 
 extern "C" void fb_mat_params(float roughness, float metallic, float bump, float tile, float triplanar) {
@@ -1385,7 +1409,7 @@ extern "C" int fb_init(void* hwnd) {
         A->view->setScene(A->scene);
         A->view->setPostProcessingEnabled(true);
         A->view->setShadowingEnabled(true);
-        A->view->setVisibleLayers(0xFF, 0x7);
+        A->view->setVisibleLayers(0xFF, 0xF);
         /* UI view: no post-processing, blended over the 3D view. The overlay
            quad is in the device domain, so its camera is only a placeholder. */
         A->uiScene = A->engine->createScene();
@@ -1534,6 +1558,7 @@ extern "C" void fb_shutdown(void) {
         destroy_mesh(A->quad);
         destroy_mesh(A->grid);
         refl_shutdown();
+        scatter_shutdown();
         for (auto& kv : A->models) destroy_mesh(kv.second);
         A->models.clear();
         for (auto& kv : A->textures) if (kv.second.tex) A->engine->destroy(kv.second.tex);
@@ -1577,6 +1602,8 @@ extern "C" void fb_begin(float ex, float ey, float ez,
                          int fog, int fog_r, int fog_g, int fog_b, float fog_dist) {
     if (!A || !A->engine) return;
     destroy_frame();
+    ++A->frameNo;
+    scatter_gc();
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     /* Keep the child window's client size exact. A mismatch stretches the
@@ -1792,6 +1819,29 @@ extern "C" void fb_water(const float xform[16], int r, int g, int b,
     m.flowDeg = flow_deg;
     m.flow = std::clamp(flow, 0.f, 1.f);
     A->mirrors.push_back(m);
+}
+
+extern "C" void fb_wind(float strength, float dir_x, float dir_z) {
+    if (!A) return;
+    A->windStr = std::clamp(strength, 0.f, 1.f);
+    float l = std::sqrt(dir_x * dir_x + dir_z * dir_z);
+    if (l > 1e-5f) { A->windDir[0] = dir_x / l; A->windDir[1] = dir_z / l; }
+}
+
+extern "C" void fb_benders(const float* xyzr, int count) {
+    if (!A) return;
+    A->benderCount = 0;
+    if (!xyzr) return;
+    for (int i = 0; i < count && i < 8; ++i) {
+        for (int k = 0; k < 4; ++k) A->benders[i][k] = xyzr[i * 4 + k];
+        ++A->benderCount;
+    }
+}
+
+extern "C" void fb_scatter(int id, const float xform[16], const unsigned char* mask,
+                           int mw, int mh, int rev, const float p[8]) {
+    if (!A || !A->engine || !xform || !p) return;
+    scatter_draw(id, xform, mask, mw, mh, rev, p);
 }
 
 extern "C" void fb_sun(float dx, float dy, float dz, float r, float g, float b, float lux, int shadows) {

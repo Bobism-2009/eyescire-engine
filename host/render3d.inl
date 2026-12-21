@@ -3530,3 +3530,69 @@ extern "C" const char* engine_r3d_backend_name() {
     if (r3d::g_useGL) return "OpenGL 1.1";
     return "software";
 }
+
+/* ---- Scatter painting (editor) ---- */
+
+/* Where the ray through pixel (x, y) meets the top of `slot`'s scatter
+   surface. a, b are along its local x and y (world units from the centre);
+   hx, hy its half sizes. Also leaves the hit in engine_r3d_hx / hy / hz. */
+static bool scatter_ray_hit(int slot, int x, int y, float& a, float& b, float& hx, float& hy) {
+    using namespace r3d;
+    if (!C.valid || slot < 0 || slot >= (int)g.entities.size() || !g.entities[slot].active) return false;
+    float sf[16];
+    if (!scatter_frame(g.entities[slot], sf)) return false;
+    V3 ax = v3(sf[0], sf[1], sf[2]), ay = v3(sf[4], sf[5], sf[6]);
+    V3 n = v3(sf[8], sf[9], sf[10]), o = v3(sf[12], sf[13], sf[14]);
+    hx = std::sqrt(dot(ax, ax));
+    hy = std::sqrt(dot(ay, ay));
+    if (hx < 1e-4f || hy < 1e-4f) return false;
+    V3 dir = pixel_ray(x, y);
+    float den = dot(dir, n);
+    if (std::fabs(den) < 1e-5f) return false;
+    float t = dot(o - C.eye, n) / den;
+    if (t <= 0) return false;
+    V3 hit = C.eye + dir * t;
+    V3 d = hit - o;
+    a = dot(d, ax) / hx;
+    b = dot(d, ay) / hy;
+    g_hx = hit.x / kUnit;
+    g_hy = -hit.y / kUnit;
+    g_hz = -hit.z / kUnit;
+    return std::fabs(a) <= hx && std::fabs(b) <= hy;
+}
+
+/* 1 when the mouse is over the slot's scatter surface (hit in r3d_hx/hy/hz). */
+extern "C" int engine_scatter_hit(int slot, int x, int y) {
+    float a, b, hx, hy;
+    return scatter_ray_hit(slot, x, y, a, b, hx, hy) ? 1 : 0;
+}
+
+/* One brush dab at pixel (x, y): layer 0 grass, 1 rocks; add 1 grows it,
+   0 removes it; radius in world units; strength 0..100 per dab. */
+extern "C" int engine_scatter_paint(int slot, int x, int y, int layer, int add, double radius, int strength) {
+    float a, b, hx, hy;
+    if (!scatter_ray_hit(slot, x, y, a, b, hx, hy)) return 0;
+    if (radius < 0.05) radius = 0.05;
+    Entity& e = g.entities[slot];
+    scatter_mask_ensure(e);
+    const int N = kScatterMask;
+    float cu = (a / hx * 0.5f + 0.5f) * N, cv = (b / hy * 0.5f + 0.5f) * N;
+    float ru = (float)radius / (2.f * hx) * N, rv = (float)radius / (2.f * hy) * N;
+    float k = std::clamp(strength, 0, 100) / 100.f * 0.35f;
+    int ch = layer == 1 ? 1 : 0;
+    int i0 = std::max(0, (int)std::floor(cu - ru)), i1 = std::min(N - 1, (int)std::ceil(cu + ru));
+    int j0 = std::max(0, (int)std::floor(cv - rv)), j1 = std::min(N - 1, (int)std::ceil(cv + rv));
+    for (int j = j0; j <= j1; ++j)
+        for (int i = i0; i <= i1; ++i) {
+            float du = (i + 0.5f - cu) / std::max(ru, 0.5f), dv = (j + 0.5f - cv) / std::max(rv, 0.5f);
+            float dd = std::sqrt(du * du + dv * dv);
+            if (dd >= 1.f) continue;
+            float fall = 1.f - dd * dd * (3.f - 2.f * dd);   /* smooth edge */
+            uint8_t& c = e.scatterMask[((size_t)j * N + i) * 2 + ch];
+            float v = c / 255.f;
+            v = add ? v + (1.f - v) * fall * k : v - v * fall * k;
+            c = (uint8_t)std::lround(std::clamp(v, 0.f, 1.f) * 255.f);
+        }
+    e.scatterRev = ++g_scatterRevSeq;
+    return 1;
+}

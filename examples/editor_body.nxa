@@ -3443,6 +3443,7 @@ let insp_buf_day_t:   string = "";
 let insp_buf_day_len: string = "";
 let insp_buf_wx_i:    string = "";
 let env_buf_ready: int = 0;
+let wind_dirty: int = 0;
 
 fn inspector_draw_no_selection() {
     let r: Rect = right_rect();
@@ -3604,6 +3605,24 @@ fn inspector_draw_no_selection() {
             insp_buf_wx_i = wib;
         }
         yy = yy + 40;
+
+        yy = chrome_section(x, yy, w, "WIND");
+        th_font(11);
+        draw_text(x, yy, "Sways grass. Direction is the way it blows.", col_text_dim());
+        th_font(14);
+        yy = yy + 18;
+        let ws0: int = wind_strength();
+        let ws1: int = insp_plain_row("env_wind_s", "Strength", x, yy, w, ws0, 0, 100, 30, "%");
+        if (ws1 != ws0) { set_wind_strength(ws1); wind_dirty = 1; }
+        yy = yy + 34;
+        let wd0: int = wind_dir();
+        let wd1: int = insp_plain_row("env_wind_d", "Direction", x, yy, w, wd0, 0, 359, 45, " deg");
+        if (wd1 != wd0) { set_wind_dir(wd1); wind_dirty = 1; }
+        yy = yy + 40;
+        if (wind_dirty == 1 && ui_hslider_held("env_wind_s") == 0 && ui_hslider_held("env_wind_d") == 0) {
+            wind_dirty = 0;
+            save_active_scene();
+        }
     }
 
     eng_set_font_size(11);
@@ -4707,6 +4726,208 @@ fn insp_water_row(s: int, which: int, id: string, label: string, x: int, yy: int
     }
     draw_text_right(x + w - 60, yy, 60, 28, "" + v + unit, col_text_dim());
     return yy + 34;
+}
+
+/* Scatter brush: paints where grass or rocks grow on the selected surface. */
+let scatter_paint_on: int = 0;      /* 1 = left-drag in the 3D view paints */
+let scatter_paint_slot: int = -1;   /* the surface being painted */
+let scatter_brush_rocks: int = 0;   /* 0 grass, 1 rocks */
+let scatter_brush_erase: int = 0;   /* 0 adds, 1 removes */
+let scatter_brush_size: int = 4;    /* radius, world units */
+let scatter_brush_strength: int = 50;
+let scatter_stroke: int = 0;        /* 1 while the left button paints */
+
+fn scatter_surface_kind(s: int): int {
+    let k: string = ent_kind(s);
+    if (k == "cube" || k == "cylinder") return 1;
+    return 0;
+}
+
+/* The brush is live only while its surface is the one selected thing. */
+fn scatter_paint_live(): int {
+    if (scatter_paint_on == 0) return 0;
+    let s: int = scatter_paint_slot;
+    if (s < 0 || ent_active(s) == 0 || ent_selected(s) == 0 || sel_count() != 1) {
+        scatter_paint_on = 0;
+        scatter_stroke = 0;
+        return 0;
+    }
+    if (ent_scatter(s) == 0 || scatter_surface_kind(s) == 0 || viewport_mode == "play") return 0;
+    return 1;
+}
+
+fn scatter_paint_dab(mx: int, my: int) {
+    let layer: int = 0;
+    if (scatter_brush_rocks == 1) layer = 1;
+    let add: int = 1;
+    if (scatter_brush_erase == 1) add = 0;
+    scatter_paint(scatter_paint_slot, mx, my, layer, add, scatter_brush_size * 1.0, scatter_brush_strength);
+}
+
+/* A ring on the surface under the mouse, the brush's size. */
+fn scatter_brush_ring() {
+    if (scatter_paint_live() == 0) return;
+    let v: Rect = viewport_rect();
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (point_in_rect(mx, my, v) == false) return;
+    if (scatter_hit(scatter_paint_slot, mx, my) == 0) return;
+    /* the hit is in scene px; lines take world units */
+    let cx: float = r3d_hx() * V3_UNIT;
+    let cy: float = 0.03 - r3d_hy() * V3_UNIT;
+    let cz: float = 0.0 - r3d_hz() * V3_UNIT;
+    let rad: float = scatter_brush_size * 1.0;
+    let ac: Color = col_accent();
+    if (scatter_brush_erase == 1) ac = rgb(230, 90, 80);
+    let i: int = 0;
+    while (i < 48) {
+        let a0: float = i * 7.5;          /* degrees */
+        let a1: float = (i + 1) * 7.5;
+        r3d_line_over(cx + m3_cos(a0) * rad, cy, cz + m3_sin(a0) * rad,
+                      cx + m3_cos(a1) * rad, cy, cz + m3_sin(a1) * rad, ac.r, ac.g, ac.b, 230);
+        i = i + 1;
+    }
+}
+
+/* Left button in the 3D view while the brush is on. 1 = it took the click. */
+fn scatter_paint_input(mx: int, my: int): int {
+    if (scatter_stroke == 1) {
+        if (mouse_down(MOUSE_LEFT)) {
+            if (scatter_paint_live() == 1) scatter_paint_dab(mx, my);
+        } else {
+            scatter_stroke = 0;
+        }
+        return 1;
+    }
+    if (scatter_paint_live() == 0) return 0;
+    if (mouse_pressed(MOUSE_LEFT) == false || alt_held()) return 0;
+    if (scatter_hit(scatter_paint_slot, mx, my) == 0) return 0;
+    undo_save_modify(scatter_paint_slot);
+    scatter_stroke = 1;
+    scatter_paint_dab(mx, my);
+    return 1;
+}
+
+fn insp_scatter_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int,
+                    hi: int, def: int, unit: string): int {
+    draw_text(x, th_text_y(yy, 28), label, col_text_main());
+    let tx: int = x + 92;
+    let tw: int = w - 92 - 64;
+    if (tw < 40) tw = 40;
+    let v: int = ent_scatter_get(s, which);
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = ui_hslider(id, tx, yy, tw, v, 0, hi, def, 1);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_scatter_set(s, which, nv);
+        v = ent_scatter_get(s, which);
+    }
+    draw_text_right(x + w - 60, yy, 60, 28, "" + v + unit, col_text_dim());
+    return yy + 34;
+}
+
+/* A plain slider for an editor-only number; returns the new value. */
+fn insp_plain_row(id: string, label: string, x: int, yy: int, w: int, v: int, lo: int, hi: int, def: int, unit: string): int {
+    draw_text(x, th_text_y(yy, 28), label, col_text_main());
+    let tx: int = x + 92;
+    let tw: int = w - 92 - 64;
+    if (tw < 40) tw = 40;
+    let nv: int = ui_hslider(id, tx, yy, tw, v, lo, hi, def, 1);
+    draw_text_right(x + w - 60, yy, 60, 28, "" + nv + unit, col_text_dim());
+    return nv;
+}
+
+/* Inspector > Scatter: grass and rocks over the top face, and a brush. */
+fn insp_scatter(s: int, x: int, yy: int, w: int): int {
+    let on: int = ent_scatter(s);
+    let k0: string = "secondary";
+    let k1: string = "secondary";
+    if (on == 1) k1 = "primary";
+    else k0 = "primary";
+    draw_text(x, th_text_y(yy, 24), "Grass and rocks", col_text_main());
+    if (ui_button_kind(rect(x + w - 152, yy, 72, 24), "Off", k0) == 1 && on == 1) {
+        undo_save_modify(s);
+        ent_set_scatter(s, 0);
+        scatter_paint_on = 0;
+    }
+    if (ui_button_kind(rect(x + w - 76, yy, 72, 24), "On", k1) == 1 && on == 0) {
+        undo_save_modify(s);
+        ent_set_scatter(s, 1);
+    }
+    yy = yy + 34;
+    if (ent_scatter(s) == 0) {
+        th_font(11);
+        draw_text(x, yy - 4, "Covers the top face. Needs Filament.", col_text_dim());
+        th_font(14);
+        return yy + 16;
+    }
+    chrome_field_label(x, yy, "GRASS");
+    yy = yy + 18;
+    yy = insp_scatter_row(s, 1, "sc_gdens", "Density", x, yy, w, 100, 60, "%");
+    yy = insp_scatter_row(s, 2, "sc_ghigh", "Height", x, yy, w, 100, 30, "%");
+    yy = insp_scatter_row(s, 3, "sc_gflow", "Flowers", x, yy, w, 100, 0, "%");
+    yy = insp_scatter_row(s, 4, "sc_gdry", "Dry", x, yy, w, 100, 10, "%");
+    chrome_field_label(x, yy, "ROCKS");
+    yy = yy + 18;
+    yy = insp_scatter_row(s, 5, "sc_rdens", "Density", x, yy, w, 100, 20, "%");
+    yy = insp_scatter_row(s, 6, "sc_rsize", "Size", x, yy, w, 100, 35, "%");
+
+    chrome_field_label(x, yy, "PAINT");
+    yy = yy + 18;
+    let half: int = (w - 8) / 2;
+    let painting: int = 0;
+    if (scatter_paint_on == 1 && scatter_paint_slot == s) painting = 1;
+    let pk: string = "secondary";
+    let plabel: string = "Paint in the view";
+    if (painting == 1) { pk = "primary"; plabel = "Painting (click to stop)"; }
+    if (ui_button_kind(rect(x, yy, w, 26), plabel, pk) == 1) {
+        if (painting == 1) scatter_paint_on = 0;
+        else { scatter_paint_on = 1; scatter_paint_slot = s; }
+    }
+    yy = yy + 34;
+    if (scatter_paint_on == 1 && scatter_paint_slot == s) {
+        let bg: string = "secondary";
+        let br: string = "secondary";
+        if (scatter_brush_rocks == 1) br = "primary";
+        else bg = "primary";
+        if (ui_button_kind(rect(x, yy, half, 24), "Grass", bg) == 1) scatter_brush_rocks = 0;
+        if (ui_button_kind(rect(x + half + 8, yy, half, 24), "Rocks", br) == 1) scatter_brush_rocks = 1;
+        yy = yy + 32;
+        let ba: string = "secondary";
+        let be: string = "secondary";
+        if (scatter_brush_erase == 1) be = "primary";
+        else ba = "primary";
+        if (ui_button_kind(rect(x, yy, half, 24), "Add", ba) == 1) scatter_brush_erase = 0;
+        if (ui_button_kind(rect(x + half + 8, yy, half, 24), "Erase", be) == 1) scatter_brush_erase = 1;
+        yy = yy + 32;
+        scatter_brush_size = insp_plain_row("sc_bsize", "Brush size", x, yy, w, scatter_brush_size, 1, 30, 4, "");
+        yy = yy + 34;
+        scatter_brush_strength = insp_plain_row("sc_bstr", "Strength", x, yy, w, scatter_brush_strength, 5, 100, 50, "%");
+        yy = yy + 34;
+        th_font(11);
+        draw_text(x, yy - 4, "Drag on the surface in the 3D view.", col_text_dim());
+        th_font(14);
+        yy = yy + 18;
+    }
+    let lname: string = "grass";
+    let layer: int = 0;
+    if (scatter_paint_on == 1 && scatter_paint_slot == s && scatter_brush_rocks == 1) { lname = "rocks"; layer = 1; }
+    if (ui_button(rect(x, yy, half, 24), "Fill " + lname) == 1) {
+        undo_save_modify(s);
+        ent_scatter_fill(s, layer, 255);
+    }
+    if (ui_button(rect(x + half + 8, yy, half, 24), "Clear " + lname) == 1) {
+        undo_save_modify(s);
+        ent_scatter_fill(s, layer, 0);
+    }
+    yy = yy + 32;
+    th_font(11);
+    if (ent_scatter_painted(s) == 1) draw_text(x, yy - 4, "Painted: grows only where painted.", col_text_dim());
+    else draw_text(x, yy - 4, "Unpainted: covers the whole top.", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "Needs Filament. Wind is in Scene.", col_text_dim());
+    th_font(14);
+    return yy + 16;
 }
 
 fn insp_water(s: int, x: int, yy: int, w: int): int {
@@ -7813,6 +8034,13 @@ fn inspector_draw_one(s: int) {
         if (insp_mod_open == 1) {
             yy = insp_glow(s, x, yy, w);
             yy = yy + 8;
+        }
+        if (scatter_surface_kind(s) == 1) {
+            yy = insp_module(x, yy, w, "scatter", "Scatter");
+            if (insp_mod_open == 1) {
+                yy = insp_scatter(s, x, yy, w);
+                yy = yy + 8;
+            }
         }
     }
 
@@ -11115,6 +11343,7 @@ fn viewport3d_submit() {
               orb_tx, orb_ty, orb_tz, scene_fov(), scene_clear_r(), scene_clear_g(), scene_clear_b());
     view3d_draw_grid();
     view3d_draw_meshes(1);
+    scatter_brush_ring();
     view3d_draw_hitboxes();
     view3d_draw_light_beams();
     view3d_draw_gizmo_heads();
@@ -12430,6 +12659,7 @@ fn viewport3d_input() {
         orb_s_ez = orb_eye_z();
         return;
     }
+    if (scatter_paint_input(mx, my) == 1) return;
     if (mouse_pressed(MOUSE_LEFT)) {
         mv3_recorded = 0;
         mv3_started = 0;

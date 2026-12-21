@@ -274,6 +274,20 @@ struct Entity {
     int         waterSpeed   = 40;
     int         waterFlowDir = 0;
     int         waterFlow    = 0;
+    /* Scatter (Filament): grass and rocks on the top of a cube or cylinder.
+       0..100 each. scatterMask is kScatterMask^2 pairs (grass, rock) 0..255,
+       rows along +z (into the scene); empty means everywhere. scatterRev
+       changes whenever the mask does, so the renderer re-reads it; it is
+       not saved. Scene fields 106..113. */
+    int         scatterOn    = 0;
+    int         grassDensity = 60;
+    int         grassHeight  = 30;
+    int         flowerMix    = 0;
+    int         dryMix       = 10;
+    int         rockDensity  = 20;
+    int         rockSize     = 35;
+    std::vector<uint8_t> scatterMask;
+    int         scatterRev   = 0;
     /* Canvas font size for labels and UI captions. 0 means unset.
        The rectangle clips the words; it does not scale them. Scene field 78. */
     int         fontPx     = 0;
@@ -382,6 +396,60 @@ struct Entity {
     b2Body*     body          = nullptr;  /* runtime only, not serialized (Box2D / 2D) */
     uint32_t    joltBody      = EYESCIRE_JOLT_INVALID_BODY; /* runtime only (Jolt / 3D) */
 };
+
+/* Scatter paint mask: kScatterMask x kScatterMask cells of (grass, rock). */
+constexpr int kScatterMask = 128;
+static int g_scatterRevSeq = 0;
+
+static void scatter_mask_ensure(Entity& e) {
+    if (e.scatterMask.size() != (size_t)kScatterMask * kScatterMask * 2)
+        e.scatterMask.assign((size_t)kScatterMask * kScatterMask * 2, 255);
+}
+
+/* Saved as runs over the grass layer, then the rock layer: two hex digits
+   of value and four of count per run. Empty = no painting. */
+static std::string scatter_mask_encode(const std::vector<uint8_t>& m) {
+    if (m.size() != (size_t)kScatterMask * kScatterMask * 2) return "";
+    static const char* hx = "0123456789abcdef";
+    std::string out;
+    const size_t n = (size_t)kScatterMask * kScatterMask;
+    for (int ch = 0; ch < 2; ++ch) {
+        size_t i = 0;
+        while (i < n) {
+            uint8_t v = m[i * 2 + ch];
+            size_t run = 1;
+            while (i + run < n && run < 0xFFFF && m[(i + run) * 2 + ch] == v) ++run;
+            out += hx[v >> 4]; out += hx[v & 15];
+            for (int k = 12; k >= 0; k -= 4) out += hx[(run >> k) & 15];
+            i += run;
+        }
+    }
+    return out;
+}
+
+static std::vector<uint8_t> scatter_mask_decode(const std::string& s) {
+    std::vector<uint8_t> m;
+    if (s.empty()) return m;
+    auto hv = [](char c) { return c >= '0' && c <= '9' ? c - '0' : (c >= 'a' && c <= 'f' ? c - 'a' + 10 : (c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1)); };
+    const size_t n = (size_t)kScatterMask * kScatterMask;
+    m.assign(n * 2, 255);
+    size_t pos = 0;
+    int ch = 0;
+    for (size_t i = 0; i + 6 <= s.size() && ch < 2; i += 6) {
+        int d[6];
+        for (int k = 0; k < 6; ++k) { d[k] = hv(s[i + k]); if (d[k] < 0) return {}; }
+        uint8_t v = (uint8_t)(d[0] * 16 + d[1]);
+        size_t run = (size_t)((d[2] << 12) | (d[3] << 8) | (d[4] << 4) | d[5]);
+        while (run > 0 && ch < 2) {
+            size_t take = std::min(run, n - pos);
+            for (size_t k = 0; k < take; ++k) m[(pos + k) * 2 + ch] = v;
+            pos += take;
+            run -= take;
+            if (pos >= n) { pos = 0; ++ch; }
+        }
+    }
+    return m;
+}
 
 struct UndoEntry {
     int         op;          /* 0=modify, 1=create, 2=delete */
@@ -4348,6 +4416,52 @@ extern "C" const char* engine_entity_tex_emissive(int s) {
 extern "C" void engine_entity_set_tex_emissive(int s, const char* v) {
     if (active_slot(s)) entity_set_tex_path(g.entities[s].texEmissive, v);
 }
+/* Scatter settings: 0 on, 1 grass density, 2 grass height, 3 flowers,
+   4 dry grass, 5 rock density, 6 rock size. */
+static int* scatter_field(int s, int which) {
+    if (!active_slot(s)) return nullptr;
+    Entity& e = g.entities[s];
+    switch (which) {
+    case 0: return &e.scatterOn;
+    case 1: return &e.grassDensity;
+    case 2: return &e.grassHeight;
+    case 3: return &e.flowerMix;
+    case 4: return &e.dryMix;
+    case 5: return &e.rockDensity;
+    case 6: return &e.rockSize;
+    default: return nullptr;
+    }
+}
+extern "C" int engine_entity_scatter(int s, int which) {
+    int* f = scatter_field(s, which);
+    return f ? *f : 0;
+}
+extern "C" void engine_entity_set_scatter(int s, int which, int v) {
+    int* f = scatter_field(s, which);
+    if (!f) return;
+    *f = which == 0 ? (v ? 1 : 0) : std::clamp(v, 0, 100);
+}
+/* 1 when grass or rocks have been painted (the mask is not "everywhere"). */
+extern "C" int engine_entity_scatter_painted(int s) {
+    return active_slot(s) && !g.entities[s].scatterMask.empty() ? 1 : 0;
+}
+/* Sets a whole layer (0 grass, 1 rocks, 2 both) to 0..255. Filling both
+   layers to 255 forgets the painting. */
+extern "C" void engine_entity_scatter_fill(int s, int layer, int value) {
+    if (!active_slot(s)) return;
+    Entity& e = g.entities[s];
+    value = std::clamp(value, 0, 255);
+    scatter_mask_ensure(e);
+    for (size_t i = 0; i < e.scatterMask.size(); i += 2) {
+        if (layer != 1) e.scatterMask[i] = (uint8_t)value;
+        if (layer != 0) e.scatterMask[i + 1] = (uint8_t)value;
+    }
+    bool full = true;
+    for (uint8_t b : e.scatterMask) if (b != 255) { full = false; break; }
+    if (full) e.scatterMask.clear();
+    e.scatterRev = ++g_scatterRevSeq;
+}
+
 /* Water settings: 0 clarity, 1 wave strength, 2 wave speed, 3 flow
    direction (degrees), 4 flow speed. */
 static int* water_field(int s, int which) {
@@ -6876,7 +6990,10 @@ extern "C" int engine_scene_save(const char* path) {
           << e.emisR << "|" << e.emisG << "|" << e.emisB << "|" << e.emisStr << "|"
           << e.emisLight << "|" << pipe_esc(e.texEmissive) << "|"
           << e.waterClarity << "|" << e.waterWave << "|" << e.waterSpeed << "|"
-          << e.waterFlowDir << "|" << e.waterFlow << "\n";
+          << e.waterFlowDir << "|" << e.waterFlow << "|"
+          << e.scatterOn << "|" << e.grassDensity << "|" << e.grassHeight << "|"
+          << e.flowerMix << "|" << e.dryMix << "|" << e.rockDensity << "|" << e.rockSize << "|"
+          << scatter_mask_encode(e.scatterMask) << "\n";
     }
     return 1;
 }
@@ -7181,6 +7298,15 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(103, e.waterSpeed, 0, 100);
                     ival(104, e.waterFlowDir, 0, 359);
                     ival(105, e.waterFlow, 0, 100);
+                    ival(106, e.scatterOn, 0, 1);
+                    ival(107, e.grassDensity, 0, 100);
+                    ival(108, e.grassHeight, 0, 100);
+                    ival(109, e.flowerMix, 0, 100);
+                    ival(110, e.dryMix, 0, 100);
+                    ival(111, e.rockDensity, 0, 100);
+                    ival(112, e.rockSize, 0, 100);
+                    if (parts.size() >= 114) e.scatterMask = scatter_mask_decode(parts[113]);
+                    e.scatterRev = ++g_scatterRevSeq;
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then

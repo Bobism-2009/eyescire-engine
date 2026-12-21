@@ -260,6 +260,25 @@ the Inspector.
   `ent_set_water_speed`, `ent_set_water_flow`, `ent_set_water_flow_dir`).
   Water shares the four live reflections with mirrors; without one it
   reflects a flat sky. It is only a surface: nothing floats or swims yet.
+- **Grass and rocks** (Filament only). Turn on Inspector > Scatter on a cube or
+  cylinder and its top face fills with real 3D grass blades and generated
+  rocks. Grass has Density, Height, Flowers (a mix of wildflowers) and Dry
+  (straw-colored blades); rocks have Density and Size and cast shadows.
+  - **Paint in the view** turns on a brush: drag on the surface in the 3D view
+    to add or erase grass or rocks, with a size and strength. **Fill** and
+    **Clear** set a whole layer at once. An unpainted surface is covered
+    everywhere; once painted, things grow only where you painted. Painting
+    can be undone and is saved with the scene.
+  - Grass sways in the scene's **Wind** (Inspector with nothing selected >
+    Wind: Strength and Direction), and is pushed aside and flattened by
+    moving objects standing in it (anything with a script or a non-static
+    body), nearest eight first.
+  - Grass is drawn in detail near the camera and with fewer, wider blades
+    farther out, to about 200 units away.
+  - Scripts can change all of it while the game runs: `ent_set_scatter`,
+    `ent_set_grass_density`, `ent_set_grass_height`, `ent_set_grass_flowers`,
+    `ent_set_grass_dry`, `ent_set_rock_density`, `ent_set_rock_size`,
+    `ent_scatter_fill`, `scatter_paint`, `set_wind_strength`, `set_wind_dir`.
 
 ## Scripting
 

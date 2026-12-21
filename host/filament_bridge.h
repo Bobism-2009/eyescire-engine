@@ -156,6 +156,24 @@ FB_API void fb_layer(int layer);
 FB_API void fb_water(const float xform[16], int r, int g, int b,
                      float clarity, float wave, float speed, float flow_deg, float flow);
 
+/* Wind for grass this frame: strength 0..1 and a world direction (x, z). */
+FB_API void fb_wind(float strength, float dir_x, float dir_z);
+
+/* Up to 8 things that push grass aside this frame: x, y, z of the point
+   where they touch the ground and a radius, all world units. */
+FB_API void fb_benders(const float* xyzr, int count);
+
+/* Grass and rocks on a surface this frame. id is stable per surface (the
+   entity id). xform maps the square -1..1 in local x and y (z = 0) onto the
+   surface, local +z up. mask is mw x mh pairs (grass, rock) 0..255, rows
+   along local y, or null for "everywhere"; bump rev when it changes.
+   p: 0 grass density 0..1, 1 grass height (units), 2 flowers 0..1, 3 dry
+   0..1, 4 rock density 0..1, 5 rock size (units), 6 round surface (1 =
+   ellipse inside the square), 7 unused. Grass is seen only by the main
+   view; rocks cast shadows and show in reflections. */
+FB_API void fb_scatter(int id, const float xform[16], const unsigned char* mask,
+                       int mw, int mh, int rev, const float p[8]);
+
 #ifdef __cplusplus
 }
 #endif

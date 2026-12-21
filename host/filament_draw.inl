@@ -332,6 +332,50 @@ static bool fil_shape(const Entity& e, float* shape, int* kind, const Model** mo
     return true;
 }
 
+/* Kinds whose top face can carry grass and rocks. */
+static bool scatter_kind(const Entity& e) { return e.kind == "cube" || e.kind == "cylinder"; }
+
+/* The top face of a cube or cylinder as the square -1..1 (local x across,
+   local y into the scene, +z up), lifted a hair so grass roots do not
+   flicker against the face. */
+static bool scatter_frame(const Entity& e, float* out) {
+    if (!scatter_kind(e)) return false;
+    float shape[16];
+    int kind = 1;
+    const Model* model = nullptr;
+    if (!fil_shape(e, shape, &kind, &model)) return false;
+    float c1 = std::sqrt(shape[4] * shape[4] + shape[5] * shape[5] + shape[6] * shape[6]);
+    if (c1 < 1e-5f) return false;
+    for (int i = 0; i < 3; ++i) {
+        out[i] = shape[i] * 0.5f;
+        out[4 + i] = -shape[8 + i] * 0.5f;
+        out[8 + i] = shape[4 + i] / c1;
+        out[12 + i] = shape[12 + i] + shape[4 + i] * (0.5f + 0.002f / c1);
+    }
+    out[3] = out[7] = out[11] = 0.f;
+    out[15] = 1.f;
+    return true;
+}
+
+static void fil_scatter(const Entity& e) {
+    if (!p_fb_scatter || !e.scatterOn) return;
+    float sf[16];
+    if (!scatter_frame(e, sf)) return;
+    float p[8] = {
+        e.grassDensity / 100.f,
+        e.grassHeight > 0 ? 0.2f + e.grassHeight * 0.038f : 0.f,
+        e.flowerMix / 100.f,
+        e.dryMix / 100.f,
+        e.rockDensity / 100.f,
+        e.rockSize > 0 ? 0.2f + e.rockSize * 0.058f : 0.f,
+        e.kind == "cylinder" ? 1.f : 0.f,
+        0.f,
+    };
+    bool painted = e.scatterMask.size() == (size_t)kScatterMask * kScatterMask * 2;
+    p_fb_scatter(e.id, sf, painted ? e.scatterMask.data() : nullptr,
+                 painted ? kScatterMask : 0, painted ? kScatterMask : 0, e.scatterRev, p);
+}
+
 static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, int ob) {
     if (!p_fb_prim || !p_fb_model || !p_fb_tris) return;
     float shape[16];
@@ -418,6 +462,7 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
             return;
         }
     }
+    if (!outline) fil_scatter(e);
     const MapImg* baseM = nullptr;
     const MapImg* nrmM = nullptr;
     const MapImg* metalM = nullptr;
@@ -704,6 +749,46 @@ static void fil_probe() {
     p_fb_probe(0, 0, 0, 0, 0);
 }
 
+/* Wind for the grass, and the things standing in it: the nearest moving
+   objects (physics bodies that are not static, or objects with a script),
+   up to eight. */
+static void fil_wind() {
+    if (p_fb_wind) {
+        float a = g_env.windDir * 0.017453293f;
+        p_fb_wind(g_env.windStrength / 100.f, std::cos(a), -std::sin(a));
+    }
+    if (!p_fb_benders) return;
+    struct B { float d; float v[4]; };
+    std::vector<B> list;
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        const Entity& e = g.entities[s];
+        if (!e.active || e.scatterOn || !entity_shown(s)) continue;
+        if (e.kind != "cube" && e.kind != "sphere" && e.kind != "cylinder" && e.kind != "capsule" && e.kind != "model") continue;
+        bool moving = (e.hasBody && e.bodyType != 0) || !e.script.empty();
+        if (!moving) continue;
+        float w = (float)e.w, h = (float)e.h, d = (float)depth_of(e);
+        float rad = 0.5f * std::max(w, d) * kUnit;
+        if (e.kind == "sphere") rad = 0.5f * std::min(w, h) * kUnit;
+        B b;
+        b.v[0] = (e.x + w * 0.5f) * kUnit;
+        b.v[1] = -(e.y + h) * kUnit;
+        b.v[2] = -(e.z + d * 0.5f) * kUnit;
+        b.v[3] = rad * 1.2f + 0.15f;
+        V3 gap = v3(b.v[0], b.v[1], b.v[2]) - C.eye;
+        b.d = dot(gap, gap);
+        list.push_back(b);
+    }
+    std::sort(list.begin(), list.end(), [](const B& x, const B& y) { return x.d < y.d; });
+    float out[32];
+    int n = 0;
+    for (const B& b : list) {
+        if (n >= 8) break;
+        for (int k = 0; k < 4; ++k) out[n * 4 + k] = b.v[k];
+        ++n;
+    }
+    p_fb_benders(out, n);
+}
+
 static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     if (!p_fb_begin) return 0;
     g_filSel.clear();
@@ -714,6 +799,7 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
                g_aa, g_shadows, g_fog, g_fogR, g_fogG, g_fogB, dist);
     fil_post();
     fil_probe();
+    fil_wind();
     fil_sky_submit();
     fil_lights();
     return 1;

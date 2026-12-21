@@ -943,6 +943,20 @@ EYESCIRE_API void engine_refl_probe_bake(void);
    4 flow speed (all 0..100), 3 flow direction in degrees (0..359). */
 EYESCIRE_API int  engine_entity_water(int slot, int which);
 EYESCIRE_API void engine_entity_set_water(int slot, int which, int v);
+/* Scatter on a cube or cylinder top (Filament): which = 0 on (0/1),
+   1 grass density, 2 grass height, 3 flowers, 4 dry grass, 5 rock density,
+   6 rock size (all 0..100). */
+EYESCIRE_API int  engine_entity_scatter(int slot, int which);
+EYESCIRE_API void engine_entity_set_scatter(int slot, int which, int v);
+EYESCIRE_API int  engine_entity_scatter_painted(int slot);
+/* Whole layer (0 grass, 1 rocks, 2 both) set to value 0..255. */
+EYESCIRE_API void engine_entity_scatter_fill(int slot, int layer, int value);
+/* Editor brush: 1 when pixel (x, y) is over the slot's top face; the hit is
+   in engine_r3d_hx / hy / hz. paint adds (add 1) or removes (add 0) grass
+   (layer 0) or rocks (layer 1) in a soft circle; radius in world units,
+   strength 0..100 per dab. */
+EYESCIRE_API int  engine_scatter_hit(int slot, int x, int y);
+EYESCIRE_API int  engine_scatter_paint(int slot, int x, int y, int layer, int add, double radius, int strength);
 EYESCIRE_API int  engine_entity_mat_bump(int slot);
 EYESCIRE_API void engine_entity_set_mat_bump(int slot, int v);
 EYESCIRE_API int  engine_entity_mat_tile(int slot);
@@ -1002,6 +1016,13 @@ EYESCIRE_API float engine_wetness();
 EYESCIRE_API float engine_snow_cover();
 EYESCIRE_API void  engine_set_wetness(float v);
 EYESCIRE_API void  engine_set_snow_cover(float v);
+
+/* Wind for grass (Filament): strength 0..100, direction in degrees
+   (0 = +x, 90 = into the scene). Saved with the scene. */
+EYESCIRE_API int   engine_wind_strength();
+EYESCIRE_API void  engine_set_wind_strength(int v);
+EYESCIRE_API int   engine_wind_dir();
+EYESCIRE_API void  engine_set_wind_dir(int deg);
 
 EYESCIRE_API void  engine_env_set_focus(float sx, float sy, float sz);
 EYESCIRE_API int  engine_init_headless(int w, int h); /* no window; see engine.cpp */

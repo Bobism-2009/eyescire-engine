@@ -16,6 +16,11 @@ struct EnvState {
     int rainImg = 0;
     int snowImg = 0;
     float weatherAcc = 0.f;
+
+    /* Wind for grass (Filament): 0..100, and the direction it blows in
+       degrees (0 = +x, 90 = into the scene). */
+    int windStrength = 30;
+    int windDir = 45;
 };
 
 static EnvState g_env;
@@ -317,6 +322,8 @@ static void env_reset() {
     g_env.wetness = 0.f;
     g_env.snowCover = 0.f;
     g_env.weatherAcc = 0.f;
+    g_env.windStrength = 30;
+    g_env.windDir = 45;
     /* Keep procedural image ids; they live in g.images until cache clear. */
 }
 
@@ -371,6 +378,11 @@ extern "C" float engine_snow_cover() { return g_env.snowCover; }
 extern "C" void engine_set_wetness(float v) { g_env.wetness = env_clampf(v, 0.f, 1.f); }
 extern "C" void engine_set_snow_cover(float v) { g_env.snowCover = env_clampf(v, 0.f, 1.f); }
 
+extern "C" int engine_wind_strength() { return g_env.windStrength; }
+extern "C" void engine_set_wind_strength(int v) { g_env.windStrength = v < 0 ? 0 : (v > 100 ? 100 : v); }
+extern "C" int engine_wind_dir() { return g_env.windDir; }
+extern "C" void engine_set_wind_dir(int deg) { g_env.windDir = ((deg % 360) + 360) % 360; }
+
 extern "C" void engine_env_set_focus(float sx, float sy, float sz) {
     g_env.camSx = sx; g_env.camSy = sy; g_env.camSz = sz;
 }
@@ -381,6 +393,8 @@ static void env_save_header(std::ostream& f) {
           << g_env.dayLength << " " << (g_env.dayPaused ? 1 : 0) << "\n";
     if (g_env.weather || g_env.weatherIntensity != 50)
         f << "WEATHER " << g_env.weather << " " << g_env.weatherIntensity << "\n";
+    if (g_env.windStrength != 30 || g_env.windDir != 45)
+        f << "WIND " << g_env.windStrength << " " << g_env.windDir << "\n";
 }
 
 static int env_try_load_line(const std::string& line) {
@@ -406,6 +420,14 @@ static int env_try_load_line(const std::string& line) {
         if (inten > 100) inten = 100;
         g_env.weather = mode;
         g_env.weatherIntensity = inten;
+        return 1;
+    }
+    if (line.rfind("WIND ", 0) == 0) {
+        std::istringstream ls(line.substr(5));
+        int s = 30, d = 45;
+        ls >> s >> d;
+        engine_set_wind_strength(s);
+        engine_set_wind_dir(d);
         return 1;
     }
     /* Ignore leftover SCATTER lines from older scenes. */

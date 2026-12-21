@@ -40,6 +40,10 @@ static void (*p_fb_probe)(int, float, float, float, int) = nullptr;            /
 static void (*p_fb_mirror)(const float*, int, int, int) = nullptr;             /* optional */
 static void (*p_fb_water)(const float*, int, int, int,
                           float, float, float, float, float) = nullptr;          /* optional */
+static void (*p_fb_wind)(float, float, float) = nullptr;                         /* optional */
+static void (*p_fb_benders)(const float*, int) = nullptr;                        /* optional */
+static void (*p_fb_scatter)(int, const float*, const unsigned char*, int, int, int,
+                            const float*) = nullptr;                             /* optional */
 static void (*p_fb_layer)(int) = nullptr;                                      /* optional */
 
 static int fil_bind() {
@@ -93,6 +97,9 @@ static int fil_bind() {
     p_fb_probe = (decltype(p_fb_probe))sym("fb_probe");
     p_fb_mirror = (decltype(p_fb_mirror))sym("fb_mirror");
     p_fb_water = (decltype(p_fb_water))sym("fb_water");
+    p_fb_wind = (decltype(p_fb_wind))sym("fb_wind");
+    p_fb_benders = (decltype(p_fb_benders))sym("fb_benders");
+    p_fb_scatter = (decltype(p_fb_scatter))sym("fb_scatter");
     p_fb_layer = (decltype(p_fb_layer))sym("fb_layer");
     if (!p_fb_init || !p_fb_shutdown || !p_fb_begin || !p_fb_draw || !p_fb_prim || !p_fb_model) {
         FreeLibrary(g_filMod);
