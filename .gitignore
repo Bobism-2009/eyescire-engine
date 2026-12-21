@@ -38,3 +38,7 @@ filament_check.ppm
 
 #local rules
 .cursor/
+# Personal notes and roadmaps (kept locally, not in the repo)
+/Eyescire Engine Updates.txt
+/notes/
+*.notes.txt
