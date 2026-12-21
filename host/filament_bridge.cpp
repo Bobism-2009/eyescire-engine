@@ -46,6 +46,7 @@
 #include <math/vec4.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -163,7 +164,12 @@ struct App {
     utils::Entity probeCamEnt[6];
     RenderTarget* probeRT[6] = {};
 
-    struct MirrorReq { mat4f xf; int r, g, b; };
+    /* A mirror, or a water surface when water is set (shares the slots). */
+    struct MirrorReq {
+        mat4f xf; int r, g, b;
+        int water = 0;
+        float clarity = 0.5f, wave = 0.3f, speed = 0.4f, flowDeg = 0.f, flow = 0.f;
+    };
     std::vector<MirrorReq> mirrors;
     struct MirrorSlot {
         Texture* color = nullptr;
@@ -178,6 +184,11 @@ struct App {
     MirrorSlot mslot[4];
     Material* mirrorMat = nullptr;
     GpuMesh quad;
+    Material* waterMat = nullptr;
+    GpuMesh grid;                   /* water: a fine square for the swells */
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    float sunDir[3] = { 0, -1, 0 }; /* the way the light travels */
+    float sunCol[3] = { 0, 0, 0 };  /* 0 when there is no sun this frame */
 
     float fov = 60.f, aspect = 1.f;
     double3 eye{ 0, 0, 0 }, target{ 0, 0, -1 }, up{ 0, 1, 0 };
@@ -263,6 +274,114 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
     } else if (std::strcmp(name, "EyescireSprite") == 0 || std::strcmp(name, "EyescireMirror") == 0) {
         b.parameter("color", backend::UniformType::FLOAT4);
     }
+    filamat::Package pkg = b.build(A->engine->getJobSystem());
+    if (!pkg.isValid() || pkg.getSize() == 0) return nullptr;
+    return Material::Builder().package(pkg.getData(), pkg.getSize()).build(*A->engine);
+}
+
+/* Water: unlit and see-through, shaded by hand. The vertex stage lifts the
+   grid into a few long swells; the fragment stage adds fine ripples that
+   drift with the flow, then mixes the live reflection (bent by the ripples),
+   the water color and a sun glint by a Fresnel term. */
+Material* make_water_mat() {
+    /* Shared by both stages: height (x) and slope (yz) of the swells at p,
+       in world units along the surface's own axes. */
+    static const char* swell =
+        "vec3 eyescireSwell(vec2 p, float t) {"
+        "  vec3 r = vec3(0.0);"
+        "  float base = atan(materialParams.flow.y, materialParams.flow.x);"
+        "  for (int i = 0; i < 4; ++i) {"
+        "    float fi = float(i);"
+        "    float ang = base + (fi - 1.5) * 0.55;"
+        "    vec2 d = vec2(cos(ang), sin(ang));"
+        "    float L = 14.0 / (1.0 + fi * 0.65);"
+        /* Waves shorter than a few grid cells would only flicker. */
+        "    float keep = smoothstep(3.0, 6.0, L / max(materialParams.wave.w, 1e-3));"
+        "    float k = 6.2831853 / L;"
+        "    float w = sqrt(9.8 * k) * materialParams.wave.y;"
+        "    float a = materialParams.wave.x * keep / (1.0 + fi * 0.6);"
+        "    float ph = k * dot(d, p) - w * t + fi * 1.7;"
+        "    r.x += a * sin(ph);"
+        "    r.yz += a * k * cos(ph) * d;"
+        "  }"
+        "  return r;"
+        "}";
+    std::string vcode = std::string(swell) +
+        "void materialVertex(inout MaterialVertexInputs material) {"
+        "  vec2 p = getPosition().xy * materialParams.halfSize;"
+        "  vec3 s = eyescireSwell(p, materialParams.time);"
+        "  material.worldPosition.xyz += materialParams.axisN * s.x;"
+        "  material.wavePos = vec4(p, s.x, 0.0);"
+        "}";
+    std::string fcode = std::string(swell) +
+        "void material(inout MaterialInputs material) {"
+        "  prepareMaterial(material);"
+        "  vec2 p = variable_wavePos.xy;"
+        "  float t = materialParams.time;"
+        "  vec2 g = eyescireSwell(p, t).yz;"
+        "  vec2 q = p - materialParams.flow.xy * materialParams.flow.z * t;"
+        "  for (int i = 0; i < 7; ++i) {"
+        "    float fi = float(i);"
+        "    float ang = fi * 2.39996 + 0.3;"
+        "    vec2 d = vec2(cos(ang), sin(ang));"
+        "    float L = 3.2 / (1.0 + fi * 0.42);"
+        "    float k = 6.2831853 / L;"
+        "    float w = sqrt(9.8 * k) * materialParams.wave.y;"
+        "    float a = 0.11 * materialParams.wave.z / (1.0 + fi * 0.25);"
+        "    g += a * cos(k * dot(d, q) - w * t + fi * 2.1) * d;"
+        "  }"
+        "  vec3 N = normalize(materialParams.axisN - materialParams.axisX * g.x - materialParams.axisY * g.y);"
+        "  vec3 V = normalize(getWorldCameraPosition() - getWorldPosition());"
+        "  if (dot(V, materialParams.axisN) < 0.0) N = -N;"
+        "  float NoV = clamp(dot(N, V), 0.0, 1.0);"
+        "  float F = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);"
+        "  vec3 refl = materialParams.sky.rgb;"
+        "  if (materialParams.hasRefl > 0.5) {"
+        "    vec2 uv = getNormalizedViewportCoord().xy;"
+        "    uv.x = 1.0 - uv.x;"
+        "    uv += vec2(dot(N, materialParams.axisX), dot(N, materialParams.axisY)) * 0.06;"
+        "    refl = texture(materialParams_image, clamp(uv, vec2(0.001), vec2(0.999))).rgb;"
+        "  }"
+        "  vec3 L = -materialParams.sunDir.xyz;"
+        "  float lit = 0.35 + 0.65 * clamp(dot(materialParams.axisN, L), 0.0, 1.0);"
+        "  vec3 sunC = materialParams.sunCol.rgb;"
+        "  float sunOn = step(1e-3, sunC.r + sunC.g + sunC.b);"
+        "  vec3 body = materialParams.tint.rgb * mix(vec3(0.45), sunC * lit, sunOn);"
+        "  vec3 H = normalize(L + V);"
+        "  vec3 spec = sunC * pow(clamp(dot(N, H), 0.0, 1.0), 600.0) * 6.0 * sunOn;"
+        "  float bodyA = mix(0.94, 0.18, materialParams.flow.w);"
+        "  float a = clamp(bodyA * (1.0 - F) + F, 0.0, 1.0);"
+        /* Transparent blending is premultiplied. */
+        "  material.baseColor = vec4(body * bodyA * (1.0 - F) + refl * F + spec, a);"
+        "}";
+    filamat::MaterialBuilder b;
+    b.name("EyescireWater")
+        .shading(Shading::UNLIT)
+        .blending(BlendingMode::TRANSPARENT)
+        .culling(backend::CullingMode::NONE)
+        .doubleSided(true)
+        .depthWrite(false)
+        .depthCulling(true)
+        .vertexDomain(VertexDomain::OBJECT)
+        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
+        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .variable(filamat::MaterialBuilder::Variable::CUSTOM0, "wavePos")
+        .parameter("image", backend::SamplerType::SAMPLER_2D)
+        .parameter("time", backend::UniformType::FLOAT)
+        .parameter("halfSize", backend::UniformType::FLOAT2)
+        .parameter("axisX", backend::UniformType::FLOAT3)
+        .parameter("axisY", backend::UniformType::FLOAT3)
+        .parameter("axisN", backend::UniformType::FLOAT3)
+        .parameter("wave", backend::UniformType::FLOAT4)
+        .parameter("flow", backend::UniformType::FLOAT4)
+        .parameter("tint", backend::UniformType::FLOAT4)
+        .parameter("sky", backend::UniformType::FLOAT4)
+        .parameter("sunDir", backend::UniformType::FLOAT4)
+        .parameter("sunCol", backend::UniformType::FLOAT4)
+        .parameter("hasRefl", backend::UniformType::FLOAT)
+        .materialVertex(vcode.c_str())
+        .material(fcode.c_str());
     filamat::Package pkg = b.build(A->engine->getJobSystem());
     if (!pkg.isValid() || pkg.getSize() == 0) return nullptr;
     return Material::Builder().package(pkg.getData(), pkg.getSize()).build(*A->engine);
@@ -597,6 +716,7 @@ void destroy_frame() {
     A->dynIb.clear();
     A->lines.clear();
     A->mirrors.clear();
+    A->sunCol[0] = A->sunCol[1] = A->sunCol[2] = 0.f;
     A->haveOverlay = 0;
     for (Texture* t : A->junkTex) A->engine->destroy(t);
     A->junkTex.clear();
@@ -1063,6 +1183,45 @@ void mirror_fallback(const App::MirrorReq& m) {
     add_mesh(A->quad.vb, A->quad.ib, A->quad.count, m.xf, mi, 0, 4, true, 4);
 }
 
+/* Adds a water surface (layer 4, so no reflection view sees it). refl is
+   the live reflection of its plane, or nullptr to reflect a flat sky. */
+void water_draw(const App::MirrorReq& m, Texture* refl) {
+    if (!A->waterMat || !A->grid.vb) {
+        if (!A->quad.vb) return;
+        int a = 255 - (int)(m.clarity * 150.f);
+        MaterialInstance* mi = lit_mi(m.r, m.g, m.b, a, 0);
+        mi->setParameter("roughness", 0.08f);
+        mi->setParameter("metallic", 0.0f);
+        add_mesh(A->quad.vb, A->quad.ib, A->quad.count, m.xf, mi, 0, 4, true, 4);
+        return;
+    }
+    float3 X{ m.xf[0].x, m.xf[0].y, m.xf[0].z };
+    float3 Y{ m.xf[1].x, m.xf[1].y, m.xf[1].z };
+    float hx = std::max(length(X), 1e-4f), hy = std::max(length(Y), 1e-4f);
+    float3 N = normalize(cross(X, Y));
+    double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - A->t0).count();
+    float t = (float)std::fmod(secs, 3600.0);
+    float fr = m.flowDeg * 0.017453293f;
+    auto lin = [](int c) { float v = c / 255.f; return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+    MaterialInstance* mi = A->waterMat->createInstance();
+    mi->setParameter("image", refl ? refl : A->black, A->sampSprite);
+    mi->setParameter("time", t);
+    mi->setParameter("halfSize", float2{ hx, hy });
+    mi->setParameter("axisX", X / hx);
+    mi->setParameter("axisY", Y / hy);
+    mi->setParameter("axisN", N);
+    /* amplitude (units), speed, ripple strength, grid cell (units) */
+    mi->setParameter("wave", float4{ m.wave * 0.6f, 0.2f + 1.6f * m.speed, 0.12f + 0.88f * m.wave,
+                                     2.f * std::max(hx, hy) / 128.f });
+    mi->setParameter("flow", float4{ std::cos(fr), std::sin(fr), m.flow * 3.f, m.clarity });
+    mi->setParameter("tint", float4{ lin(m.r), lin(m.g), lin(m.b), 1.f });
+    mi->setParameter("sky", float4{ lin(A->clear8[0]), lin(A->clear8[1]), lin(A->clear8[2]), 1.f });
+    mi->setParameter("sunDir", float4{ A->sunDir[0], A->sunDir[1], A->sunDir[2], 0.f });
+    mi->setParameter("sunCol", float4{ A->sunCol[0], A->sunCol[1], A->sunCol[2], 0.f });
+    mi->setParameter("hasRefl", refl ? 1.f : 0.f);
+    add_mesh(A->grid.vb, A->grid.ib, A->grid.count, m.xf, mi, 0, 4, true, 4);
+}
+
 /* Picks the mirrors to render this frame and adds their glass to the scene.
    Each chosen mirror gets a camera reflected in its plane, with the near
    plane bent onto the glass (Lengyel's oblique projection) so nothing
@@ -1084,7 +1243,11 @@ void mirror_prepare() {
         double nl = length(n);
         if (nl < 1e-9) continue;
         n = n / nl;
-        if (dot(A->eye - p, n) <= 1e-3) continue;   /* seen from behind: no glass */
+        bool water = A->mirrors[i].water != 0;
+        if (dot(A->eye - p, n) <= 1e-3) {           /* seen from behind: no glass */
+            if (water) water_draw(A->mirrors[i], nullptr);   /* from under the water */
+            continue;
+        }
         int out[5] = { 0, 0, 0, 0, 0 };
         for (int k = 0; k < 4; ++k) {
             double3 c = p + X * ((k & 1) ? 1.0 : -1.0) + Y * ((k & 2) ? 1.0 : -1.0);
@@ -1098,16 +1261,21 @@ void mirror_prepare() {
         bool hidden = false;
         for (int k = 0; k < 5; ++k) if (out[k] == 4) hidden = true;
         if (hidden) continue;
-        cands.push_back({ i, length(A->eye - p), p, n });
+        /* A big lake is near when the camera is just above it, even far
+           from its middle. */
+        double dist = length(A->eye - p);
+        if (water) dist = std::min(dist, dot(A->eye - p, n));
+        cands.push_back({ i, dist, p, n });
     }
     std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.dist < b.dist; });
     int used = 0;
     for (const Cand& c : cands) {
         const App::MirrorReq& m = A->mirrors[c.i];
-        if (used >= 4 || !A->mirrorMat || !A->quad.vb) { mirror_fallback(m); continue; }
+        auto fallback = [&]() { if (m.water) water_draw(m, nullptr); else mirror_fallback(m); };
+        if (used >= 4 || !A->mirrorMat || !A->quad.vb) { fallback(); continue; }
         App::MirrorSlot& s = A->mslot[used];
         mirror_slot_size(s, A->width, A->height);
-        if (!s.rt) { mirror_fallback(m); continue; }
+        if (!s.rt) { fallback(); continue; }
         if (!s.view) {
             s.camEnt = utils::EntityManager::get().create();
             s.cam = A->engine->createCamera(s.camEnt);
@@ -1141,6 +1309,7 @@ void mirror_prepare() {
         s.cam->setCustomProjection(Po, P, nearZ, farZ);
         s.used = true;
         ++used;
+        if (m.water) { water_draw(m, s.color); continue; }
         MaterialInstance* mi = A->mirrorMat->createInstance();
         mi->setParameter("image", s.color, A->sampSprite);
         mi->setParameter("color", RgbaType::sRGB, float4{ m.r / 255.f, m.g / 255.f, m.b / 255.f, 1.f });
@@ -1320,6 +1489,25 @@ extern "C" int fb_init(void* hwnd) {
             float qu[12] = { 0, 0,  1, 0,  1, 1,  0, 0,  1, 1,  0, 1 };
             cache_mesh(A->quad, qp, qn, qu, 6);
         }
+        /* Optional: without it water is a flat see-through glossy sheet. */
+        A->waterMat = make_water_mat();
+        if (A->waterMat) {
+            const int G = 128;
+            std::vector<float> gp, gn, gu;
+            gp.reserve((size_t)G * G * 18); gn.reserve((size_t)G * G * 18); gu.reserve((size_t)G * G * 12);
+            auto vert = [&](int i, int j) {
+                float u = (float)i / G, v = (float)j / G;
+                gp.insert(gp.end(), { u * 2.f - 1.f, v * 2.f - 1.f, 0.f });
+                gn.insert(gn.end(), { 0.f, 0.f, 1.f });
+                gu.insert(gu.end(), { u, v });
+            };
+            for (int j = 0; j < G; ++j)
+                for (int i = 0; i < G; ++i) {
+                    vert(i, j); vert(i + 1, j); vert(i + 1, j + 1);
+                    vert(i, j); vert(i + 1, j + 1); vert(i, j + 1);
+                }
+            cache_mesh(A->grid, gp.data(), gn.data(), gu.data(), (int)(gp.size() / 3));
+        }
         if (!A->unit[1].vb || !A->unit[2].vb || !A->unit[3].vb) {
             set_err("unit meshes failed");
             fb_shutdown();
@@ -1344,6 +1532,7 @@ extern "C" void fb_shutdown(void) {
         destroy_frame();
         for (int i = 1; i <= 3; ++i) destroy_mesh(A->unit[i]);
         destroy_mesh(A->quad);
+        destroy_mesh(A->grid);
         refl_shutdown();
         for (auto& kv : A->models) destroy_mesh(kv.second);
         A->models.clear();
@@ -1356,6 +1545,7 @@ extern "C" void fb_shutdown(void) {
         Material* ms[] = { A->lit, A->litFade, A->tex, A->texFade, A->unlit, A->unlitFront, A->hull, A->sprite, A->overlayMat };
         for (Material* m : ms) if (m) A->engine->destroy(m);
         if (A->mirrorMat) A->engine->destroy(A->mirrorMat);
+        if (A->waterMat) A->engine->destroy(A->waterMat);
         Texture* ts[] = { A->white, A->flatN, A->black, nullptr };
         for (int i = 0; ts[i]; ++i) A->engine->destroy(ts[i]);
         if (A->grading) { A->engine->destroy(A->grading); A->grading = nullptr; }
@@ -1591,9 +1781,29 @@ extern "C" void fb_mirror(const float xform[16], int r, int g, int b) {
     A->mirrors.push_back({ mat_from(xform), std::clamp(r, 0, 255), std::clamp(g, 0, 255), std::clamp(b, 0, 255) });
 }
 
+extern "C" void fb_water(const float xform[16], int r, int g, int b,
+                         float clarity, float wave, float speed, float flow_deg, float flow) {
+    if (!A || !A->engine || !xform) return;
+    App::MirrorReq m{ mat_from(xform), std::clamp(r, 0, 255), std::clamp(g, 0, 255), std::clamp(b, 0, 255) };
+    m.water = 1;
+    m.clarity = std::clamp(clarity, 0.f, 1.f);
+    m.wave = std::clamp(wave, 0.f, 1.f);
+    m.speed = std::clamp(speed, 0.f, 1.f);
+    m.flowDeg = flow_deg;
+    m.flow = std::clamp(flow, 0.f, 1.f);
+    A->mirrors.push_back(m);
+}
+
 extern "C" void fb_sun(float dx, float dy, float dz, float r, float g, float b, float lux, int shadows) {
     if (!A || !A->engine) return;
     float3 d = norm3(dx, dy, dz);
+    /* Water's sun glint uses the first sun of the frame. */
+    if (A->sunCol[0] + A->sunCol[1] + A->sunCol[2] <= 0.f) {
+        float m = std::max(std::max(r, g), std::max(b, 1e-4f));
+        float k = std::clamp(lux / 32000.f, 0.f, 2.f) / m;
+        A->sunDir[0] = d.x; A->sunDir[1] = d.y; A->sunDir[2] = d.z;
+        A->sunCol[0] = std::max(r * k, 1e-4f); A->sunCol[1] = g * k; A->sunCol[2] = b * k;
+    }
     auto& em = utils::EntityManager::get();
     utils::Entity e = em.create();
     LightManager::ShadowOptions so;

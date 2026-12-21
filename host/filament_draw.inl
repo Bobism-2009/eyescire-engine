@@ -398,6 +398,26 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
         }
         return;
     }
+    if (!outline && e.kind == "water") {
+        /* The surface is the top of the box: local x across, local y into
+           the scene (so flow 90 degrees runs away from the default view),
+           +z up. Without the bridge's water it draws as a plain box. */
+        if (p_fb_water) {
+            float c1n = std::max(c1, 1e-5f);
+            float wx[16];
+            for (int i = 0; i < 3; ++i) {
+                wx[i] = shape[i] * 0.5f;
+                wx[4 + i] = -shape[8 + i] * 0.5f;
+                wx[8 + i] = shape[4 + i] / c1n;
+                wx[12 + i] = shape[12 + i] + shape[4 + i] * 0.5f;
+            }
+            wx[3] = wx[7] = wx[11] = 0.f;
+            wx[15] = 1.f;
+            p_fb_water(wx, r, g, b, e.waterClarity / 100.f, e.waterWave / 100.f,
+                       e.waterSpeed / 100.f, (float)e.waterFlowDir, e.waterFlow / 100.f);
+            return;
+        }
+    }
     const MapImg* baseM = nullptr;
     const MapImg* nrmM = nullptr;
     const MapImg* metalM = nullptr;

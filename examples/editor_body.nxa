@@ -4689,6 +4689,45 @@ fn glow_write_rgb(slot: int, r: int, gv: int, b: int) {
 }
 
 /* Inspector > Glow: on/off, strength, color, cast light, and a map of what glows. */
+/* One water setting as a labelled slider; undo is saved when a drag or a
+   right-click reset starts. */
+fn insp_water_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int,
+                  hi: int, def: int, unit: string): int {
+    draw_text(x, th_text_y(yy, 28), label, col_text_main());
+    let tx: int = x + 92;
+    let tw: int = w - 92 - 64;
+    if (tw < 40) tw = 40;
+    let v: int = ent_water_get(s, which);
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = ui_hslider(id, tx, yy, tw, v, 0, hi, def, 1);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_water_set(s, which, nv);
+        v = ent_water_get(s, which);
+    }
+    draw_text_right(x + w - 60, yy, 60, 28, "" + v + unit, col_text_dim());
+    return yy + 34;
+}
+
+fn insp_water(s: int, x: int, yy: int, w: int): int {
+    yy = insp_water_row(s, 0, "water_clear", "Clarity", x, yy, w, 100, 55, "%");
+    yy = insp_water_row(s, 1, "water_wave", "Waves", x, yy, w, 100, 30, "%");
+    yy = insp_water_row(s, 2, "water_speed", "Wave speed", x, yy, w, 100, 40, "%");
+    yy = insp_water_row(s, 4, "water_flow", "Flow", x, yy, w, 100, 0, "%");
+    if (ent_water_flow(s) > 0) yy = insp_water_row(s, 3, "water_dir", "Direction", x, yy, w, 359, 0, " deg");
+    th_font(11);
+    draw_text(x, yy - 4, "The top face is the surface.", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "Color sets the water color.", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "Shares the 4 live reflections", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "with mirrors. Needs Filament.", col_text_dim());
+    yy = yy + 18;
+    th_font(14);
+    return yy;
+}
+
 fn insp_glow(s: int, x: int, yy: int, w: int): int {
     th_font(11);
     draw_text(x, yy, "Filament only. Past 1x it feeds bloom (Settings > Graphics).", col_text_dim());
@@ -7561,6 +7600,14 @@ fn inspector_draw_one(s: int) {
         th_font(14);
         yy = yy + 18;
         yy = yy + 8;
+        }
+    }
+
+    if (ent_kind(s) == "water") {
+        yy = insp_module(x, yy, w, "water", "Water");
+        if (insp_mod_open == 1) {
+            yy = insp_water(s, x, yy, w);
+            yy = yy + 8;
         }
     }
 
@@ -13402,7 +13449,7 @@ fn cm_draw_3d_submenu(): int {
 
     let dw: int = 180;
     let item_h: int = 22;
-    let dh: int = 6 + item_h * 13 + 26 * 2 + 6;
+    let dh: int = 6 + item_h * 14 + 26 * 2 + 6;
 
     let rx: int = context_sub2_x;
     let ry: int = context_sub2_y;
@@ -13419,7 +13466,7 @@ fn cm_draw_3d_submenu(): int {
     /* reflections: the third group, under the lights */
     let fy: int = ry + 4 + item_h * 11 + 26;
     chrome_hsep(rx + 8, fy + 5, dw - 16);
-    th_caption(rx + 12, fy + 11, "REFLECTION");
+    th_caption(rx + 12, fy + 11, "REFLECTION & WATER");
     let fhover: int = 0;
     if (point_in_rect(mx, my, rect(rx, fy, dw, 26))) fhover = 1;
     fy = fy + 26;
@@ -13440,6 +13487,16 @@ fn cm_draw_3d_submenu(): int {
         let rcy: int = cm_spawn_y();
         context_menu_close();
         cm_finish_create(spawn_probe_at(rcx, rcy));
+        return 1;
+    }
+    fy = fy + item_h;
+    let wrow: Rect = rect(rx + 2, fy, dw - 4, item_h);
+    if (point_in_rect(mx, my, wrow)) fhover = 1;
+    if (menu_item(wrow.x, wrow.y, wrow.w, "Water", "") == 1) {
+        let wcx: int = cm_spawn_x();
+        let wcy: int = cm_spawn_y();
+        context_menu_close();
+        cm_finish_create(spawn_water_at(wcx, wcy));
         return 1;
     }
 
@@ -15210,6 +15267,22 @@ fn spawn_mirror_at(x_screen: int, y_screen: int): int {
 
 /* Reflection probe: shiny surfaces reflect the scene as seen from here.
    Only the first one in a scene is used. */
+/* A 20 x 20 unit pool; its top face is the water surface. */
+fn spawn_water_at(x_screen: int, y_screen: int): int {
+    spawn_locate(x_screen, y_screen);
+    let ew: int = 640;
+    let eh: int = 16;
+    let wx: int = spawn_wx - ew / 2;
+    let wy: int = spawn_wy - eh / 2;
+    let s: int = ent_create("water", "Water", wx, wy, ew, eh, 38, 104, 128);
+    if (s < 0) return s;
+    ent_set_depth(s, 640);
+    let sz: int = spawn_wz - 320;
+    if (view3d_active() == 1) ent_set_z(s, sz);
+    if (scene_render3d() == 0) eng_log("[3d] tip: water only shows in 3D scenes (Inspector, nothing selected: Rendering 3D)");
+    return s;
+}
+
 fn spawn_probe_at(x_screen: int, y_screen: int): int {
     spawn_locate(x_screen, y_screen);
     let had: int = 0;

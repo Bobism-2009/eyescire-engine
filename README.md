@@ -218,7 +218,7 @@ the Inspector.
 - **Right-click > Create > 3D Object** adds:
   - shapes: Cube, Sphere, Cylinder, Capsule, Model (.obj)
   - lights: Directional, Point, Spot, Ambient
-  - reflection: Mirror, Reflection Probe
+  - reflection & water: Mirror, Reflection Probe, Water
 - Navigation:
   - Hold the right mouse button to look around, with WASD/QE to fly.
   - Alt+drag orbits, middle-drag pans, the wheel zooms, and F frames the
@@ -251,6 +251,15 @@ the Inspector.
   - A **Mirror** is a framed pane whose front (+Z) face shows a live
     reflection. At most four mirrors on screen get one, nearest first; any
     others show the sky or probe.
+- **Water** (Filament only). Create > 3D Object > Water makes a pool whose top
+  face is the surface. It moves in slow swells with fine ripples on top,
+  shows a live reflection that the ripples bend, and glints in the sun. The
+  object's Color is the water color; Inspector > Water sets Clarity (murky to
+  clear), Waves, Wave speed, Flow and its Direction. Scripts can change them
+  while the game runs (`ent_set_water_waves`, `ent_set_water_clarity`,
+  `ent_set_water_speed`, `ent_set_water_flow`, `ent_set_water_flow_dir`).
+  Water shares the four live reflections with mirrors; without one it
+  reflects a flat sky. It is only a surface: nothing floats or swims yet.
 
 ## Scripting
 

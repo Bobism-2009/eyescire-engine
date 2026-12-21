@@ -397,6 +397,12 @@ static std::string entity_to_json(int s, bool full = false) {
         o += buf;
         o += ",\"tex_emissive\":" + jesc(e.texEmissive);
     }
+    if (full || e.kind == "water") {
+        std::snprintf(buf, sizeof(buf),
+            ",\"water_clarity\":%d,\"water_waves\":%d,\"water_speed\":%d,\"water_flow_dir\":%d,\"water_flow\":%d",
+            e.waterClarity, e.waterWave, e.waterSpeed, e.waterFlowDir, e.waterFlow);
+        o += buf;
+    }
 
     if (full || !e.sound.empty()) {
         o += ",\"sound\":" + jesc(e.sound);
@@ -502,6 +508,11 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "emis_strength", iv))  engine_entity_set_emis_strength(s, iv);
     if (jget_int(req, "emis_light", iv))     engine_entity_set_emis_light(s, iv);
     if (jget_str(req, "tex_emissive", sv))   engine_entity_set_tex_emissive(s, sv.c_str());
+    if (jget_int(req, "water_clarity", iv))  engine_entity_set_water(s, 0, iv);
+    if (jget_int(req, "water_waves", iv))    engine_entity_set_water(s, 1, iv);
+    if (jget_int(req, "water_speed", iv))    engine_entity_set_water(s, 2, iv);
+    if (jget_int(req, "water_flow_dir", iv)) engine_entity_set_water(s, 3, iv);
+    if (jget_int(req, "water_flow", iv))     engine_entity_set_water(s, 4, iv);
     /* Audio */
     if (jget_str(req, "sound", sv))          engine_entity_set_sound(s, sv.c_str());
     if (jget_int(req, "sound_loop", iv))     engine_entity_set_sound_loop(s, iv);

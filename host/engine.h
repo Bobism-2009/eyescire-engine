@@ -934,11 +934,15 @@ EYESCIRE_API void engine_entity_set_emis_color(int slot, int r, int g, int b);
 EYESCIRE_API int  engine_entity_emis_strength(int slot);
 EYESCIRE_API void engine_entity_set_emis_strength(int slot, int v);
 EYESCIRE_API int  engine_entity_emis_light(int slot);
-/* Recapture the scene's reflection probe (Filament view). */
-EYESCIRE_API void engine_refl_probe_bake(void);
 EYESCIRE_API void engine_entity_set_emis_light(int slot, int on);
 EYESCIRE_API const char* engine_entity_tex_emissive(int slot);
 EYESCIRE_API void engine_entity_set_tex_emissive(int slot, const char* path);
+/* Recapture the scene's reflection probe (Filament view). */
+EYESCIRE_API void engine_refl_probe_bake(void);
+/* Water (kind "water"): which = 0 clarity, 1 wave strength, 2 wave speed,
+   4 flow speed (all 0..100), 3 flow direction in degrees (0..359). */
+EYESCIRE_API int  engine_entity_water(int slot, int which);
+EYESCIRE_API void engine_entity_set_water(int slot, int which, int v);
 EYESCIRE_API int  engine_entity_mat_bump(int slot);
 EYESCIRE_API void engine_entity_set_mat_bump(int slot, int v);
 EYESCIRE_API int  engine_entity_mat_tile(int slot);

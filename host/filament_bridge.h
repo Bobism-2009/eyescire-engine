@@ -147,6 +147,15 @@ FB_API void fb_mirror(const float xform[16], int r, int g, int b);
    gizmos, lines and hulls are always layer 2. */
 FB_API void fb_layer(int layer);
 
+/* A water surface for this frame. xform maps the square -1..1 in local x and
+   y (z = 0) onto the still surface, and local +z is up. rgb is the water
+   color (sRGB 0..255). clarity 0..1 (murky to clear), wave 0..1 (calm to
+   choppy), speed 0..1, flow_deg the direction ripples drift (0 = local +x,
+   90 = local +y) and flow 0..1 how fast. Water shares the four live
+   reflection slots with mirrors; without one it reflects a flat sky. */
+FB_API void fb_water(const float xform[16], int r, int g, int b,
+                     float clarity, float wave, float speed, float flow_deg, float flow);
+
 #ifdef __cplusplus
 }
 #endif

@@ -300,6 +300,8 @@ extern "C" int    engine_entity_emis_strength(int);
 extern "C" void   engine_entity_set_emis_strength(int, int);
 extern "C" int    engine_entity_emis_light(int);
 extern "C" void   engine_refl_probe_bake();
+extern "C" int    engine_entity_water(int, int);
+extern "C" void   engine_entity_set_water(int, int, int);
 extern "C" void   engine_entity_set_emis_light(int, int);
 extern "C" const char* engine_entity_tex_emissive(int);
 extern "C" void   engine_entity_set_tex_emissive(int, const char*);
@@ -1451,6 +1453,21 @@ fn ent_tex_emissive(slot: int): string {
     return s;
 }
 fn ent_set_tex_emissive(slot: int, v: string) { inline_cpp! { engine_entity_set_tex_emissive(slot, v.c_str()); } }
+/* Water (Filament). Clarity, waves, wave speed and flow are 0..100; flow
+   direction is in degrees (0 = +x, 90 = into the scene). The water color is
+   the entity color (ent_set_color). */
+fn ent_water_get(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_water(slot, which); } return r; }
+fn ent_water_set(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_water(slot, which, v); } }
+fn ent_water_clarity(slot: int): int { return ent_water_get(slot, 0); }
+fn ent_set_water_clarity(slot: int, v: int) { ent_water_set(slot, 0, v); }
+fn ent_water_waves(slot: int): int { return ent_water_get(slot, 1); }
+fn ent_set_water_waves(slot: int, v: int) { ent_water_set(slot, 1, v); }
+fn ent_water_speed(slot: int): int { return ent_water_get(slot, 2); }
+fn ent_set_water_speed(slot: int, v: int) { ent_water_set(slot, 2, v); }
+fn ent_water_flow_dir(slot: int): int { return ent_water_get(slot, 3); }
+fn ent_set_water_flow_dir(slot: int, deg: int) { ent_water_set(slot, 3, deg); }
+fn ent_water_flow(slot: int): int { return ent_water_get(slot, 4); }
+fn ent_set_water_flow(slot: int, v: int) { ent_water_set(slot, 4, v); }
 fn ent_mat_rough(slot: int): int { let r: int = 55; inline_cpp! { r = engine_entity_mat_rough(slot); } return r; }
 fn ent_set_mat_rough(slot: int, v: int) { inline_cpp! { engine_entity_set_mat_rough(slot, v); } }
 fn ent_mat_metal(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_mat_metal(slot); } return r; }

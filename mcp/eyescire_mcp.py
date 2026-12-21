@@ -101,6 +101,11 @@ _ENTITY_EXTRA_PROPS: Dict[str, Any] = {
     "emis_b": {"type": "integer", "description": "Glow color blue 0..255"},
     "emis_strength": {"type": "integer", "description": "Glow strength in hundredths: 0=off, 100=1x, 1000=10x (above 100 feeds bloom)"},
     "emis_light": {"type": "integer", "description": "1 = glowing object also casts a point light in its glow color"},
+    "water_clarity": {"type": "integer", "description": "Water only: 0 murky .. 100 clear (Filament)"},
+    "water_waves": {"type": "integer", "description": "Water only: wave strength 0 calm .. 100 choppy"},
+    "water_speed": {"type": "integer", "description": "Water only: wave speed 0..100"},
+    "water_flow_dir": {"type": "integer", "description": "Water only: degrees the ripples drift; 0 = +X, 90 = into the scene"},
+    "water_flow": {"type": "integer", "description": "Water only: flow speed 0 still .. 100 fast river"},
     "tex_emissive": {"type": "string", "description": "Glow map path; white parts glow, black parts do not"},
     "sound": {"type": "string", "description": "Attached audio asset path"},
     "sound_loop": {"type": "integer", "description": "0 or 1"},
@@ -157,7 +162,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_create_entity",
-        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty, mirror, reflection_probe). A mirror reflects from its front (+Z toward the default camera) face; a reflection_probe is the point the scene is captured from for reflections. Coordinates x, y, z are the min-corner (left, top, front) rather than center; +Y is down, +Z is into screen, and depth=0 falls back to w (to center on Z=0, pass z = -depth/2 or -w/2).",
+        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty, mirror, reflection_probe, water). Water is a surface on the top face of its box, colored by r/g/b. A mirror reflects from its front (+Z toward the default camera) face; a reflection_probe is the point the scene is captured from for reflections. Coordinates x, y, z are the min-corner (left, top, front) rather than center; +Y is down, +Z is into screen, and depth=0 falls back to w (to center on Z=0, pass z = -depth/2 or -w/2).",
         "inputSchema": {
             "type": "object",
             "properties": {

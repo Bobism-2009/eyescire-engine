@@ -265,6 +265,15 @@ struct Entity {
     int         emisStr    = 0;
     int         emisLight  = 0;
     std::string texEmissive;
+    /* Water (kind "water", Filament). The color is the water's color. All
+       0..100: clarity (murky to clear), wave strength, wave speed and flow
+       speed; flow direction in degrees, 0 = +x, 90 = into the scene (-z
+       in the editor). Scene fields 101..105. */
+    int         waterClarity = 55;
+    int         waterWave    = 30;
+    int         waterSpeed   = 40;
+    int         waterFlowDir = 0;
+    int         waterFlow    = 0;
     /* Canvas font size for labels and UI captions. 0 means unset.
        The rectangle clips the words; it does not scale them. Scene field 78. */
     int         fontPx     = 0;
@@ -4339,6 +4348,29 @@ extern "C" const char* engine_entity_tex_emissive(int s) {
 extern "C" void engine_entity_set_tex_emissive(int s, const char* v) {
     if (active_slot(s)) entity_set_tex_path(g.entities[s].texEmissive, v);
 }
+/* Water settings: 0 clarity, 1 wave strength, 2 wave speed, 3 flow
+   direction (degrees), 4 flow speed. */
+static int* water_field(int s, int which) {
+    if (!active_slot(s)) return nullptr;
+    Entity& e = g.entities[s];
+    switch (which) {
+    case 0: return &e.waterClarity;
+    case 1: return &e.waterWave;
+    case 2: return &e.waterSpeed;
+    case 3: return &e.waterFlowDir;
+    case 4: return &e.waterFlow;
+    default: return nullptr;
+    }
+}
+extern "C" int engine_entity_water(int s, int which) {
+    int* f = water_field(s, which);
+    return f ? *f : 0;
+}
+extern "C" void engine_entity_set_water(int s, int which, int v) {
+    int* f = water_field(s, which);
+    if (!f) return;
+    *f = which == 3 ? ((v % 360) + 360) % 360 : std::clamp(v, 0, 100);
+}
 extern "C" int engine_entity_mat_rough(int s) {
     return active_slot(s) ? g.entities[s].matRough : 55;
 }
@@ -6842,7 +6874,9 @@ extern "C" int engine_scene_save(const char* path) {
           << e.animCols << "|" << e.animRows << "|" << pipe_esc(e.animFrames) << "|"
           << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "|" << (e.ccd ? 1 : 0) << "|"
           << e.emisR << "|" << e.emisG << "|" << e.emisB << "|" << e.emisStr << "|"
-          << e.emisLight << "|" << pipe_esc(e.texEmissive) << "\n";
+          << e.emisLight << "|" << pipe_esc(e.texEmissive) << "|"
+          << e.waterClarity << "|" << e.waterWave << "|" << e.waterSpeed << "|"
+          << e.waterFlowDir << "|" << e.waterFlow << "\n";
     }
     return 1;
 }
@@ -7142,6 +7176,11 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(98, e.emisStr, 0, 1000);
                     ival(99, e.emisLight, 0, 1);
                     if (parts.size() >= 101) e.texEmissive = parts[100];
+                    ival(101, e.waterClarity, 0, 100);
+                    ival(102, e.waterWave, 0, 100);
+                    ival(103, e.waterSpeed, 0, 100);
+                    ival(104, e.waterFlowDir, 0, 359);
+                    ival(105, e.waterFlow, 0, 100);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
