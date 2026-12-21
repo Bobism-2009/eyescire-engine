@@ -2508,6 +2508,29 @@ extern "C" void engine_fill_rect_rot(int x, int y, int w, int h, int r, int g_, 
 #include "engine_linux_2d.inl"
 #endif /* _WIN32 block B */
 
+/* Post-processing for the Filament view (project settings, pp_* keys).
+   Everything defaults to off, which is Filament's plain look. */
+static int g_ppBloom = 0;
+static int g_ppBloomStr = 10;    /* percent, 0..100 */
+static int g_ppAo = 0;
+static int g_ppAoRadius = 50;    /* hundredths of a world unit (32 px) */
+static int g_ppAoStr = 100;      /* percent, 0..300 */
+static int g_ppGrade = 0;        /* tone mapping, grade and vignette */
+static int g_ppTone = 0;         /* 0 default, 1 ACES, 2 Filmic, 3 AgX, 4 PBR Neutral, 5 Linear */
+static int g_ppExposure = 0;     /* tenths of an EV, -30..30 */
+static int g_ppContrast = 100;   /* percent, 0..200 */
+static int g_ppSaturation = 100; /* percent, 0..200 */
+static int g_ppVignette = 0;     /* percent, 0..100 */
+static int g_aaMode = 0;         /* 0 MSAA, 1 FXAA, 2 TAA */
+
+static void pp_reset() {
+    g_ppBloom = 0; g_ppBloomStr = 10;
+    g_ppAo = 0; g_ppAoRadius = 50; g_ppAoStr = 100;
+    g_ppGrade = 0; g_ppTone = 0; g_ppExposure = 0;
+    g_ppContrast = 100; g_ppSaturation = 100; g_ppVignette = 0;
+    g_aaMode = 0;
+}
+
 static void hsv_to_rgb(int h, int s, int v, int& R, int& G, int& B) {
     h %= 360;
     if (h < 0) h += 360;
@@ -8745,10 +8768,18 @@ static const char* kPrefKey[] = {
     "music", "sfx", "play_w", "play_h", "fullscreen", "export_used", "export_open_folder", "export_protect",
     "vsync", "hd", "aa", "shadows",
     "fog", "fog_r", "fog_g", "fog_b", "fog_dist",
-    "export_console"
+    "export_console",
+    "aa_mode",
+    "pp_bloom", "pp_bloom_str", "pp_ao", "pp_ao_radius", "pp_ao_str",
+    "pp_grade", "pp_tone", "pp_exposure", "pp_contrast", "pp_saturation", "pp_vignette"
 };
-static const int kPrefDef[] = { 32, 1, 0, 1, 33, 1, 100, 100, 1280, 720, 0, 1, 1, 1, 1, 0, 1, 1, 0, 168, 186, 206, 4800, 0 };
-static const int kPrefCount = 24;
+static const int kPrefDef[] = { 32, 1, 0, 1, 33, 1, 100, 100, 1280, 720, 0, 1, 1, 1, 1, 0, 1, 1, 0, 168, 186, 206, 4800, 0,
+                                0,
+                                0, 10, 0, 50, 100,
+                                0, 0, 0, 100, 100, 0 };
+static const int kPrefCount = (int)(sizeof(kPrefKey) / sizeof(kPrefKey[0]));
+static_assert(sizeof(kPrefKey) / sizeof(kPrefKey[0]) == sizeof(kPrefDef) / sizeof(kPrefDef[0]),
+              "every pref key needs a default");
 
 static int pref_clamp_key(const std::string& key, int v) {
     if (key == "grid") {
@@ -8766,8 +8797,20 @@ static int pref_clamp_key(const std::string& key, int v) {
         if (v > 3) return 3;
         return v;
     }
-    if (key == "show_grid" || key == "snap" || key == "autosave" || key == "fullscreen" || key == "export_used" || key == "export_open_folder" || key == "export_console" || key == "vsync" || key == "hd" || key == "aa" || key == "shadows" || key == "fog" || key == "filament")
+    if (key == "show_grid" || key == "snap" || key == "autosave" || key == "fullscreen" || key == "export_used" || key == "export_open_folder" || key == "export_console" || key == "vsync" || key == "hd" || key == "aa" || key == "shadows" || key == "fog" || key == "filament" ||
+        key == "pp_bloom" || key == "pp_ao" || key == "pp_grade")
         return v != 0 ? 1 : 0;
+    {
+        struct Range { const char* key; int lo, hi; };
+        static const Range kRanges[] = {
+            { "aa_mode", 0, 2 }, { "pp_bloom_str", 0, 100 }, { "pp_ao_radius", 5, 500 },
+            { "pp_ao_str", 0, 300 }, { "pp_tone", 0, 5 }, { "pp_exposure", -30, 30 },
+            { "pp_contrast", 0, 200 }, { "pp_saturation", 0, 200 }, { "pp_vignette", 0, 100 },
+        };
+        for (const Range& r : kRanges) {
+            if (key == r.key) return v < r.lo ? r.lo : (v > r.hi ? r.hi : v);
+        }
+    }
     if (key == "fog_r" || key == "fog_g" || key == "fog_b") {
         if (v < 0) return 0;
         if (v > 255) return 255;
@@ -8830,6 +8873,18 @@ static void pref_apply_key(const std::string& key, int v) {
     else if (key == "fog_g") g_fogG = v;
     else if (key == "fog_b") g_fogB = v;
     else if (key == "fog_dist") g_fogDist = v;
+    else if (key == "aa_mode") g_aaMode = v;
+    else if (key == "pp_bloom") g_ppBloom = v;
+    else if (key == "pp_bloom_str") g_ppBloomStr = v;
+    else if (key == "pp_ao") g_ppAo = v;
+    else if (key == "pp_ao_radius") g_ppAoRadius = v;
+    else if (key == "pp_ao_str") g_ppAoStr = v;
+    else if (key == "pp_grade") g_ppGrade = v;
+    else if (key == "pp_tone") g_ppTone = v;
+    else if (key == "pp_exposure") g_ppExposure = v;
+    else if (key == "pp_contrast") g_ppContrast = v;
+    else if (key == "pp_saturation") g_ppSaturation = v;
+    else if (key == "pp_vignette") g_ppVignette = v;
 }
 
 static void pref_write() {
@@ -8890,9 +8945,12 @@ static void pref_load() {
 static const char* kGamePrefKey[] = {
     "music", "sfx", "play_w", "play_h", "fullscreen",
     "vsync", "hd", "aa", "shadows", "renderer", "filament",
-    "fog", "fog_r", "fog_g", "fog_b", "fog_dist"
+    "fog", "fog_r", "fog_g", "fog_b", "fog_dist",
+    "aa_mode",
+    "pp_bloom", "pp_bloom_str", "pp_ao", "pp_ao_radius", "pp_ao_str",
+    "pp_grade", "pp_tone", "pp_exposure", "pp_contrast", "pp_saturation", "pp_vignette"
 };
-static const int kGamePrefCount = 16;
+static const int kGamePrefCount = (int)(sizeof(kGamePrefKey) / sizeof(kGamePrefKey[0]));
 
 extern "C" int engine_content_ship_game_cfg(const char* dst, int encrypt) {
     if (!dst || !dst[0] || !g.projLoaded) return 0;
@@ -9027,6 +9085,7 @@ extern "C" void engine_project_close() {
     g_fogG = 186;
     g_fogB = 206;
     g_fogDist = 4800;
+    pp_reset();
     splash_reset();
 }
 

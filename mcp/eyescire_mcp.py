@@ -440,12 +440,12 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_get_project_settings",
-        "description": "Read open project settings: project name, root, start_scene, and all project preferences (play_w, play_h, renderer, music, sfx, fog_*, grid, show_grid, snap, autosave, export_*).",
+        "description": "Read open project settings: project name, root, start_scene, and all project preferences (play_w, play_h, renderer, music, sfx, fog_*, aa_mode, pp_* post-processing, grid, show_grid, snap, autosave, export_*).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "eyescire_update_project_settings",
-        "description": "Update open project settings (project name, start_scene, or any integer preference key returned by eyescire_get_project_settings such as play_w, play_h, renderer, music, sfx, fog_r/g/b/dist, grid, show_grid, snap, autosave, export_protect, export_used, export_console).",
+        "description": "Update open project settings (project name, start_scene, or any integer preference key returned by eyescire_get_project_settings such as play_w, play_h, renderer, music, sfx, fog_r/g/b/dist, aa_mode, pp_* post-processing (Filament only), grid, show_grid, snap, autosave, export_protect, export_used, export_console).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -460,6 +460,18 @@ TOOLS: List[Dict[str, Any]] = [
                 "fog_g": {"type": "integer"},
                 "fog_b": {"type": "integer"},
                 "fog_dist": {"type": "integer"},
+                "aa_mode": {"type": "integer", "description": "Filament anti-aliasing when aa is on: 0=MSAA, 1=FXAA, 2=TAA"},
+                "pp_bloom": {"type": "integer", "description": "Filament bloom 0 or 1"},
+                "pp_bloom_str": {"type": "integer", "description": "Bloom strength percent 0..100"},
+                "pp_ao": {"type": "integer", "description": "Filament ambient occlusion 0 or 1"},
+                "pp_ao_radius": {"type": "integer", "description": "AO radius in hundredths of a world unit (32 px), 5..500"},
+                "pp_ao_str": {"type": "integer", "description": "AO intensity percent 0..300"},
+                "pp_grade": {"type": "integer", "description": "Color grading 0 or 1 (enables pp_tone, pp_exposure, pp_contrast, pp_saturation, pp_vignette)"},
+                "pp_tone": {"type": "integer", "description": "Tone mapper: 0=default, 1=ACES, 2=Filmic, 3=AgX, 4=PBR Neutral, 5=Linear"},
+                "pp_exposure": {"type": "integer", "description": "Exposure in tenths of an EV, -30..30"},
+                "pp_contrast": {"type": "integer", "description": "Contrast percent 0..200 (100 = unchanged)"},
+                "pp_saturation": {"type": "integer", "description": "Saturation percent 0..200 (100 = unchanged)"},
+                "pp_vignette": {"type": "integer", "description": "Vignette strength percent 0..100"},
                 "grid": {"type": "integer", "description": "Grid step in px"},
                 "show_grid": {"type": "integer", "description": "0 or 1"},
                 "snap": {"type": "integer", "description": "0 or 1"},

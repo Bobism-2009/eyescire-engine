@@ -145,6 +145,7 @@ let settings_fog_d: string = "";
 let settings_scroll: int = 0;
 let settings_nav_scroll: int = 0;
 let settings_bottom: int = 0;
+let settings_drag_key: string = "";   /* pref key of the slider being dragged */
 let settings_clip_y0: int = 0;
 let settings_clip_y1: int = 100000;
 let autosave_acc: float = 0.0;
@@ -18902,6 +18903,144 @@ fn project_uses_3d(): int {
     return 0;
 }
 
+/* Slider value text. fmt: 0 percent, 1 tenths of an EV, 2 hundredths. */
+fn settings_value_text(v: int, fmt: int): string {
+    if (fmt == 0) return "" + v + "%";
+    if (fmt == 1) {
+        let a: int = v;
+        let sign: string = "+";
+        if (a < 0) { a = -a; sign = "-"; }
+        if (v == 0) sign = "";
+        let whole: int = a / 10;
+        return sign + whole + "." + (a - whole * 10) + " EV";
+    }
+    let whole2: int = v / 100;
+    let frac: int = v - whole2 * 100;
+    let fs: string = "" + frac;
+    if (frac < 10) fs = "0" + fs;
+    return "" + whole2 + "." + fs;
+}
+
+/* Integer slider bound to a pref, lo..hi. Drag to set; right-click resets to def. */
+fn settings_slider(x: int, y: int, w: int, label: string, key: string, def: int, lo: int, hi: int, fmt: int) {
+    draw_text(x, th_text_y(y, 28), label, col_text_main());
+    let v: int = pref_int(key, def);
+    let tx: int = x + 200;
+    let tw: int = w - 200 - 96;
+    if (tw < 80) tw = 80;
+    let hit: Rect = rect(tx - 8, y, tw + 16, 28);
+    let live: int = 1;
+    if (settings_block_ui == 1) live = 0;
+    if (splash_row_visible(y, 28) == 0) live = 0;
+    let over: int = 0;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), hit)) over = 1;
+    if (live == 1 && over == 1 && settings_drag_key.len() == 0) {
+        if (mouse_pressed(MOUSE_LEFT)) settings_drag_key = key;
+        if (mouse_pressed(MOUSE_RIGHT) && v != def) {
+            pref_set_int(key, def);
+            v = pref_int(key, def);
+        }
+    }
+    if (settings_drag_key == key) {
+        if (mouse_down(MOUSE_LEFT)) {
+            let mx: int = eng_mouse_x() - tx;
+            if (mx < 0) mx = 0;
+            if (mx > tw) mx = tw;
+            let nv: int = lo + ((hi - lo) * mx + tw / 2) / tw;
+            if (nv != v) {
+                pref_set_int(key, nv);
+                v = pref_int(key, def);
+            }
+        } else {
+            settings_drag_key = "";
+        }
+    }
+    let fx: int = tx + ((v - lo) * tw) / (hi - lo);
+    th_fill(rect(tx, y + 12, tw, 4), 2, col_panel_lit());
+    if (fx > tx) th_fill(rect(tx, y + 12, fx - tx, 4), 2, col_accent());
+    let kc: Color = col_text_main();
+    if (over == 1 || settings_drag_key == key) kc = col_accent();
+    th_fill(rect(fx - 7, y + 7, 14, 14), 7, kc);
+    draw_text_right(x + w - 84, y, 84, 28, settings_value_text(v, fmt), col_text_dim());
+}
+
+/* One button of a row that picks a value for key. */
+fn settings_choice(r: Rect, label: string, key: string, val: int, def: int) {
+    let k: string = "secondary";
+    if (pref_int(key, def) == val) k = "primary";
+    if (ui_button_kind(r, label, k) == 1 && pref_int(key, def) != val) pref_set_int(key, val);
+}
+
+fn settings_post_section(x: int, y: int, w: int): int {
+    y = settings_hint(x, y, w, "Every effect is off until you turn it on. The 2D UI and HUD are never affected.");
+    y = settings_hint(x, y, w, "Drag a slider to change it. Right-click a slider to reset it.");
+    y = y + 12;
+    let third: int = (w - 16) / 3;
+
+    settings_onoff(x, y, w, "Bloom", "pp_bloom", 0);
+    y = y + 36;
+    y = settings_hint(x, y, w, "Bright areas glow and spill light onto what is around them.");
+    if (pref_int("pp_bloom", 0) == 1) {
+        settings_slider(x, y, w, "Strength", "pp_bloom_str", 10, 0, 100, 0);
+        y = y + 36;
+    }
+    y = y + 12;
+
+    settings_onoff(x, y, w, "Ambient occlusion", "pp_ao", 0);
+    y = y + 36;
+    y = settings_hint(x, y, w, "Soft shadows in corners, creases, and where objects meet.");
+    if (pref_int("pp_ao", 0) == 1) {
+        settings_slider(x, y, w, "Radius", "pp_ao_radius", 50, 5, 500, 2);
+        y = y + 36;
+        y = settings_hint(x, y, w, "In world units. One unit is 32 px.");
+        settings_slider(x, y, w, "Intensity", "pp_ao_str", 100, 0, 300, 0);
+        y = y + 36;
+    }
+    y = y + 12;
+
+    settings_onoff(x, y, w, "Color grading", "pp_grade", 0);
+    y = y + 36;
+    y = settings_hint(x, y, w, "Tone mapping, exposure, contrast, saturation, and vignette.");
+    if (pref_int("pp_grade", 0) == 1) {
+        y = y + 6;
+        chrome_field_label(x, y, "Tone mapper");
+        y = y + 16;
+        settings_choice(rect(x, y, third, 28), "Default", "pp_tone", 0, 0);
+        settings_choice(rect(x + third + 8, y, third, 28), "ACES", "pp_tone", 1, 0);
+        settings_choice(rect(x + (third + 8) * 2, y, third, 28), "Filmic", "pp_tone", 2, 0);
+        y = y + 36;
+        settings_choice(rect(x, y, third, 28), "AgX", "pp_tone", 3, 0);
+        settings_choice(rect(x + third + 8, y, third, 28), "PBR Neutral", "pp_tone", 4, 0);
+        settings_choice(rect(x + (third + 8) * 2, y, third, 28), "Linear", "pp_tone", 5, 0);
+        y = y + 36;
+        y = settings_hint(x, y, w, "Default is the current look. PBR Neutral keeps colors closest to their textures.");
+        y = y + 6;
+        settings_slider(x, y, w, "Exposure", "pp_exposure", 0, -30, 30, 1);
+        y = y + 36;
+        settings_slider(x, y, w, "Contrast", "pp_contrast", 100, 0, 200, 0);
+        y = y + 36;
+        settings_slider(x, y, w, "Saturation", "pp_saturation", 100, 0, 200, 0);
+        y = y + 36;
+        settings_slider(x, y, w, "Vignette", "pp_vignette", 0, 0, 100, 0);
+        y = y + 36;
+    }
+    y = y + 12;
+
+    chrome_field_label(x, y, "Anti-aliasing type");
+    y = y + 16;
+    settings_choice(rect(x, y, third, 28), "MSAA", "aa_mode", 0, 0);
+    settings_choice(rect(x + third + 8, y, third, 28), "FXAA", "aa_mode", 1, 0);
+    settings_choice(rect(x + (third + 8) * 2, y, third, 28), "TAA", "aa_mode", 2, 0);
+    y = y + 36;
+    let mode: int = pref_int("aa_mode", 0);
+    if (mode == 0) y = settings_hint(x, y, w, "MSAA smooths the edges of objects. It is the default.");
+    else if (mode == 1) y = settings_hint(x, y, w, "FXAA is fast and also smooths texture edges, but softens the picture a little.");
+    else y = settings_hint(x, y, w, "TAA gives the smoothest result. Fast motion can leave a faint trail.");
+    y = settings_hint(x, y, w, "Used when Anti-aliasing is on, further down this page.");
+    y = y + 14;
+    return y;
+}
+
 fn settings_page_graphics(x: int, y: int, w: int) {
     let use3d: int = project_uses_3d();
     let head: string = "Play resolution and the game window";
@@ -18929,6 +19068,13 @@ fn settings_page_graphics(x: int, y: int, w: int) {
     y = y + 36;
     y = settings_hint(x, y, w, "Lights, shadows, and textures the 3D view. Off uses the renderer above.");
     y = y + 14;
+    y = chrome_section(x, y, w, "POST-PROCESSING");
+    if (pref_int("filament", 1) == 0) {
+        y = settings_hint(x, y, w, "Bloom, ambient occlusion, and color grading need Filament. Turn it on above.");
+        y = y + 14;
+    } else {
+        y = settings_post_section(x, y, w);
+    }
     }
     y = chrome_section(x, y, w, "PLAY WINDOW");
     if (use3d == 1) draw_text(x, y, "3D Play and an exported game open at this size.", col_text_dim());

@@ -100,6 +100,26 @@ FB_API int fb_draw(int capture);
 /* Copies the last capture as top-down RGBA. Returns 1 on success. */
 FB_API int fb_take_capture(unsigned char* dst, int bytes, int* w, int* h);
 
+/* Post-processing for the 3D view. Call after fb_begin, every frame.
+   v holds n floats, indexed by FB_POST_*. Entries past n keep their defaults,
+   so an older engine can pass fewer values. The 2D overlay is drawn in its own
+   view and is never post-processed. */
+enum {
+    FB_POST_BLOOM = 0,        /* 0/1 */
+    FB_POST_BLOOM_STRENGTH,   /* 0..1 */
+    FB_POST_AO,               /* 0/1 */
+    FB_POST_AO_RADIUS,        /* world units */
+    FB_POST_AO_INTENSITY,     /* 0..3 */
+    FB_POST_TONE,             /* 0 default (ACES legacy), 1 ACES, 2 Filmic, 3 AgX, 4 PBR Neutral, 5 Linear */
+    FB_POST_EXPOSURE,         /* EV, -3..3 */
+    FB_POST_CONTRAST,         /* 0..2, 1 = unchanged */
+    FB_POST_SATURATION,       /* 0..2, 1 = unchanged */
+    FB_POST_VIGNETTE,         /* 0..1, 0 = off */
+    FB_POST_AA_MODE,          /* 0 MSAA, 1 FXAA, 2 TAA. Only used when fb_begin's aa is on. */
+    FB_POST_COUNT
+};
+FB_API void fb_post(const float* v, int n);
+
 #ifdef __cplusplus
 }
 #endif

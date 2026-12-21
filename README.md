@@ -201,8 +201,8 @@ Older versions still load.
   particles, UI styling, and a script's public variables.
 - **Project panel:** scenes, prefabs, assets, scripts and blueprints, with a
   built-in script editor.
-- **Settings:** display, VSync, anti-aliasing, renderer, UI scale,
-  autosave, extensions.
+- **Settings:** display, VSync, anti-aliasing, renderer, post-processing,
+  UI scale, autosave, extensions.
 
 ### 3D
 
@@ -225,6 +225,12 @@ the Inspector.
   - Ctrl+drag moves the selection in depth.
 - Scenes can use skyboxes (built-in or a custom cube), a day/night cycle,
   rain and snow.
+- **Post-processing** (Filament only, Settings > Graphics): bloom, ambient
+  occlusion, color grading (tone mapper, exposure, contrast, saturation,
+  vignette) and the anti-aliasing type (MSAA, FXAA or TAA). These are project
+  settings: Play and exported games use them too. Every effect starts off.
+  The 2D UI and HUD are drawn in a separate Filament view, so post-processing
+  never changes them.
 
 ## Scripting
 

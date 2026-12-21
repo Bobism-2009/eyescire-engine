@@ -10,6 +10,7 @@
 
 #include <filament/Camera.h>
 #include <filament/Color.h>
+#include <filament/ColorGrading.h>
 #include <filament/Engine.h>
 #include <filament/Fence.h>
 #include <filament/IndexBuffer.h>
@@ -24,6 +25,7 @@
 #include <filament/SwapChain.h>
 #include <filament/Texture.h>
 #include <filament/TextureSampler.h>
+#include <filament/ToneMapper.h>
 #include <filament/TransformManager.h>
 #include <filament/VertexBuffer.h>
 #include <filament/View.h>
@@ -122,7 +124,22 @@ struct App {
     int capW = 0, capH = 0;
     int capReady = 0;
 
+    /* The 2D overlay has its own view, drawn after the 3D view and blended
+       over it, so bloom, vignette, tone mapping and TAA never touch the UI. */
+    View* uiView = nullptr;
+    Scene* uiScene = nullptr;
+    Camera* uiCamera = nullptr;
+    utils::Entity uiCameraEntity;
+    std::vector<utils::Entity> uiEnts;
+
+    /* Color grading is costly to build (it bakes a LUT), so it is rebuilt
+       only when its inputs change. nullptr is Filament's default look. */
+    ColorGrading* grading = nullptr;
+    float gradeKey[4] = { -1, -1, -1, -1 };
+    int gradeBuilt = 0;
+
     int shadows = 1;
+    int aa = 1;
     float camNear = 0.05f;
     float camFar = 4000.f;
     int width = 16, height = 16;
@@ -492,6 +509,12 @@ void destroy_frame() {
         utils::EntityManager::get().destroy(e);
     }
     A->ents.clear();
+    for (utils::Entity e : A->uiEnts) {
+        if (A->uiScene) A->uiScene->remove(e);
+        A->engine->destroy(e);
+        utils::EntityManager::get().destroy(e);
+    }
+    A->uiEnts.clear();
     for (MaterialInstance* mi : A->mats) A->engine->destroy(mi);
     A->mats.clear();
     for (VertexBuffer* vb : A->dynVb) A->engine->destroy(vb);
@@ -738,8 +761,13 @@ void draw_overlay() {
         .receiveShadows(false)
         .priority(7)
         .build(*A->engine, e);
-    A->scene->addEntity(e);
-    track_entity(e);
+    if (A->uiScene) {
+        A->uiScene->addEntity(e);
+        A->uiEnts.push_back(e);
+    } else {
+        A->scene->addEntity(e);
+        track_entity(e);
+    }
     A->mats.push_back(mi);
     A->dynVb.push_back(vb);
     A->dynIb.push_back(ib);
@@ -788,6 +816,18 @@ extern "C" int fb_init(void* hwnd) {
         A->view->setScene(A->scene);
         A->view->setPostProcessingEnabled(true);
         A->view->setShadowingEnabled(true);
+        /* UI view: no post-processing, blended over the 3D view. The overlay
+           quad is in the device domain, so its camera is only a placeholder. */
+        A->uiScene = A->engine->createScene();
+        A->uiView = A->engine->createView();
+        A->uiCameraEntity = utils::EntityManager::get().create();
+        A->uiCamera = A->engine->createCamera(A->uiCameraEntity);
+        A->uiCamera->setProjection(Camera::Projection::ORTHO, -1, 1, -1, 1, 0, 1);
+        A->uiView->setCamera(A->uiCamera);
+        A->uiView->setScene(A->uiScene);
+        A->uiView->setPostProcessingEnabled(false);
+        A->uiView->setShadowingEnabled(false);
+        A->uiView->setBlendMode(View::BlendMode::TRANSLUCENT);
         Renderer::ClearOptions clear;
         clear.clear = true;
         clear.clearColor = { 0, 0, 0, 1 };
@@ -895,6 +935,11 @@ extern "C" void fb_shutdown(void) {
         for (int i = 0; ms[i]; ++i) A->engine->destroy(ms[i]);
         Texture* ts[] = { A->white, A->flatN, A->black, nullptr };
         for (int i = 0; ts[i]; ++i) A->engine->destroy(ts[i]);
+        if (A->grading) { A->engine->destroy(A->grading); A->grading = nullptr; }
+        if (A->uiCamera) A->engine->destroyCameraComponent(A->uiCameraEntity);
+        utils::EntityManager::get().destroy(A->uiCameraEntity);
+        if (A->uiView) A->engine->destroy(A->uiView);
+        if (A->uiScene) A->engine->destroy(A->uiScene);
         if (A->camera) A->engine->destroyCameraComponent(A->cameraEntity);
         utils::EntityManager::get().destroy(A->cameraEntity);
         if (A->view) A->engine->destroy(A->view);
@@ -934,6 +979,7 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     A->width = w;
     A->height = h;
     A->shadows = shadows ? 1 : 0;
+    A->aa = aa ? 1 : 0;
     A->clearR = lin(br / 255.0f);
     A->clearG = lin(bg / 255.0f);
     A->clearB = lin(bb / 255.0f);
@@ -951,6 +997,7 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     A->camera->setProjection(fov_deg, aspect, (double)A->camNear, (double)A->camFar, Camera::Fov::VERTICAL);
     A->camera->lookAt(eye, target, up);
     A->view->setViewport({ 0, 0, (uint32_t)w, (uint32_t)h });
+    if (A->uiView) A->uiView->setViewport({ 0, 0, (uint32_t)w, (uint32_t)h });
     A->view->setShadowingEnabled(shadows != 0);
     MultiSampleAntiAliasingOptions msaa;
     msaa.enabled = aa != 0;
@@ -972,6 +1019,96 @@ extern "C" void fb_begin(float ex, float ey, float ez,
         if (A->sky) { A->scene->setSkybox(nullptr); A->engine->destroy(A->sky); A->sky = nullptr; }
         A->sky = Skybox::Builder().color({ lr, lg, lb, 1 }).build(*A->engine);
         A->scene->setSkybox(A->sky);
+    }
+}
+
+namespace {
+
+float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+/* Builds the grading for a tone mapper and grade, or returns nullptr for
+   Filament's default look (ACES legacy, no grade), which the view already
+   uses with no ColorGrading set. */
+ColorGrading* build_grading(int tone, float exposure, float contrast, float saturation) {
+    bool plain = tone == 0 && std::fabs(exposure) < 1e-3f &&
+                 std::fabs(contrast - 1.f) < 1e-3f && std::fabs(saturation - 1.f) < 1e-3f;
+    if (plain) return nullptr;
+    ToneMapper* tm = nullptr;
+    switch (tone) {
+    case 1: tm = new ACESToneMapper(); break;
+    case 2: tm = new FilmicToneMapper(); break;
+    case 3: tm = new AgxToneMapper(); break;
+    case 4: tm = new PBRNeutralToneMapper(); break;
+    case 5: tm = new LinearToneMapper(); break;
+    default: tm = new ACESLegacyToneMapper(); break;
+    }
+    /* The tone mapper only has to live until build(), which bakes it into a LUT. */
+    ColorGrading* cg = ColorGrading::Builder()
+        .toneMapper(tm)
+        .exposure(exposure)
+        .contrast(contrast)
+        .saturation(saturation)
+        .build(*A->engine);
+    delete tm;
+    return cg;
+}
+
+} // namespace
+
+extern "C" void fb_post(const float* v, int n) {
+    if (!A || !A->engine || !A->view) return;
+    float p[FB_POST_COUNT] = { 0, 0.10f, 0, 0.5f, 1.f, 0, 0, 1.f, 1.f, 0, 0 };
+    if (v) for (int i = 0; i < n && i < FB_POST_COUNT; ++i) p[i] = v[i];
+
+    BloomOptions bo;
+    bo.enabled = p[FB_POST_BLOOM] > 0.5f;
+    bo.strength = clampf(p[FB_POST_BLOOM_STRENGTH], 0.f, 1.f);
+    bo.quality = QualityLevel::MEDIUM;
+    A->view->setBloomOptions(bo);
+
+    AmbientOcclusionOptions ao;
+    ao.enabled = p[FB_POST_AO] > 0.5f;
+    ao.radius = clampf(p[FB_POST_AO_RADIUS], 0.05f, 10.f);
+    ao.intensity = clampf(p[FB_POST_AO_INTENSITY], 0.f, 3.f);
+    ao.quality = QualityLevel::MEDIUM;
+    A->view->setAmbientOcclusionOptions(ao);
+
+    /* Strength pulls the dark edge in from the corners. Full strength is
+       Filament's default vignette; past that it swallows the picture. */
+    float vig = clampf(p[FB_POST_VIGNETTE], 0.f, 1.f);
+    VignetteOptions vo;
+    vo.enabled = vig > 0.001f;
+    vo.midPoint = 1.f - 0.5f * vig;
+    vo.roundness = 0.5f;
+    vo.feather = 0.5f;
+    A->view->setVignetteOptions(vo);
+
+    /* fb_begin already set MSAA from the aa switch. FXAA and TAA replace it. */
+    int mode = (int)std::lround(p[FB_POST_AA_MODE]);
+    TemporalAntiAliasingOptions taa;
+    taa.enabled = A->aa && mode == 2;
+    A->view->setTemporalAntiAliasingOptions(taa);
+    if (A->aa && mode != 0) {
+        MultiSampleAntiAliasingOptions msaa;
+        msaa.enabled = false;
+        A->view->setMultiSampleAntiAliasingOptions(msaa);
+    }
+    A->view->setAntiAliasing(A->aa && mode == 1 ? AntiAliasing::FXAA : AntiAliasing::NONE);
+
+    int tone = (int)std::lround(clampf(p[FB_POST_TONE], 0.f, 5.f));
+    float key[4] = { (float)tone,
+                     clampf(p[FB_POST_EXPOSURE], -3.f, 3.f),
+                     clampf(p[FB_POST_CONTRAST], 0.f, 2.f),
+                     clampf(p[FB_POST_SATURATION], 0.f, 2.f) };
+    if (!A->gradeBuilt || std::memcmp(key, A->gradeKey, sizeof key) != 0) {
+        ColorGrading* old = A->grading;
+        ColorGrading* cg = nullptr;
+        try { cg = build_grading(tone, key[1], key[2], key[3]); } catch (...) { cg = nullptr; }
+        A->view->setColorGrading(cg);
+        if (old) A->engine->destroy(old);
+        A->grading = cg;
+        std::memcpy(A->gradeKey, key, sizeof key);
+        A->gradeBuilt = 1;
     }
 }
 
@@ -1399,7 +1536,7 @@ extern "C" void fb_overlay(const void* bgra, int w, int h) {
         A->ovTex = Texture::Builder()
             .width((uint32_t)w).height((uint32_t)h).levels(1)
             .sampler(Texture::Sampler::SAMPLER_2D)
-            .format(Texture::InternalFormat::SRGB8_A8)
+            .format(A->uiView ? Texture::InternalFormat::RGBA8 : Texture::InternalFormat::SRGB8_A8)
             .build(*A->engine);
         A->ovW = w;
         A->ovH = h;
@@ -1417,6 +1554,7 @@ extern "C" int fb_draw(int capture) {
     draw_overlay();
     if (!A->renderer->beginFrame(A->swap)) return 0;
     A->renderer->render(A->view);
+    if (A->uiView && !A->uiEnts.empty()) A->renderer->render(A->uiView);
     if (capture && A->width > 0 && A->height > 0) {
         int w = A->width, h = A->height;
         auto* bytes = new std::vector<unsigned char>((size_t)w * h * 4);

@@ -588,6 +588,27 @@ static void fil_sky_submit() {
     p_fb_sky(faces, wh, sky->stamp.c_str());
 }
 
+/* Post-processing settings, in the order of filament_bridge.h's FB_POST_*.
+   Grading off sends the plain look (default tone mapper, no grade or vignette). */
+static void fil_post() {
+    if (!p_fb_post) return;
+    const int grade = g_ppGrade != 0;
+    const float v[] = {
+        g_ppBloom ? 1.f : 0.f,
+        g_ppBloomStr / 100.f,
+        g_ppAo ? 1.f : 0.f,
+        g_ppAoRadius / 100.f,
+        g_ppAoStr / 100.f,
+        grade ? (float)g_ppTone : 0.f,
+        grade ? g_ppExposure / 10.f : 0.f,
+        grade ? g_ppContrast / 100.f : 1.f,
+        grade ? g_ppSaturation / 100.f : 1.f,
+        grade ? g_ppVignette / 100.f : 0.f,
+        (float)g_aaMode,
+    };
+    p_fb_post(v, (int)(sizeof(v) / sizeof(v[0])));
+}
+
 static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     if (!p_fb_begin) return 0;
     g_filSel.clear();
@@ -596,6 +617,7 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     p_fb_begin(C.eye.x, C.eye.y, C.eye.z, C.target.x, C.target.y, C.target.z,
                C.up.x, C.up.y, C.up.z, (float)fov, aspect, w, h, br, bg, bb,
                g_aa, g_shadows, g_fog, g_fogR, g_fogG, g_fogB, dist);
+    fil_post();
     fil_sky_submit();
     fil_lights();
     return 1;
