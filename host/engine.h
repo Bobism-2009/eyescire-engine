@@ -934,6 +934,8 @@ EYESCIRE_API void engine_entity_set_emis_color(int slot, int r, int g, int b);
 EYESCIRE_API int  engine_entity_emis_strength(int slot);
 EYESCIRE_API void engine_entity_set_emis_strength(int slot, int v);
 EYESCIRE_API int  engine_entity_emis_light(int slot);
+/* Recapture the scene's reflection probe (Filament view). */
+EYESCIRE_API void engine_refl_probe_bake(void);
 EYESCIRE_API void engine_entity_set_emis_light(int slot, int on);
 EYESCIRE_API const char* engine_entity_tex_emissive(int slot);
 EYESCIRE_API void engine_entity_set_tex_emissive(int slot, const char* path);

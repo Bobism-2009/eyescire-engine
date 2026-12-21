@@ -299,6 +299,7 @@ extern "C" void   engine_entity_set_emis_color(int, int, int, int);
 extern "C" int    engine_entity_emis_strength(int);
 extern "C" void   engine_entity_set_emis_strength(int, int);
 extern "C" int    engine_entity_emis_light(int);
+extern "C" void   engine_refl_probe_bake();
 extern "C" void   engine_entity_set_emis_light(int, int);
 extern "C" const char* engine_entity_tex_emissive(int);
 extern "C" void   engine_entity_set_tex_emissive(int, const char*);
@@ -1442,6 +1443,8 @@ fn ent_emissive_pct(slot: int): int { let r: int = 0; inline_cpp! { r = engine_e
 fn ent_set_emissive_pct(slot: int, v: int) { inline_cpp! { engine_entity_set_emis_strength(slot, v); } }
 fn ent_emissive_light(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_emis_light(slot); } return r; }
 fn ent_set_emissive_light(slot: int, on: int) { inline_cpp! { engine_entity_set_emis_light(slot, on); } }
+/* Recapture the scene's reflection probe (Filament). Scene loads do it on their own. */
+fn refl_probe_bake() { inline_cpp! { engine_refl_probe_bake(); } }
 fn ent_tex_emissive(slot: int): string {
     let s: string = "";
     inline_cpp! { s = engine_entity_tex_emissive(slot); }

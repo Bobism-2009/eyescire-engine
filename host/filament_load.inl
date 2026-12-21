@@ -36,6 +36,9 @@ static int (*p_fb_draw)(int) = nullptr;
 static int (*p_fb_take_capture)(unsigned char*, int, int*, int*) = nullptr;
 static void (*p_fb_post)(const float*, int) = nullptr;  /* optional: older bridges lack it */
 static void (*p_fb_emissive)(float, float, float, const unsigned char*, int, int) = nullptr;  /* optional */
+static void (*p_fb_probe)(int, float, float, float, int) = nullptr;            /* optional */
+static void (*p_fb_mirror)(const float*, int, int, int) = nullptr;             /* optional */
+static void (*p_fb_layer)(int) = nullptr;                                      /* optional */
 
 static int fil_bind() {
 #ifndef _WIN32
@@ -85,6 +88,9 @@ static int fil_bind() {
     p_fb_take_capture = (decltype(p_fb_take_capture))sym("fb_take_capture");
     p_fb_post = (decltype(p_fb_post))sym("fb_post");
     p_fb_emissive = (decltype(p_fb_emissive))sym("fb_emissive");
+    p_fb_probe = (decltype(p_fb_probe))sym("fb_probe");
+    p_fb_mirror = (decltype(p_fb_mirror))sym("fb_mirror");
+    p_fb_layer = (decltype(p_fb_layer))sym("fb_layer");
     if (!p_fb_init || !p_fb_shutdown || !p_fb_begin || !p_fb_draw || !p_fb_prim || !p_fb_model) {
         FreeLibrary(g_filMod);
         g_filMod = nullptr;

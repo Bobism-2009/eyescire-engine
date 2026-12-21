@@ -157,7 +157,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_create_entity",
-        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty). Coordinates x, y, z are the min-corner (left, top, front) rather than center; +Y is down, +Z is into screen, and depth=0 falls back to w (to center on Z=0, pass z = -depth/2 or -w/2).",
+        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty, mirror, reflection_probe). A mirror reflects from its front (+Z toward the default camera) face; a reflection_probe is the point the scene is captured from for reflections. Coordinates x, y, z are the min-corner (left, top, front) rather than center; +Y is down, +Z is into screen, and depth=0 falls back to w (to center on Z=0, pass z = -depth/2 or -w/2).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -294,6 +294,11 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {"message": {"type": "string"}},
             "required": ["message"],
         },
+    },
+    {
+        "name": "eyescire_bake_reflection_probe",
+        "description": "Recapture the scene's reflection probe (kind reflection_probe; the first one in the scene is used) from where it stands now. Scene loads capture it on their own. Filament only.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "eyescire_clear_logs",
@@ -478,6 +483,9 @@ TOOLS: List[Dict[str, Any]] = [
                 "pp_contrast": {"type": "integer", "description": "Contrast percent 0..200 (100 = unchanged)"},
                 "pp_saturation": {"type": "integer", "description": "Saturation percent 0..200 (100 = unchanged)"},
                 "pp_vignette": {"type": "integer", "description": "Vignette strength percent 0..100"},
+                "refl_sky": {"type": "integer", "description": "Filament sky reflections 0 or 1: shiny surfaces reflect the sky (or the background color)"},
+                "refl_ssr": {"type": "integer", "description": "Filament screen-space reflections 0 or 1"},
+                "refl_ssr_dist": {"type": "integer", "description": "SSR ray length in world units (32 px), 1..50"},
                 "grid": {"type": "integer", "description": "Grid step in px"},
                 "show_grid": {"type": "integer", "description": "0 or 1"},
                 "snap": {"type": "integer", "description": "0 or 1"},

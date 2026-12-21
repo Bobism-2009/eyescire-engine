@@ -116,6 +116,9 @@ enum {
     FB_POST_SATURATION,       /* 0..2, 1 = unchanged */
     FB_POST_VIGNETTE,         /* 0..1, 0 = off */
     FB_POST_AA_MODE,          /* 0 MSAA, 1 FXAA, 2 TAA. Only used when fb_begin's aa is on. */
+    FB_POST_REFL_SKY,         /* 0/1: shiny surfaces reflect the sky (or the clear color) */
+    FB_POST_SSR,              /* 0/1: screen-space reflections */
+    FB_POST_SSR_DIST,         /* world units an SSR ray travels */
     FB_POST_COUNT
 };
 FB_API void fb_post(const float* v, int n);
@@ -126,6 +129,23 @@ FB_API void fb_post(const float* v, int n);
    picture (row 0 at the bottom, like the other maps) multiplied by rgb; null
    glows everywhere. A map needs UVs, so fb_tris ignores it. */
 FB_API void fb_emissive(float r, float g, float b, const unsigned char* map, int mw, int mh);
+
+/* The scene's reflection probe, every frame after fb_begin and before fb_ambient.
+   on = 0 drops it. A few frames after serial changes, the probe first appears
+   or the sky changes, the scene (layer 1 only) is rendered from (x, y, z) into
+   a cubemap. Shiny surfaces then reflect that instead of the sky. */
+FB_API void fb_probe(int on, float x, float y, float z, int serial);
+
+/* A flat mirror for this frame. xform maps the square -1..1 in local x and y
+   (z = 0) onto the glass, and local +z is the side that reflects. rgb tints it,
+   sRGB 0..255. The four nearest mirrors that face the camera show a true
+   reflection of layer 1; any others reflect the sky or probe. */
+FB_API void fb_mirror(const float xform[16], int r, int g, int b);
+
+/* Layer for the lit draws that follow: 1 is the scene (default; seen by
+   mirrors and the probe), 2 is editor-only. fb_begin resets it to 1. Unlit
+   gizmos, lines and hulls are always layer 2. */
+FB_API void fb_layer(int layer);
 
 #ifdef __cplusplus
 }

@@ -2820,6 +2820,7 @@ static void draw_entity_mesh(const Entity& e, int s, int pickable) {
     Entity tinted = e;
     env_tint_rgb(tinted.r, tinted.g, tinted.b);
     if (g_useFilament) { fil_entity(tinted, s, 0, 0, 0, 0); return; }
+    if (e.kind == "reflection_probe") return;   /* marker is Filament-only */
     if (g_useVk) { glb::vk_entity(tinted, s); return; }
     if (g_useGL) { glb::entity(tinted, s); return; }
     float w = (float)e.w, h = (float)e.h, d = (float)depth_of(e);

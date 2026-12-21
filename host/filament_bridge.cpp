@@ -19,6 +19,7 @@
 #include <filament/Material.h>
 #include <filament/MaterialInstance.h>
 #include <filament/RenderableManager.h>
+#include <filament/RenderTarget.h>
 #include <filament/Renderer.h>
 #include <filament/Scene.h>
 #include <filament/Skybox.h>
@@ -44,6 +45,7 @@
 #include <math/vec3.h>
 #include <math/vec4.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -138,6 +140,49 @@ struct App {
     float gradeKey[4] = { -1, -1, -1, -1 };
     int gradeBuilt = 0;
 
+    /* Reflections. Layers: 1 scene, 2 editor gizmos, 4 mirror glass. Mirror
+       and probe views see layer 1 only, so they never show gizmos or glass. */
+    int drawLayer = 1;
+    int reflSky = 0;
+    Texture* skyRefl = nullptr;     /* mipmapped copy of the cubemap sky */
+    Texture* clearRefl = nullptr;   /* flat sky (clear color) */
+    int clearReflKey = -1;
+    unsigned char clear8[3] = { 0, 0, 0 };
+    std::vector<Texture*> deadTex;  /* freed once the light that used them is gone */
+
+    int probeOn = 0;
+    float probePos[3] = { 0, 0, 0 };
+    int probeSerial = 0;
+    int probeWait = 0;
+    bool probeDue = false;
+    Texture* probeTex = nullptr;    /* what shiny surfaces reflect */
+    Texture* probeNext = nullptr;   /* captured, swapped in by the next fb_ambient */
+    Texture* probeDepth = nullptr;
+    View* probeView[6] = {};
+    Camera* probeCam[6] = {};
+    utils::Entity probeCamEnt[6];
+    RenderTarget* probeRT[6] = {};
+
+    struct MirrorReq { mat4f xf; int r, g, b; };
+    std::vector<MirrorReq> mirrors;
+    struct MirrorSlot {
+        Texture* color = nullptr;
+        Texture* depth = nullptr;
+        RenderTarget* rt = nullptr;
+        View* view = nullptr;
+        Camera* cam = nullptr;
+        utils::Entity camEnt;
+        int w = 0, h = 0;
+        bool used = false;
+    };
+    MirrorSlot mslot[4];
+    Material* mirrorMat = nullptr;
+    GpuMesh quad;
+
+    float fov = 60.f, aspect = 1.f;
+    double3 eye{ 0, 0, 0 }, target{ 0, 0, -1 }, up{ 0, 1, 0 };
+    FogOptions fog;
+
     int shadows = 1;
     int aa = 1;
     float camNear = 0.05f;
@@ -186,6 +231,9 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         b.variable(filamat::MaterialBuilder::Variable::CUSTOM3, "nMat2");
     }
     if (vcode) b.materialVertex(vcode);
+    /* Lit surfaces take screen-space reflections when the view has them on,
+       and fall back to the sky or probe where a ray misses. */
+    if (shading == Shading::LIT) b.reflectionMode(filamat::MaterialBuilder::ReflectionMode::SCREEN_SPACE);
     if (uv) b.require(VertexAttribute::UV0);
     /* Custom material.normal needs a tangent frame or bumps look painted-on. */
     if (uv && shading == Shading::LIT && sampler)
@@ -212,7 +260,7 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         b.parameter("emissiveMap", backend::SamplerType::SAMPLER_2D);
     } else if (!sampler) {
         b.parameter("color", backend::UniformType::FLOAT4);
-    } else if (std::strcmp(name, "EyescireSprite") == 0) {
+    } else if (std::strcmp(name, "EyescireSprite") == 0 || std::strcmp(name, "EyescireMirror") == 0) {
         b.parameter("color", backend::UniformType::FLOAT4);
     }
     filamat::Package pkg = b.build(A->engine->getJobSystem());
@@ -372,7 +420,7 @@ VertexBuffer* make_pos_vb(const float* pos, int count) {
 void track_entity(utils::Entity e) { A->ents.push_back(e); }
 
 void add_mesh(VertexBuffer* vb, IndexBuffer* ib, uint32_t count, const mat4f& xf,
-              MaterialInstance* mi, int castShadow, int priority, bool keep) {
+              MaterialInstance* mi, int castShadow, int priority, bool keep, int layer) {
     auto& em = utils::EntityManager::get();
     utils::Entity e = em.create();
     A->engine->getTransformManager().create(e, {}, xf);
@@ -384,6 +432,7 @@ void add_mesh(VertexBuffer* vb, IndexBuffer* ib, uint32_t count, const mat4f& xf
         .castShadows(castShadow != 0)
         .receiveShadows(true)
         .priority((uint8_t)priority)
+        .layerMask(0xFF, (uint8_t)layer)
         .build(*A->engine, e);
     A->scene->addEntity(e);
     track_entity(e);
@@ -400,6 +449,10 @@ static float g_matMetal = 0.0f;
 static float g_matBump = 1.0f;
 static float g_matTile = 4.0f;
 static float g_matTri = 0.0f;
+/* fb_mat_params was called for the next draw. Plain (untextured) lit draws
+   only use roughness and metallic then; gizmos and other plain draws keep
+   the old fixed look. Cleared with the glow after each draw. */
+static bool g_matSet = false;
 
 /* Pending glow for the next lit draw (fb_emissive). */
 struct EmisPending {
@@ -410,7 +463,7 @@ struct EmisPending {
 static EmisPending g_emis;
 static bool emis_map_pending() { return g_emis.map && g_emis.w > 0 && g_emis.h > 0; }
 /* Clears the pending glow when a draw entry point returns, on every path. */
-struct EmisScope { ~EmisScope() { g_emis = EmisPending{}; } };
+struct EmisScope { ~EmisScope() { g_emis = EmisPending{}; g_matSet = false; } };
 
 Texture* cached_rgb(const void* key, const unsigned char* rgb, int w, int h, bool srgb);
 
@@ -420,8 +473,9 @@ MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
     MaterialInstance* mi = mat->createInstance();
     float4 c{ r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f };
     mi->setParameter("baseColor", RgbaType::sRGB, c);
-    mi->setParameter("roughness", textured ? g_matRough : 0.72f);
-    mi->setParameter("metallic", textured ? g_matMetal : 0.0f);
+    bool own = textured || g_matSet;
+    mi->setParameter("roughness", own ? g_matRough : 0.72f);
+    mi->setParameter("metallic", own ? g_matMetal : 0.0f);
     mi->setParameter("emissive", float4{ g_emis.r, g_emis.g, g_emis.b, 0.f });
     if (!textured) mi->setParameter("reflectance", 0.5f);
     else {
@@ -542,6 +596,7 @@ void destroy_frame() {
     for (IndexBuffer* ib : A->dynIb) A->engine->destroy(ib);
     A->dynIb.clear();
     A->lines.clear();
+    A->mirrors.clear();
     A->haveOverlay = 0;
     for (Texture* t : A->junkTex) A->engine->destroy(t);
     A->junkTex.clear();
@@ -727,6 +782,7 @@ void flush_lines() {
             .castShadows(false)
             .receiveShadows(false)
             .priority(front ? 7 : 6)
+            .layerMask(0xFF, 2)
             .build(*A->engine, e);
         A->scene->addEntity(e);
         track_entity(e);
@@ -799,12 +855,336 @@ float lin(float c) {
 
 } // namespace
 
+namespace {
+
+constexpr int kProbeDelay = 20;     /* frames after a load, so the sky and textures arrive first */
+constexpr uint32_t kProbeSize = 256;
+
+uint8_t mip_levels(uint32_t s) {
+    uint8_t n = 1;
+    while (s > 1) { s >>= 1; ++n; }
+    return n;
+}
+
+/* Six RGBA8 faces, top row first, already sized s x s. */
+Texture* upload_cube(std::vector<unsigned char>* faces[6], uint32_t s, bool mips) {
+    uint8_t levels = mips ? mip_levels(s) : 1;
+    Texture* t = Texture::Builder()
+        .width(s).height(s).levels(levels)
+        .sampler(Texture::Sampler::SAMPLER_CUBEMAP)
+        .format(Texture::InternalFormat::SRGB8_A8)
+        .usage(Texture::Usage::DEFAULT | Texture::Usage::GEN_MIPMAPPABLE)
+        .build(*A->engine);
+    if (!t) {
+        for (int f = 0; f < 6; ++f) delete faces[f];
+        return nullptr;
+    }
+    for (int f = 0; f < 6; ++f) {
+        t->setImage(*A->engine, 0, 0, 0, (uint32_t)f, s, s, 1,
+            Texture::PixelBufferDescriptor(faces[f]->data(), faces[f]->size(),
+                Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, faces[f]));
+    }
+    if (levels > 1) t->generateMipmaps(*A->engine);
+    return t;
+}
+
+/* The sky's faces, box-filtered down to at most 256 and mipmapped, so rough
+   surfaces get a blurrier sky. Rows flip the same way as the skybox upload. */
+void build_sky_refl(const unsigned char* const faces[6], int w, int h) {
+    if (A->skyRefl) { A->deadTex.push_back(A->skyRefl); A->skyRefl = nullptr; }
+    if (w != h || w < 1) return;
+    int f = 1;
+    while (w / f > (int)kProbeSize) f *= 2;
+    uint32_t s = (uint32_t)(w / f);
+    if (s < 1) return;
+    std::vector<unsigned char>* out[6];
+    for (int face = 0; face < 6; ++face) {
+        out[face] = new std::vector<unsigned char>((size_t)s * s * 4);
+        for (uint32_t y = 0; y < s; ++y) {
+            for (uint32_t x = 0; x < s; ++x) {
+                int acc[3] = { 0, 0, 0 };
+                for (int yy = 0; yy < f; ++yy) {
+                    int sy = h - 1 - (int)(y * f + yy);
+                    const unsigned char* row = faces[face] + (size_t)sy * w * 3;
+                    for (int xx = 0; xx < f; ++xx) {
+                        const unsigned char* px = row + (size_t)(x * f + xx) * 3;
+                        acc[0] += px[0]; acc[1] += px[1]; acc[2] += px[2];
+                    }
+                }
+                unsigned char* d = out[face]->data() + ((size_t)y * s + x) * 4;
+                int n = f * f;
+                d[0] = (unsigned char)(acc[0] / n);
+                d[1] = (unsigned char)(acc[1] / n);
+                d[2] = (unsigned char)(acc[2] / n);
+                d[3] = 255;
+            }
+        }
+    }
+    A->skyRefl = upload_cube(out, s, true);
+}
+
+/* What shiny surfaces reflect: the probe, else the sky when that is on.
+   Called by fb_ambient after the old light is gone. */
+Texture* refl_source() {
+    if (A->probeOn && A->probeTex) return A->probeTex;
+    if (!A->reflSky) return nullptr;
+    if (A->sky && A->skyTex) return A->skyRefl;
+    int key = A->clear8[0] | (A->clear8[1] << 8) | (A->clear8[2] << 16);
+    if (!A->clearRefl || key != A->clearReflKey) {
+        if (A->clearRefl) A->engine->destroy(A->clearRefl);
+        std::vector<unsigned char>* faces[6];
+        for (int f = 0; f < 6; ++f) {
+            faces[f] = new std::vector<unsigned char>(4 * 4 * 4);
+            for (int i = 0; i < 16; ++i) {
+                (*faces[f])[i * 4] = A->clear8[0];
+                (*faces[f])[i * 4 + 1] = A->clear8[1];
+                (*faces[f])[i * 4 + 2] = A->clear8[2];
+                (*faces[f])[i * 4 + 3] = 255;
+            }
+        }
+        A->clearRefl = upload_cube(faces, 4, false);
+        A->clearReflKey = key;
+    }
+    return A->clearRefl;
+}
+
+void view_like_main(View* v) {
+    v->setScene(A->scene);
+    v->setPostProcessingEnabled(false);
+    v->setVisibleLayers(0xFF, 0x1);
+    v->setShadowingEnabled(A->shadows != 0);
+    v->setFogOptions(A->fog);
+}
+
+/* Six 90-degree views from the probe into one HDR cubemap. Each face uses
+   the GL cube convention (+X looks down +x with -y up, and so on). */
+void probe_capture() {
+    const uint32_t S = kProbeSize;
+    Texture* tex = Texture::Builder()
+        .width(S).height(S).levels(mip_levels(S))
+        .sampler(Texture::Sampler::SAMPLER_CUBEMAP)
+        .format(Texture::InternalFormat::RGBA16F)
+        .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE | Texture::Usage::GEN_MIPMAPPABLE)
+        .build(*A->engine);
+    if (!tex) return;
+    if (!A->probeDepth) {
+        A->probeDepth = Texture::Builder()
+            .width(S).height(S).levels(1)
+            .sampler(Texture::Sampler::SAMPLER_2D)
+            .format(Texture::InternalFormat::DEPTH24)
+            .usage(Texture::Usage::DEPTH_ATTACHMENT)
+            .build(*A->engine);
+        if (!A->probeDepth) { A->engine->destroy(tex); return; }
+    }
+    static const double kDir[6][6] = {
+        {  1, 0, 0,   0, -1, 0 },
+        { -1, 0, 0,   0, -1, 0 },
+        {  0, 1, 0,   0, 0, 1 },
+        {  0, -1, 0,  0, 0, -1 },
+        {  0, 0, 1,   0, -1, 0 },
+        {  0, 0, -1,  0, -1, 0 },
+    };
+    double3 pos{ A->probePos[0], A->probePos[1], A->probePos[2] };
+    for (int f = 0; f < 6; ++f) {
+        if (!A->probeView[f]) {
+            A->probeCamEnt[f] = utils::EntityManager::get().create();
+            A->probeCam[f] = A->engine->createCamera(A->probeCamEnt[f]);
+            A->probeView[f] = A->engine->createView();
+            A->probeView[f]->setCamera(A->probeCam[f]);
+        }
+        View* v = A->probeView[f];
+        Camera* c = A->probeCam[f];
+        view_like_main(v);
+        v->setViewport({ 0, 0, S, S });
+        c->setExposure(8.0f, 1.0f / 125.0f, 100.0f);
+        c->setProjection(90.0, 1.0, (double)A->camNear, (double)A->camFar, Camera::Fov::VERTICAL);
+        double3 dir{ kDir[f][0], kDir[f][1], kDir[f][2] };
+        double3 up{ kDir[f][3], kDir[f][4], kDir[f][5] };
+        c->lookAt(pos, pos + dir, up);
+        A->probeRT[f] = RenderTarget::Builder()
+            .texture(RenderTarget::AttachmentPoint::COLOR0, tex)
+            .face(RenderTarget::AttachmentPoint::COLOR0, (Texture::CubemapFace)f)
+            .mipLevel(RenderTarget::AttachmentPoint::COLOR0, 0)
+            .texture(RenderTarget::AttachmentPoint::DEPTH, A->probeDepth)
+            .build(*A->engine);
+        v->setRenderTarget(A->probeRT[f]);
+        A->renderer->render(v);
+    }
+    A->probeNext = tex;
+}
+
+/* After endFrame: blur the capture down its mips and free the targets. */
+void probe_finish() {
+    for (int f = 0; f < 6; ++f) {
+        if (A->probeView[f]) A->probeView[f]->setRenderTarget(nullptr);
+        if (A->probeRT[f]) { A->engine->destroy(A->probeRT[f]); A->probeRT[f] = nullptr; }
+    }
+    if (A->probeNext) A->probeNext->generateMipmaps(*A->engine);
+}
+
+double sgn(double v) { return v > 0 ? 1.0 : (v < 0 ? -1.0 : 0.0); }
+
+void mirror_slot_size(App::MirrorSlot& s, int w, int h) {
+    if (s.rt && s.w == w && s.h == h) return;
+    if (s.view) s.view->setRenderTarget(nullptr);
+    if (s.rt) A->engine->destroy(s.rt);
+    if (s.color) A->engine->destroy(s.color);
+    if (s.depth) A->engine->destroy(s.depth);
+    s.rt = nullptr; s.color = nullptr; s.depth = nullptr;
+    s.w = s.h = 0;
+    s.color = Texture::Builder()
+        .width((uint32_t)w).height((uint32_t)h).levels(1)
+        .sampler(Texture::Sampler::SAMPLER_2D)
+        .format(Texture::InternalFormat::RGBA16F)
+        .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE)
+        .build(*A->engine);
+    s.depth = Texture::Builder()
+        .width((uint32_t)w).height((uint32_t)h).levels(1)
+        .sampler(Texture::Sampler::SAMPLER_2D)
+        .format(Texture::InternalFormat::DEPTH24)
+        .usage(Texture::Usage::DEPTH_ATTACHMENT)
+        .build(*A->engine);
+    if (!s.color || !s.depth) return;
+    s.rt = RenderTarget::Builder()
+        .texture(RenderTarget::AttachmentPoint::COLOR0, s.color)
+        .texture(RenderTarget::AttachmentPoint::DEPTH, s.depth)
+        .build(*A->engine);
+    s.w = w;
+    s.h = h;
+}
+
+/* Glass that has no reflection view of its own: polished metal, so it
+   still shows the sky or probe. */
+void mirror_fallback(const App::MirrorReq& m) {
+    if (!A->quad.vb) return;
+    MaterialInstance* mi = lit_mi(m.r, m.g, m.b, 255, 0);
+    mi->setParameter("roughness", 0.05f);
+    mi->setParameter("metallic", 1.0f);
+    add_mesh(A->quad.vb, A->quad.ib, A->quad.count, m.xf, mi, 0, 4, true, 4);
+}
+
+/* Picks the mirrors to render this frame and adds their glass to the scene.
+   Each chosen mirror gets a camera reflected in its plane, with the near
+   plane bent onto the glass (Lengyel's oblique projection) so nothing
+   behind the mirror leaks into the reflection. */
+void mirror_prepare() {
+    for (auto& s : A->mslot) s.used = false;
+    if (A->mirrors.empty()) return;
+    const double nearZ = A->camNear, farZ = A->camFar;
+    mat4 P = Camera::projection(Camera::Fov::VERTICAL, A->fov, A->aspect, nearZ, farZ);
+    mat4 VP = P * A->camera->getViewMatrix();
+    struct Cand { int i; double dist; double3 p, n; };
+    std::vector<Cand> cands;
+    for (int i = 0; i < (int)A->mirrors.size(); ++i) {
+        const mat4f& xf = A->mirrors[i].xf;
+        double3 X{ xf[0].x, xf[0].y, xf[0].z };
+        double3 Y{ xf[1].x, xf[1].y, xf[1].z };
+        double3 p{ xf[3].x, xf[3].y, xf[3].z };
+        double3 n = cross(X, Y);
+        double nl = length(n);
+        if (nl < 1e-9) continue;
+        n = n / nl;
+        if (dot(A->eye - p, n) <= 1e-3) continue;   /* seen from behind: no glass */
+        int out[5] = { 0, 0, 0, 0, 0 };
+        for (int k = 0; k < 4; ++k) {
+            double3 c = p + X * ((k & 1) ? 1.0 : -1.0) + Y * ((k & 2) ? 1.0 : -1.0);
+            double4 q = VP * double4{ c, 1.0 };
+            if (q.x < -q.w) ++out[0];
+            if (q.x > q.w) ++out[1];
+            if (q.y < -q.w) ++out[2];
+            if (q.y > q.w) ++out[3];
+            if (q.w <= 0) ++out[4];
+        }
+        bool hidden = false;
+        for (int k = 0; k < 5; ++k) if (out[k] == 4) hidden = true;
+        if (hidden) continue;
+        cands.push_back({ i, length(A->eye - p), p, n });
+    }
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.dist < b.dist; });
+    int used = 0;
+    for (const Cand& c : cands) {
+        const App::MirrorReq& m = A->mirrors[c.i];
+        if (used >= 4 || !A->mirrorMat || !A->quad.vb) { mirror_fallback(m); continue; }
+        App::MirrorSlot& s = A->mslot[used];
+        mirror_slot_size(s, A->width, A->height);
+        if (!s.rt) { mirror_fallback(m); continue; }
+        if (!s.view) {
+            s.camEnt = utils::EntityManager::get().create();
+            s.cam = A->engine->createCamera(s.camEnt);
+            s.view = A->engine->createView();
+            s.view->setCamera(s.cam);
+        }
+        view_like_main(s.view);
+        s.view->setViewport({ 0, 0, (uint32_t)A->width, (uint32_t)A->height });
+        s.view->setRenderTarget(s.rt);
+        s.cam->setExposure(8.0f, 1.0f / 125.0f, 100.0f);
+        auto reflP = [&](double3 v) { return v - c.n * (2.0 * dot(v - c.p, c.n)); };
+        auto reflD = [&](double3 v) { return v - c.n * (2.0 * dot(v, c.n)); };
+        s.cam->lookAt(reflP(A->eye), reflP(A->target), reflD(A->up));
+        /* Clip plane a hair in front of the glass, so the mirror's own frame
+           does not speckle the edge of the reflection. */
+        double3 onGlass = c.p + c.n * 0.002;
+        double4 Cw{ c.n, -dot(c.n, onGlass) };
+        mat4 Vr = s.cam->getViewMatrix();
+        double4 Cv = transpose(inverse(Vr)) * Cw;
+        mat4 Po = P;
+        double4 q{ (sgn(Cv.x) + Po[2][0]) / Po[0][0], (sgn(Cv.y) + Po[2][1]) / Po[1][1],
+                   -1.0, (1.0 + Po[2][2]) / Po[3][2] };
+        double denom = dot(Cv, q);
+        if (std::fabs(denom) > 1e-12) {
+            double4 cc = Cv * (2.0 / denom);
+            Po[0][2] = cc.x;
+            Po[1][2] = cc.y;
+            Po[2][2] = cc.z + 1.0;
+            Po[3][2] = cc.w;
+        }
+        s.cam->setCustomProjection(Po, P, nearZ, farZ);
+        s.used = true;
+        ++used;
+        MaterialInstance* mi = A->mirrorMat->createInstance();
+        mi->setParameter("image", s.color, A->sampSprite);
+        mi->setParameter("color", RgbaType::sRGB, float4{ m.r / 255.f, m.g / 255.f, m.b / 255.f, 1.f });
+        add_mesh(A->quad.vb, A->quad.ib, A->quad.count, m.xf, mi, 0, 4, true, 4);
+    }
+}
+
+void refl_shutdown() {
+    for (Texture* t : A->deadTex) A->engine->destroy(t);
+    A->deadTex.clear();
+    Texture* ts[] = { A->skyRefl, A->clearRefl, A->probeTex, A->probeNext, A->probeDepth };
+    for (Texture* t : ts) if (t) A->engine->destroy(t);
+    A->skyRefl = A->clearRefl = A->probeTex = A->probeNext = A->probeDepth = nullptr;
+    for (int f = 0; f < 6; ++f) {
+        if (A->probeRT[f]) A->engine->destroy(A->probeRT[f]);
+        if (A->probeView[f]) A->engine->destroy(A->probeView[f]);
+        if (A->probeCam[f]) {
+            A->engine->destroyCameraComponent(A->probeCamEnt[f]);
+            utils::EntityManager::get().destroy(A->probeCamEnt[f]);
+        }
+        A->probeRT[f] = nullptr; A->probeView[f] = nullptr; A->probeCam[f] = nullptr;
+    }
+    for (auto& s : A->mslot) {
+        if (s.view) { s.view->setRenderTarget(nullptr); A->engine->destroy(s.view); }
+        if (s.rt) A->engine->destroy(s.rt);
+        if (s.color) A->engine->destroy(s.color);
+        if (s.depth) A->engine->destroy(s.depth);
+        if (s.cam) {
+            A->engine->destroyCameraComponent(s.camEnt);
+            utils::EntityManager::get().destroy(s.camEnt);
+        }
+        s = App::MirrorSlot{};
+    }
+}
+
+} // namespace
+
 extern "C" void fb_mat_params(float roughness, float metallic, float bump, float tile, float triplanar) {
     g_matRough = roughness < 0.04f ? 0.04f : (roughness > 1.f ? 1.f : roughness);
     g_matMetal = metallic < 0.f ? 0.f : (metallic > 1.f ? 1.f : metallic);
     g_matBump = bump < 0.f ? 0.f : (bump > 4.f ? 4.f : bump);
     g_matTile = tile < 0.25f ? 0.25f : (tile > 32.f ? 32.f : tile);
     g_matTri = triplanar > 0.5f ? 1.f : 0.f;
+    g_matSet = true;
 }
 
 extern "C" const char* fb_last_error(void) { return g_err.c_str(); }
@@ -836,6 +1216,7 @@ extern "C" int fb_init(void* hwnd) {
         A->view->setScene(A->scene);
         A->view->setPostProcessingEnabled(true);
         A->view->setShadowingEnabled(true);
+        A->view->setVisibleLayers(0xFF, 0x7);
         /* UI view: no post-processing, blended over the 3D view. The overlay
            quad is in the device domain, so its camera is only a placeholder. */
         A->uiScene = A->engine->createScene();
@@ -893,6 +1274,15 @@ extern "C" int fb_init(void* hwnd) {
                sprite would add its full color on every soft edge and bloom into a blob. */
             "  material.baseColor = vec4(c.rgb * c.a, c.a);"
             "}";
+        /* The mirror's view is rendered from the camera reflected in the glass,
+           which flips it left to right; reading x mirrored lines it up again. */
+        const char* mirrorCode =
+            "void material(inout MaterialInputs material) {"
+            "  prepareMaterial(material);"
+            "  vec2 uv = getNormalizedViewportCoord().xy;"
+            "  uv.x = 1.0 - uv.x;"
+            "  material.baseColor = vec4(texture(materialParams_image, uv).rgb * materialParams.color.rgb, 1.0);"
+            "}";
         const char* overCode =
             "void material(inout MaterialInputs material) {"
             "  prepareMaterial(material);"
@@ -908,6 +1298,8 @@ extern "C" int fb_init(void* hwnd) {
                            nullptr, false, backend::CullingMode::FRONT);
         A->sprite = make_mat("EyescireSprite", Shading::UNLIT, BlendingMode::TRANSPARENT, false, true, VertexDomain::OBJECT, true, true, spriteCode);
         A->overlayMat = make_mat("EyescireOverlay", Shading::UNLIT, BlendingMode::TRANSPARENT, false, false, VertexDomain::DEVICE, true, true, overCode);
+        /* Optional: without it mirrors fall back to shiny metal. */
+        A->mirrorMat = make_mat("EyescireMirror", Shading::UNLIT, BlendingMode::OPAQUE, true, true, VertexDomain::OBJECT, false, true, mirrorCode);
         if (!A->lit || !A->litFade || !A->tex || !A->texFade || !A->unlit || !A->unlitFront || !A->hull || !A->sprite || !A->overlayMat) {
             set_err("material compile failed");
             fb_shutdown();
@@ -922,6 +1314,12 @@ extern "C" int fb_init(void* hwnd) {
             return 0;
         }
         build_units();
+        {
+            float qp[18] = { -1, -1, 0,  1, -1, 0,  1, 1, 0,  -1, -1, 0,  1, 1, 0,  -1, 1, 0 };
+            float qn[18] = { 0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1 };
+            float qu[12] = { 0, 0,  1, 0,  1, 1,  0, 0,  1, 1,  0, 1 };
+            cache_mesh(A->quad, qp, qn, qu, 6);
+        }
         if (!A->unit[1].vb || !A->unit[2].vb || !A->unit[3].vb) {
             set_err("unit meshes failed");
             fb_shutdown();
@@ -945,6 +1343,8 @@ extern "C" void fb_shutdown(void) {
     if (A->engine) {
         destroy_frame();
         for (int i = 1; i <= 3; ++i) destroy_mesh(A->unit[i]);
+        destroy_mesh(A->quad);
+        refl_shutdown();
         for (auto& kv : A->models) destroy_mesh(kv.second);
         A->models.clear();
         for (auto& kv : A->textures) if (kv.second.tex) A->engine->destroy(kv.second.tex);
@@ -953,8 +1353,9 @@ extern "C" void fb_shutdown(void) {
         if (A->skyTex) { A->engine->destroy(A->skyTex); A->skyTex = nullptr; }
         if (A->ibl) { A->scene->setIndirectLight(nullptr); A->engine->destroy(A->ibl); A->ibl = nullptr; }
         if (A->ovTex) { A->engine->destroy(A->ovTex); A->ovTex = nullptr; }
-        Material* ms[] = { A->lit, A->litFade, A->tex, A->texFade, A->unlit, A->unlitFront, A->hull, A->sprite, A->overlayMat, nullptr };
-        for (int i = 0; ms[i]; ++i) A->engine->destroy(ms[i]);
+        Material* ms[] = { A->lit, A->litFade, A->tex, A->texFade, A->unlit, A->unlitFront, A->hull, A->sprite, A->overlayMat };
+        for (Material* m : ms) if (m) A->engine->destroy(m);
+        if (A->mirrorMat) A->engine->destroy(A->mirrorMat);
         Texture* ts[] = { A->white, A->flatN, A->black, nullptr };
         for (int i = 0; ts[i]; ++i) A->engine->destroy(ts[i]);
         if (A->grading) { A->engine->destroy(A->grading); A->grading = nullptr; }
@@ -1005,6 +1406,10 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     A->clearR = lin(br / 255.0f);
     A->clearG = lin(bg / 255.0f);
     A->clearB = lin(bb / 255.0f);
+    A->clear8[0] = (unsigned char)std::clamp(br, 0, 255);
+    A->clear8[1] = (unsigned char)std::clamp(bg, 0, 255);
+    A->clear8[2] = (unsigned char)std::clamp(bb, 0, 255);
+    A->drawLayer = 1;
     if (aspect < 0.01f) aspect = (float)w / (float)h;
     double3 eye{ ex, ey, ez };
     double3 target{ tx, ty, tz };
@@ -1018,6 +1423,11 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     A->camFar = 4000.f;
     A->camera->setProjection(fov_deg, aspect, (double)A->camNear, (double)A->camFar, Camera::Fov::VERTICAL);
     A->camera->lookAt(eye, target, up);
+    A->fov = fov_deg;
+    A->aspect = aspect;
+    A->eye = eye;
+    A->target = target;
+    A->up = up;
     A->view->setViewport({ 0, 0, (uint32_t)w, (uint32_t)h });
     if (A->uiView) A->uiView->setViewport({ 0, 0, (uint32_t)w, (uint32_t)h });
     A->view->setShadowingEnabled(shadows != 0);
@@ -1034,6 +1444,7 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     fo.density = fog_dist > 0.01f ? 2.2f / fog_dist : 0.0f;
     fo.color = { lin(fog_r / 255.0f), lin(fog_g / 255.0f), lin(fog_b / 255.0f) };
     A->view->setFogOptions(fo);
+    A->fog = fo;
     float lr = A->clearR, lg = A->clearG, lb = A->clearB;
     if (A->sky && A->skyTex) {
         /* A cubemap sky replaces the flat clear. */
@@ -1079,7 +1490,7 @@ ColorGrading* build_grading(int tone, float exposure, float contrast, float satu
 
 extern "C" void fb_post(const float* v, int n) {
     if (!A || !A->engine || !A->view) return;
-    float p[FB_POST_COUNT] = { 0, 0.10f, 0, 0.5f, 1.f, 0, 0, 1.f, 1.f, 0, 0 };
+    float p[FB_POST_COUNT] = { 0, 0.10f, 0, 0.5f, 1.f, 0, 0, 1.f, 1.f, 0, 0, 0, 0, 10.f };
     if (v) for (int i = 0; i < n && i < FB_POST_COUNT; ++i) p[i] = v[i];
 
     BloomOptions bo;
@@ -1117,6 +1528,18 @@ extern "C" void fb_post(const float* v, int n) {
     }
     A->view->setAntiAliasing(A->aa && mode == 1 ? AntiAliasing::FXAA : AntiAliasing::NONE);
 
+    A->reflSky = p[FB_POST_REFL_SKY] > 0.5f ? 1 : 0;
+    ScreenSpaceReflectionsOptions ssr;
+    ssr.enabled = p[FB_POST_SSR] > 0.5f;
+    ssr.maxDistance = clampf(p[FB_POST_SSR_DIST], 0.5f, 100.f);
+    /* Filament's defaults (0.1 thick, 0.01 bias, stride 2) leave a crosshatch
+       on glossy floors where rays hit the surface they start from. These keep
+       the floor clean at the scale of an Eyescire scene (32 px a unit). */
+    ssr.thickness = 0.3f;
+    ssr.bias = 0.2f;
+    ssr.stride = 1.0f;
+    A->view->setScreenSpaceReflectionsOptions(ssr);
+
     int tone = (int)std::lround(clampf(p[FB_POST_TONE], 0.f, 5.f));
     float key[4] = { (float)tone,
                      clampf(p[FB_POST_EXPOSURE], -3.f, 3.f),
@@ -1141,6 +1564,31 @@ extern "C" void fb_emissive(float r, float g, float b, const unsigned char* map,
     g_emis.map = map;
     g_emis.w = map ? mw : 0;
     g_emis.h = map ? mh : 0;
+}
+
+extern "C" void fb_layer(int layer) {
+    if (A) A->drawLayer = layer == 2 ? 2 : 1;
+}
+
+extern "C" void fb_probe(int on, float x, float y, float z, int serial) {
+    if (!A || !A->engine) return;
+    if (!on) {
+        A->probeOn = 0;
+        A->probeWait = 0;
+        A->probeDue = false;
+        return;
+    }
+    if (!A->probeOn || serial != A->probeSerial) A->probeWait = kProbeDelay;
+    A->probeOn = 1;
+    A->probePos[0] = x;
+    A->probePos[1] = y;
+    A->probePos[2] = z;
+    A->probeSerial = serial;
+}
+
+extern "C" void fb_mirror(const float xform[16], int r, int g, int b) {
+    if (!A || !A->engine || !xform) return;
+    A->mirrors.push_back({ mat_from(xform), std::clamp(r, 0, 255), std::clamp(g, 0, 255), std::clamp(b, 0, 255) });
 }
 
 extern "C" void fb_sun(float dx, float dy, float dz, float r, float g, float b, float lux, int shadows) {
@@ -1231,7 +1679,27 @@ extern "C" void fb_ambient(float r, float g, float b) {
         A->engine->destroy(A->ibl);
         A->ibl = nullptr;
     }
-    A->ibl = IndirectLight::Builder().irradiance(2, sh).intensity(scale).build(*A->engine);
+    /* Nothing holds these any more: swap in a fresh probe capture, drop
+       textures that were replaced while the old light still used them. */
+    for (Texture* t : A->deadTex) A->engine->destroy(t);
+    A->deadTex.clear();
+    if (A->probeNext) {
+        if (A->probeOn) {
+            if (A->probeTex) A->engine->destroy(A->probeTex);
+            A->probeTex = A->probeNext;
+        } else {
+            A->engine->destroy(A->probeNext);
+        }
+        A->probeNext = nullptr;
+    }
+    if (!A->probeOn && A->probeTex) { A->engine->destroy(A->probeTex); A->probeTex = nullptr; }
+    /* The sky and the probe are stored as they look on screen, and the light's
+       intensity times the camera exposure is about 1, so a reflection is as
+       bright as the thing it shows. */
+    IndirectLight::Builder ib;
+    ib.irradiance(2, sh).intensity(scale);
+    if (Texture* refl = refl_source()) ib.reflections(refl);
+    A->ibl = ib.build(*A->engine);
     A->scene->setIndirectLight(A->ibl);
 }
 
@@ -1243,6 +1711,8 @@ extern "C" void fb_sky(const unsigned char* const faces[6], const int wh[12], co
         A->engine->destroy(A->skyTex);
         A->skyTex = nullptr;
         A->skyStamp.clear();
+        if (A->skyRefl) { A->deadTex.push_back(A->skyRefl); A->skyRefl = nullptr; }
+        if (A->probeOn) A->probeWait = kProbeDelay;
         A->sky = Skybox::Builder().color({ A->clearR, A->clearG, A->clearB, 1 }).build(*A->engine);
         A->scene->setSkybox(A->sky);
         return;
@@ -1278,6 +1748,8 @@ extern "C" void fb_sky(const unsigned char* const faces[6], const int wh[12], co
     A->skyTex = tex;
     A->skyStamp = mark;
     A->scene->setSkybox(sky);
+    build_sky_refl(faces, w, h);
+    if (A->probeOn) A->probeWait = kProbeDelay;
 }
 
 extern "C" void fb_prim(int kind, const float xform[16], int r, int g, int b, int a,
@@ -1289,7 +1761,8 @@ extern "C" void fb_prim(int kind, const float xform[16], int r, int g, int b, in
     MaterialInstance* mi = mode == 0 ? lit_mi(r, g, b, a, 0) : mode == 2 ? hull_mi(r, g, b) : unlit_mi(r, g, b, a, 0);
     int cast = (mode == 0 && a >= 250) ? cast_shadow : 0;
     int pri = mode == 2 ? 3 : mode == 0 ? (a < 250 ? 5 : 4) : 6;
-    add_mesh(A->unit[kind].vb, A->unit[kind].ib, A->unit[kind].count, mat_from(xform), mi, cast, pri, true);
+    add_mesh(A->unit[kind].vb, A->unit[kind].ib, A->unit[kind].count, mat_from(xform), mi, cast, pri, true,
+             mode == 0 ? A->drawLayer : 2);
 }
 
 extern "C" void fb_prim_maps(int kind, const float xform[16], int r, int g, int b, int a,
@@ -1322,7 +1795,7 @@ extern "C" void fb_prim_maps(int kind, const float xform[16], int r, int g, int 
     apply_maps(mi, albedo, aw, ah, normal, nw, nh, metal, mw, mh, rough, rw, rh, height, hw, hh);
     int cast = a >= 250 ? cast_shadow : 0;
     add_mesh(A->unit[kind].vb, A->unit[kind].ib, A->unit[kind].count, mat_from(xform), mi, cast,
-             a < 250 ? 5 : 4, true);
+             a < 250 ? 5 : 4, true, A->drawLayer);
 }
 
 extern "C" void fb_model(const void* key,
@@ -1349,7 +1822,7 @@ extern "C" void fb_model(const void* key,
     if (mapped)
         apply_maps(mi, albedo, aw, ah, normal, nw, nh, metal, mw, mh, rough, rw, rh, height, hw, hh);
     int cast = a >= 250 ? cast_shadow : 0;
-    add_mesh(mesh.vb, mesh.ib, mesh.count, mat_from(xform), mi, cast, a < 250 ? 5 : 4, true);
+    add_mesh(mesh.vb, mesh.ib, mesh.count, mat_from(xform), mi, cast, a < 250 ? 5 : 4, true, A->drawLayer);
 }
 
 /* Drop the GPU copy cached for key so the next fb_model uploads new vertices. */
@@ -1378,7 +1851,8 @@ extern "C" void fb_tris(const float* pos, const float* nrm, int count, const flo
             return;
         }
         MaterialInstance* mi = lit_mi(r, g, b, a, 0);
-        add_mesh(vb, ib, (uint32_t)count, mat_from(xform), mi, a >= 250 ? cast_shadow : 0, a < 250 ? 5 : 4, false);
+        add_mesh(vb, ib, (uint32_t)count, mat_from(xform), mi, a >= 250 ? cast_shadow : 0, a < 250 ? 5 : 4, false,
+                 A->drawLayer);
         return;
     }
     VertexBuffer* vb = make_pos_vb(pos, count);
@@ -1391,7 +1865,7 @@ extern "C" void fb_tris(const float* pos, const float* nrm, int count, const flo
     int front = depth_test ? 0 : 1;
     int pri = depth_test == 2 ? 3 : front ? 6 : 5;
     MaterialInstance* mi = depth_test == 2 ? hull_mi(r, g, b) : unlit_mi(r, g, b, a, front);
-    add_mesh(vb, ib, (uint32_t)count, mat_from(xform), mi, 0, pri, false);
+    add_mesh(vb, ib, (uint32_t)count, mat_from(xform), mi, 0, pri, false, 2);
 }
 
 extern "C" void fb_line(float x1, float y1, float z1, float x2, float y2, float z2,
@@ -1457,7 +1931,7 @@ extern "C" void fb_sprite(const void* key, const unsigned char* rgba, int tw, in
     MaterialInstance* mi = A->sprite->createInstance();
     mi->setParameter("color", RgbaType::sRGB, float4{ r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f });
     mi->setParameter("image", tex, A->sampSprite);
-    add_mesh(vb, ib, 6, mat4f(), mi, 0, 5, false);
+    add_mesh(vb, ib, 6, mat4f(), mi, 0, 5, false, A->drawLayer);
 }
 
 extern "C" int fb_project(float wx, float wy, float wz, float* sx, float* sy) {
@@ -1552,7 +2026,7 @@ extern "C" void fb_screen(float x0, float y0, float x1, float y1, int r, int g, 
         heap->data(), heap->size(), free_buf, heap));
     MaterialInstance* mi = A->overlayMat->createInstance();
     mi->setParameter("image", tex, A->sampEdge);
-    add_mesh(vb, ib, 6, mat4f(), mi, 0, 7, false);
+    add_mesh(vb, ib, 6, mat4f(), mi, 0, 7, false, 2);
     A->junkTex.push_back(tex);
 }
 
@@ -1589,7 +2063,16 @@ extern "C" int fb_draw(int capture) {
     if (!A || !A->renderer || !A->swap) return 0;
     flush_lines();
     draw_overlay();
+    mirror_prepare();
+    if (A->probeOn && A->probeWait > 0 && --A->probeWait == 0) A->probeDue = true;
     if (!A->renderer->beginFrame(A->swap)) return 0;
+    bool captured = false;
+    if (A->probeOn && A->probeDue && !A->probeNext) {
+        probe_capture();
+        captured = true;
+        A->probeDue = false;
+    }
+    for (auto& s : A->mslot) if (s.used && s.view) A->renderer->render(s.view);
     A->renderer->render(A->view);
     if (A->uiView && !A->uiEnts.empty()) A->renderer->render(A->uiView);
     if (capture && A->width > 0 && A->height > 0) {
@@ -1612,6 +2095,7 @@ extern "C" int fb_draw(int capture) {
         A->capReady = 0;
     }
     A->renderer->endFrame();
+    if (captured) probe_finish();
     if (capture) {
         // readPixels finishes on the GL thread and only then queues the user
         // callback. flushAndWait runs that finish and then drains the callback,

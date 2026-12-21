@@ -847,6 +847,11 @@ static std::string handle_request(const std::string& req) {
         return o;
     }
 
+    if (cmd == "bake_reflection_probe") {
+        engine_refl_probe_bake();
+        return "{\"ok\":true}";
+    }
+
     if (cmd == "clear_logs") {
         engine_log_clear();
         return "{\"ok\":true}";

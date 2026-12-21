@@ -2532,6 +2532,13 @@ static int g_ppContrast = 100;   /* percent, 0..200 */
 static int g_ppSaturation = 100; /* percent, 0..200 */
 static int g_ppVignette = 0;     /* percent, 0..100 */
 static int g_aaMode = 0;         /* 0 MSAA, 1 FXAA, 2 TAA */
+/* Reflections (refl_* keys). Probe and mirror objects need no switch. */
+static int g_reflSky = 0;        /* shiny surfaces reflect the sky */
+static int g_reflSsr = 0;        /* screen-space reflections */
+static int g_reflSsrDist = 10;   /* SSR ray length, world units (32 px) */
+/* Bumped on every scene load and Bake; the bridge recaptures the scene's
+   reflection probe when it changes. */
+static int g_probeSerial = 1;
 
 static void pp_reset() {
     g_ppBloom = 0; g_ppBloomStr = 10;
@@ -2539,6 +2546,7 @@ static void pp_reset() {
     g_ppGrade = 0; g_ppTone = 0; g_ppExposure = 0;
     g_ppContrast = 100; g_ppSaturation = 100; g_ppVignette = 0;
     g_aaMode = 0;
+    g_reflSky = 0; g_reflSsr = 0; g_reflSsrDist = 10;
 }
 
 static void hsv_to_rgb(int h, int s, int v, int& R, int& G, int& B) {
@@ -4318,6 +4326,9 @@ extern "C" int engine_entity_emis_strength(int s) { return active_slot(s) ? g.en
 extern "C" void engine_entity_set_emis_strength(int s, int v) {
     if (active_slot(s)) g.entities[s].emisStr = std::clamp(v, 0, 1000);
 }
+/* Recapture the reflection probe from where it stands now. */
+extern "C" void engine_refl_probe_bake(void) { ++g_probeSerial; }
+
 extern "C" int engine_entity_emis_light(int s) { return active_slot(s) ? g.entities[s].emisLight : 0; }
 extern "C" void engine_entity_set_emis_light(int s, int v) {
     if (active_slot(s)) g.entities[s].emisLight = v ? 1 : 0;
@@ -6863,6 +6874,7 @@ extern "C" int engine_scene_load(const char* path) {
     for (int i = 0; i < 6; ++i) g.skyFace[i].clear();
     g.render3d = false;
     env_reset();
+    ++g_probeSerial;
     std::string line;
     int header_ok = 0;
     int scene_ver = 0;
@@ -8818,12 +8830,14 @@ static const char* kPrefKey[] = {
     "export_console",
     "aa_mode",
     "pp_bloom", "pp_bloom_str", "pp_ao", "pp_ao_radius", "pp_ao_str",
-    "pp_grade", "pp_tone", "pp_exposure", "pp_contrast", "pp_saturation", "pp_vignette"
+    "pp_grade", "pp_tone", "pp_exposure", "pp_contrast", "pp_saturation", "pp_vignette",
+    "refl_sky", "refl_ssr", "refl_ssr_dist"
 };
 static const int kPrefDef[] = { 32, 1, 0, 1, 33, 1, 100, 100, 1280, 720, 0, 1, 1, 1, 1, 0, 1, 1, 0, 168, 186, 206, 4800, 0,
                                 0,
                                 0, 10, 0, 50, 100,
-                                0, 0, 0, 100, 100, 0 };
+                                0, 0, 0, 100, 100, 0,
+                                0, 0, 10 };
 static const int kPrefCount = (int)(sizeof(kPrefKey) / sizeof(kPrefKey[0]));
 static_assert(sizeof(kPrefKey) / sizeof(kPrefKey[0]) == sizeof(kPrefDef) / sizeof(kPrefDef[0]),
               "every pref key needs a default");
@@ -8845,7 +8859,7 @@ static int pref_clamp_key(const std::string& key, int v) {
         return v;
     }
     if (key == "show_grid" || key == "snap" || key == "autosave" || key == "fullscreen" || key == "export_used" || key == "export_open_folder" || key == "export_console" || key == "vsync" || key == "hd" || key == "aa" || key == "shadows" || key == "fog" || key == "filament" ||
-        key == "pp_bloom" || key == "pp_ao" || key == "pp_grade")
+        key == "pp_bloom" || key == "pp_ao" || key == "pp_grade" || key == "refl_sky" || key == "refl_ssr")
         return v != 0 ? 1 : 0;
     {
         struct Range { const char* key; int lo, hi; };
@@ -8853,6 +8867,7 @@ static int pref_clamp_key(const std::string& key, int v) {
             { "aa_mode", 0, 2 }, { "pp_bloom_str", 0, 100 }, { "pp_ao_radius", 5, 500 },
             { "pp_ao_str", 0, 300 }, { "pp_tone", 0, 5 }, { "pp_exposure", -30, 30 },
             { "pp_contrast", 0, 200 }, { "pp_saturation", 0, 200 }, { "pp_vignette", 0, 100 },
+            { "refl_ssr_dist", 1, 50 },
         };
         for (const Range& r : kRanges) {
             if (key == r.key) return v < r.lo ? r.lo : (v > r.hi ? r.hi : v);
@@ -8932,6 +8947,9 @@ static void pref_apply_key(const std::string& key, int v) {
     else if (key == "pp_contrast") g_ppContrast = v;
     else if (key == "pp_saturation") g_ppSaturation = v;
     else if (key == "pp_vignette") g_ppVignette = v;
+    else if (key == "refl_sky") g_reflSky = v;
+    else if (key == "refl_ssr") g_reflSsr = v;
+    else if (key == "refl_ssr_dist") g_reflSsrDist = v;
 }
 
 static void pref_write() {
@@ -8995,7 +9013,8 @@ static const char* kGamePrefKey[] = {
     "fog", "fog_r", "fog_g", "fog_b", "fog_dist",
     "aa_mode",
     "pp_bloom", "pp_bloom_str", "pp_ao", "pp_ao_radius", "pp_ao_str",
-    "pp_grade", "pp_tone", "pp_exposure", "pp_contrast", "pp_saturation", "pp_vignette"
+    "pp_grade", "pp_tone", "pp_exposure", "pp_contrast", "pp_saturation", "pp_vignette",
+    "refl_sky", "refl_ssr", "refl_ssr_dist"
 };
 static const int kGamePrefCount = (int)(sizeof(kGamePrefKey) / sizeof(kGamePrefKey[0]));
 

@@ -202,7 +202,7 @@ Older versions still load.
 - **Project panel:** scenes, prefabs, assets, scripts and blueprints, with a
   built-in script editor.
 - **Settings:** display, VSync, anti-aliasing, renderer, post-processing,
-  UI scale, autosave, extensions.
+  reflections, UI scale, autosave, extensions.
 
 ### 3D
 
@@ -218,6 +218,7 @@ the Inspector.
 - **Right-click > Create > 3D Object** adds:
   - shapes: Cube, Sphere, Cylinder, Capsule, Model (.obj)
   - lights: Directional, Point, Spot, Ambient
+  - reflection: Mirror, Reflection Probe
 - Navigation:
   - Hold the right mouse button to look around, with WASD/QE to fly.
   - Alt+drag orbits, middle-drag pans, the wheel zooms, and F frames the
@@ -237,6 +238,19 @@ the Inspector.
   settings: Play and exported games use them too. Every effect starts off.
   The 2D UI and HUD are drawn in a separate Filament view, so post-processing
   never changes them.
+- **Reflections** (Filament only). How shiny a surface looks comes from its
+  Roughness and Metallic (Inspector > Materials), and plain objects now use
+  those too.
+  - **Sky reflections** and **screen-space reflections** are switches in
+    Settings > Graphics > Reflections. Both start off.
+  - A **Reflection Probe** captures the scene around it when the scene loads,
+    and again when you press **Bake** in its Inspector (or call
+    `refl_probe_bake()` from a script). Shiny surfaces then reflect that
+    capture instead of the sky. Only the first probe in a scene is used, and
+    it is invisible in Play.
+  - A **Mirror** is a framed pane whose front (+Z) face shows a live
+    reflection. At most four mirrors on screen get one, nearest first; any
+    others show the sky or probe.
 
 ## Scripting
 

@@ -286,6 +286,18 @@ static bool fil_shape(const Entity& e, float* shape, int* kind, const Model** mo
     float w = (float)e.w, h = (float)e.h, d = (float)depth_of(e);
     if (w <= 0 || h <= 0) return false;
     float sx, sy, sz;
+    if (e.kind == "reflection_probe") {
+        /* Editor marker: a small chrome ball where the probe captures from. */
+        float t[16], sc[16];
+        fil_ident(t); fil_ident(sc);
+        t[12] = (e.x + w * 0.5f) * kUnit;
+        t[13] = -(e.y + h * 0.5f) * kUnit;
+        t[14] = -e.z * kUnit;
+        sc[0] = sc[5] = sc[10] = 0.6f;
+        fil_mul(shape, t, sc);
+        *kind = 2;
+        return true;
+    }
     if (e.kind == "sphere") {
         float dm = std::min(w, h) * kUnit;
         sx = sy = sz = dm;
@@ -359,6 +371,33 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
     float c2 = std::sqrt(shape[8] * shape[8] + shape[9] * shape[9] + shape[10] * shape[10]);
     int cast = (!outline && a >= 250 && g_shadows && !fil_is_floor(c0, c1, c2)) ? 1 : 0;
     int mode = outline ? 2 : 0;
+    if (!outline && e.kind == "reflection_probe") {
+        /* Editor only (layer 2), so the probe never captures its own marker. */
+        if (p_fb_mat_params) p_fb_mat_params(0.04f, 1.f, 1.f, 1.f, 0.f);
+        if (p_fb_layer) p_fb_layer(2);
+        p_fb_prim(2, shape, 240, 240, 244, 255, 0, 0);
+        if (p_fb_layer) p_fb_layer(1);
+        return;
+    }
+    if (!outline && e.kind == "mirror") {
+        /* A frame in the object's color, with the glass on its front (+z) face,
+           inset by a 6 px border. */
+        if (p_fb_mat_params) p_fb_mat_params(0.45f, 0.f, 1.f, 1.f, 0.f);
+        p_fb_prim(1, shape, r, g, b, 255, cast, 0);
+        if (p_fb_mirror) {
+            float bx = e.w > 24 ? 1.f - 12.f / (float)e.w : 0.5f;
+            float by = e.h > 24 ? 1.f - 12.f / (float)e.h : 0.5f;
+            float dz = std::max(c2, 1e-3f);
+            float loc[16], glass[16];
+            fil_ident(loc);
+            loc[0] = 0.5f * bx;
+            loc[5] = 0.5f * by;
+            loc[14] = 0.5f + 0.004f / dz;
+            fil_mul(glass, shape, loc);
+            p_fb_mirror(glass, 235, 238, 242);
+        }
+        return;
+    }
     const MapImg* baseM = nullptr;
     const MapImg* nrmM = nullptr;
     const MapImg* metalM = nullptr;
@@ -626,8 +665,23 @@ static void fil_post() {
         grade ? g_ppSaturation / 100.f : 1.f,
         grade ? g_ppVignette / 100.f : 0.f,
         (float)g_aaMode,
+        g_reflSky ? 1.f : 0.f,
+        g_reflSsr ? 1.f : 0.f,
+        (float)g_reflSsrDist,
     };
     p_fb_post(v, (int)(sizeof(v) / sizeof(v[0])));
+}
+
+/* The first shown reflection probe in the scene, or none. */
+static void fil_probe() {
+    if (!p_fb_probe) return;
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        const Entity& e = g.entities[s];
+        if (!e.active || e.kind != "reflection_probe" || !entity_shown(s)) continue;
+        p_fb_probe(1, (e.x + e.w * 0.5f) * kUnit, -(e.y + e.h * 0.5f) * kUnit, -e.z * kUnit, g_probeSerial);
+        return;
+    }
+    p_fb_probe(0, 0, 0, 0, 0);
 }
 
 static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
@@ -639,6 +693,7 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
                C.up.x, C.up.y, C.up.z, (float)fov, aspect, w, h, br, bg, bb,
                g_aa, g_shadows, g_fog, g_fogR, g_fogG, g_fogB, dist);
     fil_post();
+    fil_probe();
     fil_sky_submit();
     fil_lights();
     return 1;

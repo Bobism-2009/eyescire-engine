@@ -7564,6 +7564,38 @@ fn inspector_draw_one(s: int) {
         }
     }
 
+    if (ent_kind(s) == "reflection_probe" || ent_kind(s) == "mirror") {
+        yy = insp_module(x, yy, w, "refl", "Reflection");
+        if (insp_mod_open == 1) {
+            if (ent_kind(s) == "reflection_probe") {
+                if (ui_button_primary(rect(x, yy, w, 28), "Bake") == 1) refl_probe_bake();
+                yy = yy + 36;
+            }
+            th_font(11);
+            if (ent_kind(s) == "reflection_probe") {
+                draw_text(x, yy - 4, "Captures what is around it when", col_text_dim());
+                yy = yy + 16;
+                draw_text(x, yy - 4, "the scene loads and on Bake.", col_text_dim());
+                yy = yy + 16;
+                draw_text(x, yy - 4, "Only the first probe is used.", col_text_dim());
+                yy = yy + 18;
+            } else {
+                draw_text(x, yy - 4, "The front (+Z) face reflects.", col_text_dim());
+                yy = yy + 16;
+                draw_text(x, yy - 4, "Color sets the frame.", col_text_dim());
+                yy = yy + 16;
+                draw_text(x, yy - 4, "4 mirrors on screen at most", col_text_dim());
+                yy = yy + 16;
+                draw_text(x, yy - 4, "show a live reflection.", col_text_dim());
+                yy = yy + 18;
+            }
+            draw_text(x, yy - 4, "Needs Filament.", col_text_dim());
+            yy = yy + 18;
+            th_font(14);
+            yy = yy + 8;
+        }
+    }
+
     yy = insp_module(x, yy, w, "cam", "Camera");
     if (insp_mod_open == 1) {
     if (ent_camera(s) == 1) {
@@ -8514,6 +8546,8 @@ fn viewport_draw_grid() {
 fn ent_is_empty(slot: int): int {
     if (slot < 0) return 0;
     if (ent_kind(slot) == "empty") return 1;
+    /* a point in space, picked and moved like an empty */
+    if (ent_kind(slot) == "reflection_probe") return 1;
     return 0;
 }
 
@@ -10756,6 +10790,8 @@ fn view3d_draw_meshes(show_cameras: int) {
     let i: int = ent_iter_next(0);
     while (i >= 0) {
         if (ent_is_mesh3d(i) == 1 && ent_shown(i) == 1) r3d_entity(i);
+        /* the probe's chrome ball is an editor marker, gone in Play */
+        if (ent_kind(i) == "reflection_probe" && ent_shown(i) == 1 && viewport_mode != "play") r3d_entity(i);
         i = ent_iter_next(i + 1);
     }
     if (show_cameras == 0) return;
@@ -13366,7 +13402,7 @@ fn cm_draw_3d_submenu(): int {
 
     let dw: int = 180;
     let item_h: int = 22;
-    let dh: int = 6 + item_h * 11 + 26 + 6;
+    let dh: int = 6 + item_h * 13 + 26 * 2 + 6;
 
     let rx: int = context_sub2_x;
     let ry: int = context_sub2_y;
@@ -13379,6 +13415,33 @@ fn cm_draw_3d_submenu(): int {
     context_sub2box_h = dh;
 
     chrome_popup(rect(rx, ry, dw, dh));
+
+    /* reflections: the third group, under the lights */
+    let fy: int = ry + 4 + item_h * 11 + 26;
+    chrome_hsep(rx + 8, fy + 5, dw - 16);
+    th_caption(rx + 12, fy + 11, "REFLECTION");
+    let fhover: int = 0;
+    if (point_in_rect(mx, my, rect(rx, fy, dw, 26))) fhover = 1;
+    fy = fy + 26;
+    let mrow: Rect = rect(rx + 2, fy, dw - 4, item_h);
+    if (point_in_rect(mx, my, mrow)) fhover = 1;
+    if (menu_item(mrow.x, mrow.y, mrow.w, "Mirror", "") == 1) {
+        let mcx: int = cm_spawn_x();
+        let mcy: int = cm_spawn_y();
+        context_menu_close();
+        cm_finish_create(spawn_mirror_at(mcx, mcy));
+        return 1;
+    }
+    fy = fy + item_h;
+    let rrow: Rect = rect(rx + 2, fy, dw - 4, item_h);
+    if (point_in_rect(mx, my, rrow)) fhover = 1;
+    if (menu_item(rrow.x, rrow.y, rrow.w, "Reflection Probe", "") == 1) {
+        let rcx: int = cm_spawn_x();
+        let rcy: int = cm_spawn_y();
+        context_menu_close();
+        cm_finish_create(spawn_probe_at(rcx, rcy));
+        return 1;
+    }
 
     /* lights: the second group, under the shapes */
     let lkinds  = ["light_directional", "light_point", "light_spot", "light_ambient"];
@@ -13442,6 +13505,7 @@ fn cm_draw_3d_submenu(): int {
         return 1;
     }
     if (lhover == 1) any_hover = 1;
+    if (fhover == 1) any_hover = 1;
     return any_hover;
 }
 
@@ -15124,6 +15188,44 @@ fn spawn_light_at(kind: string, x_screen: int, y_screen: int): int {
     }
     if (kind == "light_spot") ent_set_light_range(s, 600);
     if (scene_render3d() == 0) eng_log("[3d] tip: lights only show in 3D scenes (Inspector, nothing selected: Rendering 3D)");
+    return s;
+}
+
+/* Mirror: a thin frame whose front (+z, the side the default camera sees)
+   reflects. 6 x 8 world units, 1/4 unit deep. */
+fn spawn_mirror_at(x_screen: int, y_screen: int): int {
+    spawn_locate(x_screen, y_screen);
+    let ew: int = 192;
+    let eh: int = 256;
+    let wx: int = spawn_wx - ew / 2;
+    let wy: int = spawn_wy - eh / 2;
+    let s: int = ent_create("mirror", "Mirror", wx, wy, ew, eh, 90, 92, 98);
+    if (s < 0) return s;
+    ent_set_depth(s, 8);
+    let sz: int = spawn_wz - 4;
+    if (view3d_active() == 1) ent_set_z(s, sz);
+    if (scene_render3d() == 0) eng_log("[3d] tip: mirrors only show in 3D scenes (Inspector, nothing selected: Rendering 3D)");
+    return s;
+}
+
+/* Reflection probe: shiny surfaces reflect the scene as seen from here.
+   Only the first one in a scene is used. */
+fn spawn_probe_at(x_screen: int, y_screen: int): int {
+    spawn_locate(x_screen, y_screen);
+    let had: int = 0;
+    let i: int = ent_iter_next(0);
+    while (i >= 0) {
+        if (ent_kind(i) == "reflection_probe") had = 1;
+        i = ent_iter_next(i + 1);
+    }
+    let wx: int = spawn_wx - 16.0;
+    let wy: int = spawn_wy - 16.0;
+    let s: int = ent_create("reflection_probe", "Reflection Probe", wx, wy, 32, 32, 220, 224, 232);
+    if (s < 0) return s;
+    let pz: int = spawn_wz;
+    ent_set_z(s, pz);
+    if (had == 1) eng_log("[3d] this scene already has a reflection probe; only the first one is used");
+    if (scene_render3d() == 0) eng_log("[3d] tip: reflection probes only work in 3D scenes (Inspector, nothing selected: Rendering 3D)");
     return s;
 }
 
@@ -19110,6 +19212,10 @@ fn settings_value_text(v: int, fmt: int): string {
         let whole: int = a / 10;
         return sign + whole + "." + (a - whole * 10) + " EV";
     }
+    if (fmt == 3) {
+        if (v == 1) return "1 unit";
+        return "" + v + " units";
+    }
     let whole2: int = v / 100;
     let frac: int = v - whole2 * 100;
     let fs: string = "" + frac;
@@ -19252,6 +19358,27 @@ fn settings_post_section(x: int, y: int, w: int): int {
     return y;
 }
 
+fn settings_refl_section(x: int, y: int, w: int): int {
+    y = settings_hint(x, y, w, "Off until you turn them on. Smooth or metal objects (Inspector, Materials) show them most.");
+    y = y + 12;
+    settings_onoff(x, y, w, "Sky reflections", "refl_sky", 0);
+    y = y + 36;
+    y = settings_hint(x, y, w, "Shiny surfaces reflect the sky, or the background color when there is no sky.");
+    y = y + 12;
+    settings_onoff(x, y, w, "Screen-space reflections", "refl_ssr", 0);
+    y = y + 36;
+    y = settings_hint(x, y, w, "Shiny surfaces also reflect the objects on screen. Works best with TAA.");
+    if (pref_int("refl_ssr", 0) == 1) {
+        settings_slider(x, y, w, "Ray length", "refl_ssr_dist", 10, 1, 50, 3);
+        y = y + 36;
+        y = settings_hint(x, y, w, "How far a reflection reaches, in world units. One unit is 32 px.");
+    }
+    y = y + 12;
+    y = settings_hint(x, y, w, "Create > 3D Object also has a Mirror and a Reflection Probe, which reflects the scene around it.");
+    y = y + 14;
+    return y;
+}
+
 fn settings_page_graphics(x: int, y: int, w: int) {
     let use3d: int = project_uses_3d();
     let head: string = "Play resolution and the game window";
@@ -19285,6 +19412,13 @@ fn settings_page_graphics(x: int, y: int, w: int) {
         y = y + 14;
     } else {
         y = settings_post_section(x, y, w);
+    }
+    y = chrome_section(x, y, w, "REFLECTIONS");
+    if (pref_int("filament", 1) == 0) {
+        y = settings_hint(x, y, w, "Reflections need Filament. Turn it on above.");
+        y = y + 14;
+    } else {
+        y = settings_refl_section(x, y, w);
     }
     }
     y = chrome_section(x, y, w, "PLAY WINDOW");
