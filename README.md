@@ -366,8 +366,3 @@ Cursor config (`.cursor/mcp.json`):
 ```
 
 Start the editor first; the MCP server connects to it when it is called.
-
-## Roadmap
-
-`Eyescire Engine Updates.txt` tracks planned features. Finished items are
-marked with ✔.
