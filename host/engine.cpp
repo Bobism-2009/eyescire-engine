@@ -510,7 +510,7 @@ static int g_forestRevSeq = 0;
    Kept in step with the generator in host/filament_trees.inl. */
 static const float kTreeNatH[5] = { 16.f, 23.f, 20.f, 2.4f, 1.4f };
 static const float kTreeNatW[5] = { 15.f, 11.f, 11.f, 4.2f, 3.3f };
-static const float kTreeTrunkR[5] = { 0.55f, 0.47f, 0.33f, 0.f, 0.f };
+static const float kTreeTrunkR[5] = { 0.77f, 0.6f, 0.44f, 0.f, 0.f };
 
 static float forest_hash(int x, int y, int s) {
     uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)s * 2246822519u;

@@ -55,6 +55,7 @@
 #include <deque>
 #include <utility>
 #include <vector>
+#include <thread>
 
 using namespace filament;
 using namespace filament::math;

@@ -238,7 +238,7 @@ static ShapeRefC jolt_make_shape(const Entity& e, float ppm) {
     if (e.kind == "tree") {
         /* the trunk only: a cylinder up the middle of the box, from the
            ground to where the crown starts, so nothing rests on the crown */
-        static const float kTrunk[5] = { 0.034f, 0.021f, 0.017f, 0.f, 0.f };
+        static const float kTrunk[5] = { 0.048f, 0.026f, 0.022f, 0.f, 0.f };
         float rad = (float)h * kTrunk[std::clamp(e.treeSpecies, 0, 4)] / ppm;
         float halfH = (float)h * 0.35f / ppm;
         if (rad < 0.05f) rad = 0.05f;

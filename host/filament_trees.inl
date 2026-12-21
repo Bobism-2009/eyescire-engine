@@ -40,72 +40,38 @@ const TreeSpec kTreeSpec[kTreeSpecies] = {
 
 /* ---- shader ---------------------------------------------------------------- */
 
-/* Shared by the shader and (ported by hand below) the CPU billboard drawer:
-   the shapes on a leaf card. Returns 1 for a leaf, 2 for a twig or stem,
-   0 for nothing; rnd is a number per leaf, vein 0 at the midrib .. 1 at the
-   edge. Leaves whose number is under drop have fallen. */
-const char* kTreeLeafGlsl =
+/* Needles (type 1) and fern fronds (type 2) are too fine for the leaf atlas
+   and cheap to work out, so the shader draws them itself (cpu_leaf below is
+   the same for the billboards). 1 needle or leaflet, 2 stem, 0 nothing. */
+const char* kTreeThinGlsl =
     "float tH(float x) { return fract(sin(x * 12.9898) * 43758.5453); }"
-    "float tLeaf(vec2 uv, float type, float r, float drop, out float rnd, out float vein) {"
+    "float tThin(vec2 uv, float type, float r, out float rnd, out float vein) {"
     "  rnd = 0.0; vein = 1.0;"
-    "  if (type > 4.5 || type < 0.5 || (type > 2.5 && type < 3.5)) {"
-    /* broadleaf clusters: oak (lobed), birch (small, toothed), bush */
-    "    vec2 p = uv * 2.0 - 1.0;"
-    "    float nL = 7.0; float len = 0.62; float wid = 0.40; float lobe = 0.35;"
-    "    if (type > 2.5 && type < 3.5) { nL = 9.0; len = 0.44; wid = 0.55; lobe = 0.0; }"
-    "    if (type > 4.5) { nL = 8.0; len = 0.52; wid = 0.46; lobe = 0.0; }"
-    "    float hit = 0.0;"
-    "    for (int k = 0; k < 9; ++k) {"
-    "      float fk = float(k);"
-    "      if (fk >= nL) break;"
-    "      float lr = tH(r * 31.0 + fk * 7.7);"
-    "      if (lr < drop) continue;"
-    "      float hk = tH(r * 17.0 + fk * 3.1);"
-    "      float a = fk * 2.39996 + r * 6.2832;"
-    "      vec2 dir = vec2(cos(a), sin(a));"
-    "      float L = len * (0.75 + 0.35 * hk);"
-    "      vec2 q = p - dir * 0.08;"
-    "      q = vec2(dot(q, dir), dot(q, vec2(-dir.y, dir.x)));"
-    "      float t = q.x / L;"
-    "      if (t <= 0.0 || t >= 1.0) continue;"
-    "      float hw = wid * L * pow(sin(3.14159 * pow(t, 0.85)), 0.9);"
-    "      hw *= 1.0 + lobe * (abs(sin(t * 14.137)) - 0.5);"
-    "      if (type > 2.5 && type < 3.5) hw *= 1.0 + 0.08 * sin(t * 40.0);"
-    "      if (abs(q.y) < hw) { hit = 1.0; rnd = lr; vein = abs(q.y) / max(hw, 1e-4); }"
-    "    }"
-    "    return hit;"
-    "  }"
+    "  float x = uv.x * 2.0 - 1.0; float y = uv.y; float s = abs(x);"
     "  if (type < 1.5) {"
-    /* pine: a twig with needles leaning forward on both sides */
-    "    float x = uv.x * 2.0 - 1.0; float y = uv.y; float s = abs(x);"
     "    if (s < 0.035 && y > 0.02 && y < 0.98) { rnd = 0.5; return 2.0; }"
-    "    float yy = y - s * 0.45;"
-    "    float j = floor(yy * 22.0); float f = fract(yy * 22.0);"
     "    float reach = 0.92 * (0.55 + 0.45 * sin(3.14159 * clamp(y, 0.0, 1.0)));"
-    "    if (s > 0.03 && s < reach && abs(f - 0.5) < 0.16 && tH(j * 1.7 + sign(x) * 50.0 + r * 9.0) > 0.12) {"
-    "      rnd = tH(j * 3.3 + r * 5.0); vein = s / reach; return 1.0;"
+    "    if (s < 0.03 || s > reach) return 0.0;"
+    "    for (int k = 0; k < 2; ++k) {"
+    "      float fk = float(k);"
+    "      float yy = y - s * (0.45 - 0.22 * fk) + fk * 0.017;"
+    "      float j = floor(yy * 30.0); float f = fract(yy * 30.0);"
+    "      float rk = reach * (1.0 - 0.18 * fk);"
+    "      if (s < rk && abs(f - 0.5) < 0.17 && tH(j * 1.7 + sign(x) * 50.0 + r * 9.0 + fk * 13.0) > 0.1) {"
+    "        rnd = tH(j * 3.3 + r * 5.0 + fk * 7.0); vein = s / rk; return 1.0;"
+    "      }"
     "    }"
     "    return 0.0;"
     "  }"
-    "  if (type < 2.5) {"
-    /* fern frond: a stem with paired leaflets, widest a third of the way out */
-    "    float x = uv.x * 2.0 - 1.0; float y = uv.y; float s = abs(x);"
-    "    if (s < 0.03 * (1.0 - 0.7 * y) && y < 0.97) { rnd = 0.5; return 2.0; }"
-    "    if (y < 0.06) return 0.0;"
-    "    float env = pow(sin(3.14159 * clamp(y * 1.05, 0.0, 1.0)), 0.7);"
-    "    float sx = s / max(env, 1e-3);"
-    "    if (sx >= 1.0) return 0.0;"
-    "    float yy = y * 18.0 - sx * 1.2;"
-    "    float f = fract(yy);"
-    "    float hw = 0.40 * pow(1.0 - sx, 0.5);"
-    "    if (abs(f - 0.5) < hw) { rnd = tH(floor(yy) * 2.1 + r * 7.0); vein = sx; return 1.0; }"
-    "    return 0.0;"
-    "  }"
-    /* type 4: one loose leaf */
-    "  vec2 p = uv * 2.0 - 1.0;"
-    "  float t = (p.y + 1.0) * 0.5;"
-    "  float hw = 0.45 * sin(3.14159 * pow(t, 0.85));"
-    "  if (abs(p.x) < hw) { rnd = r; vein = abs(p.x) / max(hw, 1e-4); return 1.0; }"
+    "  if (s < 0.03 * (1.0 - 0.7 * y) && y < 0.97) { rnd = 0.5; return 2.0; }"
+    "  if (y < 0.06) return 0.0;"
+    "  float env = pow(sin(3.14159 * clamp(y * 1.05, 0.0, 1.0)), 0.7);"
+    "  float sx = s / max(env, 1e-3);"
+    "  if (sx >= 1.0) return 0.0;"
+    "  float yy = y * 18.0 - sx * 1.2;"
+    "  float f = fract(yy);"
+    "  float hw = 0.40 * pow(1.0 - sx, 0.5);"
+    "  if (abs(f - 0.5) < hw) { rnd = tH(floor(yy) * 2.1 + r * 7.0); vein = sx; return 1.0; }"
     "  return 0.0;"
     "}";
 
@@ -142,13 +108,20 @@ const char* kTreeColorGlsl =
     "vec3 tBark(float type, vec2 uv, float hy, out float hgt, out float rough) {"
     "  rough = 0.9;"
     "  if (type < 0.5 || type > 2.5) {"
-    "    float n = sNoise2(vec2(uv.x * 0.7, uv.y * 0.6));"
-    "    float r = abs(fract(uv.x + n * 0.6 + sNoise2(uv * vec2(0.3, 2.0)) * 0.25) - 0.5) * 2.0;"
-    "    float plates = smoothstep(0.35, 0.65, sNoise2(uv * vec2(2.0, 3.5)));"
-    "    hgt = (1.0 - pow(r, 0.6)) * (0.6 + 0.4 * plates);"
-    "    vec3 c = mix(vec3(0.03, 0.025, 0.02), vec3(0.12, 0.095, 0.072), hgt);"
-    "    float lich = smoothstep(0.62, 0.8, sNoise2(uv * 0.9 + 11.0));"
-    "    c = mix(c, vec3(0.16, 0.17, 0.12), lich * 0.6 * hgt);"
+    "    float n = sNoise2(vec2(uv.x * 0.7, uv.y * 0.35));"
+    "    float r = abs(fract(uv.x + n * 0.8 + sNoise2(uv * vec2(0.35, 1.2)) * 0.3) - 0.5) * 2.0;"
+    "    float plates = smoothstep(0.3, 0.7, sNoise2(uv * vec2(1.6, 2.4)));"
+    "    float bands = smoothstep(0.55, 0.75, sNoise2(vec2(uv.x * 2.5, uv.y * 5.0)));"
+    "    hgt = (1.0 - pow(r, 0.45)) * (0.55 + 0.45 * plates) * (1.0 - 0.6 * bands * (1.0 - r));"
+    "    hgt += 0.12 * (sNoise2(uv * vec2(9.0, 7.0)) - 0.5) * hgt;"
+    "    hgt = clamp(hgt, 0.0, 1.0);"
+    "    float tint = sNoise2(uv * 0.4 + 5.0);"
+    "    vec3 hi = mix(vec3(0.17, 0.145, 0.12), vec3(0.23, 0.21, 0.18), tint);"
+    "    vec3 c = mix(vec3(0.03, 0.025, 0.02), hi, smoothstep(-0.05, 0.5, hgt));"
+    "    float lich = smoothstep(0.6, 0.78, sNoise2(uv * 0.9 + 11.0));"
+    "    c = mix(c, vec3(0.20, 0.21, 0.16), lich * 0.55 * smoothstep(0.3, 0.8, hgt));"
+    "    float moss = (1.0 - smoothstep(0.02, 0.22, hy)) * smoothstep(0.35, 0.65, sNoise2(uv * 0.6 + 2.0));"
+    "    c = mix(c, vec3(0.05, 0.08, 0.02), moss * 0.8);"
     "    if (type > 2.5) { c = mix(vec3(0.05, 0.045, 0.035), vec3(0.13, 0.11, 0.085), hgt); hgt *= 0.4; }"
     "    if (type > 3.5) { c = vec3(0.06, 0.09, 0.03); hgt = 0.0; }"
     "    return c;"
@@ -163,10 +136,13 @@ const char* kTreeColorGlsl =
     "      vec2 pt = o + vec2(sHash2(ci + o), sHash2(ci + o + 7.3)) * 0.8 + 0.1;"
     "      dmin = min(dmin, length(pt - cf));"
     "    }"
-    "    float crack = smoothstep(0.08, 0.3, 0.55 - dmin * 0.5 + sNoise2(g * 3.0) * 0.1);"
-    "    hgt = crack;"
-    "    vec3 c = mix(vec3(0.03, 0.018, 0.012), vec3(0.20, 0.09, 0.05), crack);"
-    "    c = mix(c, vec3(0.32, 0.15, 0.07), smoothstep(0.45, 0.8, hy) * 0.7);"
+    "    float crack = smoothstep(0.06, 0.32, 0.55 - dmin * 0.5 + sNoise2(g * 3.0) * 0.12);"
+    "    float flake = 0.15 * sNoise2(g * 7.0);"
+    "    hgt = clamp(crack * (0.85 + flake), 0.0, 1.0);"
+    "    vec3 plate = mix(vec3(0.12, 0.085, 0.065), vec3(0.19, 0.14, 0.105), sNoise2(g * 1.3));"
+    "    plate = mix(plate, vec3(0.16, 0.16, 0.15), smoothstep(0.55, 0.8, sNoise2(g * 0.7 + 4.0)) * 0.5);"
+    "    vec3 c = mix(vec3(0.016, 0.011, 0.008), plate, crack);"
+    "    c = mix(c, vec3(0.30, 0.14, 0.07) * mix(0.6, 1.0, crack), smoothstep(0.55, 0.85, hy) * 0.75);"
     "    return c;"
     "  }"
     /* birch: white with dark dashes, darker and fissured near the ground */
@@ -283,7 +259,7 @@ Material* make_tree_mat() {
         "  material.tv1 = vec4(ao, ltype, wv, lowerEdge);"
         "  material.tv2 = vec4(barkK, irand, P.y / max(materialParams.shape.x, 0.01), mode);"
         "}";
-    std::string f = std::string(kScatterNoise) + kTreeLeafGlsl + kTreeColorGlsl +
+    std::string f = std::string(kScatterNoise) + kTreeThinGlsl + kTreeColorGlsl +
         "void material(inout MaterialInputs material) {"
         "  float mode = variable_tv2.w;"
         "  float nz = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));"
@@ -317,16 +293,31 @@ Material* make_tree_mat() {
         "    vec2 buv = vec2(variable_tv0.x * variable_tv2.x, variable_tv0.y * 2.2);"
         "    float h0; float h1; float h2; float rr;"
         "    vec3 c = tBark(materialParams.sp.x, buv, variable_tv2.z, h0, rr);"
-        "    tBark(materialParams.sp.x, buv + vec2(0.04, 0.0), variable_tv2.z, h1, rr);"
-        "    tBark(materialParams.sp.x, buv + vec2(0.0, 0.04), variable_tv2.z, h2, rr);"
-        "    material.normal = normalize(vec3((h0 - h2) * 3.0, (h0 - h1) * 3.0, 1.0));"
+        "    tBark(materialParams.sp.x, buv + vec2(0.03, 0.0), variable_tv2.z, h1, rr);"
+        "    tBark(materialParams.sp.x, buv + vec2(0.0, 0.03), variable_tv2.z, h2, rr);"
+        "    float px = max(length(fwidth(buv)), 1e-4);"
+        "    float bk = 14.0 * (1.0 - smoothstep(0.25, 1.2, px));"
+        "    material.normal = normalize(vec3((h0 - h2) * bk, (h0 - h1) * bk, 1.0));"
         "    prepareMaterial(material);"
         "    col = c; rough = rr; leafy = 0.0;"
-        "    ao *= mix(0.55, 1.0, h0);"
+        "    ao *= mix(0.35, 1.0, smoothstep(0.0, 0.5, h0));"
         "  } else {"
-        "    float rnd; float vein;"
-        "    float hit = tLeaf(variable_tv0.xy, variable_tv1.y, variable_tv0.w, mode > 1.5 ? 0.0 : drop, rnd, vein);"
-        "    if (hit < 0.5) discard;"
+        /* the leaf shapes come from the atlas: type is the row, the card's
+           number picks one of 16 columns */
+        "    float rnd; float vein; float hit;"
+        "    float ty = variable_tv1.y;"
+        "    if (ty > 0.5 && ty < 2.5) {"
+        "      hit = tThin(variable_tv0.xy, ty, variable_tv0.w, rnd, vein);"
+        "      if (hit < 0.5) discard;"
+        "    } else {"
+        "      float lv = floor(clamp(variable_tv0.w, 0.0, 0.999) * 16.0);"
+        "      vec2 luv = (vec2(lv, ty) + clamp(variable_tv0.xy, 0.004, 0.996)) / vec2(16.0, 6.0);"
+        "      vec4 lt = texture(materialParams_leaf, luv);"
+        "      if (lt.a < 0.5) discard;"
+        "      rnd = lt.g; vein = lt.b;"
+        "      hit = lt.r * 2.0 > lt.a ? 1.0 : 2.0;"
+        "    }"
+        "    if (hit < 1.5 && mode < 1.5 && rnd < drop) discard;"
         "    prepareMaterial(material);"
         "    if (hit > 1.5) { col = variable_tv1.y > 1.5 && variable_tv1.y < 2.5 ? vec3(0.05, 0.08, 0.025) : vec3(0.06, 0.04, 0.025); leafy = 0.3; }"
         "    else col = tLeafColor(mode > 1.5 ? 0.0 : pal, mode > 1.5 ? max(s, 0.5) : s, rnd, smoothstep(0.0, 0.25, vein), irand);"
@@ -365,6 +356,7 @@ Material* make_tree_mat() {
                    filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("imp0", backend::SamplerType::SAMPLER_2D)
         .parameter("imp1", backend::SamplerType::SAMPLER_2D)
+        .parameter("leaf", backend::SamplerType::SAMPLER_2D)
         .parameter("inst", backend::UniformType::FLOAT4)
         .parameter("cam", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("wind", backend::UniformType::FLOAT4)
@@ -383,14 +375,16 @@ Material* make_tree_mat() {
 float th1(float x) { float v = std::sin(x * 12.9898f) * 43758.5453f; return v - std::floor(v); }
 float fractf(float x) { return x - std::floor(x); }
 
-/* Same as tLeaf in the shader, with drop 0. */
-float cpu_leaf(float u, float v, float type, float r, float& rnd) {
+/* The leaf shapes on a card (drop 0). The shader reads them from the leaf
+   atlas this draws. vein: 0 at the midrib .. 1 at the edge. */
+float cpu_leaf(float u, float v, float type, float r, float& rnd, float* vein = nullptr) {
     rnd = 0.f;
+    if (vein) *vein = 1.f;
     if (type > 4.5f || type < 0.5f || (type > 2.5f && type < 3.5f)) {
         float px = u * 2.f - 1.f, py = v * 2.f - 1.f;
-        float nL = 7.f, len = 0.62f, wid = 0.40f, lobe = 0.35f;
-        if (type > 2.5f && type < 3.5f) { nL = 9.f; len = 0.44f; wid = 0.55f; lobe = 0.f; }
-        if (type > 4.5f) { nL = 8.f; len = 0.52f; wid = 0.46f; lobe = 0.f; }
+        float nL = 11.f, len = 0.62f, wid = 0.42f, lobe = 0.35f;
+        if (type > 2.5f && type < 3.5f) { nL = 12.f; len = 0.46f; wid = 0.55f; lobe = 0.f; }
+        if (type > 4.5f) { nL = 11.f; len = 0.52f; wid = 0.46f; lobe = 0.f; }
         float hit = 0.f;
         for (int k = 0; k < (int)nL; ++k) {
             float fk = (float)k;
@@ -399,27 +393,33 @@ float cpu_leaf(float u, float v, float type, float r, float& rnd) {
             float a = fk * 2.39996f + r * 6.2832f;
             float dx = std::cos(a), dy = std::sin(a);
             float L = len * (0.75f + 0.35f * hk);
-            float qx0 = px - dx * 0.08f, qy0 = py - dy * 0.08f;
+            float off = 0.04f + 0.12f * th1(r * 5.3f + fk * 1.9f); float qx0 = px - dx * off, qy0 = py - dy * off;
             float qx = qx0 * dx + qy0 * dy, qy = -qx0 * dy + qy0 * dx;
             float t = qx / L;
             if (t <= 0.f || t >= 1.f) continue;
             float hw = wid * L * std::pow(std::sin(3.14159f * std::pow(t, 0.85f)), 0.9f);
             hw *= 1.f + lobe * (std::abs(std::sin(t * 14.137f)) - 0.5f);
             if (type > 2.5f && type < 3.5f) hw *= 1.f + 0.08f * std::sin(t * 40.f);
-            if (std::abs(qy) < hw) { hit = 1.f; rnd = lr; }
+            if (std::abs(qy) < hw) { hit = 1.f; rnd = lr; if (vein) *vein = std::abs(qy) / std::max(hw, 1e-4f); }
         }
         return hit;
     }
     if (type < 1.5f) {
         float x = u * 2.f - 1.f, y = v, s = std::abs(x);
         if (s < 0.035f && y > 0.02f && y < 0.98f) { rnd = 0.5f; return 2.f; }
-        float yy = y - s * 0.45f;
-        float j = std::floor(yy * 22.f), f = fractf(yy * 22.f);
         float reach = 0.92f * (0.55f + 0.45f * std::sin(3.14159f * std::clamp(y, 0.f, 1.f)));
         float sg = x > 0.f ? 1.f : (x < 0.f ? -1.f : 0.f);
-        if (s > 0.03f && s < reach && std::abs(f - 0.5f) < 0.16f && th1(j * 1.7f + sg * 50.f + r * 9.f) > 0.12f) {
-            rnd = th1(j * 3.3f + r * 5.f);
-            return 1.f;
+        if (s < 0.03f || s > reach) return 0.f;
+        for (int k = 0; k < 2; ++k) {
+            float fk = (float)k;
+            float yy = y - s * (0.45f - 0.22f * fk) + fk * 0.017f;
+            float j = std::floor(yy * 30.f), f = fractf(yy * 30.f);
+            float rk = reach * (1.f - 0.18f * fk);
+            if (s < rk && std::abs(f - 0.5f) < 0.17f && th1(j * 1.7f + sg * 50.f + r * 9.f + fk * 13.f) > 0.1f) {
+                rnd = th1(j * 3.3f + r * 5.f + fk * 7.f);
+                if (vein) *vein = s / rk;
+                return 1.f;
+            }
         }
         return 0.f;
     }
@@ -433,9 +433,14 @@ float cpu_leaf(float u, float v, float type, float r, float& rnd) {
         float yy = y * 18.f - sx * 1.2f;
         float f = fractf(yy);
         float hw = 0.40f * std::sqrt(1.f - sx);
-        if (std::abs(f - 0.5f) < hw) { rnd = th1(std::floor(yy) * 2.1f + r * 7.f); return 1.f; }
+        if (std::abs(f - 0.5f) < hw) { rnd = th1(std::floor(yy) * 2.1f + r * 7.f); if (vein) *vein = sx; return 1.f; }
         return 0.f;
     }
+    /* type 4: one loose leaf */
+    float px = u * 2.f - 1.f, py = v * 2.f - 1.f;
+    float t = (py + 1.f) * 0.5f;
+    float hw = 0.45f * std::sin(3.14159f * std::pow(std::clamp(t, 0.f, 1.f), 0.85f));
+    if (std::abs(px) < hw) { rnd = r; if (vein) *vein = std::abs(px) / std::max(hw, 1e-4f); return 1.f; }
     return 0.f;
 }
 
@@ -497,7 +502,7 @@ struct Grow {
         b.phase = phase;
         b.bw0 = bw0;
         b.bw1 = bw1;
-        b.barkK = std::max(3.f, std::round(6.2832f * r0 / 0.3f));
+        b.barkK = std::max(3.f, std::round(6.2832f * r0 / 0.11f));
         b.pts.push_back(p);
         b.rad.push_back(r0);
         for (int i = 1; i <= steps; ++i) {
@@ -545,7 +550,7 @@ struct Grow {
 void grow_oak(Grow& g, TreeSkel& sk) {
     sk.H = 9.f;
     float3 lean{ g.rf(-0.08f, 0.08f), 1.f, g.rf(-0.08f, 0.08f) };
-    TreeBranch trunk = g.branch({ 0, 0, 0 }, normalize(lean), g.rf(5.2f, 6.0f), 0.36f, 0.1f, 9, 0.07f, 0.02f, 0, 0.f, 0.f, 0.f);
+    TreeBranch trunk = g.branch({ 0, 0, 0 }, normalize(lean), g.rf(5.2f, 6.0f), 0.52f, 0.24f, 9, 0.07f, 0.02f, 0, 0.f, 0.f, 0.f);
     int limbs = 8 + (int)(g.rng.f() * 3);
     float azi = g.rf(0, 6.2832f);
     for (int i = 0; i < limbs; ++i) {
@@ -556,7 +561,7 @@ void grow_oak(Grow& g, TreeSkel& sk) {
         float3 dir = tilt(d, g.rf(0.7f, 1.2f), azi);
         float len = g.rf(3.6f, 4.6f) * (1.f - 0.5f * (t - 0.36f));
         float ph = g.rng.f();
-        TreeBranch limb = g.branch(p, dir, len, r * 0.62f, 0.04f, 7, 0.17f, 0.06f, 1, ph, 0.f, 0.4f);
+        TreeBranch limb = g.branch(p, dir, len, r * 0.7f, 0.06f, 7, 0.17f, 0.06f, 1, ph, 0.f, 0.4f);
         int subs = 5 + (int)(g.rng.f() * 3);
         float az2 = g.rf(0, 6.2832f);
         for (int k = 0; k < subs; ++k) {
@@ -566,7 +571,7 @@ void grow_oak(Grow& g, TreeSkel& sk) {
             float3 p2 = Grow::at(limb, t2, &r2, &d2);
             float3 dir2 = tilt(d2, g.rf(0.5f, 0.95f), az2);
             float bwb = 0.4f * t2;
-            TreeBranch sub = g.branch(p2, dir2, len * g.rf(0.42f, 0.55f), r2 * 0.6f, 0.02f, 5, 0.24f, 0.04f, 2,
+            TreeBranch sub = g.branch(p2, dir2, len * g.rf(0.42f, 0.55f), r2 * 0.66f, 0.025f, 5, 0.24f, 0.04f, 2,
                                       ph + g.rf(0.f, 0.15f), bwb, bwb + 0.35f);
             int tw = 4 + (int)(g.rng.f() * 2);
             for (int m = 0; m < tw; ++m) {
@@ -575,29 +580,29 @@ void grow_oak(Grow& g, TreeSkel& sk) {
                 float3 p3 = Grow::at(sub, t3, &r3, &d3);
                 float3 dir3 = tilt(d3, g.rf(0.45f, 0.9f), g.rf(0, 6.2832f));
                 float b3 = sub.bw0 + (sub.bw1 - sub.bw0) * t3;
-                TreeBranch tw3 = g.branch(p3, dir3, g.rf(0.5f, 0.8f), std::max(r3 * 0.55f, 0.012f), 0.008f, 2, 0.3f, 0.05f, 3,
+                TreeBranch tw3 = g.branch(p3, dir3, g.rf(0.5f, 0.8f), std::max(r3 * 0.6f, 0.016f), 0.009f, 2, 0.3f, 0.05f, 3,
                                           sub.phase, b3, std::min(b3 + 0.3f, 1.f));
-                g.leaves(tw3, 6, 0.8f, 0.f, 0.15f, 0.4f);
+                g.leaves(tw3, 9, 0.85f, 0.f, 0.05f, 0.4f);
             }
-            g.leaves(sub, 3, 0.72f, 0.f, 0.75f, 0.4f);
+            g.leaves(sub, 6, 0.8f, 0.f, 0.45f, 0.4f);
         }
     }
     /* the top of the trunk carries leaves too */
     TreeBranch top = sk.br[0];
-    g.leaves(top, 4, 0.8f, 0.f, 0.85f, 0.6f);
+    g.leaves(top, 8, 0.85f, 0.f, 0.75f, 0.6f);
 }
 
 void grow_pine(Grow& g, TreeSkel& sk) {
     sk.H = 13.f;
     float len = g.rf(12.2f, 13.2f);
     TreeBranch trunk = g.branch({ 0, 0, 0 }, normalize(float3{ g.rf(-0.03f, 0.03f), 1.f, g.rf(-0.03f, 0.03f) }),
-                                len, 0.28f, 0.02f, 14, 0.015f, 0.01f, 0, 0.f, 0.f, 0.f);
+                                len, 0.4f, 0.05f, 14, 0.015f, 0.01f, 0, 0.f, 0.f, 0.f);
     float y0 = g.rf(2.0f, 2.6f);
     float azi = g.rf(0, 6.2832f);
     auto needles = [&](const TreeBranch& b, float t0, float size) {
         float bl = 0.f;
         for (size_t i = 1; i < b.pts.size(); ++i) bl += length(b.pts[i] - b.pts[i - 1]);
-        int n = std::max(1, (int)std::round(bl * (1.f - t0) / (size * 0.4f)));
+        int n = std::max(1, (int)std::round(bl * (1.f - t0) / (size * 0.28f)));
         for (int k = 0; k < n; ++k) {
             float t = t0 + (1.f - t0) * (k + 0.5f) / n;
             float3 d;
@@ -635,7 +640,7 @@ void grow_pine(Grow& g, TreeSkel& sk) {
             float3 dir = normalize(float3{ std::cos(a), up * g.rf(0.8f, 1.2f), std::sin(a) });
             float bl = 3.2f * std::pow(1.f - t, 0.85f) + 0.35f;
             float ph = g.rng.f();
-            TreeBranch b = g.branch(p, dir, bl, std::max(r * 0.42f, 0.02f), 0.01f, 5, 0.08f, -0.06f - 0.06f * (1.f - t), 1,
+            TreeBranch b = g.branch(p, dir, bl, std::max(r * 0.36f, 0.035f), 0.012f, 5, 0.08f, -0.06f - 0.06f * (1.f - t), 1,
                                     ph, 0.f, 0.6f);
             int tw = std::max(2, (int)(bl * 2.8f));
             for (int k = 0; k < tw; ++k) {
@@ -648,9 +653,9 @@ void grow_pine(Grow& g, TreeSkel& sk) {
                 float b2 = 0.6f * t2;
                 TreeBranch sub = g.branch(p2, dir2, std::min(bl * 0.38f, 1.0f) * g.rf(0.7f, 1.1f), std::max(r2 * 0.5f, 0.01f), 0.006f,
                                           2, 0.08f, -0.08f, 2, ph, b2, std::min(b2 + 0.35f, 1.f));
-                needles(sub, 0.f, 0.7f);
+                needles(sub, 0.f, 0.78f);
             }
-            needles(b, 0.45f, 0.75f);
+            needles(b, 0.3f, 0.8f);
         }
     }
     /* a tuft at the top */
@@ -662,7 +667,7 @@ void grow_birch(Grow& g, TreeSkel& sk) {
     sk.H = 11.f;
     float len = g.rf(10.f, 11.f);
     TreeBranch trunk = g.branch({ 0, 0, 0 }, normalize(float3{ g.rf(-0.06f, 0.06f), 1.f, g.rf(-0.06f, 0.06f) }),
-                                len, 0.2f, 0.03f, 12, 0.05f, 0.01f, 0, 0.f, 0.f, 0.f);
+                                len, 0.28f, 0.06f, 12, 0.05f, 0.01f, 0, 0.f, 0.f, 0.f);
     int n = 18 + (int)(g.rng.f() * 6);
     float azi = g.rf(0, 6.2832f);
     for (int i = 0; i < n; ++i) {
@@ -673,7 +678,7 @@ void grow_birch(Grow& g, TreeSkel& sk) {
         float3 dir = tilt(d, g.rf(0.5f, 0.8f), azi);
         float bl = 2.7f * (1.f - 0.6f * (t - 0.3f)) + 0.3f;
         float ph = g.rng.f();
-        TreeBranch b = g.branch(p, dir, bl, r * 0.38f, 0.015f, 6, 0.14f, 0.0f, 1, ph, 0.f, 0.5f);
+        TreeBranch b = g.branch(p, dir, bl, r * 0.45f, 0.02f, 6, 0.14f, 0.0f, 1, ph, 0.f, 0.5f);
         int subs = 5 + (int)(g.rng.f() * 3);
         for (int k = 0; k < subs; ++k) {
             float t2 = 0.25f + 0.75f * (k + g.rf(0.f, 0.7f)) / subs;
@@ -684,12 +689,12 @@ void grow_birch(Grow& g, TreeSkel& sk) {
             /* thin twigs that hang */
             TreeBranch sub = g.branch(p2, dir2, bl * g.rf(0.45f, 0.65f), std::max(r2 * 0.5f, 0.01f), 0.006f, 4, 0.12f, -0.22f, 2,
                                       ph, b2, std::min(b2 + 0.45f, 1.f));
-            g.leaves(sub, 11, 0.62f, 3.f, 0.15f, 0.2f);
+            g.leaves(sub, 15, 0.68f, 3.f, 0.08f, 0.2f);
         }
-        g.leaves(b, 3, 0.55f, 3.f, 0.8f, 0.2f);
+        g.leaves(b, 6, 0.6f, 3.f, 0.55f, 0.2f);
     }
     TreeBranch topB = sk.br[0];
-    g.leaves(topB, 4, 0.6f, 3.f, 0.85f, 0.4f);
+    g.leaves(topB, 7, 0.65f, 3.f, 0.75f, 0.4f);
 }
 
 void grow_bush(Grow& g, TreeSkel& sk) {
@@ -700,7 +705,7 @@ void grow_bush(Grow& g, TreeSkel& sk) {
         float3 base{ std::cos(a) * g.rf(0.f, 0.15f), 0, std::sin(a) * g.rf(0.f, 0.15f) };
         float3 dir = normalize(float3{ std::cos(a) * g.rf(0.35f, 0.9f), 1.f, std::sin(a) * g.rf(0.35f, 0.9f) });
         float ph = g.rng.f();
-        TreeBranch s = g.branch(base, dir, g.rf(1.1f, 1.6f), 0.035f, 0.008f, 4, 0.25f, 0.f, 1, ph, 0.f, 0.6f);
+        TreeBranch s = g.branch(base, dir, g.rf(1.1f, 1.6f), 0.05f, 0.01f, 4, 0.25f, 0.f, 1, ph, 0.f, 0.6f);
         int tw = 5 + (int)(g.rng.f() * 2);
         for (int k = 0; k < tw; ++k) {
             float t = 0.25f + 0.75f * (k + 0.5f) / tw;
@@ -798,7 +803,7 @@ TreeCpuMesh emit_tree(const TreeSkel& sk, int lod, float3& crownC, float& crownR
     crownR = ds.empty() ? sk.H * 0.3f : std::max(ds[(size_t)(ds.size() * 0.85f)], 0.2f);
     auto aoAt = [&](float3 p, bool leaf) {
         float d = length(p - crownC) / crownR;
-        float a = leaf ? 0.45f + 0.55f * std::clamp((d - 0.15f) / 0.9f, 0.f, 1.f)
+        float a = leaf ? 0.3f + 0.7f * std::pow(std::clamp((d - 0.1f) / 0.95f, 0.f, 1.f), 0.8f)
                        : 0.6f + 0.4f * std::clamp((d - 0.3f) / 0.8f, 0.f, 1.f);
         a *= 0.82f + 0.18f * std::clamp(p.y / sk.H, 0.f, 1.f);
         return a;
@@ -820,34 +825,67 @@ TreeCpuMesh emit_tree(const TreeSkel& sk, int lod, float3& crownC, float& crownR
     };
     for (const TreeBranch& b : sk.br) {
         if (lod == 1 && b.level >= 3) continue;
-        int sides = b.level == 0 ? 10 : (b.level == 1 ? 7 : (b.level == 2 ? 5 : 3));
+        int sides = b.level == 0 ? 20 : (b.level == 1 ? 11 : (b.level == 2 ? 6 : 4));
         if (lod == 1) sides = std::max(3, sides / 2 + 1);
         if (b.rad[0] < 0.03f) sides = std::min(sides, 4);
-        size_t np = b.pts.size();
-        float3 T0 = normalize(b.pts[1] - b.pts[0]);
+        /* the trunk and limbs get rings between the skeleton's points (a
+           smooth curve through them), so their lumps and bends read */
+        int sub = lod == 0 ? (b.level == 0 ? 4 : (b.level == 1 ? 2 : 1)) : 1;
+        std::vector<float3> P;
+        std::vector<float> RR;
+        size_t n0 = b.pts.size();
+        for (size_t i = 0; i + 1 < n0; ++i) {
+            float3 p0 = b.pts[i > 0 ? i - 1 : 0], p1 = b.pts[i], p2 = b.pts[i + 1], p3 = b.pts[std::min(i + 2, n0 - 1)];
+            for (int k = 0; k < sub; ++k) {
+                float t = (float)k / sub, t2 = t * t, t3 = t2 * t;
+                P.push_back((p1 * 2.f + (p2 - p0) * t + (p0 * 2.f - p1 * 5.f + p2 * 4.f - p3) * t2 +
+                             (p1 * 3.f - p0 - p2 * 3.f + p3) * t3) * 0.5f);
+                RR.push_back(b.rad[i] + (b.rad[i + 1] - b.rad[i]) * t);
+            }
+        }
+        P.push_back(b.pts.back());
+        RR.push_back(b.rad.back());
+        size_t np = P.size();
+        float r0 = b.rad[0];
+        /* this branch's own lumps: a few waves round and along it */
+        float ph1 = b.phase * 6.2832f, ph2 = b.phase * 17.3f, ph3 = b.phase * 31.7f;
+        float lumpy = b.level == 0 ? 1.f : (b.level == 1 ? 0.7f : 0.f);
+        float3 T0 = normalize(P[1] - P[0]);
         float3 N = any_perp(T0);
         float vlen = 0.f;
         std::vector<uint32_t> rings;
         for (size_t i = 0; i < np; ++i) {
-            float3 T = i + 1 < np ? normalize(b.pts[i + 1] - b.pts[i]) : normalize(b.pts[i] - b.pts[i - 1]);
+            float3 T = i + 1 < np ? normalize(P[i + 1] - P[i]) : normalize(P[i] - P[i - 1]);
             if (i > 0) {
-                vlen += length(b.pts[i] - b.pts[i - 1]);
+                vlen += length(P[i] - P[i - 1]);
                 N = normalize(N - T * dot(N, T));   /* parallel transport */
             }
             float3 B = cross(T, N);
             float t = (float)i / (np - 1);
             float bw = b.bw0 + (b.bw1 - b.bw0) * t;
             rings.push_back((uint32_t)m.v.size());
+            float hv = vlen / std::max(r0, 0.05f);   /* along, in radii */
             for (int s = 0; s <= sides; ++s) {
                 float a = 6.2832f * s / sides;
                 float3 n = N * std::cos(a) + B * std::sin(a);
-                float r = b.rad[i];
-                if (b.level == 0 && b.pts[i].y < 1.2f) {
-                    /* roots flare out at the ground */
-                    float fl = std::exp(-b.pts[i].y * 3.f);
-                    r *= 1.f + 0.6f * fl * (1.f + 0.35f * std::sin(a * 5.f + 1.3f));
+                float r = RR[i];
+                if (lumpy > 0.f) {
+                    float w = 0.045f * std::sin(a * 3.f + hv * 0.35f + ph1)
+                            + 0.03f * std::sin(a * 5.f - hv * 0.6f + ph2)
+                            + 0.02f * std::sin(a * 8.f + hv * 1.1f + ph3);
+                    r *= 1.f + w * lumpy;
                 }
-                put(b.pts[i] + n * r, n, T, (float)s / sides, vlen, bw, b.phase, 0.f, 0.f, aoAt(b.pts[i], false), 0.f, b.barkK);
+                if (b.level == 0 && P[i].y < r0 * 5.f) {
+                    /* roots flare out at the ground, as buttresses */
+                    float fl = std::exp(-P[i].y / (r0 * 1.1f));
+                    float but = std::pow(std::max(0.f, std::sin(a * 2.5f + ph1)), 3.f);
+                    r *= 1.f + fl * (0.45f + 0.9f * but);
+                }
+                if (b.level >= 1) {
+                    /* a collar where it leaves its parent */
+                    r *= 1.f + 0.45f * std::exp(-vlen / (r0 * 1.6f));
+                }
+                put(P[i] + n * r, n, T, (float)s / sides, vlen, bw, b.phase, 0.f, 0.f, aoAt(P[i], false), 0.f, b.barkK);
             }
         }
         for (size_t i = 0; i + 1 < np; ++i)
@@ -1078,6 +1116,79 @@ Texture* make_mip_tex(const std::vector<std::vector<uint8_t>>& lv) {
     return t;
 }
 
+/* ---- leaf atlas ------------------------------------------------------------- */
+
+/* Every leaf card shape, drawn once: 6 types (rows, as tLeaf numbers them) x
+   16 variants (columns). Texel: leaf cover, leaf number, vein, any cover. */
+constexpr int kLeafTile = 128, kLeafVar = 16, kLeafTypes = 6;
+
+Texture* make_leaf_atlas() {
+    const int W = kLeafTile * kLeafVar, H = kLeafTile * kLeafTypes, S = 3;
+    std::vector<float> base((size_t)W * H * 4, 0.f);
+    auto rowsFrom = [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y)
+            for (int x = 0; x < W; ++x) {
+                float cov = 0.f, lr = 0.f, vn = 0.f, any = 0.f;
+                for (int sy = 0; sy < S; ++sy)
+                    for (int sx = 0; sx < S; ++sx) {
+                        /* row 0 is the top: v counts up from the bottom */
+                        float ax = (x + (sx + 0.5f) / S) / kLeafTile;
+                        float ay = (H - (y + (sy + 0.5f) / S)) / kLeafTile;
+                        int var = std::min((int)ax, kLeafVar - 1), type = std::min((int)ay, kLeafTypes - 1);
+                        float r = (var + 0.5f) / kLeafVar;
+                        float rnd, vein;
+                        float hit = cpu_leaf(ax - var, ay - type, (float)type, r, rnd, &vein);
+                        if (hit > 0.5f) any += 1.f;
+                        if (hit > 0.5f && hit < 1.5f) { cov += 1.f; lr += rnd; vn += vein; }
+                    }
+                float* o = &base[((size_t)y * W + x) * 4];
+                o[0] = cov / (S * S);
+                o[1] = cov > 0.f ? lr / cov : 0.5f;
+                o[2] = cov > 0.f ? vn / cov : 1.f;
+                o[3] = any / (S * S);
+            }
+    };
+    int nt = std::clamp((int)std::thread::hardware_concurrency(), 1, 16);
+    std::vector<std::thread> th;
+    for (int i = 0; i < nt; ++i) th.emplace_back(rowsFrom, H * i / nt, H * (i + 1) / nt);
+    for (auto& t : th) t.join();
+    const int levels = 6;   /* 128 .. 4 a tile */
+    Texture* t = Texture::Builder().width(W).height(H).levels(levels)
+        .sampler(Texture::Sampler::SAMPLER_2D).format(Texture::InternalFormat::RGBA8).build(*A->engine);
+    if (!t) return nullptr;
+    std::vector<float> cur = base;
+    int w = W, h = H;
+    for (int l = 0; l < levels; ++l) {
+        auto* bytes = new std::vector<uint8_t>((size_t)w * h * 4);
+        for (size_t i = 0; i < cur.size(); ++i) (*bytes)[i] = (uint8_t)std::lround(std::clamp(cur[i], 0.f, 1.f) * 255.f);
+        t->setImage(*A->engine, l, Texture::PixelBufferDescriptor(bytes->data(), bytes->size(),
+            Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, bytes));
+        if (l + 1 == levels) break;
+        int nw = w / 2, nh = h / 2;
+        std::vector<float> nx((size_t)nw * nh * 4);
+        for (int y = 0; y < nh; ++y)
+            for (int x = 0; x < nw; ++x) {
+                float sum[4] = {}, cw = 0.f;
+                float lrw = 0.f, vnw = 0.f;
+                for (int k = 0; k < 4; ++k) {
+                    const float* q = &cur[((size_t)(y * 2 + k / 2) * w + (x * 2 + k % 2)) * 4];
+                    sum[0] += q[0]; sum[3] += q[3];
+                    lrw += q[1] * q[0]; vnw += q[2] * q[0]; cw += q[0];
+                }
+                float* o = &nx[((size_t)y * nw + x) * 4];
+                /* cover is kept a little fuller as leaves get small, so far
+                   crowns do not thin out */
+                o[0] = std::min(1.f, sum[0] * 0.25f * 1.15f);
+                o[1] = cw > 0.f ? lrw / cw : 0.5f;
+                o[2] = cw > 0.f ? vnw / cw : 1.f;
+                o[3] = std::min(1.f, sum[3] * 0.25f * 1.15f);
+            }
+        cur.swap(nx);
+        w = nw; h = nh;
+    }
+    return t;
+}
+
 /* ---- per-look data ---------------------------------------------------------- */
 
 struct TreeLook {
@@ -1096,6 +1207,7 @@ struct TreeState {
     GpuMesh quad;            /* billboard */
     GpuMesh fall;            /* kTreeFall loose leaves */
     Texture* ident = nullptr;   /* one instance: identity */
+    Texture* leaf = nullptr;    /* the leaf atlas */
     float season = 0.3f, snow = 0.f;
     struct Forest {
         uint64_t key = 0;
@@ -1155,7 +1267,8 @@ bool tree_ready() {
     if (g_tree.tried) return g_tree.ok;
     g_tree.tried = true;
     g_tree.mat = make_tree_mat();
-    g_tree.ok = g_tree.mat && tree_shared_meshes();
+    g_tree.leaf = make_leaf_atlas();
+    g_tree.ok = g_tree.mat && g_tree.leaf && tree_shared_meshes();
     if (!g_tree.ok) note("trees: material or meshes failed");
     return g_tree.ok;
 }
@@ -1215,6 +1328,7 @@ void tree_draw(TreeLook& L, int sp, int band, Texture* data, int start, int coun
     mi->setParameter("data", data, A->sampEdge);
     mi->setParameter("imp0", L.imp0 ? L.imp0 : A->white, A->samp);
     mi->setParameter("imp1", L.imp1 ? L.imp1 : A->white, A->samp);
+    mi->setParameter("leaf", g_tree.leaf, A->samp);
     mi->setParameter("inst", float4{ (float)start, band == 2 ? 1.f : (band == 3 ? 2.f : 0.f), 0, 0 });
     mi->setParameter("cam", float4{ camLocal.x, camLocal.y, camLocal.z, tm });
     mi->setParameter("wind", float4{ windLocal.x, windLocal.y, A->windStr, 0 });
@@ -1266,6 +1380,7 @@ void tree_shutdown() {
     destroy_mesh(g_tree.quad);
     destroy_mesh(g_tree.fall);
     if (g_tree.ident) A->engine->destroy(g_tree.ident);
+    if (g_tree.leaf) A->engine->destroy(g_tree.leaf);
     if (g_tree.mat) A->engine->destroy(g_tree.mat);
     g_tree = TreeState();
 }
