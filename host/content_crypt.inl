@@ -257,6 +257,39 @@ static bool hmac_sha256(const uint8_t* key, size_t key_len, std::initializer_lis
     return ok;
 }
 
+/* Plain SHA-256 over several parts. */
+static bool sha_hash(std::initializer_list<Bytes> parts, uint8_t out[32]) {
+    if (!cng().ok) return false;
+    BCRYPT_HASH_HANDLE h = nullptr;
+    if (!BCRYPT_SUCCESS(BCryptCreateHash(cng().sha, &h, nullptr, 0, nullptr, 0, 0))) return false;
+    bool ok = true;
+    for (const Bytes& b : parts)
+        if (b.n && !BCRYPT_SUCCESS(BCryptHashData(h, (PUCHAR)b.p, (ULONG)b.n, 0))) ok = false;
+    if (ok) ok = BCRYPT_SUCCESS(BCryptFinishHash(h, out, 32, 0));
+    BCryptDestroyHash(h);
+    return ok;
+}
+
+/* Per-build key pad. The old format masked the key with host_mix() alone — a
+   constant baked into every engine.dll, so one recipe unwrapped every game.
+   Now the pad is SHA-256 over this build's random schedule (stored in the
+   trailer) with host_mix and the body length folded in, so it differs per
+   build and there is no shared constant to subtract. The stored key material
+   is XORed with this pad; load derives the same pad and XORs it back. */
+static bool key_pad(const uint8_t* schedule, size_t sch_len, uint64_t body_len, uint8_t ks[32]) {
+    uint8_t hm[32];
+    host_mix(hm);
+    uint8_t bl[8];
+    put_u64(bl, body_len);
+    uint8_t effmix[32];
+    static const char kKs[] = "EYX2-ks";
+    bool ok = sha_hash({ { schedule, sch_len }, { hm, 32 }, { bl, 8 } }, effmix) &&
+              sha_hash({ { effmix, 32 }, { schedule, sch_len }, { kKs, sizeof(kKs) } }, ks);
+    wipe(hm, 32);
+    wipe(effmix, 32);
+    return ok;
+}
+
 /* SHA-256 of data[0..n) with the given ranges read as zeros. */
 static bool sha256_with_holes(const uint8_t* data, size_t n, std::vector<std::pair<size_t, size_t>> holes,
                               uint8_t out[32]) {
@@ -560,9 +593,18 @@ static size_t content_end(const uint8_t* b, size_t n, const PeInfo& pe) {
     return n;
 }
 
-/* Trailer: mask[32] wrapped[32] seal[32] body_len[8] crc[4] stamp^crc[4] = 112 */
-static constexpr size_t kTrailer = 112;
-static constexpr uint32_t kStamp[4] = { 0, 0x7A31C2E1u, 0x8B42D3F2u, 0x9C53E403u };
+/* Trailer: schedule[64] mask[32] wrapped[32] seal[32] body_len[8] crc[4]
+   stamp^crc[4] = 176. schedule is this build's random key-pad seed. */
+static constexpr size_t kSchedLen = 64;
+static constexpr size_t kTrOffMask = kSchedLen;        /* 64  */
+static constexpr size_t kTrOffWrap = kTrOffMask + 32;  /* 96  */
+static constexpr size_t kTrOffSeal = kTrOffWrap + 32;  /* 128 */
+static constexpr size_t kTrOffBody = kTrOffSeal + 32;  /* 160 */
+static constexpr size_t kTrOffCrc  = kTrOffBody + 8;   /* 168 */
+static constexpr size_t kTrOffStmp = kTrOffCrc + 4;    /* 172 */
+static constexpr size_t kTrailer   = kTrOffStmp + 4;   /* 176 */
+static constexpr size_t kSealLen   = 96;               /* exe + engine.dll + player.dll */
+static constexpr uint32_t kStamp[4] = { 0, 0x41D7E2B5u, 0x52E8F3C6u, 0x63F90417u };
 
 /* Tier (1..3) and offset of the trailer, or 0. Allows up to 7 zero bytes of
    alignment padding that signing tools may add before the signature. */
@@ -574,9 +616,9 @@ static int find_trailer(const uint8_t* b, size_t n, size_t& t_off) {
         if (pad && b[end - pad] != 0) break;
         size_t off = end - pad - kTrailer;
         const uint8_t* t = b + off;
-        uint32_t crc = get_u32(t + 104);
-        if (crc32_bytes(t, 104) != crc) continue;
-        uint32_t stamp = get_u32(t + 108) ^ crc;
+        uint32_t crc = get_u32(t + kTrOffCrc);
+        if (crc32_bytes(t, kTrOffCrc) != crc) continue;
+        uint32_t stamp = get_u32(t + kTrOffStmp) ^ crc;
         for (int tier = 1; tier <= 3; ++tier) {
             if (stamp == kStamp[tier]) { t_off = off; return tier; }
         }
@@ -590,30 +632,46 @@ static size_t find_slot(const uint8_t* b, size_t n, const uint8_t magic[32]) {
     return hit == b + n ? (size_t)-1 : (size_t)(hit - b);
 }
 
-/* Secure: hash of the .exe body and engine.dll, skipping what signing or the
-   export changes (checksum, signature directory, signature, key shares). */
-static bool seal_hash(const uint8_t* exe, size_t exe_body, const uint8_t* dll, size_t dll_n, uint8_t out[64]) {
-    uint8_t* he = out;
-    uint8_t* hd = out + 32;
-    PeInfo pe = pe_info(exe, exe_body);
+/* Hash of a binary, skipping the fields signing changes (checksum, signature
+   directory and any appended signature) and the engine.dll key-share slots. */
+static bool seal_hash_one(const uint8_t* b, size_t n, bool mask_slots, uint8_t out[32]) {
+    PeInfo pe = pe_info(b, n);
+    size_t end = content_end(b, n, pe);
     std::vector<std::pair<size_t, size_t>> holes;
     if (pe.ok) { holes.push_back({ pe.checksum_off, 4 }); holes.push_back({ pe.secdir_off, 8 }); }
-    if (!sha256_with_holes(exe, exe_body, holes, he)) return false;
-    PeInfo pd = pe_info(dll, dll_n);
-    size_t dll_end = content_end(dll, dll_n, pd);
-    holes.clear();
-    if (pd.ok) { holes.push_back({ pd.checksum_off, 4 }); holes.push_back({ pd.secdir_off, 8 }); }
-    size_t s1 = find_slot(dll, dll_end, g_eyescire_ksplit);
-    size_t s2 = find_slot(dll, dll_end, g_eyescire_ksplit2);
-    if (s1 != (size_t)-1) holes.push_back({ s1 + 16, 16 });
-    if (s2 != (size_t)-1) holes.push_back({ s2 + 16, 16 });
-    return sha256_with_holes(dll, dll_end, holes, hd);
+    if (mask_slots) {
+        size_t s1 = find_slot(b, end, g_eyescire_ksplit);
+        size_t s2 = find_slot(b, end, g_eyescire_ksplit2);
+        if (s1 != (size_t)-1) holes.push_back({ s1 + 16, 16 });
+        if (s2 != (size_t)-1) holes.push_back({ s2 + 16, 16 });
+    }
+    return sha256_with_holes(b, end, holes, out);
+}
+
+/* Secure seal input: hash of the .exe body, engine.dll, and EyescirePlayer.dll
+   (2D games; a game without one hashes zero bytes there, same on both sides). */
+static bool seal_hash(const uint8_t* exe, size_t exe_body, const uint8_t* dll, size_t dll_n,
+                      const uint8_t* player, size_t player_n, uint8_t out[kSealLen]) {
+    if (!seal_hash_one(exe, exe_body, false, out) ||
+        !seal_hash_one(dll, dll_n, true, out + 32))
+        return false;
+    if (player && player_n) return seal_hash_one(player, player_n, false, out + 64);
+    return sha_hash({}, out + 64); /* SHA-256 of nothing: fixed on both sides */
 }
 
 /* Keyed with the game's key, so a patched binary can't just be re-hashed. */
-static bool seal_compute(const uint8_t key[32], const uint8_t h_exe_dll[64], uint8_t out[32]) {
+static bool seal_compute(const uint8_t key[32], const uint8_t h[kSealLen], uint8_t out[32]) {
     static const char kSeal[] = "EYX2-seal";
-    return hmac_sha256(key, 32, { { kSeal, sizeof(kSeal) }, { h_exe_dll, 64 } }, out);
+    return hmac_sha256(key, 32, { { kSeal, sizeof(kSeal) }, { h, kSealLen } }, out);
+}
+
+/* EyescirePlayer.dll next to the game .exe, or empty for a 3D game. */
+static std::wstring player_dll_beside(const std::wstring& exe_path) {
+    size_t slash = exe_path.find_last_of(L"/\\");
+    std::wstring dir = slash == std::wstring::npos ? std::wstring() : exe_path.substr(0, slash + 1);
+    std::wstring p = dir + L"EyescirePlayer.dll";
+    std::error_code ec;
+    return fs::exists(p, ec) ? p : std::wstring();
 }
 
 static std::wstring own_dll_path() {
@@ -636,15 +694,29 @@ static std::wstring own_dll_path() {
 static constexpr DWORD kGuardIntervalMs = 2500;
 static constexpr DWORD kGuardGraceMs = 5000;
 
-static std::wstring g_guard_exe, g_guard_dll;
+static std::wstring g_guard_exe, g_guard_dll, g_guard_player;
 static const uint8_t* g_guard_exe_base = nullptr;
 static const uint8_t* g_guard_dll_base = nullptr;
+static const uint8_t* g_guard_player_base = nullptr;
 static size_t g_guard_exe_body = 0;
-static uint8_t g_guard_hash[64];
+static uint8_t g_guard_hash[kSealLen];
 static HANDLE g_guard_thread = nullptr;
 static HANDLE g_guard_stop = nullptr;
 static std::atomic<int> g_guard_tripped{ 0 };
 static bool g_guard_handled = false;
+
+/* Loaded game-code modules (script/blueprint DLLs) whose in-memory code the
+   guard re-checks: a snapshot hash of each one's executable sections taken
+   when it loaded, before any tampering. Guarded by a lock: the engine adds
+   and removes on the game thread, the guard thread reads. */
+struct CodeWatch {
+    const uint8_t* base;
+    std::vector<std::pair<uint32_t, uint32_t>> ranges; /* rva, size of exec sections */
+    uint8_t hash[32];
+};
+static SRWLOCK g_watch_lock = SRWLOCK_INIT;
+static std::vector<CodeWatch> g_watch;
+static std::atomic<int> g_anticheat_debugger{ 0 };
 
 static uint16_t get_u16(const uint8_t* d) { uint16_t v; std::memcpy(&v, d, 2); return v; }
 
@@ -723,21 +795,113 @@ static const uint8_t* module_base_of(const void* addr) {
     return (const uint8_t*)m;
 }
 
+/* Executable-section ranges (rva, size) of the PE image mapped at base. */
+static std::vector<std::pair<uint32_t, uint32_t>> exec_ranges(const uint8_t* base) {
+    std::vector<std::pair<uint32_t, uint32_t>> r;
+    if (!base || base[0] != 'M' || base[1] != 'Z') return r;
+    uint32_t nt = get_u32(base + 0x3C);
+    if (std::memcmp(base + nt, "PE\0\0", 4) != 0) return r;
+    uint16_t nsec = get_u16(base + nt + 6);
+    uint16_t opt_size = get_u16(base + nt + 20);
+    size_t sh = (size_t)nt + 24 + opt_size;
+    for (uint16_t i = 0; i < nsec; ++i) {
+        const uint8_t* s = base + sh + (size_t)i * 40;
+        if (!(get_u32(s + 36) & IMAGE_SCN_MEM_EXECUTE)) continue;
+        uint32_t vsize = get_u32(s + 8), va = get_u32(s + 12), raw_len = get_u32(s + 16);
+        r.push_back({ va, vsize ? vsize : raw_len });
+    }
+    return r;
+}
+
+/* Hash the current bytes of the given exec ranges in the image at base. */
+static bool hash_exec(const uint8_t* base, const std::vector<std::pair<uint32_t, uint32_t>>& ranges, uint8_t out[32]) {
+    if (!cng().ok || !base) return false;
+    BCRYPT_HASH_HANDLE h = nullptr;
+    if (!BCRYPT_SUCCESS(BCryptCreateHash(cng().sha, &h, nullptr, 0, nullptr, 0, 0))) return false;
+    bool ok = true;
+    for (auto& rg : ranges)
+        if (rg.second && !BCRYPT_SUCCESS(BCryptHashData(h, (PUCHAR)(base + rg.first), rg.second, 0))) ok = false;
+    if (ok) ok = BCRYPT_SUCCESS(BCryptFinishHash(h, out, 32, 0));
+    BCryptDestroyHash(h);
+    return ok;
+}
+
+/* Take a trusted snapshot of a loaded game-code module's executable sections,
+   so the guard can tell later if its code was patched in memory. Called right
+   after the module loads from authenticated bytes. */
+static void guard_watch(const uint8_t* base) {
+    if (!base || !g_guard_thread) return; /* only while the Secure guard runs */
+    CodeWatch w;
+    w.base = base;
+    w.ranges = exec_ranges(base);
+    if (w.ranges.empty() || !hash_exec(base, w.ranges, w.hash)) return;
+    AcquireSRWLockExclusive(&g_watch_lock);
+    for (auto& e : g_watch) if (e.base == base) { ReleaseSRWLockExclusive(&g_watch_lock); return; }
+    g_watch.push_back(std::move(w));
+    ReleaseSRWLockExclusive(&g_watch_lock);
+}
+
+static void guard_unwatch(const uint8_t* base) {
+    AcquireSRWLockExclusive(&g_watch_lock);
+    for (size_t i = 0; i < g_watch.size(); ++i)
+        if (g_watch[i].base == base) { g_watch.erase(g_watch.begin() + i); break; }
+    ReleaseSRWLockExclusive(&g_watch_lock);
+}
+
+static void guard_unwatch_all() {
+    AcquireSRWLockExclusive(&g_watch_lock);
+    g_watch.clear();
+    ReleaseSRWLockExclusive(&g_watch_lock);
+}
+
+/* True if the in-memory code of every watched game-code module is unchanged. */
+static bool watched_code_ok() {
+    bool ok = true;
+    AcquireSRWLockShared(&g_watch_lock);
+    for (auto& w : g_watch) {
+        uint8_t now[32];
+        if (!hash_exec(w.base, w.ranges, now) || std::memcmp(now, w.hash, 32) != 0) { ok = false; break; }
+    }
+    ReleaseSRWLockShared(&g_watch_lock);
+    return ok;
+}
+
+/* A user- or kernel-mode debugger attached to this process. */
+static bool debugger_present() {
+    if (IsDebuggerPresent()) return true;
+    BOOL remote = FALSE;
+    if (CheckRemoteDebuggerPresent(GetCurrentProcess(), &remote) && remote) return true;
+    return false;
+}
+
 /* One pass. A file that can't be opened is allowed twice in a row (antivirus
    scans can hold it briefly); a third time counts as tampering. */
 static bool guard_check(int& open_failures) {
+    if (debugger_present()) { g_anticheat_debugger.store(1); return false; }
     MappedFile exe, dll;
     if (!exe.open(g_guard_exe.c_str()) || !dll.open(g_guard_dll.c_str()))
         return ++open_failures < 3;
+    MappedFile player;
+    const uint8_t* player_data = nullptr;
+    size_t player_n = 0;
+    if (!g_guard_player.empty()) {
+        if (!player.open(g_guard_player.c_str())) return ++open_failures < 3;
+        player_data = player.data;
+        player_n = player.size;
+    }
     open_failures = 0;
     if (g_guard_exe_body > exe.size) return false;
-    uint8_t h[64];
-    if (!seal_hash(exe.data, g_guard_exe_body, dll.data, dll.size, h)) return false;
+    uint8_t h[kSealLen];
+    if (!seal_hash(exe.data, g_guard_exe_body, dll.data, dll.size, player_data, player_n, h)) return false;
     uint8_t diff = 0;
-    for (int i = 0; i < 64; ++i) diff |= h[i] ^ g_guard_hash[i];
+    for (size_t i = 0; i < kSealLen; ++i) diff |= h[i] ^ g_guard_hash[i];
     if (diff) return false;
-    return code_matches_file(exe.data, exe.size, g_guard_exe_base) &&
-           code_matches_file(dll.data, dll.size, g_guard_dll_base);
+    if (!code_matches_file(exe.data, exe.size, g_guard_exe_base) ||
+        !code_matches_file(dll.data, dll.size, g_guard_dll_base))
+        return false;
+    if (g_guard_player_base && !code_matches_file(player_data, player_n, g_guard_player_base))
+        return false;
+    return watched_code_ok();
 }
 
 static DWORD WINAPI guard_main(void*) {
@@ -755,6 +919,7 @@ static DWORD WINAPI guard_main(void*) {
 }
 
 static void guard_stop() {
+    guard_unwatch_all();
     if (!g_guard_thread) return;
     SetEvent(g_guard_stop);
     if (GetCurrentThreadId() != GetThreadId(g_guard_thread))
@@ -767,19 +932,31 @@ static void guard_stop() {
 
 /* Called while loading a Secure key: the files are mapped and the seal has
    just been verified. Checks the code in memory now, then remembers what the
-   thread needs. */
+   thread needs. Also watches EyescirePlayer.dll if it is loaded (2D games). */
 static bool guard_prepare(const wchar_t* exe_path, const MappedFile& exe, size_t exe_body,
-                          const std::wstring& dll_path, const MappedFile& dll, const uint8_t h[64]) {
+                          const std::wstring& dll_path, const MappedFile& dll,
+                          const std::wstring& player_path, const MappedFile& player,
+                          const uint8_t h[kSealLen]) {
     const uint8_t* exe_base = (const uint8_t*)GetModuleHandleW(nullptr);
     const uint8_t* dll_base = module_base_of(&g_eyescire_ksplit);
     if (!code_matches_file(exe.data, exe.size, exe_base) || !code_matches_file(dll.data, dll.size, dll_base))
         return false;
+    const uint8_t* player_base = nullptr;
+    if (!player_path.empty()) {
+        player_base = (const uint8_t*)GetModuleHandleW(L"EyescirePlayer.dll");
+        /* If it is already loaded, its in-memory code must match the file. If
+           it is not loaded yet (launcher loads it later), engine_dll_load
+           watches it then; here we only seal its on-disk bytes. */
+        if (player_base && !code_matches_file(player.data, player.size, player_base)) return false;
+    }
     g_guard_exe = exe_path;
     g_guard_dll = dll_path;
+    g_guard_player = player_path;
     g_guard_exe_base = exe_base;
     g_guard_dll_base = dll_base;
+    g_guard_player_base = player_base;
     g_guard_exe_body = exe_body;
-    std::memcpy(g_guard_hash, h, 64);
+    std::memcpy(g_guard_hash, h, kSealLen);
     return true;
 }
 
@@ -804,35 +981,45 @@ static int load_key_from_exe(const wchar_t* exe_path, bool self) {
     int tier = find_trailer(exe.data, exe.size, t_off);
     if (!tier) return 0;
     const uint8_t* t = exe.data + t_off;
-    uint8_t mix[32], key[32];
-    host_mix(mix);
-    for (int i = 0; i < 16; ++i) key[i] = t[32 + i] ^ t[i] ^ mix[i];
+    const uint8_t* mask = t + kTrOffMask;
+    const uint8_t* wrapped = t + kTrOffWrap;
+    uint64_t body = get_u64(t + kTrOffBody);
+    uint8_t ks[32], key[32];
+    if (!key_pad(t, kSchedLen, body, ks)) return 0;
+    for (int i = 0; i < 16; ++i) key[i] = wrapped[i] ^ mask[i] ^ ks[i];
     if (tier == 1) {
-        for (int i = 16; i < 32; ++i) key[i] = t[32 + i] ^ t[i] ^ mix[i];
+        for (int i = 16; i < 32; ++i) key[i] = wrapped[i] ^ mask[i] ^ ks[i];
     } else {
         /* This engine.dll is the one the export patched: its slots hold the shares. */
         for (int i = 0; i < 16; ++i) {
             uint8_t s = g_eyescire_ksplit[16 + i];
             if (tier == 3) s ^= g_eyescire_ksplit2[16 + i];
-            key[16 + i] = s ^ mix[16 + i];
+            key[16 + i] = s ^ ks[16 + i];
         }
     }
-    wipe(mix, 32);
+    wipe(ks, 32);
     if (tier == 3) {
-        uint64_t body = get_u64(t + 96);
-        MappedFile dll;
+        MappedFile dll, player;
         std::wstring dll_path = own_dll_path();
-        uint8_t h[64], seal[32];
+        std::wstring player_path = player_dll_beside(exe_path);
+        const uint8_t* player_data = nullptr;
+        size_t player_n = 0;
+        if (!player_path.empty() && player.open(player_path.c_str())) {
+            player_data = player.data;
+            player_n = player.size;
+        }
+        uint8_t h[kSealLen], seal[32];
         bool ok = body <= t_off && !dll_path.empty() && dll.open(dll_path.c_str()) &&
-                  seal_hash(exe.data, (size_t)body, dll.data, dll.size, h) && seal_compute(key, h, seal);
+                  seal_hash(exe.data, (size_t)body, dll.data, dll.size, player_data, player_n, h) &&
+                  seal_compute(key, h, seal);
         uint8_t diff = 0;
-        for (int i = 0; ok && i < 32; ++i) diff |= seal[i] ^ t[64 + i];
+        for (int i = 0; ok && i < 32; ++i) diff |= seal[i] ^ t[kTrOffSeal + i];
         if (!ok || diff) {
             wipe(key, 32);
-            engine_log("[content] Secure tamper check failed: the game's .exe or engine.dll was modified");
+            engine_log("[content] Secure tamper check failed: the game's .exe, engine.dll or player was modified");
             return 0;
         }
-        if (self && !guard_prepare(exe_path, exe, (size_t)body, dll_path, dll, h)) {
+        if (self && !guard_prepare(exe_path, exe, (size_t)body, dll_path, dll, player_path, player, h)) {
             wipe(key, 32);
             engine_log("[content] Secure tamper check failed: the game's code was modified in memory");
             return 0;
@@ -920,16 +1107,19 @@ extern "C" int engine_content_embed_key_ex(const char* exe_path, const char* dll
     int tier = g_protect < 1 ? 1 : g_protect;
     if (tier >= 2 && (!dll_path || !dll_path[0])) tier = 1;
 
-    uint8_t key[32], mix[32], mask[32], t[kTrailer];
+    uint8_t key[32], ks[32], mask[32], t[kTrailer];
+    uint8_t* sched = t;
+    uint8_t* wrapped = t + kTrOffWrap;
     reveal_key(key);
-    host_mix(mix);
-    bool ok = fill_random(mask, 32) && fill_random(t + 64, 32);
-    std::memcpy(t, mask, 32);
-    for (int i = 0; i < 16; ++i) t[32 + i] = key[i] ^ mask[i] ^ mix[i];
+    /* Per-build random schedule drives the key pad: no shared constant. */
+    bool ok = fill_random(sched, kSchedLen) && fill_random(mask, 32) &&
+              key_pad(sched, kSchedLen, body, ks);
+    std::memcpy(t + kTrOffMask, mask, 32);
+    for (int i = 0; i < 16; ++i) wrapped[i] = key[i] ^ mask[i] ^ ks[i];
     if (tier == 1) {
-        for (int i = 16; i < 32; ++i) t[32 + i] = key[i] ^ mask[i] ^ mix[i];
+        for (int i = 16; i < 32; ++i) wrapped[i] = key[i] ^ mask[i] ^ ks[i];
     } else if (ok) {
-        ok = fill_random(t + 48, 16); /* filler where Standard keeps the second half */
+        ok = fill_random(wrapped + 16, 16); /* filler where Standard keeps the second half */
         std::vector<uint8_t> dll = read_raw(dll_path);
         size_t s1 = find_slot(dll.data(), dll.size(), g_eyescire_ksplit);
         size_t s2 = find_slot(dll.data(), dll.size(), g_eyescire_ksplit2);
@@ -938,7 +1128,7 @@ extern "C" int engine_content_embed_key_ex(const char* exe_path, const char* dll
             uint8_t r[16];
             ok = fill_random(r, 16);
             for (int i = 0; i < 16; ++i) {
-                uint8_t hi = key[16 + i] ^ mix[16 + i];
+                uint8_t hi = key[16 + i] ^ ks[16 + i];
                 if (tier == 3) {
                     dll[s1 + 16 + i] = hi ^ r[i];
                     dll[s2 + 16 + i] = r[i];
@@ -950,23 +1140,38 @@ extern "C" int engine_content_embed_key_ex(const char* exe_path, const char* dll
             ok = ok && write_raw(dll_path, dll.data(), dll.size());
         }
         if (ok && tier == 3) {
-            uint8_t h[64];
-            ok = seal_hash(b.data(), body, dll.data(), dll.size(), h) && seal_compute(key, h, t + 64);
+            /* Seal the exe, engine.dll, and EyescirePlayer.dll beside the exe. */
+            int wn = MultiByteToWideChar(CP_ACP, 0, exe_path, -1, nullptr, 0);
+            std::wstring exw((size_t)(wn > 0 ? wn : 1), L'\0');
+            if (wn > 0) MultiByteToWideChar(CP_ACP, 0, exe_path, -1, exw.data(), wn);
+            std::wstring pw = player_dll_beside(exw);
+            std::vector<uint8_t> player;
+            if (!pw.empty()) {
+                MappedFile pf;
+                if (pf.open(pw.c_str())) player.assign(pf.data, pf.data + pf.size);
+            }
+            uint8_t h[kSealLen];
+            ok = seal_hash(b.data(), body, dll.data(), dll.size(),
+                           player.empty() ? nullptr : player.data(), player.size(), h) &&
+                 seal_compute(key, h, t + kTrOffSeal);
+        } else if (ok) {
+            ok = fill_random(t + kTrOffSeal, 32); /* Strong: seal slot is random filler */
         }
         if (s1 != (size_t)-1) wipe(dll.data() + s1 + 16, 16); /* our copy of the share */
         if (s2 != (size_t)-1) wipe(dll.data() + s2 + 16, 16);
     }
+    if (tier == 1 && ok) ok = fill_random(t + kTrOffSeal, 32); /* Standard: seal slot is filler */
     wipe(key, 32);
-    wipe(mix, 32);
+    wipe(ks, 32);
     wipe(mask, 32);
     if (!ok) {
         engine_log("[content] could not embed the content key");
         return 0;
     }
-    put_u64(t + 96, body);
-    uint32_t crc = crc32_bytes(t, 104);
-    put_u32(t + 104, crc);
-    put_u32(t + 108, kStamp[tier] ^ crc);
+    put_u64(t + kTrOffBody, body);
+    uint32_t crc = crc32_bytes(t, kTrOffCrc);
+    put_u32(t + kTrOffCrc, crc);
+    put_u32(t + kTrOffStmp, kStamp[tier] ^ crc);
     /* Pad so the trailer ends 8-byte aligned: signing then adds no padding. */
     b.resize(body + ((8 - body % 8) % 8), 0);
     b.insert(b.end(), t, t + kTrailer);
@@ -1011,6 +1216,15 @@ static std::vector<uint8_t> content_read_bytes(const std::string& path) {
     auto b = content_crypt::read_raw(path);
     content_crypt::decode_in_place(path, b);
     return b;
+}
+
+/* True if this file is one of the game's encrypted files (header check only). */
+static bool content_is_encrypted(const std::string& path) {
+    using namespace content_crypt;
+    if (!g_key_ok) return false;
+    uint8_t head[kHeadLen + kMacLen];
+    size_t n = read_head(path, head, sizeof(head));
+    return n && has_file_id(head, n, rel_key(path));
 }
 
 /* A plain file path for APIs that need one (DLLs, MCI). Unencrypted files
@@ -1059,9 +1273,95 @@ static void content_guard_tick() {
     if (!g_guard_tripped.load() || g_guard_handled) return;
     g_guard_handled = true;
     g_key_ok = 0;
-    engine_log("[content] Secure tamper check failed: the game's .exe or engine.dll changed while running - closing");
+    if (g_anticheat_debugger.load())
+        engine_log("[content] Secure: a debugger was attached while running - closing");
+    else
+        engine_log("[content] Secure tamper check failed: the game's code changed while running - closing");
     clear_temps();
     engine_quit();
+}
+
+/* ---------------------------------------------------------- anti-cheat (opt-in)
+   Lightweight, offline-only deterrents for value-editing cheats. These raise
+   the bar against casual tools (Cheat Engine and the like); they do not stop a
+   determined attacker, which needs server authority or a kernel anti-cheat. */
+
+namespace content_crypt {
+struct GInt { int64_t enc; int64_t mask; uint64_t sig; };
+static std::unordered_map<int, GInt> g_gints;
+static int g_gintNext = 1;
+static std::atomic<int> g_valueTamper{ 0 };
+static uint8_t g_gsalt[16];
+static bool g_gsaltReady = false;
+
+static uint64_t gint_sig(int handle, int64_t v) {
+    if (!g_gsaltReady) { if (!fill_random(g_gsalt, 16)) std::memset(g_gsalt, 0xA5, 16); g_gsaltReady = true; }
+    uint8_t buf[12];
+    put_u32(buf, (uint32_t)handle);
+    put_u64(buf + 4, (uint64_t)v);
+    uint8_t o[32];
+    if (!sha_hash({ { g_gsalt, 16 }, { buf, 12 } }, o)) return (uint64_t)v;
+    uint64_t s;
+    std::memcpy(&s, o, 8);
+    return s;
+}
+} // namespace content_crypt
+
+/* A debugger attached right now (live check, for scripts that want to react). */
+extern "C" int engine_anticheat_debugger() {
+    return content_crypt::debugger_present() ? 1 : 0;
+}
+
+/* True once any guarded value was found edited from outside, or a debugger
+   was seen. Scripts can poll this and end the game their own way. */
+extern "C" int engine_anticheat_tripped() {
+    using namespace content_crypt;
+    return (g_valueTamper.load() || g_anticheat_debugger.load() || debugger_present()) ? 1 : 0;
+}
+
+/* Guarded integer: stored masked with a checksum, so a tool that finds and
+   edits the raw value in memory is detected on the next read. */
+extern "C" int engine_guard_int_new(long long value) {
+    using namespace content_crypt;
+    int h = g_gintNext++;
+    GInt g;
+    uint8_t m[8];
+    if (!fill_random(m, 8)) std::memset(m, 0x5C, 8);
+    std::memcpy(&g.mask, m, 8);
+    g.enc = (int64_t)value ^ g.mask;
+    g.sig = gint_sig(h, (int64_t)value);
+    g_gints[h] = g;
+    return h;
+}
+
+extern "C" long long engine_guard_int_get(int handle) {
+    using namespace content_crypt;
+    auto it = g_gints.find(handle);
+    if (it == g_gints.end()) return 0;
+    int64_t v = it->second.enc ^ it->second.mask;
+    if (gint_sig(handle, v) != it->second.sig) { g_valueTamper.store(1); }
+    return (long long)v;
+}
+
+extern "C" void engine_guard_int_set(int handle, long long value) {
+    using namespace content_crypt;
+    auto it = g_gints.find(handle);
+    if (it == g_gints.end()) return;
+    it->second.enc = (int64_t)value ^ it->second.mask;
+    it->second.sig = gint_sig(handle, (int64_t)value);
+}
+
+extern "C" void engine_guard_int_free(int handle) {
+    content_crypt::g_gints.erase(handle);
+}
+
+/* Snapshot a just-loaded game-code module so the Secure guard re-checks its
+   in-memory code. No-op unless a Secure game is running. */
+extern "C" void engine_content_guard_watch(const void* module_base) {
+    content_crypt::guard_watch((const uint8_t*)module_base);
+}
+extern "C" void engine_content_guard_unwatch(const void* module_base) {
+    content_crypt::guard_unwatch((const uint8_t*)module_base);
 }
 
 #else /* Linux: exports ship unencrypted. */
@@ -1090,10 +1390,19 @@ extern "C" int engine_content_should_encrypt(const char* path) {
 }
 extern "C" int engine_content_encrypt_file(const char*, const char*) { return 0; }
 static std::vector<uint8_t> content_read_bytes(const std::string& path) { return content_crypt::read_raw(path); }
+static bool content_is_encrypted(const std::string&) { return false; }
 static std::string content_resolve_path(const std::string& path) { return path; }
 static void content_temp_release(const std::string&, const std::string&) {}
 static void content_temps_cleanup() {}
 static void content_guard_tick() {}
+extern "C" int engine_anticheat_debugger() { return 0; }
+extern "C" int engine_anticheat_tripped() { return 0; }
+extern "C" int engine_guard_int_new(long long value) { (void)value; return 0; }
+extern "C" long long engine_guard_int_get(int) { return 0; }
+extern "C" void engine_guard_int_set(int, long long) {}
+extern "C" void engine_guard_int_free(int) {}
+extern "C" void engine_content_guard_watch(const void*) {}
+extern "C" void engine_content_guard_unwatch(const void*) {}
 
 #endif
 

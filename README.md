@@ -286,7 +286,11 @@ Export options:
 | Off | Plain files. Anyone can open and edit them. |
 | Standard | AES-256-GCM (Windows CNG). Any edit, swap or truncation of a file is detected and refused. The key is stored masked in the `.exe` trailer. |
 | Strong | Standard, plus a per-file key and the key split across the `.exe` and `engine.dll`. Copying one file alone is not enough. |
-| Secure | Strong, plus a seal over the `.exe` and `engine.dll`. At startup, a patched binary won't load any content. While the game runs, a background thread re-checks every 2.5 s that the files on disk and their code in memory are unchanged. If not, it wipes the key and closes the game. |
+| Secure | Strong, plus a seal over the `.exe`, `engine.dll` and `EyescirePlayer.dll`. At startup, a patched binary won't load any content. While the game runs, a low-priority background thread re-checks every 2.5 s that those files on disk, their code in memory, and the code of every loaded game-script DLL are unchanged, and that no debugger is attached. On any failure it wipes the key and closes the game. |
+
+- **Per-build keys:** every export hides its key differently (a random
+  per-build schedule drives the key derivation), so a tool written to crack
+  one game does not generally work on another.
 
 - **Encrypted files:** `project.eye`, scenes, prefabs, `assets/`, script and
   extension DLLs, and `game.cfg` / `splash.cfg` / `extensions.cfg`. Each file
@@ -299,17 +303,28 @@ Export options:
   `engine.dll` after export. The trailer and seal ignore the signature.
 - **Decrypted data:**
   - Images, fonts, sound effects and WAV music are decrypted in memory only.
-  - Script and extension DLLs, and non-WAV music (MP3, WMA and so on), need
-    a real file. They go into a private per-run folder under `%TEMP%`. Music copies are deleted
-    as soon as they are opened. DLL copies are deleted when the game exits.
-  - If the game crashes, its folder is cleared the next time a protected game
-    starts.
+  - Script and extension DLLs are decrypted and mapped **straight from memory**
+    — the plaintext never touches the disk. (They ship built with emulated TLS
+    so the engine's own loader can map them without the OS loader.)
+  - Only non-WAV music (MP3, WMA and so on) still needs a real file: it goes
+    into a private, hidden per-run folder under `%TEMP%` and is deleted as soon
+    as it is opened. If the game crashes, the folder is cleared the next time a
+    protected game starts.
 - **Speed:** loading and decrypting runs at about 800 MB/s. Secure's
   re-checks run on a low-priority background thread, so they never stall a
   frame.
-- **Limits:** protection deters copying and editing. It is not DRM. The key
-  has to be in the shipped files for the game to run, so a determined
-  attacker with a debugger can still recover it, or stop the check thread.
+- **Anti-cheat helpers (opt-in):** scripts can call `eng_anticheat_debugger()`
+  / `eng_anticheat_tripped()`, and store values a memory scanner can't find
+  with `eng_guard_int_new` / `_get` / `_set` (an external edit is caught on
+  the next read). These are deterrents against casual tools, not a kernel
+  anti-cheat.
+- **Limits:** protection deters copying, editing and casual cheating. It is
+  not DRM and not a substitute for server authority. The key has to be in the
+  shipped files for the game to run, so a determined attacker with a debugger
+  can still recover it or stop the check thread; per-build keys mean the work
+  must be redone for each game rather than once for all. Value-editing cheats
+  that only change data (not code) are not detected unless the script opts
+  into guarded values.
 
 ## AI agents (MCP)
 

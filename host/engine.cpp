@@ -371,6 +371,13 @@ struct UndoEntry {
     Entity      snap;        /* full snapshot */
 };
 
+/* A loaded script/extension DLL: a real HMODULE, or a module mapped from
+   memory (protected games, so the decrypted DLL never lands on disk). */
+struct DllEntry {
+    HMODULE real = nullptr;
+    void*   mem  = nullptr; /* mem_module::Module* when loaded in memory */
+};
+
 struct EngineState {
     HINSTANCE hinst    = nullptr;
     HWND      hwnd     = nullptr;
@@ -476,7 +483,7 @@ struct EngineState {
     std::vector<std::string> log;
     std::string              lastCmdOutput;
 
-    std::unordered_map<int, HMODULE> dlls;
+    std::unordered_map<int, DllEntry> dlls;
     std::unordered_map<std::string, int> dllByPath; /* normalized path -> handle */
     std::unordered_map<int, int> dllIsExt;   /* handle -> 1 if marked as extension */
     std::unordered_map<int, int> dllExtFull; /* handle -> 1 full permission, 0 sandboxed */
@@ -1170,6 +1177,29 @@ extern "C" uint8_t g_eyescire_ksplit2[32] = {
 };
 
 #include "content_crypt.inl"
+#include "mem_module.inl"
+
+/* Resolve / free a DllEntry whether it is a real module or mapped from memory. */
+static void* dll_entry_sym(const DllEntry& e, const char* sym) {
+#ifdef _WIN32
+    if (e.mem) return mem_module::sym((mem_module::Module*)e.mem, sym);
+    return e.real ? (void*)GetProcAddress(e.real, sym) : nullptr;
+#else
+    return e.real ? (void*)GetProcAddress(e.real, sym) : nullptr;
+#endif
+}
+static const void* dll_entry_base(const DllEntry& e) {
+#ifdef _WIN32
+    if (e.mem) return mem_module::module_base((mem_module::Module*)e.mem);
+#endif
+    return (const void*)e.real;
+}
+static void dll_entry_free(const DllEntry& e) {
+#ifdef _WIN32
+    if (e.mem) { mem_module::free_((mem_module::Module*)e.mem); return; }
+#endif
+    if (e.real) FreeLibrary(e.real);
+}
 
 static int ext_sandboxed_active() {
     return g_ext_tls_trust == 1 ? 1 : 0;
@@ -1250,6 +1280,23 @@ static void clamp_window_to_work(int& w, int& h) {
 extern "C" int engine_init(int w, int h, const char* title) {
     if (g.hwnd) return 1;
     clamp_window_to_work(w, h);
+
+#ifdef _WIN32
+    /* Script/extension DLLs must be built with emulated TLS so protected games
+       can map them from memory (see mem_module.inl). NexaC forwards
+       NEXA_CXXFLAGS to the compiler; set it for every NexaC child we spawn,
+       without dropping any flags the user already set. */
+    {
+        char cur[1024] = {};
+        GetEnvironmentVariableA("NEXA_CXXFLAGS", cur, sizeof(cur));
+        std::string flags = cur;
+        if (flags.find("-femulated-tls") == std::string::npos) {
+            if (!flags.empty()) flags += " ";
+            flags += "-femulated-tls";
+            SetEnvironmentVariableA("NEXA_CXXFLAGS", flags.c_str());
+        }
+    }
+#endif
 
     /* boot GDI+ once -- needed for PNG/JPG image loading */
     if (g.gdiplusToken == 0) {
@@ -1340,7 +1387,8 @@ extern "C" void engine_shutdown() {
     engine_physics_end();
 
     for (auto& kv : g.dlls) {
-        if (kv.second) FreeLibrary(kv.second);
+        engine_content_guard_unwatch(dll_entry_base(kv.second));
+        dll_entry_free(kv.second);
     }
     g.dlls.clear();
     g.dllByPath.clear();
@@ -7830,13 +7878,32 @@ extern "C" int engine_dll_load(const char* path) {
            to force a fresh LoadLibraryA. */
         return it->second;
     }
-    std::string loadPath = content_resolve_path(path);
-    if (loadPath.empty()) return 0;
-    HMODULE m = LoadLibraryA(loadPath.c_str());
-    if (!m) return 0;
+    DllEntry entry;
+#ifdef _WIN32
+    /* Protected game: decrypt our own encrypted DLL and map it from memory, so
+       the plaintext never touches disk. (These ship built with -femulated-tls
+       so a from-scratch loader needs no static-TLS support.) Plain third-party
+       DLLs fall through to the normal loader below. */
+    if (content_is_encrypted(path)) {
+        std::vector<uint8_t> bytes = content_read_bytes(path);
+        if (bytes.empty()) return 0;
+        entry.mem = mem_module::load(bytes.data(), bytes.size());
+        content_crypt::wipe(bytes.data(), bytes.size());
+        if (!entry.mem)
+            engine_log("[content] in-memory load failed; falling back to a temp copy");
+    }
+#endif
+    if (!entry.mem) {
+        std::string loadPath = content_resolve_path(path);
+        if (loadPath.empty()) return 0;
+        entry.real = LoadLibraryA(loadPath.c_str());
+        if (!entry.real) return 0;
+    }
     int handle = g.nextDllHandle++;
-    g.dlls[handle] = m;
+    g.dlls[handle] = entry;
     g.dllByPath[norm] = handle;
+    /* Secure: re-check this game-code module's in-memory code for runtime patching. */
+    engine_content_guard_watch(dll_entry_base(entry));
     return handle;
 }
 
@@ -7854,7 +7921,8 @@ extern "C" int engine_dll_reload(const char* path) {
 extern "C" void engine_dll_unload(int handle) {
     auto it = g.dlls.find(handle);
     if (it == g.dlls.end()) return;
-    if (it->second) FreeLibrary(it->second);
+    engine_content_guard_unwatch(dll_entry_base(it->second));
+    dll_entry_free(it->second);
     g.dlls.erase(it);
     g.dllIsExt.erase(handle);
     g.dllExtFull.erase(handle);
@@ -7930,9 +7998,9 @@ void engine_bp_share_pop();
 
 extern "C" int engine_dll_call(int handle, const char* sym) {
     auto it = g.dlls.find(handle);
-    if (it == g.dlls.end() || !it->second || !sym) return 0;
+    if (it == g.dlls.end() || !sym) return 0;
     typedef void (*VoidFn)();
-    VoidFn fn = (VoidFn)GetProcAddress(it->second, sym);
+    VoidFn fn = (VoidFn)dll_entry_sym(it->second, sym);
     if (!fn) return 0;
     /* Init runs once with no object, so its Set Value has to land in the shared copy. */
     int init = std::strcmp(sym, "script_init") == 0;
@@ -7952,8 +8020,8 @@ extern "C" int engine_dll_call(int handle, const char* sym) {
 
 extern "C" int engine_dll_call_sig(int handle, const char* sym, const char* sig) {
     auto it = g.dlls.find(handle);
-    if (it == g.dlls.end() || !it->second || !sym) return 0;
-    FARPROC raw = GetProcAddress(it->second, sym);
+    if (it == g.dlls.end() || !sym) return 0;
+    void* raw = dll_entry_sym(it->second, sym);
     if (!raw) return 0;
     engine_bp_share_push(handle);
     struct SharePop { ~SharePop() { engine_bp_share_pop(); } } share_pop;

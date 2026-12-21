@@ -553,6 +553,12 @@ extern "C" int        engine_content_ship_file(const char*, const char*, int);
 extern "C" int        engine_content_ship_tree(const char*, const char*, int);
 extern "C" int        engine_content_ship_extensions(const char*, const char*, int);
 extern "C" int        engine_content_ship_game_cfg(const char*, int);
+extern "C" int        engine_anticheat_debugger();
+extern "C" int        engine_anticheat_tripped();
+extern "C" int        engine_guard_int_new(long long);
+extern "C" long long  engine_guard_int_get(int);
+extern "C" void       engine_guard_int_set(int, long long);
+extern "C" void       engine_guard_int_free(int);
 
 extern "C" int        engine_run_command(const char*);
 extern "C" const char* engine_last_command_output();
@@ -2009,6 +2015,32 @@ fn eng_content_ship_game_cfg(dst: string, encrypt: int): int {
     let r: int = 0;
     inline_cpp! { r = engine_content_ship_game_cfg(dst.c_str(), encrypt); }
     return r;
+}
+fn eng_anticheat_debugger(): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_anticheat_debugger(); }
+    return r;
+}
+fn eng_anticheat_tripped(): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_anticheat_tripped(); }
+    return r;
+}
+fn eng_guard_int_new(value: int): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_guard_int_new((long long)value); }
+    return r;
+}
+fn eng_guard_int_get(handle: int): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_guard_int_get(handle); }
+    return r;
+}
+fn eng_guard_int_set(handle: int, value: int) {
+    inline_cpp! { engine_guard_int_set(handle, (long long)value); }
+}
+fn eng_guard_int_free(handle: int) {
+    inline_cpp! { engine_guard_int_free(handle); }
 }
 fn eng_fs_remove_tree(path: string): int {
     let r: int = 0;

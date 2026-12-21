@@ -559,6 +559,18 @@ EYESCIRE_API int  engine_content_ship_extensions(const char* src, const char* ds
 /* Player-only prefs (no editor/export keys). Written as game.cfg. */
 EYESCIRE_API int  engine_content_ship_game_cfg(const char* dst, int encrypt);
 
+/* Secure: re-check a just-loaded game-code module for in-memory patching. */
+EYESCIRE_API void engine_content_guard_watch(const void* module_base);
+EYESCIRE_API void engine_content_guard_unwatch(const void* module_base);
+
+/* Anti-cheat (opt-in, offline deterrents only; not DRM or a kernel anti-cheat). */
+EYESCIRE_API int       engine_anticheat_debugger(); /* 1 if a debugger is attached now */
+EYESCIRE_API int       engine_anticheat_tripped();  /* 1 once a debugger or edited guarded value was seen */
+EYESCIRE_API int       engine_guard_int_new(long long value); /* -> handle */
+EYESCIRE_API long long engine_guard_int_get(int handle);      /* flags a trip if edited externally */
+EYESCIRE_API void      engine_guard_int_set(int handle, long long value);
+EYESCIRE_API void      engine_guard_int_free(int handle);
+
 /* ======================================================================== */
 /*  Subprocess (used to invoke NexaC --dll for hot reload)                  */
 /* ======================================================================== */

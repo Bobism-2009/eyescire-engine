@@ -16090,7 +16090,7 @@ fn export_draw() {
         if (prot == 0) draw_text(x, y, "Plain files - anyone can open and edit them.", col_text_dim());
         if (prot == 1) draw_text(x, y, "AES-256, edits detected. Deters casual copying, not crackers.", col_text_dim());
         if (prot == 2) draw_text(x, y, "Standard + key split across .exe and engine.dll, per-file keys.", col_text_dim());
-        if (prot == 3) draw_text(x, y, "Strong + tamper checks on .exe and engine.dll, at startup and while running.", col_text_dim());
+        if (prot == 3) draw_text(x, y, "Strong + tamper checks on the .exe, engine.dll, player and scripts, at startup and while running.", col_text_dim());
         th_font(14);
         y = y + 32;
         export_onoff(x, y, w, "Console window", "export_console", 0);
@@ -16204,7 +16204,7 @@ fn extbuild_compile_index(i: int): int {
     let lang: int = eng_ext_lang(i);
     let cmd: string = "";
     if (lang == 1) {
-        cmd = "cmd /c clang++ -std=c++17 -O2 -shared \"" + src + "\" \"" + lib + "\" -o \"" + tmp + "\"";
+        cmd = "cmd /c clang++ -std=c++17 -O2 -femulated-tls -shared \"" + src + "\" \"" + lib + "\" -o \"" + tmp + "\"";
     } else {
         cmd = "cmd /c NexaC \"" + src + "\" --dll --link \"" + lib + "\" -p -o \"" + tmp + "\"";
     }
