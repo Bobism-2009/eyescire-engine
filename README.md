@@ -283,16 +283,33 @@ Export options:
 
 | Tier | What it does |
 |------|--------------|
-| Off | plain files |
-| Standard | ChaCha20-encrypted payload; key embedded in the `.exe` trailer |
-| Strong | + integrity tag; key split between the `.exe` and `engine.dll` |
-| Secure | + per-file keys, a second encryption pass, a three-way key split, and a tamper seal over the `.exe`/`engine.dll` |
+| Off | Plain files. Anyone can open and edit them. |
+| Standard | AES-256-GCM (Windows CNG). Any edit, swap or truncation of a file is detected and refused. The key is stored masked in the `.exe` trailer. |
+| Strong | Standard, plus a per-file key and the key split across the `.exe` and `engine.dll`. Copying one file alone is not enough. |
+| Secure | Strong, plus a seal over the `.exe` and `engine.dll`. At startup, a patched binary won't load any content. While the game runs, a background thread re-checks every 2.5 s that the files on disk and their code in memory are unchanged. If not, it wipes the key and closes the game. |
 
 - **Encrypted files:** `project.eye`, scenes, prefabs, `assets/`, script and
-  extension DLLs, and `game.cfg` / `splash.cfg` / `extensions.cfg`.
+  extension DLLs, and `game.cfg` / `splash.cfg` / `extensions.cfg`. Each file
+  is bound to its own path, so files can't be swapped between paths.
+- **Strict loading:** a protected game refuses plain files in those paths.
+  Plain files elsewhere (for example `icons/`) still load.
 - **Never shipped:** script sources, blueprints, `editor.cfg` and extension
   metadata.
-- **Limits:** protection deters casual inspection. It is not DRM.
+- **Code signing:** you can Authenticode-sign the exported `.exe` and
+  `engine.dll` after export. The trailer and seal ignore the signature.
+- **Decrypted data:**
+  - Images, fonts, sound effects and WAV music are decrypted in memory only.
+  - Script and extension DLLs, and non-WAV music (MP3, WMA and so on), need
+    a real file. They go into a private per-run folder under `%TEMP%`. Music copies are deleted
+    as soon as they are opened. DLL copies are deleted when the game exits.
+  - If the game crashes, its folder is cleared the next time a protected game
+    starts.
+- **Speed:** loading and decrypting runs at about 800 MB/s. Secure's
+  re-checks run on a low-priority background thread, so they never stall a
+  frame.
+- **Limits:** protection deters copying and editing. It is not DRM. The key
+  has to be in the shipped files for the game to run, so a determined
+  attacker with a debugger can still recover it, or stop the check thread.
 
 ## AI agents (MCP)
 

@@ -16087,10 +16087,10 @@ fn export_draw() {
         if (ui_button_kind(rect(x + w - 72, y, 66, 28), "Secure", k3) == 1) pref_set_int("export_protect", 3);
         y = y + 36;
         th_font(12);
-        if (prot == 0) draw_text(x, y, "Plain files — easiest to inspect and copy.", col_text_dim());
-        if (prot == 1) draw_text(x, y, "Encrypted; key hidden in the .exe.", col_text_dim());
-        if (prot == 2) draw_text(x, y, "Encrypted + integrity; key split across .exe and engine.dll.", col_text_dim());
-        if (prot == 3) draw_text(x, y, "Studio: dual ChaCha, triple split, keyed tamper seal.", col_text_dim());
+        if (prot == 0) draw_text(x, y, "Plain files - anyone can open and edit them.", col_text_dim());
+        if (prot == 1) draw_text(x, y, "AES-256, edits detected. Deters casual copying, not crackers.", col_text_dim());
+        if (prot == 2) draw_text(x, y, "Standard + key split across .exe and engine.dll, per-file keys.", col_text_dim());
+        if (prot == 3) draw_text(x, y, "Strong + tamper checks on .exe and engine.dll, at startup and while running.", col_text_dim());
         th_font(14);
         y = y + 32;
         export_onoff(x, y, w, "Console window", "export_console", 0);
@@ -17503,9 +17503,11 @@ fn do_export() {
             export_fail("FAILED to generate content key"); return;
         }
         eng_content_set_protect(prot);
-        if (prot == 3) eng_log("[export] Secure protection: dual ChaCha + per-file keys + triple split");
-        if (prot == 2) eng_log("[export] Strong protection: encrypt + integrity + split key");
-        if (prot == 1) eng_log("[export] Standard protection: encrypt; key embedded in the .exe");
+        /* encrypted files are bound to their path inside the game folder */
+        eng_content_set_root(dist_dir);
+        if (prot == 3) eng_log("[export] Secure protection: AES-256-GCM, per-file keys, split key, tamper check");
+        if (prot == 2) eng_log("[export] Strong protection: AES-256-GCM, per-file keys, key split across .exe and engine.dll");
+        if (prot == 1) eng_log("[export] Standard protection: AES-256-GCM, key in the .exe");
     }
 
     /* project.eye is encrypted with the rest when protection is on */

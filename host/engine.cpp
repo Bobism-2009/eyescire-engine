@@ -1346,6 +1346,7 @@ extern "C" void engine_shutdown() {
     g.dllByPath.clear();
     g.dllIsExt.clear();
     g.dllExtFull.clear();
+    content_temps_cleanup();
 
     for (auto& kv : g.images) {
         delete kv.second.bmp;
@@ -1391,6 +1392,7 @@ extern "C" int engine_pump() {
         DispatchMessageA(&msg);
         if (g.quit) break;
     }
+    content_guard_tick();
     if (!g.quit) mcp_tick();
     return g.quit ? 0 : 1;
 }
@@ -2131,11 +2133,11 @@ static std::string proj_relativise(const std::string& s);
 extern "C" int engine_image_load(const char* path) {
     if (!path) return 0;
     std::string resolved = asset_resolve(path);
-    auto raw = content_crypt::read_raw(resolved);
     Gdiplus::Bitmap* bmp = nullptr;
-    if (content_crypt::looks_encrypted(raw)) {
+    if (engine_content_key_loaded()) {
+        /* Protected game: one read, decrypted in memory. */
         auto bytes = content_read_bytes(resolved);
-        if (bytes.empty() && !raw.empty()) return 0;
+        if (bytes.empty()) return 0;
         HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, bytes.empty() ? 1 : bytes.size());
         if (!h) return 0;
         void* p = GlobalLock(h);
@@ -3872,8 +3874,7 @@ static bool path_is_font_file(const std::string& p) {
     return e == ".ttf" || e == ".otf";
 }
 
-static std::string ttf_family_name(const std::string& path) {
-    auto raw = content_read_bytes(path);
+static std::string ttf_family_from_bytes(const std::vector<uint8_t>& raw) {
     if (raw.size() < 12) return {};
     std::vector<unsigned char> b(raw.begin(), raw.end());
     auto ru16 = [&](size_t o) -> int {
@@ -3928,17 +3929,24 @@ static std::string font_family_for(const std::string& rel) {
     std::string full = asset_resolve(rel);
     auto it = g_fontFamilies.find(full);
     if (it != g_fontFamilies.end()) return it->second;
-    std::string face = ttf_family_name(full);
+    auto bytes = content_read_bytes(full);
+    std::string face = ttf_family_from_bytes(bytes);
     if (face.empty()) {
         g_fontFamilies[full] = "";
         return {};
     }
-    std::string loadPath = content_resolve_path(full);
-    if (loadPath.empty()) {
-        g_fontFamilies[full] = "";
-        return {};
-    }
 #ifdef _WIN32
+    if (engine_content_key_loaded()) {
+        /* Protected game: install from memory, private to this process. */
+        DWORD installed = 0;
+        if (!AddFontMemResourceEx(bytes.data(), (DWORD)bytes.size(), nullptr, &installed) || installed == 0) {
+            g_fontFamilies[full] = "";
+            return {};
+        }
+        g_fontFamilies[full] = face;
+        return face;
+    }
+    const std::string& loadPath = full;
     int n = MultiByteToWideChar(CP_ACP, 0, loadPath.c_str(), -1, nullptr, 0);
     if (n <= 0) return {};
     std::wstring w((size_t)n, L'\0');
@@ -4035,8 +4043,12 @@ static void music_apply_volume() {
     mciSendStringA(cmd, nullptr, 0, nullptr);
 }
 
+static std::vector<uint8_t> g_musicWav; /* decrypted WAV PlaySound reads from */
+
 static void music_close() {
     PlaySoundA(nullptr, nullptr, 0);
+    g_musicWav.clear();
+    g_musicWav.shrink_to_fit();
     mciSendStringA("stop eyescireMusic", nullptr, 0, nullptr);
     mciSendStringA("close eyescireMusic", nullptr, 0, nullptr);
     g.musicPlaying = false;
@@ -4055,10 +4067,26 @@ extern "C" int engine_music_play(const char* path, int loop) {
             return 0;
         }
     }
+    music_apply_volume();
+
+    if (music_path_is_wav(resolved) && engine_content_key_loaded()) {
+        /* Protected game: play straight from memory, no file on disk. */
+        g_musicWav = content_read_bytes(resolved);
+        if (g_musicWav.empty()) return 0;
+        UINT flags = SND_MEMORY | SND_ASYNC | SND_NODEFAULT;
+        if (loop) flags |= SND_LOOP;
+        if (PlaySoundA((LPCSTR)g_musicWav.data(), nullptr, flags)) {
+            g.musicPlaying = true;
+            return 1;
+        }
+        g_musicWav.clear();
+        log_push(std::string("[music] PlaySound failed: ") + path);
+        return 0;
+    }
+
+    const std::string source = resolved;
     resolved = content_resolve_path(resolved);
     if (resolved.empty()) return 0;
-
-    music_apply_volume();
 
     if (music_path_is_wav(resolved)) {
         UINT flags = SND_FILENAME | SND_ASYNC;
@@ -4077,6 +4105,8 @@ extern "C" int engine_music_play(const char* path, int loop) {
         log_push(std::string("[music] MCI open failed: ") + resolved);
         return 0;
     }
+    /* MCI holds the file open: a decrypted temp copy can go from disk now. */
+    content_temp_release(resolved, source);
 
     const char* playCmd = loop ? "play eyescireMusic repeat" : "play eyescireMusic";
     if (mciSendStringA(playCmd, nullptr, 0, nullptr) != 0) {
@@ -8860,13 +8890,10 @@ extern "C" int engine_project_open(const char* path) {
     else    g.projRoot = abs.string();
     g.projManifest = proj_join(g.projRoot, "project.eye");
     if (!fs::exists(g.projManifest)) return 0;
-    /* Key lives in the running .exe for encrypted exports (no loose .key file).
-       Fall back to legacy content.key for older builds. */
-    if (engine_content_key_load_self() != 1) {
-        std::string keyPath = proj_join(g.projRoot, "content.key");
-        if (fs::exists(keyPath)) engine_content_key_load(keyPath.c_str());
-        else engine_content_key_clear();
-    }
+    /* Encrypted exports keep their key in the running .exe. File paths are
+       bound relative to the game folder. */
+    engine_content_set_root(g.projRoot.c_str());
+    engine_content_key_load_self();
     auto manifestBytes = content_read_bytes(g.projManifest);
     if (manifestBytes.empty()) {
         auto raw = content_crypt::read_raw(g.projManifest);

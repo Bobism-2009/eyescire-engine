@@ -7,6 +7,8 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+/* In mfplat but missing from mingw's mfidl.h. */
+extern "C" HRESULT WINAPI MFCreateMFByteStreamOnStream(IStream* stream, IMFByteStream** out);
 #include <atomic>
 #include <memory>
 
@@ -129,7 +131,34 @@ static PcmClip* sfx_decode(const std::string& path) {
     }
     std::wstring w = sfx_wide(path);
     IMFSourceReader* reader = nullptr;
-    HRESULT hr = MFCreateSourceReaderFromURL(w.c_str(), nullptr, &reader);
+    HRESULT hr = E_FAIL;
+    if (engine_content_key_loaded()) {
+        /* Protected game: decrypt in memory and decode from there. */
+        auto bytes = content_read_bytes(path);
+        if (bytes.empty()) return nullptr;
+        HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes.size());
+        if (!mem) return nullptr;
+        if (void* p = GlobalLock(mem)) {
+            std::memcpy(p, bytes.data(), bytes.size());
+            GlobalUnlock(mem);
+        }
+        IStream* stream = nullptr;
+        if (CreateStreamOnHGlobal(mem, TRUE, &stream) != S_OK) { GlobalFree(mem); return nullptr; }
+        IMFByteStream* bs = nullptr;
+        hr = MFCreateMFByteStreamOnStream(stream, &bs);
+        stream->Release();
+        if (FAILED(hr) || !bs) return nullptr;
+        /* The file name lets Media Foundation pick the decoder by extension. */
+        IMFAttributes* attrs = nullptr;
+        if (SUCCEEDED(bs->QueryInterface(IID_PPV_ARGS(&attrs))) && attrs) {
+            attrs->SetString(MF_BYTESTREAM_ORIGIN_NAME, w.c_str());
+            attrs->Release();
+        }
+        hr = MFCreateSourceReaderFromByteStream(bs, nullptr, &reader);
+        bs->Release();
+    } else {
+        hr = MFCreateSourceReaderFromURL(w.c_str(), nullptr, &reader);
+    }
     if (FAILED(hr) || !reader) return nullptr;
 
     IMFMediaType* outType = nullptr;
@@ -370,12 +399,8 @@ static std::string sfx_resolve(const char* path) {
             return "";
         }
     }
-    /* Shipped games encrypt assets. Media Foundation needs the plain file. */
-    resolved = content_resolve_path(resolved);
-    if (resolved.empty()) {
-        sfx_log_once(std::string("[sfx] could not read: ") + path);
-        return "";
-    }
+    /* Encrypted assets are decrypted in memory by sfx_decode, which caches
+       the decoded sound by this path. */
     return resolved;
 }
 

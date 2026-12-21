@@ -546,6 +546,8 @@ EYESCIRE_API int  engine_content_key_load(const char* path);
 EYESCIRE_API int  engine_content_key_generate();
 EYESCIRE_API int  engine_content_key_create(const char* path); /* legacy file; prefer generate+embed */
 EYESCIRE_API void engine_content_set_protect(int level); /* 0 off, 1 standard, 2 strong, 3 secure */
+/* Folder that encrypted files' paths are bound to (export dist dir / game dir). */
+EYESCIRE_API void engine_content_set_root(const char* dir);
 EYESCIRE_API int  engine_content_embed_key(const char* exe_path);
 EYESCIRE_API int  engine_content_embed_key_ex(const char* exe_path, const char* dll_path);
 EYESCIRE_API int  engine_content_key_load_self();

@@ -415,6 +415,8 @@ fn player_main(): int {
     eng_ext_unload_all();
     sfx_set_live(0);
     phys_end();
+    /* unload script DLLs and delete their decrypted temp copies */
+    eng_shutdown();
     return 1;
 }
 

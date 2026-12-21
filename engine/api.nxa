@@ -543,6 +543,7 @@ extern "C" int        engine_content_key_load(const char*);
 extern "C" int        engine_content_key_generate();
 extern "C" int        engine_content_key_create(const char*);
 extern "C" void       engine_content_set_protect(int);
+extern "C" void       engine_content_set_root(const char*);
 extern "C" int        engine_content_embed_key(const char*);
 extern "C" int        engine_content_embed_key_ex(const char*, const char*);
 extern "C" int        engine_content_key_load_self();
@@ -1975,6 +1976,7 @@ fn eng_content_key_generate(): int {
     inline_cpp! { r = engine_content_key_generate(); }
     return r;
 }
+fn eng_content_set_root(dir: string) { inline_cpp! { engine_content_set_root(dir.c_str()); } }
 fn eng_content_set_protect(level: int) {
     inline_cpp! { engine_content_set_protect(level); }
 }
