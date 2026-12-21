@@ -404,6 +404,15 @@ static std::string entity_to_json(int s, bool full = false) {
             e.scatterOn, e.grassDensity, e.grassHeight, e.flowerMix, e.dryMix, e.rockDensity, e.rockSize,
             e.scatterMask.empty() ? 0 : 1);
         o += buf;
+        std::snprintf(buf, sizeof(buf),
+            ",\"forest_trees\":%d,\"forest_bushes\":%d,\"forest_size\":%d,\"forest_kind\":%d,\"forest_painted\":%d",
+            e.forestTrees, e.forestBushes, e.forestSize, e.forestKind, e.forestMask.empty() ? 0 : 1);
+        o += buf;
+    }
+    if (full || e.kind == "tree") {
+        std::snprintf(buf, sizeof(buf), ",\"tree_species\":%d,\"tree_look\":%d,\"tree_leaves\":%d",
+                      e.treeSpecies, e.treeLook, e.treeLeaves);
+        o += buf;
     }
     if (full || e.kind == "light_probe_volume") {
         std::snprintf(buf, sizeof(buf), ",\"gi_strength\":%d,\"gi_live\":%d,\"gi_detail\":%d,\"gi_show\":%d,\"gi_progress\":%d",
@@ -533,6 +542,13 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "grass_dry", iv))      engine_entity_set_scatter(s, 4, iv);
     if (jget_int(req, "rock_density", iv))   engine_entity_set_scatter(s, 5, iv);
     if (jget_int(req, "rock_size", iv))      engine_entity_set_scatter(s, 6, iv);
+    if (jget_int(req, "forest_trees", iv))   engine_entity_set_scatter(s, 7, iv);
+    if (jget_int(req, "forest_bushes", iv))  engine_entity_set_scatter(s, 8, iv);
+    if (jget_int(req, "forest_size", iv))    engine_entity_set_scatter(s, 9, iv);
+    if (jget_int(req, "forest_kind", iv))    engine_entity_set_scatter(s, 10, iv);
+    if (jget_int(req, "tree_species", iv))   engine_entity_set_tree(s, 0, iv);
+    if (jget_int(req, "tree_look", iv))      engine_entity_set_tree(s, 1, iv);
+    if (jget_int(req, "tree_leaves", iv))    engine_entity_set_tree(s, 2, iv);
     if (jget_int(req, "gi_strength", iv))    engine_entity_set_gi(s, 0, iv);
     if (jget_int(req, "gi_live", iv))        engine_entity_set_gi(s, 1, iv);
     if (jget_int(req, "gi_detail", iv))      engine_entity_set_gi(s, 2, iv);
@@ -1183,12 +1199,12 @@ static std::string handle_request(const std::string& req) {
         std::snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"render3d\":%s,\"clear_r\":%d,\"clear_g\":%d,\"clear_b\":%d,"
             "\"fov\":%.2f,\"sky\":%d,\"gravity_x\":%.3f,\"gravity_y\":%.3f,\"physics_ppm\":%.3f,"
-            "\"wind_strength\":%d,\"wind_dir\":%d",
+            "\"wind_strength\":%d,\"wind_dir\":%d,\"season\":%d",
             engine_scene_render3d() ? "true" : "false",
             engine_scene_clear_r(), engine_scene_clear_g(), engine_scene_clear_b(),
             (double)engine_scene_fov(), engine_scene_sky(),
             (double)engine_physics_gravity_x(), (double)engine_physics_gravity_y(),
-            (double)engine_physics_ppm(), engine_wind_strength(), engine_wind_dir());
+            (double)engine_physics_ppm(), engine_wind_strength(), engine_wind_dir(), engine_season());
         std::string o = buf;
         o += ",\"r3d_backend\":" + jesc(engine_r3d_backend_name());
         o += ",\"sky_faces\":[";
@@ -1226,6 +1242,7 @@ static std::string handle_request(const std::string& req) {
         if (jget_num(req, "physics_ppm", dv) && dv > 0.0) engine_physics_set_ppm((float)dv);
         if (jget_int(req, "wind_strength", iv)) engine_set_wind_strength(iv);
         if (jget_int(req, "wind_dir", iv)) engine_set_wind_dir(iv);
+        if (jget_int(req, "season", iv)) engine_set_season(iv);
         return handle_request("{\"cmd\":\"get_scene_settings\"}");
     }
 

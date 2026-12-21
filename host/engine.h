@@ -954,11 +954,21 @@ EYESCIRE_API void engine_entity_set_water(int slot, int which, int v);
 EYESCIRE_API int  engine_entity_scatter(int slot, int which);
 EYESCIRE_API void engine_entity_set_scatter(int slot, int which, int v);
 EYESCIRE_API int  engine_entity_scatter_painted(int slot);
-/* Whole layer (0 grass, 1 rocks, 2 both) set to value 0..255. */
+/* Whole layer (0 grass, 1 rocks, 2 grass and rocks, 3 trees, 4 bushes)
+   set to value 0..255. */
 EYESCIRE_API void engine_entity_scatter_fill(int slot, int layer, int value);
+/* Scatter which = 7 tree density, 8 bush and fern density, 9 forest size
+   (50 = natural), 10 forest kind (0 mixed, 1 broadleaf, 2 pine, 3 birch).
+   1 when trees or bushes have been painted. */
+EYESCIRE_API int  engine_entity_forest_painted(int slot);
+/* Tree object (kind "tree", Filament): which = 0 species (0 oak, 1 pine,
+   2 birch, 3 bush, 4 fern; a new species takes its natural width), 1 look
+   (0..3), 2 leaves (0..100). */
+EYESCIRE_API int  engine_entity_tree(int slot, int which);
+EYESCIRE_API void engine_entity_set_tree(int slot, int which, int v);
 /* Editor brush: 1 when pixel (x, y) is over the slot's top face; the hit is
    in engine_r3d_hx / hy / hz. paint adds (add 1) or removes (add 0) grass
-   (layer 0) or rocks (layer 1) in a soft circle; radius in world units,
+   (layer 0), rocks (1), trees (3) or bushes (4) in a soft circle; radius in world units,
    strength 0..100 per dab. */
 EYESCIRE_API int  engine_scatter_hit(int slot, int x, int y);
 EYESCIRE_API int  engine_scatter_paint(int slot, int x, int y, int layer, int add, double radius, int strength);
@@ -1028,6 +1038,10 @@ EYESCIRE_API int   engine_wind_strength();
 EYESCIRE_API void  engine_set_wind_strength(int v);
 EYESCIRE_API int   engine_wind_dir();
 EYESCIRE_API void  engine_set_wind_dir(int deg);
+/* Season for trees (Filament): 0..100 round the year, 0 spring, 25 summer,
+   50 autumn, 75 winter. Saved with the scene. */
+EYESCIRE_API int   engine_season();
+EYESCIRE_API void  engine_set_season(int v);
 
 EYESCIRE_API void  engine_env_set_focus(float sx, float sy, float sz);
 EYESCIRE_API int  engine_init_headless(int w, int h); /* no window; see engine.cpp */

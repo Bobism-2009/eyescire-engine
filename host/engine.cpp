@@ -296,6 +296,24 @@ struct Entity {
     int         giLive       = 0;
     int         giDetail     = 2;
     int         giShow       = 1;
+    /* Tree (kind "tree", Filament): a generated tree, bush or fern that
+       fills its box from the ground up. treeSpecies 0 oak, 1 pine, 2 birch,
+       3 bush, 4 fern; treeLook 0..3 picks one of four shapes; treeLeaves
+       0..100 thins the leaves (100 = full). Scene fields 118..120. */
+    int         treeSpecies  = 0;
+    int         treeLook     = 0;
+    int         treeLeaves   = 100;
+    /* Forest on a scatter surface (Filament): trees and bushes or ferns
+       grown over the top face. forestTrees and forestBushes are densities
+       0..100, forestSize 0..100 (50 = natural), forestKind 0 mixed,
+       1 broadleaf, 2 pine, 3 birch. forestMask is like scatterMask with
+       pairs (trees, bushes); it changes scatterRev too. Scene fields
+       121..125. */
+    int         forestTrees  = 0;
+    int         forestBushes = 0;
+    int         forestSize   = 50;
+    int         forestKind   = 0;
+    std::vector<uint8_t> forestMask;
     /* Canvas font size for labels and UI captions. 0 means unset.
        The rectangle clips the words; it does not scale them. Scene field 78. */
     int         fontPx     = 0;
@@ -413,6 +431,22 @@ static void scatter_mask_ensure(Entity& e) {
     if (e.scatterMask.size() != (size_t)kScatterMask * kScatterMask * 2)
         e.scatterMask.assign((size_t)kScatterMask * kScatterMask * 2, 255);
 }
+static void forest_mask_ensure(Entity& e) {
+    if (e.forestMask.size() != (size_t)kScatterMask * kScatterMask * 2)
+        e.forestMask.assign((size_t)kScatterMask * kScatterMask * 2, 255);
+}
+/* The mask a brush layer paints: 0 grass, 1 rocks (scatterMask), 3 trees,
+   4 bushes (forestMask). ch is the channel in it. */
+static std::vector<uint8_t>& scatter_layer_mask(Entity& e, int layer, int& ch) {
+    if (layer == 3 || layer == 4) {
+        forest_mask_ensure(e);
+        ch = layer == 4 ? 1 : 0;
+        return e.forestMask;
+    }
+    scatter_mask_ensure(e);
+    ch = layer == 1 ? 1 : 0;
+    return e.scatterMask;
+}
 
 /* Saved as runs over the grass layer, then the rock layer: two hex digits
    of value and four of count per run. Empty = no painting. */
@@ -457,6 +491,110 @@ static std::vector<uint8_t> scatter_mask_decode(const std::string& s) {
         }
     }
     return m;
+}
+
+/* ---- Forest placement --------------------------------------------------
+   Trees and bushes over a scatter surface, worked out here so the renderer
+   and the physics (solid trunks) agree. inst holds n x 6 floats: a, b
+   (world units from the centre along the top's local x and y), scale, yaw
+   (radians), species (0 oak, 1 pine, 2 birch, 3 bush, 4 fern), look 0..3. */
+struct ForestLayout {
+    uint64_t key = 0;
+    int rev = 0;
+    std::vector<float> inst;
+};
+static std::unordered_map<int, ForestLayout> g_forest;
+static int g_forestRevSeq = 0;
+
+/* Natural sizes (world units) and trunk radius at scale 1, by species.
+   Kept in step with the generator in host/filament_trees.inl. */
+static const float kTreeNatH[5] = { 16.f, 23.f, 20.f, 2.4f, 1.4f };
+static const float kTreeNatW[5] = { 15.f, 11.f, 11.f, 4.2f, 3.3f };
+static const float kTreeTrunkR[5] = { 0.55f, 0.47f, 0.33f, 0.f, 0.f };
+
+static float forest_hash(int x, int y, int s) {
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)s * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return ((h ^ (h >> 16)) & 0xFFFFFF) / 16777216.f;
+}
+static float forest_noise(float x, float y, int s) {
+    int xi = (int)std::floor(x), yi = (int)std::floor(y);
+    float fx = x - xi, fy = y - yi;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    float a = forest_hash(xi, yi, s), b = forest_hash(xi + 1, yi, s);
+    float c = forest_hash(xi, yi + 1, s), d = forest_hash(xi + 1, yi + 1, s);
+    return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+}
+/* Mask value 0..1 at u, v in 0..1 (rows along +v); no mask = 1. */
+static float forest_mask_at(const std::vector<uint8_t>& m, int ch, float u, float v) {
+    if (m.size() != (size_t)kScatterMask * kScatterMask * 2) return 1.f;
+    const int N = kScatterMask;
+    float x = std::clamp(u * N - 0.5f, 0.f, (float)(N - 1)), y = std::clamp(v * N - 0.5f, 0.f, (float)(N - 1));
+    int x0 = (int)x, y0 = (int)y, x1 = std::min(x0 + 1, N - 1), y1 = std::min(y0 + 1, N - 1);
+    float fx = x - x0, fy = y - y0;
+    auto at = [&](int i, int j) { return m[((size_t)j * N + i) * 2 + ch] / 255.f; };
+    return (at(x0, y0) * (1 - fx) + at(x1, y0) * fx) * (1 - fy) + (at(x0, y1) * (1 - fx) + at(x1, y1) * fx) * fy;
+}
+
+/* hx, hy: half sizes of the top in world units; round: an ellipse. */
+static const ForestLayout& forest_layout(const Entity& e, float hx, float hy, bool round) {
+    ForestLayout& L = g_forest[e.id];
+    uint64_t key = 1469598103934665603ull;
+    auto mix = [&](const void* d, size_t n) {
+        const unsigned char* c = (const unsigned char*)d;
+        for (size_t i = 0; i < n; ++i) { key ^= c[i]; key *= 1099511628211ull; }
+    };
+    int fields[6] = { e.forestTrees, e.forestBushes, e.forestSize, e.forestKind, e.scatterRev, round ? 1 : 0 };
+    mix(fields, sizeof(fields)); mix(&hx, 4); mix(&hy, 4);
+    if (key == L.key && L.rev) return L;
+    L.key = key;
+    L.rev = ++g_forestRevSeq;
+    L.inst.clear();
+    auto place = [&](float density, float spFar, float spNear, int layer, int cap) {
+        if (density <= 0.f) return;
+        float sp = spFar * std::pow(spNear / spFar, density);
+        int nx = std::max(1, (int)std::ceil(2.f * hx / sp)), ny = std::max(1, (int)std::ceil(2.f * hy / sp));
+        if ((long long)nx * ny > 400000) return;
+        int made = 0;
+        for (int j = 0; j < ny && made < cap; ++j)
+            for (int i = 0; i < nx && made < cap; ++i) {
+                int seed = e.id * 7 + layer;
+                float a = -hx + (i + 0.1f + 0.8f * forest_hash(i, j, seed)) * sp;
+                float b = -hy + (j + 0.1f + 0.8f * forest_hash(i, j, seed + 101)) * sp;
+                if (std::abs(a) > hx || std::abs(b) > hy) continue;
+                float qa = a / hx, qb = b / hy;
+                if (round && qa * qa + qb * qb > 1.f) continue;
+                float m = forest_mask_at(e.forestMask, layer, qa * 0.5f + 0.5f, qb * 0.5f + 0.5f);
+                if (forest_hash(i, j, seed + 202) >= m) continue;
+                float r = forest_hash(i, j, seed + 303);
+                int sp_ = 0;
+                float size = 0.5f + e.forestSize / 100.f;
+                float scale;
+                if (layer == 0) {
+                    if (e.forestKind == 1) sp_ = 0;
+                    else if (e.forestKind == 2) sp_ = 1;
+                    else if (e.forestKind == 3) sp_ = 2;
+                    else {
+                        /* mixed: stands of one kind, blending at the edges */
+                        float n = forest_noise(a * 0.03f, b * 0.03f, e.id) * 0.75f + forest_hash(i, j, seed + 404) * 0.25f;
+                        sp_ = n < 0.42f ? 0 : (n < 0.6f ? 2 : 1);
+                    }
+                    scale = size * (0.78f + 0.44f * r);
+                } else {
+                    float n = forest_noise(a * 0.08f + 31.f, b * 0.08f, e.id) * 0.7f + forest_hash(i, j, seed + 404) * 0.3f;
+                    sp_ = n < 0.55f ? 3 : 4;
+                    scale = (0.6f + 0.8f * e.forestSize / 100.f) * (0.7f + 0.6f * r);
+                }
+                float yaw = forest_hash(i, j, seed + 505) * 6.2831853f;
+                int look = (int)(forest_hash(i, j, seed + 606) * 4.f) & 3;
+                float row[6] = { a, b, scale, yaw, (float)sp_, (float)look };
+                L.inst.insert(L.inst.end(), row, row + 6);
+                ++made;
+            }
+    };
+    place(e.forestTrees / 100.f, 60.f, 8.f, 0, 6000);
+    place(e.forestBushes / 100.f, 24.f, 3.f, 1, 10000);
+    return L;
 }
 
 struct UndoEntry {
@@ -4508,6 +4646,34 @@ extern "C" void engine_entity_set_gi(int s, int which, int v) {
     else *f = v ? 1 : 0;
 }
 
+/* Tree settings: 0 species (0 oak, 1 pine, 2 birch, 3 bush, 4 fern),
+   1 look (0..3), 2 leaves (0..100). */
+extern "C" int engine_entity_tree(int s, int which) {
+    if (!active_slot(s)) return 0;
+    const Entity& e = g.entities[s];
+    return which == 0 ? e.treeSpecies : (which == 1 ? e.treeLook : (which == 2 ? e.treeLeaves : 0));
+}
+extern "C" void engine_entity_set_tree(int s, int which, int v) {
+    if (!active_slot(s)) return;
+    Entity& e = g.entities[s];
+    if (which == 0) {
+        int sp = std::clamp(v, 0, 4);
+        if (sp != e.treeSpecies && e.h > 0) {
+            /* keep the size relative to nature and the base on the ground */
+            int h = std::max(8, (int)std::lround(e.h * kTreeNatH[sp] / kTreeNatH[std::clamp(e.treeSpecies, 0, 4)]));
+            e.y += e.h - h; e.h = h;
+            int w = std::max(8, (int)std::lround(e.h * kTreeNatW[sp] / kTreeNatH[sp]));
+            int dx = (e.w - w) / 2, dz = ((e.depth > 0 ? e.depth : e.w) - w) / 2;
+            e.x += dx; e.w = w;
+            e.z += dz; e.depth = w;
+        }
+        e.treeSpecies = sp;
+        /* bushes and ferns are walk-through */
+        if (sp >= 3) e.hasBody = false;
+    } else if (which == 1) e.treeLook = std::clamp(v, 0, 3);
+    else if (which == 2) e.treeLeaves = std::clamp(v, 0, 100);
+}
+
 extern "C" int engine_entity_emis_light(int s) { return active_slot(s) ? g.entities[s].emisLight : 0; }
 extern "C" void engine_entity_set_emis_light(int s, int v) {
     if (active_slot(s)) g.entities[s].emisLight = v ? 1 : 0;
@@ -4531,6 +4697,10 @@ static int* scatter_field(int s, int which) {
     case 4: return &e.dryMix;
     case 5: return &e.rockDensity;
     case 6: return &e.rockSize;
+    case 7: return &e.forestTrees;
+    case 8: return &e.forestBushes;
+    case 9: return &e.forestSize;
+    case 10: return &e.forestKind;
     default: return nullptr;
     }
 }
@@ -4541,7 +4711,11 @@ extern "C" int engine_entity_scatter(int s, int which) {
 extern "C" void engine_entity_set_scatter(int s, int which, int v) {
     int* f = scatter_field(s, which);
     if (!f) return;
-    *f = which == 0 ? (v ? 1 : 0) : std::clamp(v, 0, 100);
+    *f = which == 0 ? (v ? 1 : 0) : (which == 10 ? std::clamp(v, 0, 3) : std::clamp(v, 0, 100));
+}
+/* 1 when trees or bushes have been painted. */
+extern "C" int engine_entity_forest_painted(int s) {
+    return active_slot(s) && !g.entities[s].forestMask.empty() ? 1 : 0;
 }
 /* 1 when grass or rocks have been painted (the mask is not "everywhere"). */
 extern "C" int engine_entity_scatter_painted(int s) {
@@ -4553,6 +4727,16 @@ extern "C" void engine_entity_scatter_fill(int s, int layer, int value) {
     if (!active_slot(s)) return;
     Entity& e = g.entities[s];
     value = std::clamp(value, 0, 255);
+    if (layer == 3 || layer == 4) {
+        forest_mask_ensure(e);
+        int ch = layer == 4 ? 1 : 0;
+        for (size_t i = 0; i < e.forestMask.size(); i += 2) e.forestMask[i + ch] = (uint8_t)value;
+        bool all = true;
+        for (uint8_t b : e.forestMask) if (b != 255) { all = false; break; }
+        if (all) e.forestMask.clear();
+        e.scatterRev = ++g_scatterRevSeq;
+        return;
+    }
     scatter_mask_ensure(e);
     for (size_t i = 0; i < e.scatterMask.size(); i += 2) {
         if (layer != 1) e.scatterMask[i] = (uint8_t)value;
@@ -5912,6 +6096,10 @@ const std::vector<float>& hitbox_skin(const Entity& e) {
 
 } // namespace — close before Jolt headers (they specialize ::std)
 
+/* Trunks of forests on scatter surfaces (render3d.inl): per tree the centre
+   x, y, z in scene px, radius and half height in px. */
+void eyescire_forest_trunks(std::vector<float>& out);
+
 #include "physics_jolt.inl"
 
 namespace {
@@ -7096,7 +7284,10 @@ extern "C" int engine_scene_save(const char* path) {
           << e.scatterOn << "|" << e.grassDensity << "|" << e.grassHeight << "|"
           << e.flowerMix << "|" << e.dryMix << "|" << e.rockDensity << "|" << e.rockSize << "|"
           << scatter_mask_encode(e.scatterMask) << "|"
-          << e.giStrength << "|" << e.giLive << "|" << e.giDetail << "|" << e.giShow << "\n";
+          << e.giStrength << "|" << e.giLive << "|" << e.giDetail << "|" << e.giShow << "|"
+          << e.treeSpecies << "|" << e.treeLook << "|" << e.treeLeaves << "|"
+          << e.forestTrees << "|" << e.forestBushes << "|" << e.forestSize << "|" << e.forestKind << "|"
+          << scatter_mask_encode(e.forestMask) << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -7418,6 +7609,14 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(115, e.giLive, 0, 1);
                     ival(116, e.giDetail, 1, 3);
                     ival(117, e.giShow, 0, 1);
+                    ival(118, e.treeSpecies, 0, 4);
+                    ival(119, e.treeLook, 0, 3);
+                    ival(120, e.treeLeaves, 0, 100);
+                    ival(121, e.forestTrees, 0, 100);
+                    ival(122, e.forestBushes, 0, 100);
+                    ival(123, e.forestSize, 0, 100);
+                    ival(124, e.forestKind, 0, 3);
+                    if (parts.size() >= 126) e.forestMask = scatter_mask_decode(parts[125]);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then

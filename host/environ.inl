@@ -21,6 +21,9 @@ struct EnvState {
        degrees (0 = +x, 90 = into the scene). */
     int windStrength = 30;
     int windDir = 45;
+    /* Season for trees (Filament): 0..100 round the year, 0 spring, 25
+       summer, 50 autumn, 75 winter. */
+    int season = 30;
 };
 
 static EnvState g_env;
@@ -324,6 +327,7 @@ static void env_reset() {
     g_env.weatherAcc = 0.f;
     g_env.windStrength = 30;
     g_env.windDir = 45;
+    g_env.season = 30;
     /* Keep procedural image ids; they live in g.images until cache clear. */
 }
 
@@ -382,6 +386,8 @@ extern "C" int engine_wind_strength() { return g_env.windStrength; }
 extern "C" void engine_set_wind_strength(int v) { g_env.windStrength = v < 0 ? 0 : (v > 100 ? 100 : v); }
 extern "C" int engine_wind_dir() { return g_env.windDir; }
 extern "C" void engine_set_wind_dir(int deg) { g_env.windDir = ((deg % 360) + 360) % 360; }
+extern "C" int engine_season() { return g_env.season; }
+extern "C" void engine_set_season(int v) { g_env.season = ((v % 100) + 100) % 100; }
 
 extern "C" void engine_env_set_focus(float sx, float sy, float sz) {
     g_env.camSx = sx; g_env.camSy = sy; g_env.camSz = sz;
@@ -395,6 +401,8 @@ static void env_save_header(std::ostream& f) {
         f << "WEATHER " << g_env.weather << " " << g_env.weatherIntensity << "\n";
     if (g_env.windStrength != 30 || g_env.windDir != 45)
         f << "WIND " << g_env.windStrength << " " << g_env.windDir << "\n";
+    if (g_env.season != 30)
+        f << "SEASON " << g_env.season << "\n";
 }
 
 static int env_try_load_line(const std::string& line) {
@@ -420,6 +428,10 @@ static int env_try_load_line(const std::string& line) {
         if (inten > 100) inten = 100;
         g_env.weather = mode;
         g_env.weatherIntensity = inten;
+        return 1;
+    }
+    if (line.rfind("SEASON ", 0) == 0) {
+        try { engine_set_season(std::stoi(line.substr(7))); } catch (...) {}
         return 1;
     }
     if (line.rfind("WIND ", 0) == 0) {

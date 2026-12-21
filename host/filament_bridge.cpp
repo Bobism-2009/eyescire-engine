@@ -1388,6 +1388,7 @@ void refl_shutdown() {
 }
 
 #include "filament_scatter.inl"
+#include "filament_trees.inl"
 #include "filament_gi.inl"
 
 } // namespace
@@ -1584,6 +1585,7 @@ extern "C" void fb_shutdown(void) {
         destroy_mesh(A->grid);
         refl_shutdown();
         scatter_shutdown();
+        tree_shutdown();
         gi_shutdown();
         for (auto& kv : A->models) destroy_mesh(kv.second);
         A->models.clear();
@@ -1630,6 +1632,7 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     destroy_frame();
     ++A->frameNo;
     scatter_gc();
+    tree_gc();
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     /* Keep the child window's client size exact. A mismatch stretches the
@@ -1868,6 +1871,23 @@ extern "C" void fb_scatter(int id, const float xform[16], const unsigned char* m
                            int mw, int mh, int rev, const float p[8]) {
     if (!A || !A->engine || !xform || !p) return;
     scatter_draw(id, xform, mask, mw, mh, rev, p);
+}
+
+extern "C" void fb_tree(int id, const float xform[16], const float p[8]) {
+    if (!A || !A->engine || !xform || !p) return;
+    tree_one(id, xform, p);
+}
+
+extern "C" void fb_forest(int id, const float xform[16], const float* inst, int n, int rev) {
+    if (!A || !A->engine || !xform) return;
+    if (n > 0 && !inst) return;
+    tree_forest(id, xform, inst, n, rev);
+}
+
+extern "C" void fb_season(float season, float snow) {
+    if (!A) return;
+    g_tree.season = season - std::floor(season);
+    g_tree.snow = std::clamp(snow, 0.f, 1.f);
 }
 
 /* Bounce light. Once a frame: fb_gi_begin2 with the scene serial (a new scene

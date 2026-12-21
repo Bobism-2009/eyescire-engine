@@ -113,6 +113,13 @@ _ENTITY_EXTRA_PROPS: Dict[str, Any] = {
     "grass_dry": {"type": "integer", "description": "Scatter: share of dry straw-coloured blades 0..100"},
     "rock_density": {"type": "integer", "description": "Scatter: rock density 0..100"},
     "rock_size": {"type": "integer", "description": "Scatter: largest rock size 0..100 (about 0.2..6 world units)"},
+    "forest_trees": {"type": "integer", "description": "Scatter: tree density 0..100 over the top face (Filament)"},
+    "forest_bushes": {"type": "integer", "description": "Scatter: bush and fern density 0..100"},
+    "forest_size": {"type": "integer", "description": "Scatter: tree and bush size 0..100, 50 = natural"},
+    "forest_kind": {"type": "integer", "description": "Scatter: trees 0 mixed, 1 broadleaf (oak), 2 pine, 3 birch"},
+    "tree_species": {"type": "integer", "description": "tree only: 0 oak, 1 pine, 2 birch, 3 bush, 4 fern (a new kind takes its natural width)"},
+    "tree_look": {"type": "integer", "description": "tree only: which of four shapes, 0..3"},
+    "tree_leaves": {"type": "integer", "description": "tree only: 0 bare .. 100 full leaves"},
     "gi_strength": {"type": "integer", "description": "light_probe_volume only: bounce light strength 0..300 (%), 100 = natural"},
     "gi_live": {"type": "integer", "description": "light_probe_volume only: 1 = keeps updating while running (moving lights, doors), 0 = baked"},
     "gi_detail": {"type": "integer", "description": "light_probe_volume only: probe spacing 1 coarse (4 units) .. 3 fine (1.5 units)"},
@@ -173,7 +180,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_create_entity",
-        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty, mirror, reflection_probe, water, light_probe_volume). A light_probe_volume is a box (fit it around a room) that gives what is inside bounce light and blocks sky light; it is invisible in Play. Water is a surface on the top face of its box, colored by r/g/b. A mirror reflects from its front (+Z toward the default camera) face; a reflection_probe is the point the scene is captured from for reflections. Coordinates x, y, z are the min-corner (left, top, front) rather than center; +Y is down, +Z is into screen, and depth=0 falls back to w (to center on Z=0, pass z = -depth/2 or -w/2).",
+        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty, mirror, reflection_probe, water, light_probe_volume, tree). A tree is a generated tree, bush or fern that fills its box from the ground up (set tree_species); trunks of trees are solid. A light_probe_volume is a box (fit it around a room) that gives what is inside bounce light and blocks sky light; it is invisible in Play. Water is a surface on the top face of its box, colored by r/g/b. A mirror reflects from its front (+Z toward the default camera) face; a reflection_probe is the point the scene is captured from for reflections. Coordinates x, y, z are the min-corner (left, top, front) rather than center; +Y is down, +Z is into screen, and depth=0 falls back to w (to center on Z=0, pass z = -depth/2 or -w/2).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -546,6 +553,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "physics_ppm": {"type": "number", "description": "Pixels per meter"},
                 "wind_strength": {"type": "integer", "description": "Wind for grass 0..100 (Filament)"},
                 "wind_dir": {"type": "integer", "description": "Wind direction in degrees; 0 = +X, 90 = into the scene"},
+                "season": {"type": "integer", "description": "Season for trees 0..100 round the year: 0 spring, 25 summer, 50 autumn, 75 winter (Filament)"},
             },
         },
     },

@@ -279,6 +279,35 @@ the Inspector.
     `ent_set_grass_density`, `ent_set_grass_height`, `ent_set_grass_flowers`,
     `ent_set_grass_dry`, `ent_set_rock_density`, `ent_set_rock_size`,
     `ent_scatter_fill`, `scatter_paint`, `set_wind_strength`, `set_wind_dir`.
+- **Trees, bushes and ferns** (Filament only). The engine grows them itself;
+  there is nothing to import.
+  - **Single plants**: Create > 3D Object > Nature > Tree, Bush or Fern. Each
+    appears at its natural size, standing on the surface you clicked.
+    Inspector > Tree sets the **Species** (Oak, Pine, Birch, Bush, Fern),
+    **Look** (four shapes per species) and **Leaves** (0-100%). Scale the box
+    to make a plant bigger or smaller.
+  - **Forests**: Inspector > Scatter > Trees on a cube or cylinder sets how
+    dense the **Trees** and the **Bushes** (bushes and ferns) are, their
+    **Size**, and their **Kind**: Mixed grows stands of oak, pine and birch;
+    Broad, Pine or Birch grows only that species. The brush paints the
+    Trees and Bushes layers like grass and rocks, with Fill and Clear.
+  - **Distance**: plants are drawn in full detail close to the camera, then
+    with fewer branches, then as flat cards (billboards) far away, and blend
+    smoothly between these levels. Large forests stay fast.
+  - **Wind**: leaves and branches sway in the scene's Wind.
+  - **Season** (Inspector with nothing selected > Season, 0-99): spring
+    green, summer, autumn colors with falling leaves, then bare winter
+    branches (pines stay green). Snow weather whitens their tops.
+  - **Collision**: trunks of oaks, pines and birches are solid in Play, both
+    single trees and forest trees. Leaves, bushes and ferns can be walked
+    through.
+  - Scripts: `ent_set_tree_species`, `ent_set_tree_look`,
+    `ent_set_tree_leaves`, `ent_set_forest_trees`, `ent_set_forest_bushes`,
+    `ent_set_forest_size`, `ent_set_forest_kind`, `ent_forest_painted`,
+    `set_season` (and the matching getters). `ent_scatter_fill` and
+    `scatter_paint` take layer 3 for trees and 4 for bushes. MCP: the
+    `tree_*` and `forest_*` fields of `update_entity`, and `season` in the
+    scene settings.
 - **Bounce light for indoor scenes** (Filament only). Create > 3D Object >
   Light Probe Volume and fit the box around a room (loosely is fine). Probes
   in a grid look around the room, so inside it light bounces off sunlit

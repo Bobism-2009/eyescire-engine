@@ -3579,19 +3579,19 @@ extern "C" int engine_scatter_hit(int slot, int x, int y) {
     return scatter_ray_hit(slot, x, y, a, b, hx, hy) ? 1 : 0;
 }
 
-/* One brush dab at pixel (x, y): layer 0 grass, 1 rocks; add 1 grows it,
+/* One brush dab at pixel (x, y): layer 0 grass, 1 rocks, 3 trees, 4 bushes; add 1 grows it,
    0 removes it; radius in world units; strength 0..100 per dab. */
 extern "C" int engine_scatter_paint(int slot, int x, int y, int layer, int add, double radius, int strength) {
     float a, b, hx, hy;
     if (!scatter_ray_hit(slot, x, y, a, b, hx, hy)) return 0;
     if (radius < 0.05) radius = 0.05;
     Entity& e = g.entities[slot];
-    scatter_mask_ensure(e);
+    int ch = 0;
+    std::vector<uint8_t>& mask = scatter_layer_mask(e, layer, ch);
     const int N = kScatterMask;
     float cu = (a / hx * 0.5f + 0.5f) * N, cv = (b / hy * 0.5f + 0.5f) * N;
     float ru = (float)radius / (2.f * hx) * N, rv = (float)radius / (2.f * hy) * N;
     float k = std::clamp(strength, 0, 100) / 100.f * 0.35f;
-    int ch = layer == 1 ? 1 : 0;
     int i0 = std::max(0, (int)std::floor(cu - ru)), i1 = std::min(N - 1, (int)std::ceil(cu + ru));
     int j0 = std::max(0, (int)std::floor(cv - rv)), j1 = std::min(N - 1, (int)std::ceil(cv + rv));
     for (int j = j0; j <= j1; ++j)
@@ -3600,11 +3600,39 @@ extern "C" int engine_scatter_paint(int slot, int x, int y, int layer, int add, 
             float dd = std::sqrt(du * du + dv * dv);
             if (dd >= 1.f) continue;
             float fall = 1.f - dd * dd * (3.f - 2.f * dd);   /* smooth edge */
-            uint8_t& c = e.scatterMask[((size_t)j * N + i) * 2 + ch];
+            uint8_t& c = mask[((size_t)j * N + i) * 2 + ch];
             float v = c / 255.f;
             v = add ? v + (1.f - v) * fall * k : v - v * fall * k;
             c = (uint8_t)std::lround(std::clamp(v, 0.f, 1.f) * 255.f);
         }
     e.scatterRev = ++g_scatterRevSeq;
     return 1;
+}
+
+/* Trunks of every forest that is on (see eyescire_forest_trunks in
+   engine.cpp): centre x, y, z in scene px, radius and half height in px. */
+void eyescire_forest_trunks(std::vector<float>& out) {
+    using namespace r3d;
+    out.clear();
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        const Entity& e = g.entities[s];
+        if (!e.active || !e.scatterOn || e.forestTrees <= 0 || !entity_shown(s)) continue;
+        float sf[16];
+        if (!scatter_frame(e, sf)) continue;
+        V3 ax = v3(sf[0], sf[1], sf[2]), ay = v3(sf[4], sf[5], sf[6]);
+        V3 n = v3(sf[8], sf[9], sf[10]), o = v3(sf[12], sf[13], sf[14]);
+        float hx = std::sqrt(dot(ax, ax)), hy = std::sqrt(dot(ay, ay));
+        if (hx < 1e-4f || hy < 1e-4f) continue;
+        V3 ex = ax * (1.f / hx), ey = ay * (1.f / hy);
+        const ForestLayout& L = forest_layout(e, hx, hy, e.kind == "cylinder");
+        for (size_t i = 0; i + 5 < L.inst.size(); i += 6) {
+            int sp = (int)L.inst[i + 4];
+            if (sp < 0 || sp > 2) continue;
+            float sc = L.inst[i + 2];
+            float hh = std::min(kTreeNatH[sp] * sc * 0.35f, 4.f);
+            V3 c = o + ex * L.inst[i] + ey * L.inst[i + 1] + n * hh;
+            out.insert(out.end(), { c.x / kUnit, -c.y / kUnit, -c.z / kUnit,
+                                    kTreeTrunkR[sp] * sc / kUnit, hh / kUnit });
+        }
+    }
 }

@@ -411,6 +411,11 @@ extern "C" int    engine_entity_scatter_painted(int);
 extern "C" void   engine_entity_scatter_fill(int, int, int);
 extern "C" int    engine_scatter_hit(int, int, int);
 extern "C" int    engine_scatter_paint(int, int, int, int, int, double, int);
+extern "C" int    engine_entity_forest_painted(int);
+extern "C" int    engine_entity_tree(int, int);
+extern "C" void   engine_entity_set_tree(int, int, int);
+extern "C" int    engine_season();
+extern "C" void   engine_set_season(int);
 extern "C" int    engine_init_headless(int, int);
 extern "C" void   engine_input_begin_frame();
 extern "C" void   engine_input_key(int, int);
@@ -1560,6 +1565,9 @@ fn wind_strength(): int { let r: int = 30; inline_cpp! { r = engine_wind_strengt
 fn set_wind_strength(v: int) { inline_cpp! { engine_set_wind_strength(v); } }
 fn wind_dir(): int { let r: int = 45; inline_cpp! { r = engine_wind_dir(); } return r; }
 fn set_wind_dir(deg: int) { inline_cpp! { engine_set_wind_dir(deg); } }
+/* Season for trees (Filament): 0..100 round the year, 0 spring, 25 summer, 50 autumn, 75 winter. */
+fn season(): int { let r: int = 30; inline_cpp! { r = engine_season(); } return r; }
+fn set_season(v: int) { inline_cpp! { engine_set_season(v); } }
 
 /* Grass and rocks on the top of a cube or cylinder (Filament). All 0..100. */
 fn ent_scatter_get(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_scatter(slot, which); } return r; }
@@ -1579,7 +1587,26 @@ fn ent_set_rock_density(slot: int, v: int) { ent_scatter_set(slot, 5, v); }
 fn ent_rock_size(slot: int): int { return ent_scatter_get(slot, 6); }
 fn ent_set_rock_size(slot: int, v: int) { ent_scatter_set(slot, 6, v); }
 fn ent_scatter_painted(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_scatter_painted(slot); } return r; }
-/* layer: 0 grass, 1 rocks, 2 both; value 0 (none) .. 255 (full). */
+/* Trees and bushes on the same top (Filament). Densities and size 0..100
+   (size 50 = natural); kind 0 mixed, 1 broadleaf, 2 pine, 3 birch. */
+fn ent_forest_trees(slot: int): int { return ent_scatter_get(slot, 7); }
+fn ent_set_forest_trees(slot: int, v: int) { ent_scatter_set(slot, 7, v); }
+fn ent_forest_bushes(slot: int): int { return ent_scatter_get(slot, 8); }
+fn ent_set_forest_bushes(slot: int, v: int) { ent_scatter_set(slot, 8, v); }
+fn ent_forest_size(slot: int): int { return ent_scatter_get(slot, 9); }
+fn ent_set_forest_size(slot: int, v: int) { ent_scatter_set(slot, 9, v); }
+fn ent_forest_kind(slot: int): int { return ent_scatter_get(slot, 10); }
+fn ent_set_forest_kind(slot: int, v: int) { ent_scatter_set(slot, 10, v); }
+fn ent_forest_painted(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_forest_painted(slot); } return r; }
+/* A Tree object (kind "tree"): species 0 oak, 1 pine, 2 birch, 3 bush,
+   4 fern; look 0..3; leaves 0..100. */
+fn ent_tree_species(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_tree(slot, 0); } return r; }
+fn ent_set_tree_species(slot: int, v: int) { inline_cpp! { engine_entity_set_tree(slot, 0, v); } }
+fn ent_tree_look(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_tree(slot, 1); } return r; }
+fn ent_set_tree_look(slot: int, v: int) { inline_cpp! { engine_entity_set_tree(slot, 1, v); } }
+fn ent_tree_leaves(slot: int): int { let r: int = 100; inline_cpp! { r = engine_entity_tree(slot, 2); } return r; }
+fn ent_set_tree_leaves(slot: int, v: int) { inline_cpp! { engine_entity_set_tree(slot, 2, v); } }
+/* layer: 0 grass, 1 rocks, 2 grass and rocks, 3 trees, 4 bushes; value 0 (none) .. 255 (full). */
 fn ent_scatter_fill(slot: int, layer: int, value: int) { inline_cpp! { engine_entity_scatter_fill(slot, layer, value); } }
 fn scatter_hit(slot: int, x: int, y: int): int { let r: int = 0; inline_cpp! { r = engine_scatter_hit(slot, x, y); } return r; }
 fn scatter_paint(slot: int, x: int, y: int, layer: int, add: int, radius: float, strength: int): int {

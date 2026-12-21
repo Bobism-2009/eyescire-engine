@@ -3444,6 +3444,7 @@ let insp_buf_day_len: string = "";
 let insp_buf_wx_i:    string = "";
 let env_buf_ready: int = 0;
 let wind_dirty: int = 0;
+let season_dirty: int = 0;
 
 fn inspector_draw_no_selection() {
     let r: Rect = right_rect();
@@ -3621,6 +3622,28 @@ fn inspector_draw_no_selection() {
         yy = yy + 40;
         if (wind_dirty == 1 && ui_hslider_held("env_wind_s") == 0 && ui_hslider_held("env_wind_d") == 0) {
             wind_dirty = 0;
+            save_active_scene();
+        }
+
+        yy = chrome_section(x, yy, w, "SEASON");
+        th_font(11);
+        draw_text(x, yy, "Leaf colour of trees, bare winter branches.", col_text_dim());
+        th_font(14);
+        yy = yy + 18;
+        let se0: int = season();
+        let se1: int = insp_plain_row("env_season", "Season", x, yy, w, se0, 0, 99, 30, "");
+        if (se1 != se0) { set_season(se1); season_dirty = 1; }
+        let sname: string = "Spring";
+        if (se1 >= 13) sname = "Summer";
+        if (se1 >= 38) sname = "Autumn";
+        if (se1 >= 63) sname = "Winter";
+        if (se1 >= 88) sname = "Spring";
+        th_font(11);
+        draw_text(x + 92, yy + 28, sname, col_text_dim());
+        th_font(14);
+        yy = yy + 52;
+        if (season_dirty == 1 && ui_hslider_held("env_season") == 0) {
+            season_dirty = 0;
             save_active_scene();
         }
     }
@@ -4731,7 +4754,7 @@ fn insp_water_row(s: int, which: int, id: string, label: string, x: int, yy: int
 /* Scatter brush: paints where grass or rocks grow on the selected surface. */
 let scatter_paint_on: int = 0;      /* 1 = left-drag in the 3D view paints */
 let scatter_paint_slot: int = -1;   /* the surface being painted */
-let scatter_brush_rocks: int = 0;   /* 0 grass, 1 rocks */
+let scatter_brush_layer: int = 0;   /* 0 grass, 1 rocks, 2 trees, 3 bushes */
 let scatter_brush_erase: int = 0;   /* 0 adds, 1 removes */
 let scatter_brush_size: int = 4;    /* radius, world units */
 let scatter_brush_strength: int = 50;
@@ -4757,8 +4780,8 @@ fn scatter_paint_live(): int {
 }
 
 fn scatter_paint_dab(mx: int, my: int) {
-    let layer: int = 0;
-    if (scatter_brush_rocks == 1) layer = 1;
+    let layer: int = scatter_brush_layer;
+    if (layer >= 2) layer = layer + 1;   /* trees 3, bushes 4 */
     let add: int = 1;
     if (scatter_brush_erase == 1) add = 0;
     scatter_paint(scatter_paint_slot, mx, my, layer, add, scatter_brush_size * 1.0, scatter_brush_strength);
@@ -4801,7 +4824,12 @@ fn scatter_paint_input(mx: int, my: int): int {
     }
     if (scatter_paint_live() == 0) return 0;
     if (mouse_pressed(MOUSE_LEFT) == false || alt_held()) return 0;
-    if (scatter_hit(scatter_paint_slot, mx, my) == 0) return 0;
+    if (scatter_hit(scatter_paint_slot, mx, my) == 0) {
+        /* a press on the surface's sides does nothing, so a stroke that
+           starts just off the top never drags the object */
+        if (view3d_pick(mx, my) == scatter_paint_slot) return 1;
+        return 0;
+    }
     undo_save_modify(scatter_paint_slot);
     scatter_stroke = 1;
     scatter_paint_dab(mx, my);
@@ -4844,7 +4872,7 @@ fn insp_scatter(s: int, x: int, yy: int, w: int): int {
     let k1: string = "secondary";
     if (on == 1) k1 = "primary";
     else k0 = "primary";
-    draw_text(x, th_text_y(yy, 24), "Grass and rocks", col_text_main());
+    draw_text(x, th_text_y(yy, 24), "Grass, rocks, trees", col_text_main());
     if (ui_button_kind(rect(x + w - 152, yy, 72, 24), "Off", k0) == 1 && on == 1) {
         undo_save_modify(s);
         ent_set_scatter(s, 0);
@@ -4871,6 +4899,29 @@ fn insp_scatter(s: int, x: int, yy: int, w: int): int {
     yy = yy + 18;
     yy = insp_scatter_row(s, 5, "sc_rdens", "Density", x, yy, w, 100, 20, "%");
     yy = insp_scatter_row(s, 6, "sc_rsize", "Size", x, yy, w, 100, 35, "%");
+    chrome_field_label(x, yy, "TREES");
+    yy = yy + 18;
+    yy = insp_scatter_row(s, 7, "sc_tdens", "Trees", x, yy, w, 100, 0, "%");
+    yy = insp_scatter_row(s, 8, "sc_bdens", "Bushes", x, yy, w, 100, 0, "%");
+    yy = insp_scatter_row(s, 9, "sc_tsize", "Size", x, yy, w, 100, 50, "%");
+    let fk: int = ent_forest_kind(s);
+    draw_text(x, th_text_y(yy, 24), "Kind", col_text_main());
+    let fbw: int = (w - 92 - 18) / 4;
+    let fi: int = 0;
+    while (fi < 4) {
+        let fkk: string = "secondary";
+        if (fi == fk) fkk = "primary";
+        let ft: string = "Mixed";
+        if (fi == 1) ft = "Broad";
+        if (fi == 2) ft = "Pine";
+        if (fi == 3) ft = "Birch";
+        if (ui_button_kind(rect(x + 92 + fi * (fbw + 6), yy, fbw, 24), ft, fkk) == 1 && fi != fk) {
+            undo_save_modify(s);
+            ent_set_forest_kind(s, fi);
+        }
+        fi = fi + 1;
+    }
+    yy = yy + 32;
 
     chrome_field_label(x, yy, "PAINT");
     yy = yy + 18;
@@ -4886,12 +4937,18 @@ fn insp_scatter(s: int, x: int, yy: int, w: int): int {
     }
     yy = yy + 34;
     if (scatter_paint_on == 1 && scatter_paint_slot == s) {
-        let bg: string = "secondary";
-        let br: string = "secondary";
-        if (scatter_brush_rocks == 1) br = "primary";
-        else bg = "primary";
-        if (ui_button_kind(rect(x, yy, half, 24), "Grass", bg) == 1) scatter_brush_rocks = 0;
-        if (ui_button_kind(rect(x + half + 8, yy, half, 24), "Rocks", br) == 1) scatter_brush_rocks = 1;
+        let qw: int = (w - 18) / 4;
+        let li: int = 0;
+        while (li < 4) {
+            let lk: string = "secondary";
+            if (li == scatter_brush_layer) lk = "primary";
+            let lt: string = "Grass";
+            if (li == 1) lt = "Rocks";
+            if (li == 2) lt = "Trees";
+            if (li == 3) lt = "Bushes";
+            if (ui_button_kind(rect(x + li * (qw + 6), yy, qw, 24), lt, lk) == 1) scatter_brush_layer = li;
+            li = li + 1;
+        }
         yy = yy + 32;
         let ba: string = "secondary";
         let be: string = "secondary";
@@ -4911,7 +4968,11 @@ fn insp_scatter(s: int, x: int, yy: int, w: int): int {
     }
     let lname: string = "grass";
     let layer: int = 0;
-    if (scatter_paint_on == 1 && scatter_paint_slot == s && scatter_brush_rocks == 1) { lname = "rocks"; layer = 1; }
+    if (scatter_paint_on == 1 && scatter_paint_slot == s) {
+        if (scatter_brush_layer == 1) { lname = "rocks"; layer = 1; }
+        if (scatter_brush_layer == 2) { lname = "trees"; layer = 3; }
+        if (scatter_brush_layer == 3) { lname = "bushes"; layer = 4; }
+    }
     if (ui_button(rect(x, yy, half, 24), "Fill " + lname) == 1) {
         undo_save_modify(s);
         ent_scatter_fill(s, layer, 255);
@@ -4925,7 +4986,73 @@ fn insp_scatter(s: int, x: int, yy: int, w: int): int {
     if (ent_scatter_painted(s) == 1) draw_text(x, yy - 4, "Painted: grows only where painted.", col_text_dim());
     else draw_text(x, yy - 4, "Unpainted: covers the whole top.", col_text_dim());
     yy = yy + 16;
+    if (ent_forest_painted(s) == 1) {
+        draw_text(x, yy - 4, "Trees painted: grow only where painted.", col_text_dim());
+        yy = yy + 16;
+    }
     draw_text(x, yy - 4, "Needs Filament. Wind is in Scene.", col_text_dim());
+    th_font(14);
+    return yy + 16;
+}
+
+/* Inspector > Tree: species, look, leaves. */
+fn insp_tree(s: int, x: int, yy: int, w: int): int {
+    let sp: int = ent_tree_species(s);
+    draw_text(x, th_text_y(yy, 24), "Species", col_text_main());
+    let bw: int = (w - 92 - 12) / 3;
+    let i: int = 0;
+    while (i < 5) {
+        let k: string = "secondary";
+        if (i == sp) k = "primary";
+        let t: string = "Oak";
+        if (i == 1) t = "Pine";
+        if (i == 2) t = "Birch";
+        if (i == 3) t = "Bush";
+        if (i == 4) t = "Fern";
+        let bx: int = x + 92 + (i % 3) * (bw + 6);
+        let by: int = yy + (i / 3) * 30;
+        if (ui_button_kind(rect(bx, by, bw, 24), t, k) == 1 && i != sp) {
+            undo_save_modify(s);
+            ent_set_tree_species(s, i);
+            /* the trunk is solid, leaves are not */
+            if (i <= 2) ent_set_body(s, 1);
+        }
+        i = i + 1;
+    }
+    yy = yy + 62;
+    let lk: int = ent_tree_look(s);
+    draw_text(x, th_text_y(yy, 24), "Look", col_text_main());
+    let lw: int = (w - 92 - 18) / 4;
+    i = 0;
+    while (i < 4) {
+        let k: string = "secondary";
+        if (i == lk) k = "primary";
+        if (ui_button_kind(rect(x + 92 + i * (lw + 6), yy, lw, 24), "" + (i + 1), k) == 1 && i != lk) {
+            undo_save_modify(s);
+            ent_set_tree_look(s, i);
+        }
+        i = i + 1;
+    }
+    yy = yy + 32;
+    draw_text(x, th_text_y(yy, 28), "Leaves", col_text_main());
+    let tx: int = x + 92;
+    let tw: int = w - 92 - 64;
+    if (tw < 40) tw = 40;
+    let v: int = ent_tree_leaves(s);
+    let held_before: int = ui_hslider_held("tr_leaves");
+    let nv: int = ui_hslider("tr_leaves", tx, yy, tw, v, 0, 100, 100, 1);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_set_tree_leaves(s, nv);
+    }
+    draw_text_right(x + w - 60, yy, 60, 28, "" + ent_tree_leaves(s) + "%", col_text_dim());
+    yy = yy + 34;
+    th_font(11);
+    draw_text(x, yy - 4, "Grown by the engine. Season and wind are in Scene.", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "Trunks are solid; bushes and ferns walk-through.", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "Needs Filament.", col_text_dim());
     th_font(14);
     return yy + 16;
 }
@@ -7894,6 +8021,14 @@ fn inspector_draw_one(s: int) {
         th_font(14);
         yy = yy + 18;
         yy = yy + 8;
+        }
+    }
+
+    if (ent_kind(s) == "tree") {
+        yy = insp_module(x, yy, w, "tree", "Tree");
+        if (insp_mod_open == 1) {
+            yy = insp_tree(s, x, yy, w);
+            yy = yy + 8;
         }
     }
 
@@ -13808,7 +13943,7 @@ fn cm_draw_3d_submenu(): int {
 
     let dw: int = 180;
     let item_h: int = 22;
-    let dh: int = 6 + item_h * 15 + 26 * 2 + 6;
+    let dh: int = 6 + item_h * 18 + 26 * 3 + 6;
 
     let rx: int = context_sub2_x;
     let ry: int = context_sub2_y;
@@ -13867,6 +14002,29 @@ fn cm_draw_3d_submenu(): int {
         context_menu_close();
         cm_finish_create(spawn_water_at(wcx, wcy));
         return 1;
+    }
+
+    /* nature: the fourth group, grown by the engine */
+    let ny: int = ry + 4 + item_h * 15 + 26 * 2;
+    chrome_hsep(rx + 8, ny + 5, dw - 16);
+    th_caption(rx + 12, ny + 11, "NATURE");
+    if (point_in_rect(mx, my, rect(rx, ny, dw, 26))) fhover = 1;
+    ny = ny + 26;
+    let nlabels = ["Tree", "Bush", "Fern"];
+    let nspecies = [0, 3, 4];
+    let ni: int = 0;
+    while (ni < 3) {
+        let nrow: Rect = rect(rx + 2, ny, dw - 4, item_h);
+        if (point_in_rect(mx, my, nrow)) fhover = 1;
+        if (menu_item(nrow.x, nrow.y, nrow.w, nlabels[ni], "") == 1) {
+            let ncx: int = cm_spawn_x();
+            let ncy: int = cm_spawn_y();
+            context_menu_close();
+            cm_finish_create(spawn_tree_at(ncx, ncy, nspecies[ni]));
+            return 1;
+        }
+        ny = ny + item_h;
+        ni = ni + 1;
     }
 
     /* lights: the second group, under the shapes */
@@ -15636,6 +15794,39 @@ fn spawn_mirror_at(x_screen: int, y_screen: int): int {
 
 /* Reflection probe: shiny surfaces reflect the scene as seen from here.
    Only the first one in a scene is used. */
+/* A tree, bush or fern grown by the engine, at its natural size, standing
+   on the spawn point. Trunks are solid; bushes and ferns are not. */
+fn spawn_tree_at(x_screen: int, y_screen: int, species: int): int {
+    spawn_locate(x_screen, y_screen);
+    /* grown as an oak at its natural size (16 units); the species then
+       takes its own natural size, base and centre kept */
+    let eh: int = 512;
+    let ew: int = 480;
+    let wx: int = spawn_wx - ew / 2;
+    let wy: int = spawn_wy - eh;
+    let cz: int = spawn_wz;
+    /* made on an object (its child): stand on its top, mid-depth */
+    if (cm_spawn_target >= 0 && ent_active(cm_spawn_target) == 1) {
+        wy = ent_y(cm_spawn_target) - eh;
+        cz = ent_z(cm_spawn_target) + ent_depth3d(cm_spawn_target) / 2;
+    }
+    let name: string = "Tree";
+    if (species == 3) name = "Bush";
+    if (species == 4) name = "Fern";
+    let s: int = ent_create("tree", name, wx, wy, ew, eh, 70, 110, 60);
+    if (s < 0) return s;
+    ent_set_depth(s, ew);
+    let sz: int = cz - ew / 2;
+    if (view3d_active() == 1) ent_set_z(s, sz);
+    if (species <= 2) {
+        ent_set_body(s, 1);
+        ent_set_body_type(s, 0);
+    }
+    ent_set_tree_species(s, species);
+    if (scene_render3d() == 0) eng_log("[3d] tip: trees only show in 3D scenes (Inspector, nothing selected: Rendering 3D)");
+    return s;
+}
+
 /* A 20 x 20 unit pool; its top face is the water surface. */
 fn spawn_water_at(x_screen: int, y_screen: int): int {
     spawn_locate(x_screen, y_screen);

@@ -174,6 +174,22 @@ FB_API void fb_benders(const float* xyzr, int count);
 FB_API void fb_scatter(int id, const float xform[16], const unsigned char* mask,
                        int mw, int mh, int rev, const float p[8]);
 
+/* A generated tree, bush or fern this frame. id is stable per entity. xform
+   maps the box x -0.5..0.5, y 0..1 (ground to top), z -0.5..0.5 to world.
+   p: 0 species (0 oak, 1 pine, 2 birch, 3 bush, 4 fern), 1 look (0..3),
+   2 leaves 0..1 (1 = full), 3..7 unused. */
+FB_API void fb_tree(int id, const float xform[16], const float p[8]);
+
+/* Trees, bushes and ferns over a surface this frame. xform as for
+   fb_scatter. inst: n entries of 6 floats (a, b, scale, yaw radians,
+   species, look), a and b in world units from the centre along local x and
+   y. Bump rev when the list changes. */
+FB_API void fb_forest(int id, const float xform[16], const float* inst, int n, int rev);
+
+/* Season for trees: 0 spring, 0.25 summer, 0.5 autumn, 0.75 winter (wraps);
+   snow 0..1 settles on what faces up. */
+FB_API void fb_season(float season, float snow);
+
 /* Bounce light (Light Probe Volumes): once a frame fb_gi_begin2(scene serial,
    bake serial), then fb_gi_volume2 per volume (xform maps -1..1 to world;
    p = strength, live, detail 1..3, unused; key = what is in the volume, a new

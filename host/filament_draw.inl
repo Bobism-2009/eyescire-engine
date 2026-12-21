@@ -374,6 +374,29 @@ static void fil_scatter(const Entity& e) {
     bool painted = e.scatterMask.size() == (size_t)kScatterMask * kScatterMask * 2;
     p_fb_scatter(e.id, sf, painted ? e.scatterMask.data() : nullptr,
                  painted ? kScatterMask : 0, painted ? kScatterMask : 0, e.scatterRev, p);
+    if (p_fb_forest && (e.forestTrees > 0 || e.forestBushes > 0)) {
+        float hx = std::sqrt(sf[0] * sf[0] + sf[1] * sf[1] + sf[2] * sf[2]);
+        float hy = std::sqrt(sf[4] * sf[4] + sf[5] * sf[5] + sf[6] * sf[6]);
+        const ForestLayout& L = forest_layout(e, hx, hy, e.kind == "cylinder");
+        if (!L.inst.empty()) p_fb_forest(e.id, sf, L.inst.data(), (int)(L.inst.size() / 6), L.rev);
+    }
+}
+
+/* A tree object: its box, ground to top, and the tree's settings. */
+static void fil_tree(const Entity& e) {
+    if (!p_fb_tree) return;
+    Entity box = e;
+    box.kind = "cube";
+    float shape[16];
+    int kind = 1;
+    const Model* model = nullptr;
+    if (!fil_shape(box, shape, &kind, &model)) return;
+    float xf[16];
+    for (int i = 0; i < 16; ++i) xf[i] = shape[i];
+    /* origin at the bottom of the box */
+    for (int i = 0; i < 3; ++i) xf[12 + i] = shape[12 + i] - shape[4 + i] * 0.5f;
+    float p[8] = { (float)e.treeSpecies, (float)e.treeLook, e.treeLeaves / 100.f, 0, 0, 0, 0, 0 };
+    p_fb_tree(e.id, xf, p);
 }
 
 /* A Light Probe Volume's box as a -1..1 -> world matrix (its cube shape,
@@ -613,6 +636,7 @@ static void fil_gi_save(std::vector<std::pair<int, GiSavedBake>>& out) {
 static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, int ob) {
     if (!p_fb_prim || !p_fb_model || !p_fb_tris) return;
     if (e.kind == "light_probe_volume") return;   /* nothing to see; the editor draws a marker */
+    if (e.kind == "tree") { if (!outline) fil_tree(e); return; }
     float shape[16];
     int kind = 1;
     const Model* model = nullptr;
@@ -993,6 +1017,7 @@ static void fil_wind() {
         float a = g_env.windDir * 0.017453293f;
         p_fb_wind(g_env.windStrength / 100.f, std::cos(a), -std::sin(a));
     }
+    if (p_fb_season) p_fb_season(g_env.season / 100.f, g_env.snowCover);
     if (!p_fb_benders) return;
     struct B { float d; float v[4]; };
     std::vector<B> list;

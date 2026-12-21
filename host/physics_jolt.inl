@@ -235,6 +235,17 @@ static ShapeRefC jolt_make_shape(const Entity& e, float ppm) {
         }
         return new CapsuleShape(halfCyl, rad);
     }
+    if (e.kind == "tree") {
+        /* the trunk only: a cylinder up the middle of the box, from the
+           ground to where the crown starts, so nothing rests on the crown */
+        static const float kTrunk[5] = { 0.034f, 0.021f, 0.017f, 0.f, 0.f };
+        float rad = (float)h * kTrunk[std::clamp(e.treeSpecies, 0, 4)] / ppm;
+        float halfH = (float)h * 0.35f / ppm;
+        if (rad < 0.05f) rad = 0.05f;
+        if (halfH < 0.05f) halfH = 0.05f;
+        float drop = (float)h * 0.5f / ppm - halfH;
+        return new RotatedTranslatedShape(Vec3(0.f, -drop, 0.f), Quat::sIdentity(), new CylinderShape(halfH, rad));
+    }
     if (e.kind == "cylinder") {
         float rad = (float)w * 0.5f / ppm;
         float halfH = (float)h * 0.5f / ppm;
@@ -253,6 +264,8 @@ static ShapeRefC jolt_make_shape(const Entity& e, float ppm) {
     return new BoxShape(Vec3(hx, hy, hz));
 }
 
+static uint32_t g_forestBody = kJoltInvalid;   /* all forest trunks while playing */
+
 static void jolt_create_body(int slot) {
     if (!g_jolt.system || !active_slot(slot)) return;
     Entity& e = g.entities[slot];
@@ -267,6 +280,7 @@ static void jolt_create_body(int slot) {
     float cy = e.y + h * 0.5f;
     float cz = e.z + d * 0.5f;
 
+    if (e.kind == "tree" && e.treeSpecies >= 3) return;   /* bushes and ferns: walk-through */
     ShapeRefC shape = jolt_make_shape(e, ppm);
     if (shape == nullptr) return;
 
@@ -347,6 +361,27 @@ static void jolt_begin() {
         if (g.entities[s].active && g.entities[s].hasBody)
             jolt_create_body(s);
     }
+    /* Forest trunks: one static body holding them all. */
+    {
+        std::vector<float> tr;
+        eyescire_forest_trunks(tr);
+        if (!tr.empty()) {
+            StaticCompoundShapeSettings comp;
+            comp.SetEmbedded();
+            for (size_t i = 0; i + 4 < tr.size(); i += 5) {
+                float rad = std::max(tr[i + 3] / ppm, 0.03f), hh = std::max(tr[i + 4] / ppm, 0.05f);
+                RVec3 c = scene_to_jolt(tr[i], tr[i + 1], tr[i + 2], ppm);
+                comp.AddShape(Vec3((float)c.GetX(), (float)c.GetY(), (float)c.GetZ()), Quat::sIdentity(),
+                              new CylinderShape(hh, rad));
+            }
+            ShapeSettings::ShapeResult r = comp.Create();
+            if (r.IsValid()) {
+                BodyCreationSettings bs(r.Get(), RVec3::sZero(), Quat::sIdentity(), EMotionType::Static, jolt_layer(0));
+                BodyID id = g_jolt.system->GetBodyInterface().CreateAndAddBody(bs, EActivation::DontActivate);
+                g_forestBody = id.IsInvalid() ? kJoltInvalid : id.GetIndexAndSequenceNumber();
+            }
+        }
+    }
     g_jolt.system->OptimizeBroadPhase();
     g_jolt.inited = true;
     g_joltHold = 2;
@@ -355,6 +390,12 @@ static void jolt_begin() {
 static void jolt_end() {
     if (!g_jolt.system) return;
     BodyInterface& bi = g_jolt.system->GetBodyInterface();
+    if (g_forestBody != kJoltInvalid) {
+        BodyID fid(g_forestBody);
+        bi.RemoveBody(fid);
+        bi.DestroyBody(fid);
+        g_forestBody = kJoltInvalid;
+    }
     for (Entity& e : g.entities) {
         if (jolt_has(e)) {
             BodyID id = jolt_id(e);
