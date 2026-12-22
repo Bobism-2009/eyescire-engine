@@ -181,6 +181,8 @@ struct App {
            pool depth below the surface */
         float deep[3] = { 8, 46, 62 };
         float vis = 20.f, caustic = 0.6f, bend = 0.5f, depth = 1.f;
+        /* foam amount 0..1, how far from the shore it reaches (m), wet shore */
+        float foam = 0.5f, foamW = 0.6f; int wet = 1;
     };
     std::vector<MirrorReq> mirrors;
     struct MirrorSlot {
@@ -311,10 +313,11 @@ float esCloudShadow() {
     return 1.0 - cb.y * smoothstep(0.0, 0.55, c);
 }
 
-/* Water (fb_water_look): up to four pools, four vec4 each in
+/* Water (fb_water_look): up to four pools, five vec4 each in
    materialParams.water. a: the middle of the surface, pool depth; b: across
    axis over its half width, caustics; c: the other axis over its half
-   width, murk per meter; d: deep color (linear), the pool's own clock.
+   width, murk per meter; d: deep color (linear), the pool's own clock;
+   e: x how high the wet band reaches above the water (m, 0 none).
    materialParams.waterT.y counts them. Under a surface, the sun and sky
    reaching a point are tinted and dimmed by the water above it, and the
    sun's share dances with caustics. Just above one, walls facing the water
@@ -345,17 +348,19 @@ float esCausticAt(highp vec3 s, highp vec4 a, highp vec4 b, highp vec4 c, float 
 vec3 esWSun = vec3(1.0);   /* the sun's light reaching this point, through water */
 vec3 esWAmb = vec3(1.0);   /* the sky's */
 float esWBounce = 0.0;     /* sun thrown back off a water surface onto this point */
+float esWWet = 0.0;        /* 1 where the shore just above the water is wet */
 
 void esWaterAt(highp vec3 wp, vec3 n) {
-    esWSun = vec3(1.0); esWAmb = vec3(1.0); esWBounce = 0.0;
+    esWSun = vec3(1.0); esWAmb = vec3(1.0); esWBounce = 0.0; esWWet = 0.0;
     float count = materialParams.waterT.y;
     highp vec3 L = frameUniforms.lightDirection;
     for (int k = 0; k < 4; k++) {
         if (float(k) >= count) break;
-        highp vec4 a = materialParams.water[k * 4];
-        highp vec4 b = materialParams.water[k * 4 + 1];
-        highp vec4 c = materialParams.water[k * 4 + 2];
-        vec4 d = materialParams.water[k * 4 + 3];
+        highp vec4 a = materialParams.water[k * 5];
+        highp vec4 b = materialParams.water[k * 5 + 1];
+        highp vec4 c = materialParams.water[k * 5 + 2];
+        vec4 d = materialParams.water[k * 5 + 3];
+        vec4 e = materialParams.water[k * 5 + 4];
         highp vec3 N = normalize(cross(b.xyz, c.xyz));
         highp vec3 rel = wp - a.xyz;
         float edge = max(abs(dot(rel, b.xyz)), abs(dot(rel, c.xyz)));
@@ -381,6 +386,19 @@ void esWaterAt(highp vec3 wp, vec3 n) {
             esWSun = sun * max(1.0 + 2.2 * cs, 0.1);
             return;
         }
+        /* the wet band: just above the water, inside the pool or a hand's
+           width past its edge (a wall standing at the rim) */
+        if (e.x > 0.0 && h < e.x * 1.5) {
+            float ou = max(abs(dot(rel, b.xyz)) - 1.0, 0.0) / length(b.xyz);
+            float ov = max(abs(dot(rel, c.xyz)) - 1.0, 0.0) / length(c.xyz);
+            float out_ = length(vec2(ou, ov));
+            /* a ragged top edge, as wet sand dries unevenly */
+            highp vec2 wq = vec2(dot(rel, b.xyz) / length(b.xyz), dot(rel, c.xyz) / length(c.xyz));
+            float rag = 0.75 + 0.5 * esVNoise(fract(wq * 0.05), 16, 7u);
+            float wet = (1.0 - smoothstep(e.x * 0.4 * rag, e.x * rag, h))
+                      * (1.0 - smoothstep(0.1, 0.4, out_));
+            esWWet = max(esWWet, wet);
+        }
         if (b.w > 0.0 && h < 3.0 && sunN > 0.05) {
             highp vec3 R = reflect(-L, N);   /* the sun's light, thrown back up */
             float rN = dot(R, N);
@@ -401,12 +419,16 @@ void esWaterAt(highp vec3 wp, vec3 n) {
 void esWaterApply(inout MaterialInputs material) {
     esWaterAt(getUserWorldPosition(), shading_normal);
     material.baseColor.rgb *= esWAmb;
+    /* wet: darker, richer and glossier */
+    vec3 bc = material.baseColor.rgb;
+    material.baseColor.rgb = mix(bc, pow(bc, vec3(1.5)) * 0.85, esWWet);
+    material.roughness = mix(material.roughness, min(material.roughness, 0.2), esWWet * 0.85);
 }
 
 /* the rest (grass, rocks, trees): one tint for all their light */
 vec3 esWaterFlat(vec3 n) {
     esWaterAt(getUserWorldPosition(), n);
-    return mix(esWAmb, esWSun, 0.6) + vec3(esWBounce);
+    return (mix(esWAmb, esWSun, 0.6) + vec3(esWBounce)) * (1.0 - 0.35 * esWWet);
 }
 
 )GLSL";
@@ -501,16 +523,16 @@ vec3 surfaceShading(const MaterialInputs materialInputs, const ShadingData sd, c
 
 /* The pools kCloudShader's esWaterAt reads: last frame's water, nearest
    the camera first (water_collect). */
-float4 g_water[16] = {};
+float4 g_water[20] = {};
 float4 g_waterT{ 0, 0, 0, 0 };   /* x time (s), y count */
 
 void water_params(filamat::MaterialBuilder& b) {
-    b.parameter("water", 16, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
+    b.parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
     b.parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
 }
 
 void water_bind(MaterialInstance* mi) {
-    mi->setParameter("water", g_water, 16);
+    mi->setParameter("water", g_water, 20);
     mi->setParameter("waterT", g_waterT);
 }
 
@@ -639,6 +661,7 @@ Material* make_water_mat() {
         "\n#if defined(VARIANT_DEPTH) || defined(VARIANT_HAS_SSR)\n"
         "float esSceneZ(vec2 uv) { return 1e6; }"
         "vec3 esSeen(vec2 uv) { return vec3(0.0); }"
+        "vec2 esPx() { return vec2(1e-3); }"
         "\n#else\n"
         "float esSceneZ(vec2 uv) {"
         "  highp float zb = textureLod(sampler0_structure, uvToRenderTargetUV(uv), 0.0).r;"
@@ -647,8 +670,39 @@ Material* make_water_mat() {
         "  return -(zb * pm[2].z + pm[3].z) / max(zb * pm[2].w + pm[3].w, 1.0 / 16777216.0);"
         "}"
         "vec3 esSeen(vec2 uv) { return textureLod(sampler0_ssr, vec3(uvToRenderTargetUV(uv), 0.0), 0.0).rgb; }"
+        "vec2 esPx() { return 1.0 / vec2(textureSize(sampler0_structure, 0).xy); }"
         "\n#endif\n";
-    std::string fcode = std::string(swell) + sceneZ +
+    /* foam: drifting value noise, in meters on the surface */
+    static const char* foamGlsl =
+        "float esFH(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }"
+        "float esFN(vec2 p) {"
+        "  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);"
+        "  return mix(mix(esFH(i), esFH(i + vec2(1.0, 0.0)), f.x), mix(esFH(i + vec2(0.0, 1.0)), esFH(i + vec2(1.0, 1.0)), f.x), f.y);"
+        "}"
+        "float esFoamTex(vec2 p, float t) {"
+        "  return esFN(p * 2.2 + vec2(t * 0.13, -t * 0.11)) * 0.55"
+        "       + esFN(p * 5.3 - vec2(t * 0.21, t * 0.07)) * 0.3"
+        "       + esFN(p * 12.0 + t * 0.3) * 0.15;"
+        "}"
+        /* vertical water depth (m) under a surface point, from the depth pass */
+        "float esDepthAt(highp vec3 w, highp mat4 vw, highp mat4 cw, float VoN, float front) {"
+        "  highp vec4 c = cw * vec4(w, 1.0);"
+        "  if (c.w <= 0.0) return 1e3;"
+        "  vec2 u = c.xy / c.w * 0.5 + 0.5;"
+        "  if (any(lessThan(u, vec2(0.0))) || any(greaterThan(u, vec2(1.0)))) return 1e3;"
+        "  highp vec3 v = (vw * vec4(w, 1.0)).xyz;"
+        "  float sz = max(-v.z, 1e-3);"
+        "  float zs = esSceneZ(u);"
+        /* the deeper of two nearby reads, so a thin blade standing in the
+           water does not pass for the bottom */
+        "  float z2 = esSceneZ(u + esPx() * vec2(3.0, -2.0));"
+        "  if (zs >= sz - front && z2 >= sz - front && z2 < 9e5) zs = max(zs, z2);"
+        /* well in front of the water: something between it and the eye, not
+           standing in it */
+        "  if (zs < sz - front) return 1e3;"
+        "  return max(zs - sz, 0.0) * length(v) / sz * VoN;"
+        "}";
+    std::string fcode = std::string(swell) + sceneZ + foamGlsl +
         "void material(inout MaterialInputs material) {"
         "  prepareMaterial(material);"
         "  vec2 p = variable_wavePos.xy;"
@@ -718,7 +772,83 @@ Material* make_water_mat() {
         /* a soft shoreline: no sheen where the water is a film */
         "  float film = above ? smoothstep(0.0, 0.12, path) : 1.0;"
         "  F *= film; spec *= film;"
-        "  material.baseColor = vec4(body * (1.0 - F) + refl * F + spec, 1.0);"
+        "  vec3 col = body * (1.0 - F) + refl * F + spec;"
+        /* foam: along the shore and round anything in the water, on the
+           crests of choppy waves, and trailing downstream in a flow */
+        "  float fAmt = materialParams.foam.x;"
+        "  if (fAmt > 0.0) {"
+        "    float fw = materialParams.foam.y;"
+        "    float VoN = max(dot(V, materialParams.axisN), 0.0);"
+        "    vec2 fp = p - materialParams.flow.xy * materialParams.flow.z * t;"
+        "    float tex = esFoamTex(fp, t);"
+        "    float foam = 0.0;"
+        "    if (above && z0 < 9e5) {"
+        /* the bottom here: the deepest of a few nearby reads, past any blade
+           tips; and whether this is a sliver of water seen between blades
+           standing in it (a flooded meadow is not surf) */
+        "      vec2 suv = getNormalizedViewportCoord().xy;"
+        "      vec2 px = 3.0 * esPx();"
+        "      float occ = 0.0;"
+        "      float zf = z0;"
+        "      for (int k = 0; k < 4; ++k) {"
+        "        vec2 o = k == 0 ? vec2(px.x, 0.0) : k == 1 ? vec2(-px.x, 0.0) : k == 2 ? vec2(0.0, px.y) : vec2(0.0, -px.y);"
+        "        float zk = esSceneZ(suv + o);"
+        "        if (zk < surfZ - 0.05) occ += 1.0;"
+        "        else if (zk < 9e5) zf = max(zf, zk);"
+        "      }"
+        "      float dv = max(zf - surfZ, 0.0) * toEye * VoN * 1.5;"
+        /* how far to the nearest shore: here, or a step away where the
+           bottom comes up or something stands through the surface */
+        "      highp mat4 cwS = getClipFromWorldMatrix();"
+        "      float rot = esFH(gl_FragCoord.xy) * 6.2831853;"
+        /* how much of the ring is solid, not just the nearest sample, so a
+           shore or a block counts in full and scattered blades barely */
+        "      float ring = 0.0;"
+        "      for (int k = 0; k < 6; ++k) {"
+        "        float a = rot + float(k) * 2.3999632;"
+        "        float r = fw * (k < 3 ? 0.45 : 0.95);"
+        "        vec3 off = (materialParams.axisX * cos(a) + materialParams.axisY * sin(a)) * r;"
+        "        ring += 1.0 - clamp((r * 0.6 + esDepthAt(wp + off, vw, cwS, VoN, 0.6)) / fw, 0.0, 1.0);"
+        "      }"
+        "      ring = clamp(ring * 0.8, 0.0, 1.0);"
+        "      dv = min(fw * (1.0 - ring), max(dv, fw * (1.0 - ring) * 0.75));"
+        "      float shore = 1.0 - clamp(dv / fw, 0.0, 1.0);"
+        "      foam = clamp((tex - (1.0 - shore * 1.25)) * 3.0, 0.0, 1.0) * smoothstep(0.0, 0.35, shore);"
+        "      foam = max(foam, (1.0 - smoothstep(0.0, 0.05 + fw * 0.08, dv)) * (0.6 + 0.4 * tex));"
+        "      foam *= 1.0 - 0.9 * smoothstep(1.0, 3.0, occ);"
+        "    }"
+        "    float waveAmt = clamp((materialParams.wave.z - 0.12) / 0.88, 0.0, 1.0);"
+        "    float crest = smoothstep(0.42, 1.0, variable_wavePos.z / max(materialParams.wave.x * 2.0, 1e-3));"
+        "    float tex2 = esFoamTex(fp * 0.7 + 17.0, t * 1.3);"
+        "    float lace = esFoamTex(fp * 2.6 + 41.0, t * 1.7);"
+        "    float cf = clamp((tex2 - (1.0 - crest * 0.85)) * 2.0, 0.0, 1.0);"
+        "    cf *= smoothstep(0.25, 0.65, lace);"
+        "    foam = max(foam, cf * 0.9 * smoothstep(0.45, 0.85, waveAmt));"
+        "    float fl = materialParams.flow.z;"
+        "    if (fl > 0.02 && above) {"
+        "      highp mat4 cw = getClipFromWorldMatrix();"
+        "      vec3 fdir = materialParams.axisX * materialParams.flow.x + materialParams.axisY * materialParams.flow.y;"
+        "      float wake = 0.0;"
+        "      vec2 fx = vec2(-materialParams.flow.y, materialParams.flow.x);"
+        "      vec3 sdir = materialParams.axisX * fx.x + materialParams.axisY * fx.y;"
+        "      for (int k = 1; k <= 6; ++k) {"
+        /* upstream, fanning out a little to either side */
+        "        float dd = 0.8 * float(k) * (0.7 + fl * 0.2);"
+        "        float lat = ((k & 1) == 1 ? 0.18 : -0.18) * dd;"
+        "        vec2 pu = p - materialParams.flow.xy * dd + fx * lat;"
+        "        if (any(greaterThan(abs(pu), materialParams.halfSize))) break;"
+        "        float du = esDepthAt(wp - fdir * dd + sdir * lat, vw, cw, VoN, 8.0);"
+        "        wake = max(wake, (1.0 - clamp(du / max(fw, 0.3), 0.0, 1.0)) * (1.0 - float(k) * 0.13));"
+        "      }"
+        "      vec2 ax = vec2(dot(p, materialParams.flow.xy), dot(p, vec2(-materialParams.flow.y, materialParams.flow.x)));"
+        "      float tex3 = esFoamTex(vec2((ax.x - fl * 1.5 * t) * 0.5, ax.y * 1.1), t) * 0.7 + tex * 0.3;"
+        "      foam = max(foam, clamp((tex3 - (1.0 - wake)) * 2.5, 0.0, 1.0) * smoothstep(0.0, 0.6, fl));"
+        "    }"
+        "    foam = clamp(foam * fAmt * 1.6, 0.0, 1.0);"
+        "    vec3 foamLit = vec3(0.9) * mix(vec3(0.5), sunC * lit + materialParams.sky.rgb * 0.35, sunOn);"
+        "    col = mix(col, foamLit, foam * 0.92);"
+        "  }"
+        "  material.baseColor = vec4(col, 1.0);"
         "}";
     filamat::MaterialBuilder b;
     b.name("EyescireWater")
@@ -750,6 +880,7 @@ Material* make_water_mat() {
         .parameter("hasRefl", backend::UniformType::FLOAT)
         .parameter("deep", backend::UniformType::FLOAT4)
         .parameter("look", backend::UniformType::FLOAT4)
+        .parameter("foam", backend::UniformType::FLOAT4)
         .materialVertex(vcode.c_str())
         .material(fcode.c_str());
     filamat::Package pkg = b.build(A->engine->getJobSystem());
@@ -1078,7 +1209,7 @@ static void apply_maps(MaterialInstance* mi,
 /* This frame's water, for the next frame's materials (kCloudShader's
    esWaterAt): the four pools nearest the camera. */
 void water_collect() {
-    struct Pool { float dist; float4 v[4]; };
+    struct Pool { float dist; float4 v[5]; };
     std::vector<Pool> pools;
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - A->t0).count();
     float t = (float)std::fmod(secs, 3600.0);
@@ -1103,13 +1234,15 @@ void water_collect() {
         p.v[2] = float4{ Y / (hy * hy), 2.3f / std::max(m.vis, 0.5f) };
         p.v[3] = float4{ lin(m.deep[0]), lin(m.deep[1]), lin(m.deep[2]),
                          std::fmod(t * (0.4f + 1.4f * m.speed), 3000.f) };
+        /* waves and a wide foam line wet the shore higher */
+        p.v[4] = float4{ m.wet ? 0.12f + 0.5f * m.wave + 0.3f * m.foamW : 0.f, 0, 0, 0 };
         pools.push_back(p);
     }
     std::sort(pools.begin(), pools.end(), [](const Pool& a, const Pool& b) { return a.dist < b.dist; });
     int n = std::min((int)pools.size(), 4);
-    for (int i = 0; i < 16; ++i) g_water[i] = float4{ 0, 0, 0, 0 };
+    for (int i = 0; i < 20; ++i) g_water[i] = float4{ 0, 0, 0, 0 };
     for (int i = 0; i < n; ++i)
-        for (int k = 0; k < 4; ++k) g_water[i * 4 + k] = pools[i].v[k];
+        for (int k = 0; k < 5; ++k) g_water[i * 5 + k] = pools[i].v[k];
     g_waterT = float4{ t, (float)n, 0, 0 };
 }
 
@@ -1643,6 +1776,7 @@ void water_draw(const App::MirrorReq& m, Texture* refl) {
     mi->setParameter("deep", float4{ lin((int)m.deep[0]), lin((int)m.deep[1]), lin((int)m.deep[2]),
                                      2.3f / std::max(m.vis, 0.5f) });
     mi->setParameter("look", float4{ m.caustic, m.bend, m.depth, 0.f });
+    mi->setParameter("foam", float4{ m.foam, std::max(m.foamW, 0.02f), 0.f, 0.f });
     /* unlit: no shadows to take, and as a receiver it would stretch the
        sun's shadow map */
     g_noReceive = true;
@@ -2266,6 +2400,9 @@ extern "C" void fb_water_look(const float* v, int n) {
     if (n > 4) m.caustic = std::clamp(v[4], 0.f, 1.f);
     if (n > 5) m.bend = std::clamp(v[5], 0.f, 1.f);
     if (n > 6) m.depth = std::max(v[6], 0.f);
+    if (n > 7) m.foam = std::clamp(v[7], 0.f, 1.f);
+    if (n > 8) m.foamW = std::clamp(v[8], 0.f, 5.f);
+    if (n > 9) m.wet = v[9] > 0.5f ? 1 : 0;
 }
 
 extern "C" void fb_wind(float strength, float dir_x, float dir_z) {

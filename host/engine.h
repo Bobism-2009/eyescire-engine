@@ -947,7 +947,8 @@ EYESCIRE_API void engine_entity_set_gi(int slot, int which, int v);
 /* Water (kind "water"): which = 0 clarity, 1 wave strength, 2 wave speed,
    4 flow speed (all 0..100), 3 flow direction in degrees (0..359),
    5..7 deep color r, g, b (0..255), 8 visibility in meters (1..100),
-   9 caustics, 10 bend (0..100). */
+   9 caustics, 10 bend, 11 foam, 12 foam width (0..100 = 0..2 m),
+   13 wet shore (0/1). */
 EYESCIRE_API int  engine_entity_water(int slot, int which);
 EYESCIRE_API void engine_entity_set_water(int slot, int which, int v);
 /* Scatter on a cube or cylinder top (Filament): which = 0 on (0/1),

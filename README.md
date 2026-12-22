@@ -269,8 +269,15 @@ the Inspector.
   scripts use `ent_set_water_visibility`, `ent_set_water_caustics`,
   `ent_set_water_bend` and `ent_set_water_deep_color`, and MCP the
   `water_visibility`, `water_caustics`, `water_bend` and `water_deep_r/g/b`
-  fields. Water shares the four live reflections with mirrors; without one it
-  reflects a flat sky. Nothing floats or swims in it yet.
+  fields. **Foam** gathers along shores and round anything standing in the
+  water, whitens the crests of choppy waves and trails downstream behind
+  rocks and posts when the water flows; **Foam width** sets how far from the
+  shore it reaches, and **Wet shore** darkens and glosses the ground and
+  walls just above the waterline (scripts: `ent_set_water_foam`,
+  `ent_set_water_foam_width`, `ent_set_water_wet_shore`; MCP: `water_foam`,
+  `water_foam_width`, `water_wet_shore`). Water shares the four live
+  reflections with mirrors; without one it reflects a flat sky. Nothing floats
+  or swims in it yet.
 - **Grass and rocks** (Filament only). Turn on Inspector > Scatter on a cube or
   cylinder and its top face fills with real 3D grass blades and generated
   rocks. Grass has Density, Height, Flowers (a mix of wildflowers) and Dry

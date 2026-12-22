@@ -826,9 +826,10 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
             p_fb_water(wx, r, g, b, e.waterClarity / 100.f, e.waterWave / 100.f,
                        e.waterSpeed / 100.f, (float)e.waterFlowDir, e.waterFlow / 100.f);
             if (p_fb_water_look) {
-                float look[7] = { (float)e.waterDeepR, (float)e.waterDeepG, (float)e.waterDeepB,
-                                  (float)e.waterVis, e.waterCaustic / 100.f, e.waterBend / 100.f, c1 };
-                p_fb_water_look(look, 7);
+                float look[10] = { (float)e.waterDeepR, (float)e.waterDeepG, (float)e.waterDeepB,
+                                   (float)e.waterVis, e.waterCaustic / 100.f, e.waterBend / 100.f, c1,
+                                   e.waterFoam / 100.f, e.waterFoamW / 50.f, (float)e.waterWet };
+                p_fb_water_look(look, 10);
             }
             return;
         }

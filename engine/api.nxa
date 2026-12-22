@@ -1553,6 +1553,16 @@ fn ent_water_caustics(slot: int): int { return ent_water_get(slot, 9); }
 fn ent_set_water_caustics(slot: int, v: int) { ent_water_set(slot, 9, v); }
 fn ent_water_bend(slot: int): int { return ent_water_get(slot, 10); }
 fn ent_set_water_bend(slot: int, v: int) { ent_water_set(slot, 10, v); }
+/* Foam (0..100) along shores and round objects, on choppy wave crests and
+   downstream in a flow; foam width (0..100 = 0..2 m) is how far from the
+   shore it reaches; wet shore (1/0) darkens and glosses the ground and
+   walls just above the water. */
+fn ent_water_foam(slot: int): int { return ent_water_get(slot, 11); }
+fn ent_set_water_foam(slot: int, v: int) { ent_water_set(slot, 11, v); }
+fn ent_water_foam_width(slot: int): int { return ent_water_get(slot, 12); }
+fn ent_set_water_foam_width(slot: int, v: int) { ent_water_set(slot, 12, v); }
+fn ent_water_wet_shore(slot: int): int { return ent_water_get(slot, 13); }
+fn ent_set_water_wet_shore(slot: int, on: int) { ent_water_set(slot, 13, on); }
 fn ent_mat_rough(slot: int): int { let r: int = 55; inline_cpp! { r = engine_entity_mat_rough(slot); } return r; }
 fn ent_set_mat_rough(slot: int, v: int) { inline_cpp! { engine_entity_set_mat_rough(slot, v); } }
 fn ent_mat_metal(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_mat_metal(slot); } return r; }

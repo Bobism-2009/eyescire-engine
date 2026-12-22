@@ -284,6 +284,12 @@ struct Entity {
     int         waterVis     = 20;
     int         waterCaustic = 60;
     int         waterBend    = 50;
+    /* Foam: amount (0..100), how far from the shore it reaches (0..100 =
+       0..2 m) and whether the shore above the water looks wet (0/1).
+       Scene fields 169..171. */
+    int         waterFoam    = 50;
+    int         waterFoamW   = 30;
+    int         waterWet     = 1;
     /* Scatter (Filament): grass and rocks on the top of a cube or cylinder.
        0..100 each. scatterMask is kScatterMask^2 pairs (grass, rock) 0..255,
        rows along +z (into the scene); empty means everywhere. scatterRev
@@ -5058,7 +5064,7 @@ extern "C" void engine_entity_scatter_fill(int s, int layer, int value) {
 
 /* Water settings: 0 clarity, 1 wave strength, 2 wave speed, 3 flow
    direction (degrees), 4 flow speed, 5..7 deep color, 8 visibility (m),
-   9 caustics, 10 bend. */
+   9 caustics, 10 bend, 11 foam, 12 foam width, 13 wet shore (0/1). */
 static int* water_field(int s, int which) {
     if (!active_slot(s)) return nullptr;
     Entity& e = g.entities[s];
@@ -5074,6 +5080,9 @@ static int* water_field(int s, int which) {
     case 8: return &e.waterVis;
     case 9: return &e.waterCaustic;
     case 10: return &e.waterBend;
+    case 11: return &e.waterFoam;
+    case 12: return &e.waterFoamW;
+    case 13: return &e.waterWet;
     default: return nullptr;
     }
 }
@@ -5087,6 +5096,7 @@ extern "C" void engine_entity_set_water(int s, int which, int v) {
     if (which == 3) *f = ((v % 360) + 360) % 360;
     else if (which >= 5 && which <= 7) *f = std::clamp(v, 0, 255);
     else if (which == 8) *f = std::clamp(v, 1, 100);
+    else if (which == 13) *f = v ? 1 : 0;
     else *f = std::clamp(v, 0, 100);
 }
 extern "C" int engine_entity_mat_rough(int s) {
@@ -7629,7 +7639,8 @@ extern "C" int engine_scene_save(const char* path) {
           << (e.kind == "terrain" ? terr_encode_heights(e) : std::string()) << "|"
           << (e.kind == "terrain" ? terr_encode_paint(e) : std::string()) << "|"
           << e.waterDeepR << "|" << e.waterDeepG << "|" << e.waterDeepB << "|"
-          << e.waterVis << "|" << e.waterCaustic << "|" << e.waterBend << "\n";
+          << e.waterVis << "|" << e.waterCaustic << "|" << e.waterBend << "|"
+          << e.waterFoam << "|" << e.waterFoamW << "|" << e.waterWet << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -7995,6 +8006,9 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(166, e.waterVis, 1, 100);
                     ival(167, e.waterCaustic, 0, 100);
                     ival(168, e.waterBend, 0, 100);
+                    ival(169, e.waterFoam, 0, 100);
+                    ival(170, e.waterFoamW, 0, 100);
+                    ival(171, e.waterWet, 0, 1);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then

@@ -5914,6 +5914,9 @@ fn insp_water(s: int, x: int, yy: int, w: int): int {
     yy = insp_water_row(s, 8, "water_vis", "See (m)", x, yy, w, 100, 20, " m");
     yy = insp_water_row(s, 9, "water_caus", "Caustics", x, yy, w, 100, 60, "%");
     yy = insp_water_row(s, 10, "water_bend", "Bend", x, yy, w, 100, 50, "%");
+    yy = insp_water_row(s, 11, "water_foam", "Foam", x, yy, w, 100, 50, "%");
+    yy = insp_water_row(s, 12, "water_foam_w", "Foam width", x, yy, w, 100, 30, "%");
+    yy = insp_water_row(s, 13, "water_wet", "Wet shore", x, yy, w, 1, 1, "");
     yy = insp_water_row(s, 5, "water_deep_r", "Deep red", x, yy, w, 255, 8, "");
     yy = insp_water_row(s, 6, "water_deep_g", "Deep green", x, yy, w, 255, 46, "");
     yy = insp_water_row(s, 7, "water_deep_b", "Deep blue", x, yy, w, 255, 62, "");
