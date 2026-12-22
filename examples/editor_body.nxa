@@ -5906,6 +5906,12 @@ fn insp_fog_volume(s: int, x: int, yy: int, w: int): int {
 fn insp_water(s: int, x: int, yy: int, w: int): int {
     yy = insp_water_row(s, 0, "water_clear", "Clarity", x, yy, w, 100, 55, "%");
     yy = insp_water_row(s, 1, "water_wave", "Waves", x, yy, w, 100, 30, "%");
+    /* sea swells instead of pond ripples: which way they run, how long */
+    yy = insp_water_row(s, 14, "water_ocean", "Ocean", x, yy, w, 1, 0, "");
+    if (ent_water_ocean(s) > 0) {
+        yy = insp_water_row(s, 15, "water_wind", "Wind", x, yy, w, 359, 90, " deg");
+        yy = insp_water_row(s, 16, "water_size", "Wave size", x, yy, w, 100, 40, "%");
+    }
     yy = insp_water_row(s, 2, "water_speed", "Wave speed", x, yy, w, 100, 40, "%");
     yy = insp_water_row(s, 4, "water_flow", "Flow", x, yy, w, 100, 0, "%");
     if (ent_water_flow(s) > 0) yy = insp_water_row(s, 3, "water_dir", "Direction", x, yy, w, 359, 0, " deg");

@@ -290,6 +290,14 @@ struct Entity {
     int         waterFoam    = 50;
     int         waterFoamW   = 30;
     int         waterWet     = 1;
+    /* Ocean waves: off keeps the gentle pond swells; on, sharp peaked sea
+       swells blowing toward waterWind (degrees, the same way round as the
+       flow direction), their length set by waterSize (0..100 = about 4 m to
+       120 m between crests); Waves sets how high and steep. They fade into
+       the distance and calm in the shallows. Scene fields 172..174. */
+    int         waterOcean   = 0;
+    int         waterWind    = 90;
+    int         waterSize    = 40;
     /* Scatter (Filament): grass and rocks on the top of a cube or cylinder.
        0..100 each. scatterMask is kScatterMask^2 pairs (grass, rock) 0..255,
        rows along +z (into the scene); empty means everywhere. scatterRev
@@ -5064,7 +5072,8 @@ extern "C" void engine_entity_scatter_fill(int s, int layer, int value) {
 
 /* Water settings: 0 clarity, 1 wave strength, 2 wave speed, 3 flow
    direction (degrees), 4 flow speed, 5..7 deep color, 8 visibility (m),
-   9 caustics, 10 bend, 11 foam, 12 foam width, 13 wet shore (0/1). */
+   9 caustics, 10 bend, 11 foam, 12 foam width, 13 wet shore (0/1),
+   14 ocean (0/1), 15 wind direction (degrees), 16 wave size. */
 static int* water_field(int s, int which) {
     if (!active_slot(s)) return nullptr;
     Entity& e = g.entities[s];
@@ -5083,6 +5092,9 @@ static int* water_field(int s, int which) {
     case 11: return &e.waterFoam;
     case 12: return &e.waterFoamW;
     case 13: return &e.waterWet;
+    case 14: return &e.waterOcean;
+    case 15: return &e.waterWind;
+    case 16: return &e.waterSize;
     default: return nullptr;
     }
 }
@@ -5093,10 +5105,10 @@ extern "C" int engine_entity_water(int s, int which) {
 extern "C" void engine_entity_set_water(int s, int which, int v) {
     int* f = water_field(s, which);
     if (!f) return;
-    if (which == 3) *f = ((v % 360) + 360) % 360;
+    if (which == 3 || which == 15) *f = ((v % 360) + 360) % 360;
     else if (which >= 5 && which <= 7) *f = std::clamp(v, 0, 255);
     else if (which == 8) *f = std::clamp(v, 1, 100);
-    else if (which == 13) *f = v ? 1 : 0;
+    else if (which == 13 || which == 14) *f = v ? 1 : 0;
     else *f = std::clamp(v, 0, 100);
 }
 extern "C" int engine_entity_mat_rough(int s) {
@@ -7640,7 +7652,8 @@ extern "C" int engine_scene_save(const char* path) {
           << (e.kind == "terrain" ? terr_encode_paint(e) : std::string()) << "|"
           << e.waterDeepR << "|" << e.waterDeepG << "|" << e.waterDeepB << "|"
           << e.waterVis << "|" << e.waterCaustic << "|" << e.waterBend << "|"
-          << e.waterFoam << "|" << e.waterFoamW << "|" << e.waterWet << "\n";
+          << e.waterFoam << "|" << e.waterFoamW << "|" << e.waterWet << "|"
+          << e.waterOcean << "|" << e.waterWind << "|" << e.waterSize << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -8009,6 +8022,9 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(169, e.waterFoam, 0, 100);
                     ival(170, e.waterFoamW, 0, 100);
                     ival(171, e.waterWet, 0, 1);
+                    ival(172, e.waterOcean, 0, 1);
+                    ival(173, e.waterWind, 0, 359);
+                    ival(174, e.waterSize, 0, 100);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then

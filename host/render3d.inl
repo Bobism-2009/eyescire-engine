@@ -2605,6 +2605,7 @@ static bool g_useVk = false;           /* this frame is drawn by Vulkan 1.4 */
 static bool g_useFilament = false;     /* this frame is drawn by Filament */
 
 #include "filament_draw.inl"
+#include "water_waves.inl"
 static std::vector<int> g_drawn;       /* slots drawn this frame, for picking */
 
 static float ray_sphere_t(V3 o, V3 d, V3 c, float R) {
@@ -3598,6 +3599,13 @@ extern "C" int engine_r3d_frame_copy(unsigned char* dst, int bytes) {
     if (!dst || bytes < n || r3d::glb::g_capRGBA.empty()) return 0;
     std::memcpy(dst, r3d::glb::g_capRGBA.data(), (size_t)n);
     return 1;
+}
+
+/* Scene y of a water's moving surface under scene x, z (-1e9 off it). */
+extern "C" double engine_water_height_at(int s, double x, double z) {
+    if (s < 0 || s >= (int)g.entities.size() || !g.entities[s].active) return -1e9;
+    double y;
+    return r3d::water_height(g.entities[s], x, z, y) ? y : -1e9;
 }
 
 extern "C" const char* engine_r3d_backend_name() {

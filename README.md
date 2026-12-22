@@ -275,9 +275,22 @@ the Inspector.
   shore it reaches, and **Wet shore** darkens and glosses the ground and
   walls just above the waterline (scripts: `ent_set_water_foam`,
   `ent_set_water_foam_width`, `ent_set_water_wet_shore`; MCP: `water_foam`,
-  `water_foam_width`, `water_wet_shore`). Water shares the four live
-  reflections with mirrors; without one it reflects a flat sky. Nothing floats
-  or swims in it yet.
+  `water_foam_width`, `water_wet_shore`). Turn on **Ocean** for sea waves
+  instead of pond swells: sharp-peaked swells with wide troughs that roll
+  toward the **Wind** direction, whitecaps on the steepest crests, and a
+  **Wave size** from short chop (about 4 m between crests) to long rolling
+  swells (about 120 m); Waves sets how high. A big sea keeps its detail up
+  close and calms smoothly toward the horizon, and the waves shrink and slow
+  where the water is shallow, so a beach is calm while open water is rough
+  (the box's own floor does not count, only terrain and things standing in
+  the water, so a thin box makes an open sea). `water_height_at(slot, x, z)`
+  gives the moving surface's scene y under a point, the same waves that are
+  drawn, for floating things (scripts: `ent_set_water_ocean`,
+  `ent_set_water_wind`, `ent_set_water_wave_size`; MCP: `water_ocean`,
+  `water_wind`, `water_wave_size`, and `get_entity` with `probe_x`/`probe_z`
+  returns `water_y`). Water shares the four live reflections with mirrors;
+  without one it reflects a flat sky. Nothing floats or swims in it on its
+  own yet.
 - **Grass and rocks** (Filament only). Turn on Inspector > Scatter on a cube or
   cylinder and its top face fills with real 3D grass blades and generated
   rocks. Grass has Density, Height, Flowers (a mix of wildflowers) and Dry

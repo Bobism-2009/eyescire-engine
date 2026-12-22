@@ -307,6 +307,7 @@ extern "C" int    engine_entity_gi(int, int);
 extern "C" void   engine_entity_set_gi(int, int, int);
 extern "C" int    engine_entity_water(int, int);
 extern "C" void   engine_entity_set_water(int, int, int);
+extern "C" double engine_water_height_at(int, double, double);
 extern "C" void   engine_entity_set_emis_light(int, int);
 extern "C" const char* engine_entity_tex_emissive(int);
 extern "C" void   engine_entity_set_tex_emissive(int, const char*);
@@ -1563,6 +1564,17 @@ fn ent_water_foam_width(slot: int): int { return ent_water_get(slot, 12); }
 fn ent_set_water_foam_width(slot: int, v: int) { ent_water_set(slot, 12, v); }
 fn ent_water_wet_shore(slot: int): int { return ent_water_get(slot, 13); }
 fn ent_set_water_wet_shore(slot: int, on: int) { ent_water_set(slot, 13, on); }
+/* Ocean waves: 1 = sharp sea swells, 0 = gentle pond swells. Wind is the
+   way they travel (degrees), size how long they are (0..100 = 4 m..120 m). */
+fn ent_water_ocean(slot: int): int { return ent_water_get(slot, 14); }
+fn ent_set_water_ocean(slot: int, on: int) { ent_water_set(slot, 14, on); }
+fn ent_water_wind(slot: int): int { return ent_water_get(slot, 15); }
+fn ent_set_water_wind(slot: int, deg: int) { ent_water_set(slot, 15, deg); }
+fn ent_water_wave_size(slot: int): int { return ent_water_get(slot, 16); }
+fn ent_set_water_wave_size(slot: int, v: int) { ent_water_set(slot, 16, v); }
+/* Scene y of the moving water surface under scene x, z, as drawn now (the
+   waves included); -1000000000 off the water. For floating things. */
+fn water_height_at(slot: int, x: float, z: float): float { let r: float = 0.0; inline_cpp! { r = engine_water_height_at(slot, x, z); } return r; }
 fn ent_mat_rough(slot: int): int { let r: int = 55; inline_cpp! { r = engine_entity_mat_rough(slot); } return r; }
 fn ent_set_mat_rough(slot: int, v: int) { inline_cpp! { engine_entity_set_mat_rough(slot, v); } }
 fn ent_mat_metal(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_mat_metal(slot); } return r; }

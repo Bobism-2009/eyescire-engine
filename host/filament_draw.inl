@@ -731,6 +731,8 @@ static void fil_gi_save(std::vector<std::pair<int, GiSavedBake>>& out) {
     }
 }
 
+static void water_waves_send(const Entity& e);   /* water_waves.inl */
+
 static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, int ob) {
     if (!p_fb_prim || !p_fb_model || !p_fb_tris) return;
     if (e.kind == "light_probe_volume" || e.kind == "fog_volume" || e.kind == "trail3d") return;   /* the editor draws a marker */
@@ -831,6 +833,7 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
                                    e.waterFoam / 100.f, e.waterFoamW / 50.f, (float)e.waterWet };
                 p_fb_water_look(look, 10);
             }
+            water_waves_send(e);
             return;
         }
     }

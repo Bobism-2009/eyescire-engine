@@ -41,6 +41,8 @@ static void (*p_fb_mirror)(const float*, int, int, int) = nullptr;             /
 static void (*p_fb_water)(const float*, int, int, int,
                           float, float, float, float, float) = nullptr;          /* optional */
 static void (*p_fb_water_look)(const float*, int) = nullptr;                     /* optional */
+static void (*p_fb_water_waves)(const float*, int, const float*, int,
+                                const unsigned char*, int, unsigned) = nullptr;  /* optional */
 static void (*p_fb_wind)(float, float, float) = nullptr;                         /* optional */
 static void (*p_fb_benders)(const float*, int) = nullptr;                        /* optional */
 static void (*p_fb_scatter)(int, const float*, const unsigned char*, int, int, int,
@@ -118,6 +120,7 @@ static int fil_bind() {
     p_fb_mirror = (decltype(p_fb_mirror))sym("fb_mirror");
     p_fb_water = (decltype(p_fb_water))sym("fb_water");
     p_fb_water_look = (decltype(p_fb_water_look))sym("fb_water_look");
+    p_fb_water_waves = (decltype(p_fb_water_waves))sym("fb_water_waves");
     p_fb_wind = (decltype(p_fb_wind))sym("fb_wind");
     p_fb_benders = (decltype(p_fb_benders))sym("fb_benders");
     p_fb_scatter = (decltype(p_fb_scatter))sym("fb_scatter");

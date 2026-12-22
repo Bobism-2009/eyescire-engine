@@ -948,9 +948,13 @@ EYESCIRE_API void engine_entity_set_gi(int slot, int which, int v);
    4 flow speed (all 0..100), 3 flow direction in degrees (0..359),
    5..7 deep color r, g, b (0..255), 8 visibility in meters (1..100),
    9 caustics, 10 bend, 11 foam, 12 foam width (0..100 = 0..2 m),
-   13 wet shore (0/1). */
+   13 wet shore (0/1), 14 ocean waves (0/1), 15 wind direction in degrees
+   (0..359), 16 wave size (0..100 = about 4 m to 120 m between crests).
+   height_at gives the moving surface's scene y under scene x, z, the same
+   waves the renderer draws (-1e9 off the water). */
 EYESCIRE_API int  engine_entity_water(int slot, int which);
 EYESCIRE_API void engine_entity_set_water(int slot, int which, int v);
+EYESCIRE_API double engine_water_height_at(int slot, double x, double z);
 /* Scatter on a cube or cylinder top (Filament): which = 0 on (0/1),
    1 grass density, 2 grass height, 3 flowers, 4 dry grass, 5 rock density,
    6 rock size (all 0..100). */

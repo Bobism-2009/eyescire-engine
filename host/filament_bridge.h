@@ -172,6 +172,17 @@ FB_API void fb_water(const float xform[16], int r, int g, int b,
    wet shore (0/1). Call right after fb_water. */
 FB_API void fb_water_look(const float* v, int n);
 
+/* The last water's waves, from the engine (which runs the same sums for
+   its height queries). hdr: time (s, the clock the waves run on), ocean
+   (0/1), longest wave (m), crest sharpness. For an ocean, waves holds nw
+   wave trains of 8 floats (dir x, dir y along the surface's local axes,
+   wavenumber, angular speed, height, sharpness, length, 0) and shore an
+   sn x sn RGBA8 map over the surface: r = sqrt(depth / 64 m), g = how far
+   behind the open sea the swell runs / (4 x longest wave). rev names the
+   map's contents (same rev, same bytes). Call right after fb_water_look. */
+FB_API void fb_water_waves(const float* hdr, int nh, const float* waves, int nw,
+                           const unsigned char* shore, int sn, unsigned rev);
+
 /* Wind for grass this frame: strength 0..1 and a world direction (x, z). */
 FB_API void fb_wind(float strength, float dir_x, float dir_z);
 

@@ -183,6 +183,14 @@ struct App {
         float vis = 20.f, caustic = 0.6f, bend = 0.5f, depth = 1.f;
         /* foam amount 0..1, how far from the shore it reaches (m), wet shore */
         float foam = 0.5f, foamW = 0.6f; int wet = 1;
+        /* fb_water_waves: the engine's clock (-1 = ours), and for an ocean
+           its wave trains (8 floats each), longest wave, crest sharpness
+           and the depth map */
+        float time = -1.f;
+        int ocean = 0, nWaves = 0;
+        float Lp = 30.f, qTot = 0.5f;
+        float waves[80] = {};
+        Texture* shore = nullptr;
     };
     std::vector<MirrorReq> mirrors;
     struct MirrorSlot {
@@ -200,6 +208,11 @@ struct App {
     GpuMesh quad;
     Material* waterMat = nullptr;
     GpuMesh grid;                   /* water: a fine square for the swells */
+    GpuMesh oceanMesh;              /* ocean: rings round the eye */
+    /* ocean depth maps, by the engine's revision number */
+    struct ShoreTex { Texture* tex = nullptr; unsigned rev = 0; int n = 0; unsigned used = 0; };
+    ShoreTex shoreTex[4];
+    unsigned shoreUse = 0;
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
     float sunDir[3] = { 0, -1, 0 }; /* the way the light travels */
     float sunCol[3] = { 0, 0, 0 };  /* 0 when there is no sun this frame */
@@ -646,9 +659,59 @@ Material* make_water_mat() {
         "    r.yz += a * k * cos(ph) * d;"
         "  }"
         "  return r;"
+        "}"
+        /* Ocean: how deep it is under p (m) and how far behind the open sea
+           the swell runs there (m), from the engine's depth map */
+        "vec2 esShoreAt(vec2 p) {"
+        "  vec2 uv = p / materialParams.halfSize * 0.5 + 0.5;"
+        "  vec2 s = textureLod(materialParams_ocShore, uv, 0.0).rg;"
+        "  return vec2(s.x * s.x * 64.0, s.y * 4.0 * materialParams.ocean.y);"
+        "}"
+        /* The engine's wave trains (water_waves.inl runs the same sums):
+           sideways shift (xy) and height (z) at p; sl gets the slope (xy)
+           and how much the surface bunches into a crest (z). Waves shorter
+           than a few cells (or pixels) fade, and each calms where the water
+           is shallow for its length. */
+        "float esFoldMax = 0.0;"
+        "float esFoldBig = 0.0;"
+        "vec3 esOcean(vec2 p, float t, float cell, vec2 sh, out vec3 sl) {"
+        "  vec3 r = vec3(0.0); sl = vec3(0.0); esFoldMax = 0.0; esFoldBig = 0.0;"
+        "  float lagPh = 6.2831853 * sh.y / max(materialParams.ocean.y, 1e-3);"
+        "  for (int i = 0; i < 10; ++i) {"
+        "    highp vec4 A = materialParams.ocWaves[i * 2];"
+        "    highp vec4 B = materialParams.ocWaves[i * 2 + 1];"
+        "    float keep = smoothstep(2.5, 5.0, B.z / max(cell, 1e-4)) * smoothstep(0.0, 0.3, sh.x / B.z);"
+        "    float a = B.x * keep;"
+        "    highp float ph = A.z * dot(A.xy, p) - A.w * t + float(i) * 1.7 + lagPh;"
+        "    float c = cos(ph), s = sin(ph);"
+        "    r.xy += B.y * a * c * A.xy;"
+        "    r.z += a * s;"
+        "    sl.xy += A.xy * (A.z * a * c);"
+        "    sl.z += B.y * A.z * a * s;"
+        "    esFoldMax += B.y * A.z * a;"
+        "    esFoldBig += B.y * A.z * a * smoothstep(0.2, 0.45, B.z / materialParams.ocean.y);"
+        "  }"
+        "  return r;"
         "}";
     std::string vcode = std::string(swell) +
         "void materialVertex(inout MaterialVertexInputs material) {"
+        /* Ocean: the mesh is rings round the point under the eye, fine near
+           it and coarse far off (x: 0..1 out to the far corner, y: angle),
+           clipped to the surface. */
+        "  if (materialParams.ocean.x > 0.5) {"
+        "    vec2 sp = getPosition().xy;"
+        "    float r = materialParams.ocean.z * (exp(sp.x * materialParams.ocean.w) - 1.0);"
+        "    float th = sp.y * 6.2831853;"
+        "    vec2 hs = materialParams.halfSize;"
+        "    vec2 p = clamp(materialParams.ocCam.xy + r * vec2(cos(th), sin(th)), -hs, hs);"
+        "    float cell = max(max((r + materialParams.ocean.z) * materialParams.ocean.w / 160.0, r * 6.2831853 / 96.0), 0.01);"
+        "    vec3 sl;"
+        "    vec3 o = esOcean(p, materialParams.time, cell, esShoreAt(p), sl);"
+        "    vec2 q = clamp(p + o.xy, -hs, hs);"
+        "    material.worldPosition = getWorldFromModelMatrix() * vec4(q / hs, o.z / materialParams.ocCam.z, 1.0);"
+        "    material.wavePos = vec4(p, o.z, sl.z);"
+        "    return;"
+        "  }"
         "  vec2 p = getPosition().xy * materialParams.halfSize;"
         "  vec3 s = eyescireSwell(p, materialParams.time);"
         "  material.worldPosition.xyz += materialParams.axisN * s.x;"
@@ -707,7 +770,21 @@ Material* make_water_mat() {
         "  prepareMaterial(material);"
         "  vec2 p = variable_wavePos.xy;"
         "  float t = materialParams.time;"
-        "  vec2 g = eyescireSwell(p, t).yz;"
+        "  vec2 g;"
+        "  float ocFold = 0.0;"
+        "  float ocSteep = 0.0;"
+        "  if (materialParams.ocean.x > 0.5) {"
+        "    float pix = max(length(dFdx(p)), length(dFdy(p)));"
+        "    vec3 sl;"
+        "    esOcean(p, t, pix * 1.2, esShoreAt(p), sl);"
+        "    g = sl.xy / max(1.0 - sl.z, 0.2);"
+        /* how sharp the crest is, against the waves seen at this size */
+        "    ocFold = sl.z / max(esFoldMax, 0.02);"
+        /* and only where the waves are steep at all (not in the shallows) */
+        "    ocSteep = esFoldBig / max(materialParams.ocCam.w, 0.05);"
+        "  } else {"
+        "    g = eyescireSwell(p, t).yz;"
+        "  }"
         "  vec2 q = p - materialParams.flow.xy * materialParams.flow.z * t;"
         "  for (int i = 0; i < 7; ++i) {"
         "    float fi = float(i);"
@@ -819,11 +896,17 @@ Material* make_water_mat() {
         "    }"
         "    float waveAmt = clamp((materialParams.wave.z - 0.12) / 0.88, 0.0, 1.0);"
         "    float crest = smoothstep(0.42, 1.0, variable_wavePos.z / max(materialParams.wave.x * 2.0, 1e-3));"
+        "    float crestGate = smoothstep(0.45, 0.85, waveAmt);"
+        /* ocean: whitecaps where the swell bunches into a sharp crest */
+        "    if (materialParams.ocean.x > 0.5) {"
+        "      crest = smoothstep(0.15, 0.55, ocFold) * smoothstep(0.08, 0.3, ocSteep);"
+        "      crestGate = smoothstep(0.25, 0.7, waveAmt);"
+        "    }"
         "    float tex2 = esFoamTex(fp * 0.7 + 17.0, t * 1.3);"
         "    float lace = esFoamTex(fp * 2.6 + 41.0, t * 1.7);"
         "    float cf = clamp((tex2 - (1.0 - crest * 0.85)) * 2.0, 0.0, 1.0);"
         "    cf *= smoothstep(0.25, 0.65, lace);"
-        "    foam = max(foam, cf * 0.9 * smoothstep(0.45, 0.85, waveAmt));"
+        "    foam = max(foam, cf * 0.9 * crestGate);"
         "    float fl = materialParams.flow.z;"
         "    if (fl > 0.02 && above) {"
         "      highp mat4 cw = getClipFromWorldMatrix();"
@@ -881,6 +964,13 @@ Material* make_water_mat() {
         .parameter("deep", backend::UniformType::FLOAT4)
         .parameter("look", backend::UniformType::FLOAT4)
         .parameter("foam", backend::UniformType::FLOAT4)
+        /* ocean: x on, y longest wave (m), z, w ring spacing; ocCam: the
+           point under the eye on the surface (xy), vertical scale of the
+           mesh box (z), crest sharpness (w); 10 waves of 2 vec4 */
+        .parameter("ocean", backend::UniformType::FLOAT4)
+        .parameter("ocCam", backend::UniformType::FLOAT4)
+        .parameter("ocWaves", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("ocShore", backend::SamplerType::SAMPLER_2D)
         .materialVertex(vcode.c_str())
         .material(fcode.c_str());
     filamat::Package pkg = b.build(A->engine->getJobSystem());
@@ -1754,7 +1844,7 @@ void water_draw(const App::MirrorReq& m, Texture* refl) {
     float hx = std::max(length(X), 1e-4f), hy = std::max(length(Y), 1e-4f);
     float3 N = normalize(cross(X, Y));
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - A->t0).count();
-    float t = (float)std::fmod(secs, 3600.0);
+    float t = m.time >= 0.f ? m.time : (float)std::fmod(secs, 3600.0);
     float fr = m.flowDeg * 0.017453293f;
     auto lin = [](int c) { float v = c / 255.f; return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
     MaterialInstance* mi = A->waterMat->createInstance();
@@ -1777,10 +1867,48 @@ void water_draw(const App::MirrorReq& m, Texture* refl) {
                                      2.3f / std::max(m.vis, 0.5f) });
     mi->setParameter("look", float4{ m.caustic, m.bend, m.depth, 0.f });
     mi->setParameter("foam", float4{ m.foam, std::max(m.foamW, 0.02f), 0.f, 0.f });
+    mi->setParameter("ocShore", m.shore ? m.shore : A->white, A->sampSprite);
+    bool ocean = m.ocean && m.nWaves > 0 && A->oceanMesh.vb;
+    mat4f xf = m.xf;
+    if (ocean) {
+        float4 wv[20] = {};
+        float amp = 0.f;
+        for (int i = 0; i < m.nWaves && i < 10; ++i) {
+            const float* w = m.waves + i * 8;
+            wv[i * 2] = float4{ w[0], w[1], w[2], w[3] };
+            wv[i * 2 + 1] = float4{ w[4], w[5], w[6], w[7] };
+            amp += std::fabs(w[4]) * (1.f + std::fabs(w[5]));
+        }
+        mi->setParameter("ocWaves", wv, 20);
+        /* the rings centre on the point under the eye (kept on the surface)
+           and reach the far corner; the first ring is finer the lower the eye */
+        float3 O{ m.xf[3].x, m.xf[3].y, m.xf[3].z };
+        float3 e{ (float)A->eye.x, (float)A->eye.y, (float)A->eye.z };
+        float3 r = e - O;
+        float cx = std::clamp(dot(r, X / hx), -hx, hx);
+        float cy = std::clamp(dot(r, Y / hy), -hy, hy);
+        float hgt = std::fabs(dot(r, N));
+        float far = 0.f;
+        for (int c = 0; c < 4; ++c) {
+            float dx = ((c & 1) ? hx : -hx) - cx, dy = ((c & 2) ? hy : -hy) - cy;
+            far = std::max(far, std::sqrt(dx * dx + dy * dy));
+        }
+        float r0 = std::clamp(hgt * 0.3f, 0.3f, 50.f);
+        float lnK = std::log(far / r0 + 1.f) + 1e-3f;
+        /* the mesh box must hold the highest crest and deepest trough */
+        float zs = std::max(1.f, amp * 1.3f + 0.5f);
+        xf[2] = xf[2] * zs;
+        mi->setParameter("ocean", float4{ 1.f, m.Lp, r0, lnK });
+        mi->setParameter("ocCam", float4{ cx, cy, zs, m.qTot });
+    } else {
+        mi->setParameter("ocean", float4{ 0.f, 30.f, 1.f, 1.f });
+        mi->setParameter("ocCam", float4{ 0.f, 0.f, 1.f, 0.5f });
+    }
     /* unlit: no shadows to take, and as a receiver it would stretch the
        sun's shadow map */
     g_noReceive = true;
-    add_mesh(A->grid.vb, A->grid.ib, A->grid.count, m.xf, mi, 0, 4, true, 4);
+    if (ocean) add_mesh(A->oceanMesh.vb, A->oceanMesh.ib, A->oceanMesh.count, xf, mi, 0, 4, true, 4);
+    else add_mesh(A->grid.vb, A->grid.ib, A->grid.count, xf, mi, 0, 4, true, 4);
 }
 
 /* Picks the mirrors to render this frame and adds their glass to the scene.
@@ -2087,6 +2215,21 @@ extern "C" int fb_init(void* hwnd) {
                     vert(i, j); vert(i + 1, j + 1); vert(i, j + 1);
                 }
             cache_mesh(A->grid, gp.data(), gn.data(), gu.data(), (int)(gp.size() / 3));
+            /* ocean rings: x = 0..1 outward, y = 0..1 round */
+            const int R = 160, S = 96;
+            gp.clear(); gn.clear(); gu.clear();
+            auto ring = [&](int i, int j) {
+                float u = (float)i / R, v = (float)j / S;
+                gp.insert(gp.end(), { u, v, 0.f });
+                gn.insert(gn.end(), { 0.f, 0.f, 1.f });
+                gu.insert(gu.end(), { u, v });
+            };
+            for (int i = 0; i < R; ++i)
+                for (int j = 0; j < S; ++j) {
+                    ring(i, j); ring(i + 1, j); ring(i + 1, j + 1);
+                    ring(i, j); ring(i + 1, j + 1); ring(i, j + 1);
+                }
+            cache_mesh(A->oceanMesh, gp.data(), gn.data(), gu.data(), (int)(gp.size() / 3));
         }
         if (!A->unit[1].vb || !A->unit[2].vb || !A->unit[3].vb) {
             set_err("unit meshes failed");
@@ -2113,6 +2256,11 @@ extern "C" void fb_shutdown(void) {
         for (int i = 1; i <= 3; ++i) destroy_mesh(A->unit[i]);
         destroy_mesh(A->quad);
         destroy_mesh(A->grid);
+        destroy_mesh(A->oceanMesh);
+        for (auto& st : A->shoreTex) {
+            if (st.tex) A->engine->destroy(st.tex);
+            st = App::ShoreTex{};
+        }
         refl_shutdown();
         scatter_shutdown();
         tree_shutdown();
@@ -2403,6 +2551,46 @@ extern "C" void fb_water_look(const float* v, int n) {
     if (n > 7) m.foam = std::clamp(v[7], 0.f, 1.f);
     if (n > 8) m.foamW = std::clamp(v[8], 0.f, 5.f);
     if (n > 9) m.wet = v[9] > 0.5f ? 1 : 0;
+}
+
+extern "C" void fb_water_waves(const float* hdr, int nh, const float* waves, int nw,
+                               const unsigned char* shore, int sn, unsigned rev) {
+    if (!A || !A->engine || !hdr || nh < 1 || A->mirrors.empty() || !A->mirrors.back().water) return;
+    App::MirrorReq& m = A->mirrors.back();
+    m.time = hdr[0];
+    if (nh < 4 || hdr[1] < 0.5f || !waves || nw <= 0) return;
+    m.ocean = 1;
+    m.Lp = std::max(hdr[2], 0.5f);
+    m.qTot = hdr[3];
+    m.nWaves = std::min(nw, 10);
+    std::memcpy(m.waves, waves, sizeof(float) * 8 * m.nWaves);
+    if (!shore || sn <= 0 || sn > 1024) return;
+    /* the depth map: reuse the texture that holds this revision, else load
+       it into the one used longest ago */
+    App::ShoreTex* hit = nullptr;
+    for (auto& st : A->shoreTex)
+        if (st.tex && st.rev == rev && st.n == sn) { hit = &st; break; }
+    if (!hit) {
+        hit = &A->shoreTex[0];
+        for (auto& st : A->shoreTex)
+            if (st.used < hit->used) hit = &st;
+        if (!hit->tex || hit->n != sn) {
+            if (hit->tex) A->engine->destroy(hit->tex);
+            hit->tex = Texture::Builder()
+                .width((uint32_t)sn).height((uint32_t)sn).levels(1)
+                .sampler(Texture::Sampler::SAMPLER_2D)
+                .format(Texture::InternalFormat::RGBA8)
+                .build(*A->engine);
+            hit->n = sn;
+        }
+        if (!hit->tex) { hit->rev = 0; return; }
+        auto* bytes = new std::vector<unsigned char>(shore, shore + (size_t)sn * sn * 4);
+        hit->tex->setImage(*A->engine, 0, Texture::PixelBufferDescriptor(
+            bytes->data(), bytes->size(), Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, bytes));
+        hit->rev = rev;
+    }
+    hit->used = ++A->shoreUse;
+    m.shore = hit->tex;
 }
 
 extern "C" void fb_wind(float strength, float dir_x, float dir_z) {
