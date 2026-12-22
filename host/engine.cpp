@@ -298,6 +298,10 @@ struct Entity {
     int         waterOcean   = 0;
     int         waterWind    = 90;
     int         waterSize    = 40;
+    /* Splashes (spray and foam where things hit the water) and ripples
+       (rings from hits, wakes and rain), 0..100 each. Scene fields 177..178. */
+    int         waterSplash  = 60;
+    int         waterRipple  = 60;
     /* Scatter (Filament): grass and rocks on the top of a cube or cylinder.
        0..100 each. scatterMask is kScatterMask^2 pairs (grass, rock) 0..255,
        rows along +z (into the scene); empty means everywhere. scatterRev
@@ -509,6 +513,11 @@ struct Entity {
        gently it sinks). Scene fields 175..176. */
     int         buoyancy      = 100;
     int         waterDrag     = 50;
+    /* Play only, not saved: how far the centre was below the water last
+       step (scene px, -1e9 = no water under it), and time since its last
+       wake ring. */
+    float       wPrev         = -1e9f;
+    float       wWake         = 0.f;
     /* 0 = the rectangle (or circle). 1..5 = a mesh outline; higher follows the
        model more closely. Scene field 53. */
     int         hitbox        = 0;
@@ -5079,7 +5088,8 @@ extern "C" void engine_entity_scatter_fill(int s, int layer, int value) {
 /* Water settings: 0 clarity, 1 wave strength, 2 wave speed, 3 flow
    direction (degrees), 4 flow speed, 5..7 deep color, 8 visibility (m),
    9 caustics, 10 bend, 11 foam, 12 foam width, 13 wet shore (0/1),
-   14 ocean (0/1), 15 wind direction (degrees), 16 wave size. */
+   14 ocean (0/1), 15 wind direction (degrees), 16 wave size, 17 splashes,
+   18 ripples. */
 static int* water_field(int s, int which) {
     if (!active_slot(s)) return nullptr;
     Entity& e = g.entities[s];
@@ -5101,6 +5111,8 @@ static int* water_field(int s, int which) {
     case 14: return &e.waterOcean;
     case 15: return &e.waterWind;
     case 16: return &e.waterSize;
+    case 17: return &e.waterSplash;
+    case 18: return &e.waterRipple;
     default: return nullptr;
     }
 }
@@ -7668,7 +7680,8 @@ extern "C" int engine_scene_save(const char* path) {
           << e.waterVis << "|" << e.waterCaustic << "|" << e.waterBend << "|"
           << e.waterFoam << "|" << e.waterFoamW << "|" << e.waterWet << "|"
           << e.waterOcean << "|" << e.waterWind << "|" << e.waterSize << "|"
-          << e.buoyancy << "|" << e.waterDrag << "\n";
+          << e.buoyancy << "|" << e.waterDrag << "|"
+          << e.waterSplash << "|" << e.waterRipple << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -8042,6 +8055,8 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(174, e.waterSize, 0, 100);
                     ival(175, e.buoyancy, 0, 200);
                     ival(176, e.waterDrag, 0, 100);
+                    ival(177, e.waterSplash, 0, 100);
+                    ival(178, e.waterRipple, 0, 100);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then

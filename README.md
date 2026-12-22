@@ -296,7 +296,14 @@ the Inspector.
   Density sinks it) and **Water drag** (scripts: `ent_set_buoyancy`,
   `ent_set_water_drag`, and `ent_in_water` / `ent_water_depth` to ask
   whether and how deep something is in the water; MCP: `buoyancy`,
-  `water_drag`, and `get_entity` reports `water_depth`). Water shares the
+  `water_drag`, and `get_entity` reports `water_depth`). Things that fall
+  in throw up spray and leave a foam patch and a spreading ring; things
+  moving or bobbing at the surface trail rings behind them, and rain dots
+  the water with small drop rings. Inspector > Water sets **Splashes** and
+  **Ripples** (0 turns each off; scripts: `ent_set_water_splashes`,
+  `ent_set_water_ripples`, and `water_splash(x, z, strength)` to make one
+  anywhere; MCP: `water_splashes`, `water_ripples`, and `water_splash_at`
+  with `"x,z,strength;..."`). Water shares the
   four live reflections with mirrors; without one it reflects a flat sky.
 - **Grass and rocks** (Filament only). Turn on Inspector > Scatter on a cube or
   cylinder and its top face fills with real 3D grass blades and generated

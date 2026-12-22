@@ -180,6 +180,12 @@ FB_API void fb_water_look(const float* v, int n);
    sn x sn RGBA8 map over the surface: r = sqrt(depth / 64 m), g = how far
    behind the open sea the swell runs / (4 x longest wave). rev names the
    map's contents (same rev, same bytes). Call right after fb_water_look. */
+/* The last water's rings: n of 8 floats each (x, y along the surface's
+   local axes in m, start time on the fb_water_waves clock, strength about
+   0..2, size in m, kind 0 = splash (with foam) or 1 = wake ring, 0, 0), at
+   most 24; info = (n, rain 0..1, ripples 0..1, splashes 0..1). */
+FB_API void fb_water_ripples(const float* v, int n, const float* info, int ni);
+
 FB_API void fb_water_waves(const float* hdr, int nh, const float* waves, int nw,
                            const unsigned char* shore, int sn, unsigned rev);
 

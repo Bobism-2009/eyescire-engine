@@ -16,6 +16,7 @@ struct Part {
     float vx = 0, vy = 0, vz = 0;
     float life = 0, maxLife = 1;
     float size = 28;
+    float killY = 1e30f;   /* gone once it falls back below this (scene y) */
 };
 
 struct PartDraw {
@@ -69,6 +70,7 @@ static void part_spawn_vel(int image, int tag, float x, float y, float z, float 
     p.life = life;
     p.maxLife = life > 0.05f ? life : 0.05f;
     p.size = size;
+    p.killY = 1e30f;
 }
 
 static void part_spawn(int image, int tag, float x, float y, float z, float size, float speed,
@@ -214,6 +216,7 @@ static void part_tick() {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.z += p.vz * dt;
+        if (p.vy > 0.f && p.y > p.killY) p.alive = 0;
     }
 }
 

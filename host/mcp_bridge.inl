@@ -457,10 +457,11 @@ static std::string entity_to_json(int s, bool full = false) {
             ",\"water_clarity\":%d,\"water_waves\":%d,\"water_speed\":%d,\"water_flow_dir\":%d,\"water_flow\":%d"
             ",\"water_deep_r\":%d,\"water_deep_g\":%d,\"water_deep_b\":%d,\"water_visibility\":%d"
             ",\"water_caustics\":%d,\"water_bend\":%d,\"water_foam\":%d,\"water_foam_width\":%d,\"water_wet_shore\":%d"
-            ",\"water_ocean\":%d,\"water_wind\":%d,\"water_wave_size\":%d",
+            ",\"water_ocean\":%d,\"water_wind\":%d,\"water_wave_size\":%d"
+            ",\"water_splashes\":%d,\"water_ripples\":%d",
             e.waterClarity, e.waterWave, e.waterSpeed, e.waterFlowDir, e.waterFlow,
             e.waterDeepR, e.waterDeepG, e.waterDeepB, e.waterVis, e.waterCaustic, e.waterBend,
-            e.waterFoam, e.waterFoamW, e.waterWet, e.waterOcean, e.waterWind, e.waterSize);
+            e.waterFoam, e.waterFoamW, e.waterWet, e.waterOcean, e.waterWind, e.waterSize, e.waterSplash, e.waterRipple);
         o += buf;
     }
 
@@ -587,6 +588,20 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "water_ocean", iv))    engine_entity_set_water(s, 14, iv);
     if (jget_int(req, "water_wind", iv))     engine_entity_set_water(s, 15, iv);
     if (jget_int(req, "water_wave_size", iv)) engine_entity_set_water(s, 16, iv);
+    if (jget_int(req, "water_splashes", iv)) engine_entity_set_water(s, 17, iv);
+    if (jget_int(req, "water_ripples", iv))  engine_entity_set_water(s, 18, iv);
+    /* "x,z,strength;..." in scene px: splashes on whatever water is there */
+    if (jget_str(req, "water_splash_at", sv) && !sv.empty()) {
+        size_t p0 = 0;
+        while (p0 < sv.size()) {
+            size_t p1 = sv.find(';', p0);
+            if (p1 == std::string::npos) p1 = sv.size();
+            double v[3] = { 0, 0, 50 };
+            if (std::sscanf(sv.substr(p0, p1 - p0).c_str(), "%lf,%lf,%lf", &v[0], &v[1], &v[2]) >= 2)
+                engine_water_splash(v[0], v[1], (int)v[2]);
+            p0 = p1 + 1;
+        }
+    }
     if (jget_int(req, "scatter", iv))        engine_entity_set_scatter(s, 0, iv);
     if (jget_int(req, "grass_density", iv))  engine_entity_set_scatter(s, 1, iv);
     if (jget_int(req, "grass_height", iv))   engine_entity_set_scatter(s, 2, iv);

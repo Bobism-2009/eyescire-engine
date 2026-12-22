@@ -308,6 +308,7 @@ extern "C" void   engine_entity_set_gi(int, int, int);
 extern "C" int    engine_entity_water(int, int);
 extern "C" void   engine_entity_set_water(int, int, int);
 extern "C" double engine_water_height_at(int, double, double);
+extern "C" int    engine_water_splash(double, double, int);
 extern "C" void   engine_entity_set_emis_light(int, int);
 extern "C" const char* engine_entity_tex_emissive(int);
 extern "C" void   engine_entity_set_tex_emissive(int, const char*);
@@ -1579,6 +1580,15 @@ fn ent_water_wave_size(slot: int): int { return ent_water_get(slot, 16); }
 fn ent_set_water_wave_size(slot: int, v: int) { ent_water_set(slot, 16, v); }
 /* Scene y of the moving water surface under scene x, z, as drawn now (the
    waves included); -1000000000 off the water. For floating things. */
+/* Splashes (spray and foam where things hit) and ripples (rings from hits,
+   wakes and rain), 0..100 each; 0 turns them off. */
+fn ent_water_splashes(slot: int): int { return ent_water_get(slot, 17); }
+fn ent_set_water_splashes(slot: int, v: int) { ent_water_set(slot, 17, v); }
+fn ent_water_ripples(slot: int): int { return ent_water_get(slot, 18); }
+fn ent_set_water_ripples(slot: int, v: int) { ent_water_set(slot, 18, v); }
+/* A splash at scene x, z on whatever water is there (strength 0..100), for
+   footsteps, fish, cannonballs. 1 when there was water. */
+fn water_splash(x: float, z: float, strength: int): int { let r: int = 0; inline_cpp! { r = engine_water_splash(x, z, strength); } return r; }
 fn water_height_at(slot: int, x: float, z: float): float { let r: float = 0.0; inline_cpp! { r = engine_water_height_at(slot, x, z); } return r; }
 fn ent_mat_rough(slot: int): int { let r: int = 55; inline_cpp! { r = engine_entity_mat_rough(slot); } return r; }
 fn ent_set_mat_rough(slot: int, v: int) { inline_cpp! { engine_entity_set_mat_rough(slot, v); } }

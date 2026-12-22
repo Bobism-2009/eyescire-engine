@@ -512,6 +512,56 @@ static void jolt_buoyancy(float dt) {
     }
 }
 
+extern "C" int eyescire_water_splash(double x, double z, float strength, float sizePx, int kind);
+
+/* Splashes and wakes, after the step: a body whose bottom has just gone
+   under the surface while falling splashes, harder the faster and bigger
+   it is; one at the surface that moves through the water or bobs leaves a
+   ring every quarter second, so a moving one trails a wake. */
+static void jolt_water_events(float dt) {
+    bool any = false;
+    for (const Entity& w : g.entities)
+        if (w.active && w.kind == "water") { any = true; break; }
+    if (!any) return;
+    float ppm = g.pixelsPerMeter;
+    if (ppm < 1.f) ppm = 50.f;
+    BodyInterface& bi = g_jolt.system->GetBodyInterfaceNoLock();
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        Entity& e = g.entities[s];
+        if (!e.active || !e.hasBody || e.bodyType != 1 || !jolt_has(e)) continue;
+        if (e.kind == "water" || e.kind == "terrain") continue;
+        BodyID id = jolt_id(e);
+        if (!bi.IsActive(id)) continue;
+        RVec3 p = bi.GetCenterOfMassPosition(id);
+        float cx, cy, cz;
+        jolt_to_scene(p, ppm, cx, cy, cz);
+        double wy;
+        float vel[3];
+        if (!eyescire_water_probe(cx, cz, &wy, vel)) { e.wPrev = -1e9f; continue; }
+        int d = solid_depth(e);
+        if (d < 4) d = e.w;
+        float r = 0.5f * (float)std::max({ e.w, e.h, d, 4 });
+        float hh = 0.5f * (float)std::max(e.h, 4);
+        float under = cy - (float)wy;
+        Vec3 v = bi.GetLinearVelocity(id);
+        float vx = v.GetX() * ppm, vy = -v.GetY() * ppm, vz = -v.GetZ() * ppm;   /* scene px/s */
+        if (e.wPrev > -1e8f && e.wPrev <= -hh && under > -hh && vy > 60.f) {
+            float str = std::clamp(vy / 500.f, 0.1f, 2.f) * std::clamp(r / 40.f, 0.5f, 2.5f);
+            eyescire_water_splash(cx, cz, std::min(str, 2.f), 2.f * r, 0);
+        }
+        e.wPrev = under;
+        if (under > -hh && under < hh + r) {
+            float sp = std::sqrt((vx - vel[0]) * (vx - vel[0]) + (vz - vel[2]) * (vz - vel[2]));
+            float str = std::clamp(sp / 250.f + std::fabs(vy) / 300.f, 0.f, 1.2f);
+            e.wWake += dt;
+            if (e.wWake > 0.25f && str > 0.06f) {
+                e.wWake = 0.f;
+                eyescire_water_splash(cx, cz, str * 0.6f, 2.f * r, 1);
+            }
+        }
+    }
+}
+
 /* One or two fixed 1/60 s slices. Frame-time jitter stays on one slice, a
    30 fps frame gets two, and a hitch cannot run the sim ahead. */
 static void jolt_step(float dt) {
@@ -527,6 +577,7 @@ static void jolt_step(float dt) {
         jolt_buoyancy(h);
         g_jolt.system->Update(h, 1, g_jolt.temp, g_jolt.jobs);
     }
+    jolt_water_events(h * steps);
 
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;

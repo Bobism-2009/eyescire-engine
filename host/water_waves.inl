@@ -310,8 +310,106 @@ static bool water_height(const Entity& e, double sx, double sz, double& sy, floa
     return true;
 }
 
+/* Splashes and ripples. Each water keeps its latest rings (where on the
+   surface, when on the water clock, how strong and how big, and whether a
+   splash or a wake ring); the renderer draws them as spreading rings with
+   foam. A splash also throws a crown of droplets that fall back in. */
+struct Ripple { float px, py, t0, str, size; int kind; };
+static const int kRipMax = 24;
+static std::unordered_map<int, std::vector<Ripple>> g_ripples;
+
+/* Surface point (along the water's axes, m) under scene x, z. */
+static bool water_local(const WaterFrame& f, double sx, double sz, float& px, float& py) {
+    float wx = (float)sx * kUnit, wz = -(float)sz * kUnit;
+    float dx = wx - f.o.x, dz = wz - f.o.z;
+    float det = f.x.x * f.y.z - f.x.z * f.y.x;
+    if (std::fabs(det) < 1e-6f) return false;
+    px = (dx * f.y.z - dz * f.y.x) / det;
+    py = (f.x.x * dz - f.x.z * dx) / det;
+    return std::fabs(px) <= f.hx && std::fabs(py) <= f.hy;
+}
+
+static void ripple_add(const Entity& w, double sx, double sz, float str, float sizeM, int kind) {
+    if (w.waterRipple <= 0 && w.waterSplash <= 0) return;
+    WaterFrame f;
+    float px, py;
+    if (!water_frame(w, f) || !water_local(f, sx, sz, px, py)) return;
+    auto& v = g_ripples[w.id];
+    if ((int)v.size() >= kRipMax) v.erase(v.begin());
+    v.push_back({ px, py, water_clock(), str, std::clamp(sizeM, 0.1f, 12.f), kind });
+}
+
+/* A soft round droplet for the spray. */
+static int g_dropImg = 0;
+static int drop_image() {
+    if (g_dropImg && g.images.count(g_dropImg)) return g_dropImg;
+    const int n = 16;
+    std::vector<unsigned char> px((size_t)n * n * 4, 0);
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            float dx = (x + 0.5f) / n * 2.f - 1.f, dy = (y + 0.5f) / n * 2.f - 1.f;
+            float r = std::sqrt(dx * dx + dy * dy);
+            float a = std::clamp(1.f - r, 0.f, 1.f);
+            a = a * a * (3.f - 2.f * a);
+            size_t i = ((size_t)y * n + x) * 4;
+            px[i] = 235; px[i + 1] = 244; px[i + 2] = 250; px[i + 3] = (unsigned char)(a * 255.f);
+        }
+    g_dropImg = env_make_rgba_image(n, n, px);
+    return g_dropImg;
+}
+
+/* A crown of droplets at scene x, surface y, z: thrown up and out by how
+   hard and how big the hit was, gone once they fall back in. */
+static void splash_spray(const Entity& w, double x, double wy, double z, float str, float sizePx) {
+    if (!g.render3d || w.waterSplash <= 0) return;
+    int img = drop_image();
+    if (!img) return;
+    float amt = w.waterSplash / 100.f;
+    float big = std::clamp(sizePx / 64.f, 0.5f, 3.f);
+    int n = std::clamp((int)((6.f + 44.f * str) * amt * std::sqrt(big)), 0, 70);
+    float s = std::sqrt(std::clamp(str, 0.f, 2.f));
+    for (int i = 0; i < n; ++i) {
+        float ang = part_rnd() * 6.2831853f;
+        float rr = sizePx * 0.35f * (0.6f + 0.5f * part_rnd());
+        float out = (40.f + 110.f * part_rnd()) * s * (0.7f + 0.3f * big);
+        float up = (90.f + 170.f * part_rnd()) * s * (0.7f + 0.3f * big);
+        int before = part_slot();
+        if (before < 0) break;
+        part_spawn_vel(img, -4, (float)x + std::cos(ang) * rr, (float)wy - 2.f, (float)z + std::sin(ang) * rr,
+                       (4.f + 8.f * part_rnd()) * std::clamp(big, 0.7f, 2.f),
+                       std::cos(ang) * out, -up, std::sin(ang) * out, 1.6f,
+                       225, 238, 248, 230, 0, 1, 0);
+        g_part[before].killY = (float)wy + 3.f;
+    }
+}
+
+/* Hands this water's rings, and the rain on it, to the renderer. */
+static void ripples_send(const Entity& e) {
+    if (!p_fb_water_ripples) return;
+    float info[4] = { 0.f, 0.f, e.waterRipple / 100.f, e.waterSplash / 100.f };
+    if (g_env.weather == 1) info[1] = std::clamp(g_env.weatherIntensity / 100.f, 0.f, 1.f);
+    float v[kRipMax * 8];
+    int n = 0;
+    auto it = g_ripples.find(e.id);
+    if (it != g_ripples.end()) {
+        float now = water_clock();
+        auto& rv = it->second;
+        rv.erase(std::remove_if(rv.begin(), rv.end(), [&](const Ripple& r) {
+            return now - r.t0 > 5.f || now < r.t0; }), rv.end());
+        for (const Ripple& r : rv) {
+            float* o = v + n * 8;
+            o[0] = r.px; o[1] = r.py; o[2] = r.t0; o[3] = r.str;
+            o[4] = r.size; o[5] = (float)r.kind; o[6] = 0.f; o[7] = 0.f;
+            if (++n >= kRipMax) break;
+        }
+    }
+    info[0] = (float)n;
+    p_fb_water_ripples(v, n, info, 4);
+}
+
 /* Hands this water's waves to the renderer (after fb_water / fb_water_look). */
 static void water_waves_send(const Entity& e) {
+    ripples_send(e);
     if (!p_fb_water_waves) return;
     float hdr[4] = { water_clock(), 0.f, 0.f, 0.f };
     if (!e.waterOcean) { p_fb_water_waves(hdr, 4, nullptr, 0, nullptr, 0, 0); return; }

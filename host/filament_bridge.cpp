@@ -191,6 +191,11 @@ struct App {
         float Lp = 30.f, qTot = 0.5f;
         float waves[80] = {};
         Texture* shore = nullptr;
+        /* fb_water_ripples: rings (8 floats each) and how many, rain,
+           ripple and splash amounts */
+        float rip[24 * 8] = {};
+        int nRip = 0;
+        float rain = 0.f, ripAmt = 0.6f, splAmt = 0.6f;
     };
     std::vector<MirrorReq> mirrors;
     struct MirrorSlot {
@@ -796,6 +801,75 @@ Material* make_water_mat() {
         "    float a = 0.11 * materialParams.wave.z / (1.0 + fi * 0.25);"
         "    g += a * cos(k * dot(d, q) - w * t + fi * 2.1) * d;"
         "  }"
+        /* rings: from splashes and wakes (the engine's list), and rain */
+        "  float ripFoam = 0.0;"
+        "  {"
+        "    float rpix = max(length(dFdx(p)), length(dFdy(p)));"
+        "    float ramt = materialParams.ripInfo.z;"
+        "    int nr = int(materialParams.ripInfo.x + 0.5);"
+        "    for (int i = 0; i < 24; ++i) {"
+        "      if (i >= nr) break;"
+        "      highp vec4 RA = materialParams.rip[i * 2];"
+        "      vec4 RB = materialParams.rip[i * 2 + 1];"
+        "      float age = t - RA.z;"
+        "      if (age < 0.0 || age > 5.0) continue;"
+        "      float rsz = RB.x;"
+        "      bool splash = RB.y < 0.5;"
+        "      vec2 dp = p - RA.xy;"
+        "      float rd = length(dp);"
+        /* a ring that spreads and fades, its waves about a hand to an arm
+           apart by the size of what made it */
+        "      float lam = 0.16 + 0.1 * rsz;"
+        "      float R = rsz * 0.3 + (0.55 + 0.2 * rsz) * age;"
+        "      float rx = (rd - R) / lam;"
+        "      float fade = exp(-age * (splash ? 0.7 : 1.2)) / (1.0 + R * 0.25);"
+        "      if (abs(rx) < 3.0) {"
+        "        float env = exp(-rx * rx * 0.8);"
+        "        float sl = RA.w * ramt * 2.2 * fade * env * sin(6.2831853 * rx) * smoothstep(1.0, 4.0, lam / max(rpix, 1e-4));"
+        "        g += sl * dp / max(rd, 1e-3);"
+        "        ripFoam = max(ripFoam, RA.w * fade * exp(-rx * rx * 4.0) * (splash ? 0.9 * materialParams.ripInfo.w : 0.35 * ramt));"
+        "      }"
+        /* where it went in: a patch of foam that spreads and fades */
+        "      if (splash) {"
+        "        float pr = rsz * 0.55 + age * 0.35;"
+        "        float fpatch = (1.0 - smoothstep(pr * 0.4, pr, rd)) * exp(-age * 0.7) * min(RA.w, 1.2);"
+        "        ripFoam = max(ripFoam, fpatch * materialParams.ripInfo.w);"
+        "      }"
+        "    }"
+        /* rain: drops landing all over, each a small quick ring */
+        "    float rain = materialParams.ripInfo.y * ramt;"
+        "    float rfade = 1.0 - smoothstep(0.02, 0.07, rpix);"
+        "    if (rain > 0.001 && rfade < 1.0) {"
+        "      vec2 rq = p * 9.0 + vec2(t * 3.7, -t * 2.9);"
+        "      vec2 rn = vec2(esFN(rq) - esFN(rq + vec2(0.37, 0.0)), esFN(rq) - esFN(rq + vec2(0.0, 0.37)));"
+        "      g += rn * rain * 0.9 * (1.0 - rfade);"
+        "    }"
+        "    if (rain > 0.001 && rfade > 0.0) {"
+        "      for (int L = 0; L < 2; ++L) {"
+        "        vec2 q = p * 2.4 + float(L) * vec2(7.31, 3.17);"
+        "        vec2 ci = floor(q);"
+        "        for (int j = -1; j <= 1; ++j)"
+        "          for (int k = -1; k <= 1; ++k) {"
+        "            vec2 c = ci + vec2(float(k), float(j));"
+        "            float h0 = esFH(c * 1.13 + float(L) * 5.7);"
+        "            float cyc = t / 0.85 + h0;"
+        "            float n = floor(cyc);"
+        "            float ph = cyc - n;"
+        "            vec2 hc = c + n * vec2(1.37, 2.71);"
+        "            if (esFH(hc + 9.1) > rain * 0.9 + 0.05) continue;"
+        "            vec2 ctr = c + 0.15 + 0.7 * vec2(esFH(hc + 3.3), esFH(hc + 17.9));"
+        "            vec2 dq = q - ctr;"
+        "            float dd = length(dq) / 2.4;"
+        "            float rr = 0.02 + ph * 0.3;"
+        "            float xx = (dd - rr) / (0.03 + 0.02 * ph);"
+        "            if (abs(xx) > 3.0) continue;"
+        "            float env = exp(-xx * xx) * (1.0 - ph) * (1.0 - ph);"
+        "            g += dq / max(length(dq), 1e-4) * sin(xx * 2.2) * env * 1.3 * rfade;"
+        "            ripFoam = max(ripFoam, exp(-xx * xx * 2.0) * (1.0 - ph) * (1.0 - ph) * 0.22 * rfade);"
+        "          }"
+        "      }"
+        "    }"
+        "  }"
         "  vec3 N = normalize(materialParams.axisN - materialParams.axisX * g.x - materialParams.axisY * g.y);"
         "  vec3 V = normalize(getWorldCameraPosition() - getWorldPosition());"
         "  if (dot(V, materialParams.axisN) < 0.0) N = -N;"
@@ -931,6 +1005,12 @@ Material* make_water_mat() {
         "    vec3 foamLit = vec3(0.9) * mix(vec3(0.5), sunC * lit + materialParams.sky.rgb * 0.35, sunOn);"
         "    col = mix(col, foamLit, foam * 0.92);"
         "  }"
+        /* splash foam and ring foam */
+        "  if (ripFoam > 0.002) {"
+        "    vec3 rfl = vec3(0.9) * mix(vec3(0.5), sunC * lit + materialParams.sky.rgb * 0.35, sunOn);"
+        "    float rtx = esFoamTex(p * 1.4 + 5.0, t);"
+        "    col = mix(col, rfl, clamp(ripFoam * (0.4 + rtx) * 1.3, 0.0, 1.0) * 0.9);"
+        "  }"
         "  material.baseColor = vec4(col, 1.0);"
         "}";
     filamat::MaterialBuilder b;
@@ -971,6 +1051,10 @@ Material* make_water_mat() {
         .parameter("ocCam", backend::UniformType::FLOAT4)
         .parameter("ocWaves", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("ocShore", backend::SamplerType::SAMPLER_2D)
+        /* rings: 24 of 2 vec4 (where, start time, strength; size, kind) and
+           ripInfo (how many, rain 0..1, ripples, splashes) */
+        .parameter("rip", 48, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("ripInfo", backend::UniformType::FLOAT4)
         .materialVertex(vcode.c_str())
         .material(fcode.c_str());
     filamat::Package pkg = b.build(A->engine->getJobSystem());
@@ -1868,6 +1952,16 @@ void water_draw(const App::MirrorReq& m, Texture* refl) {
     mi->setParameter("look", float4{ m.caustic, m.bend, m.depth, 0.f });
     mi->setParameter("foam", float4{ m.foam, std::max(m.foamW, 0.02f), 0.f, 0.f });
     mi->setParameter("ocShore", m.shore ? m.shore : A->white, A->sampSprite);
+    {
+        float4 rv[48] = {};
+        for (int i = 0; i < m.nRip && i < 24; ++i) {
+            const float* r = m.rip + i * 8;
+            rv[i * 2] = float4{ r[0], r[1], r[2], r[3] };
+            rv[i * 2 + 1] = float4{ r[4], r[5], r[6], r[7] };
+        }
+        mi->setParameter("rip", rv, 48);
+        mi->setParameter("ripInfo", float4{ (float)m.nRip, m.rain, m.ripAmt, m.splAmt });
+    }
     bool ocean = m.ocean && m.nWaves > 0 && A->oceanMesh.vb;
     mat4f xf = m.xf;
     if (ocean) {
@@ -2551,6 +2645,18 @@ extern "C" void fb_water_look(const float* v, int n) {
     if (n > 7) m.foam = std::clamp(v[7], 0.f, 1.f);
     if (n > 8) m.foamW = std::clamp(v[8], 0.f, 5.f);
     if (n > 9) m.wet = v[9] > 0.5f ? 1 : 0;
+}
+
+extern "C" void fb_water_ripples(const float* v, int n, const float* info, int ni) {
+    if (!A || !A->engine || A->mirrors.empty() || !A->mirrors.back().water) return;
+    App::MirrorReq& m = A->mirrors.back();
+    m.nRip = (v && n > 0) ? std::min(n, 24) : 0;
+    if (m.nRip) std::memcpy(m.rip, v, sizeof(float) * 8 * m.nRip);
+    if (info && ni >= 4) {
+        m.rain = std::clamp(info[1], 0.f, 1.f);
+        m.ripAmt = std::clamp(info[2], 0.f, 1.f);
+        m.splAmt = std::clamp(info[3], 0.f, 1.f);
+    }
 }
 
 extern "C" void fb_water_waves(const float* hdr, int nh, const float* waves, int nw,

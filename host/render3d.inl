@@ -3629,6 +3629,29 @@ extern "C" int eyescire_water_probe(double x, double z, double* y, float* vel) {
     return hit;
 }
 
+/* Something hit or moved through the water at scene x, z: a ring on the
+   highest water there, and for a splash (kind 0) spray and foam. strength
+   about 0..2, size the thing's width in scene px; kind 1 is a wake ring.
+   1 when there was water to splash. */
+extern "C" int eyescire_water_splash(double x, double z, float strength, float sizePx, int kind) {
+    const Entity* hit = nullptr;
+    double best = 1e30;
+    for (const Entity& e : g.entities) {
+        if (!e.active || e.kind != "water") continue;
+        double wy;
+        if (!r3d::water_height(e, x, z, wy, nullptr)) continue;
+        if (wy < best) { best = wy; hit = &e; }
+    }
+    if (!hit || strength <= 0.f) return hit ? 1 : 0;
+    r3d::ripple_add(*hit, x, z, strength, sizePx * r3d::kUnit, kind);
+    if (kind == 0) r3d::splash_spray(*hit, x, best, z, strength, sizePx);
+    return 1;
+}
+extern "C" int engine_water_splash(double x, double z, int strength) {
+    float s = std::clamp(strength, 0, 100) / 100.f;
+    return eyescire_water_splash(x, z, 0.2f + 1.3f * s, 32.f + 96.f * s, 0);
+}
+
 /* How far an object's centre is below the water surface (scene px; less
    than 0 above it), -1e9 when there is no water under it. */
 extern "C" double engine_entity_water_depth(int s) {
