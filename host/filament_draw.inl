@@ -155,7 +155,8 @@ static void fil_disp_eval(int kind, int face, float s, float t, V3& p, V3& n, fl
         V3 c3 = v3(c[3][0], c[3][1], c[3][2]);
         p = c0 + (c3 - c0) * s + (c1 - c0) * t;
         n = v3(N[face][0], N[face][1], N[face][2]);
-        u = s; v = t;
+        /* as the plain cube: v runs up on every side face */
+        if (face >= 4) { u = t; v = s; } else { u = s; v = t; }
     } else {
         float a = s * 6.2831853f, ca = std::cos(a), sa = std::sin(a);
         if (face == 0) {
@@ -843,14 +844,22 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
     const MapImg* metalM = nullptr;
     const MapImg* roughM = nullptr;
     const MapImg* heightM = nullptr;
+    const MapImg* aoM = nullptr;
     bool haveMaps = false;
-    if (!outline) {
+    /* A built-in surface replaces the object's own maps. */
+    const EntMapSet* surfM = (!outline && e.matSurface > 0 && kind != 4)
+        ? surface_maps(e.matSurface, e.matWear) : nullptr;
+    if (surfM) {
+        baseM = &surfM->base; nrmM = &surfM->nrm; metalM = &surfM->metal;
+        roughM = &surfM->rough; heightM = &surfM->height; aoM = &surfM->ao;
+        haveMaps = true;
+    } else if (!outline) {
         if (kind == 5 && model) {
             if (ent_has_tex(e)) {
-                const EntMapSet* maps = ent_maps_for_draw(slot, e, model);
+                const EntMapSet* maps = ent_maps_for_draw(slot, e, model, true);
                 if (maps) {
                     baseM = &maps->base; nrmM = &maps->nrm; metalM = &maps->metal;
-                    roughM = &maps->rough; heightM = &maps->height;
+                    roughM = &maps->rough; heightM = &maps->height; aoM = &maps->ao;
                     haveMaps = ent_maps_any(*maps);
                 }
             } else {
@@ -860,10 +869,10 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
                         || model->rough.w > 0 || model->height.w > 0;
             }
         } else if (ent_has_tex(e)) {
-            const EntMapSet* maps = ent_maps_for_draw(slot, e, nullptr);
+            const EntMapSet* maps = ent_maps_for_draw(slot, e, nullptr, true);
             if (maps) {
                 baseM = &maps->base; nrmM = &maps->nrm; metalM = &maps->metal;
-                roughM = &maps->rough; heightM = &maps->height;
+                roughM = &maps->rough; heightM = &maps->height; aoM = &maps->ao;
                 haveMaps = ent_maps_any(*maps);
             }
         }
@@ -878,6 +887,19 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
         r = 255;
         g = 255;
         b = 255;
+        /* Tint: a built-in surface takes on the object's color, brightened
+           so a dark color does not just darken it. */
+        if (surfM && e.matTint > 0) {
+            float t = e.matTint / 100.f;
+            int mx = std::max(1, std::max(e.r, std::max(e.g, e.b)));
+            auto tint = [&](int c) { return (int)std::lround(255.f * (1.f - t) + c * 255.f / mx * t); };
+            r = tint(e.r); g = tint(e.g); b = tint(e.b);
+        }
+    }
+    /* Depth of the height map (parallax) and the AO map, for this draw. */
+    if (!outline && haveMaps && p_fb_mat_surface) {
+        float depth = map_ptr(heightM) ? e.matDepth / 100.f * 0.06f : 0.f;
+        p_fb_mat_surface(depth, 0.8f, map_ptr(aoM), map_w(aoM), map_h(aoM));
     }
     /* Glow for this draw only; the bridge clears it after the next draw call.
        The color is sRGB 0..255, sent linear and scaled by strength. A map on
@@ -904,6 +926,8 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
         float rough = (float)e.matRough / 100.f;
         float metal = (float)e.matMetal / 100.f;
         float bump = (float)e.matBump / 100.f;
+        /* a built-in surface's own shine; Roughness 55 keeps it, lower is glossier */
+        if (surfM) { rough = (float)e.matRough / 55.f; metal = 1.f; }
         if (rough < 0.04f) rough = 0.04f;
         if (rough > 1.f) rough = 1.f;
         if (metal < 0.f) metal = 0.f;
@@ -912,7 +936,7 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
         if (bump > 4.f) bump = 4.f;
         /* .obj models carry their own authored UV atlas (keep tile = 1.0,
            matching OpenGL 3.3); primitives tile seamless textures by e.matTile. */
-        float tile = (kind == 5 && model) ? 1.f : (float)e.matTile;
+        float tile = (kind == 5 && model && !surfM) ? 1.f : (float)e.matTile;
         p_fb_mat_params(rough, metal, bump, tile, 0.f);
     }
     if (kind == 4) {
@@ -962,7 +986,7 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
         return;
     }
     float bumpAmt = std::clamp((float)e.matBump / 100.f, 0.f, 4.f);
-    if (haveMaps && mode == 0 && kind >= 1 && kind <= 3 && map_ptr(heightM) && bumpAmt > 0.01f
+    if (haveMaps && !surfM && mode == 0 && kind >= 1 && kind <= 3 && map_ptr(heightM) && bumpAmt > 0.01f
         && p_fb_model && p_fb_model_forget) {
         float tile = std::clamp((float)e.matTile, 0.25f, 32.f);
         const FilDisp* disp = fil_disp_for(slot, kind, *heightM, tile, 0.05f * bumpAmt);

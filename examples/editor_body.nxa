@@ -4882,7 +4882,67 @@ fn insp_mat_row(s: int, x: int, yy: int, w: int, label: string, edit_id: string,
     return yy;
 }
 
+/* One surface setting as a labelled slider (1 depth, 2 wear, 3 tint);
+   undo is saved when a drag or a right-click reset starts. */
+fn insp_surf_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int, def: int): int {
+    draw_text(x, th_text_y(yy, 28), label, col_text_main());
+    let tx: int = x + 92;
+    let tw: int = w - 92 - 64;
+    if (tw < 40) tw = 40;
+    let v: int = ent_surface_get(s, which);
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = ui_hslider(id, tx, yy, tw, v, 0, 100, def, 1);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_surface_set(s, which, nv);
+        v = ent_surface_get(s, which);
+    }
+    draw_text_right(x + w - 60, yy, 60, 28, "" + v, col_text_dim());
+    return yy + 34;
+}
+
+/* Inspector > Materials, top: a built-in surface, its depth, wear and tint. */
+fn insp_surface(s: int, x: int, yy: int, w: int): int {
+    chrome_field_label(x, yy, "Surface");
+    yy = yy + 18;
+    let names: string = "None,Brick,Stone,Cobblestone,Concrete,Plaster,Wood,Tiles,Metal,Rusty metal,Rock,Fabric,Gravel";
+    let cur: int = ent_surface_get(s, 0);
+    let third: int = (w - 16) / 3;
+    let i: int = 0;
+    let start: int = 0;
+    let k: int = 0;
+    while (k <= names.len()) {
+        if (k == names.len() || names.substring(k, 1) == ",") {
+            let label: string = names.substring(start, k - start);
+            let cc: int = i % 3;
+            let row: int = i / 3;
+            let kind: string = "secondary";
+            if (i == cur) kind = "primary";
+            if (ui_button_kind(rect(x + cc * (third + 8), yy + row * 30, third, 26), label, kind) == 1 && i != cur) {
+                undo_save_modify(s);
+                ent_surface_set(s, 0, i);
+            }
+            i = i + 1;
+            start = k + 1;
+        }
+        k = k + 1;
+    }
+    yy = yy + ((i + 2) / 3) * 30 + 4;
+    th_font(11);
+    if (cur > 0) draw_text(x, yy, "Made by the engine. Tiling sets the repeats.", col_text_dim());
+    else draw_text(x, yy, "Or use your own maps below.", col_text_dim());
+    th_font(14);
+    yy = yy + 20;
+    yy = insp_surf_row(s, 1, "insp_surf_depth", "Depth", x, yy, w, 50);
+    if (cur > 0) {
+        yy = insp_surf_row(s, 2, "insp_surf_wear", "Wear", x, yy, w, 30);
+        yy = insp_surf_row(s, 3, "insp_surf_tint", "Tint", x, yy, w, 0);
+    }
+    return yy + 6;
+}
+
 fn insp_materials(s: int, x: int, yy: int, w: int): int {
+    yy = insp_surface(s, x, yy, w);
     th_font(11);
     draw_text(x, yy, "PBR maps for Filament / high-quality 3D. Empty uses the model file.", col_text_dim());
     th_font(14);

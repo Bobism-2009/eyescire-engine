@@ -238,6 +238,20 @@ the Inspector.
   settings: Play and exported games use them too. Every effect starts off.
   The 2D UI and HUD are drawn in a separate Filament view, so post-processing
   never changes them.
+- **Surface detail** (Filament only, Inspector > Materials > Surface). Pick
+  a built-in surface (brick, stone, cobblestone, concrete, plaster, wood,
+  tiles, metal, rusty metal, rock, fabric or gravel) and the engine draws
+  its color, bumps, shine, ambient occlusion and height for you; Tiling sets
+  how many times it repeats on each face. **Depth** makes grooves and gaps
+  sink in as the camera moves, with small shadows from the sun (parallax);
+  it also works on your own Height map. **Wear** adds dirt in the cracks,
+  chips, stains, moss or rust, and **Tint** recolors the surface with the
+  object's color. Your own AO map now darkens only the light from the sky
+  and the room, not direct sunlight. Scripts: `ent_set_surface(slot,
+  "brick")`, `ent_surface`, `ent_set_surface_depth`, `ent_set_surface_wear`,
+  `ent_set_surface_tint`; MCP: `surface`, `surface_depth`, `surface_wear`,
+  `surface_tint`. The front and back faces of a cube now map textures
+  upright like the sides.
 - **Reflections** (Filament only). How shiny a surface looks comes from its
   Roughness and Metallic (Inspector > Materials), and plain objects now use
   those too.

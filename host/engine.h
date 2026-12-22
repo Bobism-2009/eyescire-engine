@@ -1063,6 +1063,18 @@ EYESCIRE_API int  engine_entity_mat_bump(int slot);
 EYESCIRE_API void engine_entity_set_mat_bump(int slot, int v);
 EYESCIRE_API int  engine_entity_mat_tile(int slot);
 EYESCIRE_API void engine_entity_set_mat_tile(int slot, int v);
+/* Built-in surfaces (Filament): generated color, bumps, shine, AO and
+   height. engine_surface_name(0) is "none"; the others are brick, stone,
+   cobblestone, concrete, plaster, wood, tiles, metal, rusty_metal, rock,
+   fabric and gravel. engine_surface_id gives -1 for an unknown name.
+   Per object: which 0 surface id, 1 depth (parallax of any height map,
+   0..100), 2 wear (dirt, chips and variation, 0..100), 3 tint (how much
+   the object's color recolors it, 0..100). */
+EYESCIRE_API int         engine_surface_count(void);
+EYESCIRE_API const char* engine_surface_name(int id);
+EYESCIRE_API int         engine_surface_id(const char* name);
+EYESCIRE_API int  engine_entity_surface(int slot, int which);
+EYESCIRE_API void engine_entity_set_surface(int slot, int which, int v);
 EYESCIRE_API const char* engine_entity_sound(int slot);
 EYESCIRE_API void engine_entity_set_sound(int slot, const char* path);
 EYESCIRE_API int  engine_entity_sound_loop(int slot);

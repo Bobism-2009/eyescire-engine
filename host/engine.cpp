@@ -47,6 +47,7 @@
 #include <filesystem>
 #include <cstdlib>
 #include <chrono>
+#include <thread>
 
 namespace fs = std::filesystem;
 
@@ -218,6 +219,9 @@ static void image_ensure_mask(Image&) {}
 #endif
 
 
+/* Built-in surfaces (kSurfaceNames, below): none plus twelve. */
+constexpr int kSurfaceCount = 13;
+
 struct Entity {
     bool        active     = false;
     bool        selected   = false;
@@ -255,6 +259,15 @@ struct Entity {
     int         matMetal   = 0;
     int         matBump    = 100;
     int         matTile    = 4;
+    /* Built-in surface (Filament): 0 none, else one of kSurfaceNames, whose
+       color, bumps, shine, AO and height the engine generates. Depth is the
+       parallax depth of any height map (0..100), wear the dirt, chips and
+       variation of a built-in surface, tint how much the object's color
+       recolors it (0 natural colors). Scene fields 179..182. */
+    int         matSurface = 0;
+    int         matDepth   = 50;
+    int         matWear    = 30;
+    int         matTint    = 0;
     /* Emission (Filament). Glow color 0..255 and strength in hundredths
        (0 = off, 100 = 1x, max 1000 = 10x). emisLight adds a matching point
        light at the center. texEmissive marks which parts glow; it is
@@ -5156,6 +5169,50 @@ extern "C" void engine_entity_set_mat_bump(int s, int v) {
     if (v > 200) v = 200;
     g.entities[s].matBump = v;
 }
+/* Built-in surfaces, by the names scripts and MCP use. */
+static const char* const kSurfaceNames[] = {
+    "none", "brick", "stone", "cobblestone", "concrete", "plaster", "wood",
+    "tiles", "metal", "rusty_metal", "rock", "fabric", "gravel" };
+extern "C" int engine_surface_count() { return kSurfaceCount; }
+extern "C" const char* engine_surface_name(int id) {
+    return (id >= 0 && id < kSurfaceCount) ? kSurfaceNames[id] : "";
+}
+/* The id of a surface name (case and spaces ignored), or -1. */
+extern "C" int engine_surface_id(const char* name) {
+    if (!name) return -1;
+    std::string n;
+    for (const char* c = name; *c; ++c) {
+        char ch = (char)std::tolower((unsigned char)*c);
+        n += (ch == ' ' || ch == '-') ? '_' : ch;
+    }
+    if (n.empty()) return 0;
+    for (int i = 0; i < kSurfaceCount; ++i)
+        if (n == kSurfaceNames[i]) return i;
+    return -1;
+}
+/* Surface settings: 0 surface id, 1 depth, 2 wear, 3 tint. */
+extern "C" int engine_entity_surface(int s, int which) {
+    if (!active_slot(s)) return 0;
+    const Entity& e = g.entities[s];
+    switch (which) {
+    case 0: return e.matSurface;
+    case 1: return e.matDepth;
+    case 2: return e.matWear;
+    case 3: return e.matTint;
+    default: return 0;
+    }
+}
+extern "C" void engine_entity_set_surface(int s, int which, int v) {
+    if (!active_slot(s)) return;
+    Entity& e = g.entities[s];
+    switch (which) {
+    case 0: e.matSurface = std::clamp(v, 0, kSurfaceCount - 1); break;
+    case 1: e.matDepth = std::clamp(v, 0, 100); break;
+    case 2: e.matWear = std::clamp(v, 0, 100); break;
+    case 3: e.matTint = std::clamp(v, 0, 100); break;
+    default: break;
+    }
+}
 extern "C" int engine_entity_mat_tile(int s) {
     return active_slot(s) ? g.entities[s].matTile : 4;
 }
@@ -7681,7 +7738,8 @@ extern "C" int engine_scene_save(const char* path) {
           << e.waterFoam << "|" << e.waterFoamW << "|" << e.waterWet << "|"
           << e.waterOcean << "|" << e.waterWind << "|" << e.waterSize << "|"
           << e.buoyancy << "|" << e.waterDrag << "|"
-          << e.waterSplash << "|" << e.waterRipple << "\n";
+          << e.waterSplash << "|" << e.waterRipple << "|"
+          << e.matSurface << "|" << e.matDepth << "|" << e.matWear << "|" << e.matTint << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -8057,6 +8115,10 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(176, e.waterDrag, 0, 100);
                     ival(177, e.waterSplash, 0, 100);
                     ival(178, e.waterRipple, 0, 100);
+                    ival(179, e.matSurface, 0, kSurfaceCount - 1);
+                    ival(180, e.matDepth, 0, 100);
+                    ival(181, e.matWear, 0, 100);
+                    ival(182, e.matTint, 0, 100);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then

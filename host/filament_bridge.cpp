@@ -623,6 +623,11 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         b.parameter("tile", backend::UniformType::FLOAT);
         b.parameter("emissive", backend::UniformType::FLOAT4);
         b.parameter("emissiveMap", backend::SamplerType::SAMPLER_2D);
+        /* height (parallax depth and self-shadow) and ambient occlusion;
+           pom = (depth in tiles, self-shadow 0..1, AO on, 0) */
+        b.parameter("heightMap", backend::SamplerType::SAMPLER_2D);
+        b.parameter("aoMap", backend::SamplerType::SAMPLER_2D);
+        b.parameter("pom", backend::UniformType::FLOAT4);
     } else if (!sampler) {
         b.parameter("color", backend::UniformType::FLOAT4);
     } else if (std::strcmp(name, "EyescireSprite") == 0 || std::strcmp(name, "EyescireMirror") == 0) {
@@ -1252,6 +1257,14 @@ static float g_matTri = 0.0f;
    only use roughness and metallic then; gizmos and other plain draws keep
    the old fixed look. Cleared with the glow after each draw. */
 static bool g_matSet = false;
+/* Depth of the next mapped draw's height map, and its AO map
+   (fb_mat_surface). Cleared with the glow after each draw. */
+struct SurfPending {
+    float depth = 0.f, shadow = 0.f;
+    const unsigned char* ao = nullptr;
+    int aw = 0, ah = 0;
+};
+static SurfPending g_surf;
 
 /* Pending glow for the next lit draw (fb_emissive). */
 struct EmisPending {
@@ -1262,7 +1275,7 @@ struct EmisPending {
 static EmisPending g_emis;
 static bool emis_map_pending() { return g_emis.map && g_emis.w > 0 && g_emis.h > 0; }
 /* Clears the pending glow when a draw entry point returns, on every path. */
-struct EmisScope { ~EmisScope() { g_emis = EmisPending{}; g_matSet = false; } };
+struct EmisScope { ~EmisScope() { g_emis = EmisPending{}; g_matSet = false; g_surf = SurfPending{}; } };
 
 Texture* cached_rgb(const void* key, const unsigned char* rgb, int w, int h, bool srgb);
 
@@ -1292,6 +1305,11 @@ MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
         Texture* em = emis_map_pending()
             ? cached_rgb(g_emis.map, g_emis.map, g_emis.w, g_emis.h, true) : nullptr;
         mi->setParameter("emissiveMap", em ? em : A->white, A->samp);
+        mi->setParameter("heightMap", A->white, A->samp);
+        Texture* ao = (g_surf.ao && g_surf.aw > 0 && g_surf.ah > 0)
+            ? cached_rgb(g_surf.ao, g_surf.ao, g_surf.aw, g_surf.ah, false) : nullptr;
+        mi->setParameter("aoMap", ao ? ao : A->white, A->samp);
+        mi->setParameter("pom", float4{ 0.f, 0.f, ao ? 1.f : 0.f, 0.f });
     }
     gi_bind(mi);
     mi->setParameter("contact", A->contactParam);
@@ -1377,7 +1395,14 @@ static void apply_maps(MaterialInstance* mi,
         Texture* mt = cached_rgb(metal, metal, mw, mh, false);
         if (mt) mi->setParameter("metallicMap", mt, A->samp);
     }
-    (void)height; (void)hw; (void)hh;
+    if (height && hw > 0 && hh > 0 && g_surf.depth > 0.f) {
+        Texture* ht = cached_rgb(height, height, hw, hh, false);
+        if (ht) {
+            mi->setParameter("heightMap", ht, A->samp);
+            mi->setParameter("pom", float4{ g_surf.depth, g_surf.shadow,
+                                            (g_surf.ao && g_surf.aw > 0) ? 1.f : 0.f, 0.f });
+        }
+    }
 }
 
 /* This frame's water, for the next frame's materials (kCloudShader's
@@ -1499,7 +1524,10 @@ void build_units() {
         for (int i = 0; i < 4; ++i) {
             q[i][0] = F[f][i][0]; q[i][1] = F[f][i][1]; q[i][2] = F[f][i][2];
             q[i][3] = N[f][0]; q[i][4] = N[f][1]; q[i][5] = N[f][2];
-            q[i][6] = UV[i][0]; q[i][7] = UV[i][1];
+            /* the +Z and -Z faces run their first edge along x, so swap
+               u and v there: every side face then has v up */
+            q[i][6] = f >= 4 ? UV[i][1] : UV[i][0];
+            q[i][7] = f >= 4 ? UV[i][0] : UV[i][1];
         }
         tri(box, q[0], q[1], q[2]);
         tri(box, q[0], q[2], q[3]);
@@ -2143,6 +2171,17 @@ extern "C" void fb_sky_live(const float* p, int n) {
     sky_live_frame(p, n);
 }
 
+/* The next mapped draw: how deep its height map looks (in texture
+   repeats, 0 flat) and how much it shadows itself, and an AO map that
+   darkens only the light from the sky and the room. */
+extern "C" void fb_mat_surface(float depth, float shadow, const unsigned char* ao, int aw, int ah) {
+    g_surf.depth = depth < 0.f ? 0.f : (depth > 0.2f ? 0.2f : depth);
+    g_surf.shadow = shadow < 0.f ? 0.f : (shadow > 1.f ? 1.f : shadow);
+    g_surf.ao = ao;
+    g_surf.aw = ao ? aw : 0;
+    g_surf.ah = ao ? ah : 0;
+}
+
 extern "C" void fb_mat_params(float roughness, float metallic, float bump, float tile, float triplanar) {
     g_matRough = roughness < 0.04f ? 0.04f : (roughness > 1.f ? 1.f : roughness);
     g_matMetal = metallic < 0.f ? 0.f : (metallic > 1.f ? 1.f : metallic);
@@ -2219,11 +2258,63 @@ extern "C" int fb_init(void* hwnd) {
         const std::string texStr = std::string(kGiShader) + kCloudShader + kContactShader +
             "void material(inout MaterialInputs material) {"
             "  vec2 uv = getUV0() * max(materialParams.tile, 0.25);"
+            "  float selfSh = 0.0;"
+            /* Parallax: march the eye ray down into the height map (white
+               is the top) so grooves sink and the near side of a bump hides
+               what is behind it; then from that point toward the sun, and
+               where a higher bump is in the way, that spot is in its shadow.
+               Fades out where a texel gets smaller than a pixel. */
+            "  if (materialParams.pom.x > 0.0) {"
+            "    vec2 gx = dFdx(uv), gy = dFdy(uv);"
+            "    float foot = max(length(gx), length(gy));"
+            "    float pf = 1.0 - smoothstep(0.004, 0.02, foot);"
+            "    mat3 tbn = getWorldTangentFrame();"
+            "    vec3 Vw = normalize(getWorldCameraPosition() - getWorldPosition());"
+            "    vec3 tv = vec3(dot(Vw, tbn[0]), dot(Vw, tbn[1]), dot(Vw, tbn[2]));"
+            "    if (pf > 0.0 && tv.z > 0.02) {"
+            "      float depth = materialParams.pom.x * pf;"
+            "      float nS = mix(32.0, 10.0, tv.z);"
+            "      vec2 stepUV = tv.xy / max(tv.z, 0.15) * depth / nS;"
+            "      float lay = 0.0, dl = 1.0 / nS;"
+            "      vec2 cuv = uv;"
+            "      float d = 1.0 - textureGrad(materialParams_heightMap, cuv, gx, gy).r;"
+            "      float dPrev = d;"
+            "      for (int i = 0; i < 32; ++i) {"
+            "        if (lay >= d) break;"
+            "        cuv -= stepUV;"
+            "        lay += dl;"
+            "        dPrev = d;"
+            "        d = 1.0 - textureGrad(materialParams_heightMap, cuv, gx, gy).r;"
+            "      }"
+            /* between the last two steps, where the ray met the surface */
+            "      float a0 = d - lay, a1 = dPrev - (lay - dl);"
+            "      float wgt = a0 / min(a0 - a1, -1e-4);"
+            "      uv = mix(cuv, cuv + stepUV, clamp(wgt, 0.0, 1.0));"
+            "      if (materialParams.pom.y > 0.0) {"
+            "        vec3 tl = vec3(dot(frameUniforms.lightDirection, tbn[0]),"
+            "                       dot(frameUniforms.lightDirection, tbn[1]),"
+            "                       dot(frameUniforms.lightDirection, tbn[2]));"
+            "        if (tl.z > 0.0) {"
+            "          float h0 = textureGrad(materialParams_heightMap, uv, gx, gy).r;"
+            "          vec2 ls = tl.xy / max(tl.z, 0.12) * depth / 12.0;"
+            "          float hh = h0, occ = 0.0;"
+            "          for (int j = 1; j <= 12; ++j) {"
+            "            hh += 1.0 / 12.0;"
+            "            float hs = textureGrad(materialParams_heightMap, uv + ls * float(j), gx, gy).r;"
+            "            occ = max(occ, (hs - hh) * 6.0 * (1.0 - float(j) / 13.0));"
+            "          }"
+            "          selfSh = clamp(occ, 0.0, 1.0) * materialParams.pom.y * pf * smoothstep(0.0, 0.25, tl.z);"
+            "        }"
+            "      }"
+            "    }"
+            "  }"
             "  vec3 n = texture(materialParams_normalMap, uv).xyz * 2.0 - 1.0;"
             "  n.xy *= materialParams.bumpScale;"
             "  material.normal = n;"
             "  prepareMaterial(material);"
             "  material.baseColor = texture(materialParams_albedo, uv) * materialParams.baseColor;"
+            "  material.baseColor.rgb *= 1.0 - 0.6 * selfSh;"
+            "  if (materialParams.pom.z > 0.5) material.ambientOcclusion = texture(materialParams_aoMap, uv).r;"
             "  material.roughness = texture(materialParams_roughnessMap, uv).r * materialParams.roughness;"
             "  material.metallic = texture(materialParams_metallicMap, uv).r * materialParams.metallic;"
             "  material.reflectance = 0.5;"

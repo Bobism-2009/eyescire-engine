@@ -381,11 +381,16 @@ static std::string entity_to_json(int s, bool full = false) {
 
     bool has_pbr = !e.texAlbedo.empty() || !e.texNormal.empty() || !e.texRough.empty() ||
                    !e.texMetal.empty() || !e.texHeight.empty() || !e.texAO.empty() ||
-                   e.matRough != 55 || e.matMetal != 0 || e.matBump != 100 || e.matTile != 4;
+                   e.matRough != 55 || e.matMetal != 0 || e.matBump != 100 || e.matTile != 4 ||
+                   e.matSurface != 0 || e.matDepth != 50 || e.matWear != 30 || e.matTint != 0;
     if (full || has_pbr) {
         std::snprintf(buf, sizeof(buf),
             ",\"mat_rough\":%d,\"mat_metal\":%d,\"mat_bump\":%d,\"mat_tile\":%d",
             e.matRough, e.matMetal, e.matBump, e.matTile);
+        o += buf;
+        o += ",\"surface\":" + jesc(engine_surface_name(e.matSurface));
+        std::snprintf(buf, sizeof(buf), ",\"surface_depth\":%d,\"surface_wear\":%d,\"surface_tint\":%d",
+                      e.matDepth, e.matWear, e.matTint);
         o += buf;
         o += ",\"tex_albedo\":" + jesc(e.texAlbedo);
         o += ",\"tex_normal\":" + jesc(e.texNormal);
@@ -559,6 +564,13 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "mat_metal", iv))      engine_entity_set_mat_metal(s, iv);
     if (jget_int(req, "mat_bump", iv))       engine_entity_set_mat_bump(s, iv);
     if (jget_int(req, "mat_tile", iv))       engine_entity_set_mat_tile(s, iv);
+    if (jget_str(req, "surface", sv)) {
+        int sid = engine_surface_id(sv.c_str());
+        if (sid >= 0) engine_entity_set_surface(s, 0, sid);
+    }
+    if (jget_int(req, "surface_depth", iv))  engine_entity_set_surface(s, 1, iv);
+    if (jget_int(req, "surface_wear", iv))   engine_entity_set_surface(s, 2, iv);
+    if (jget_int(req, "surface_tint", iv))   engine_entity_set_surface(s, 3, iv);
     {
         const Entity& ce = g.entities[s];
         int er = ce.emisR, eg = ce.emisG, eb = ce.emisB;

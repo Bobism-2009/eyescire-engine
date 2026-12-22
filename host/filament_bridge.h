@@ -58,6 +58,12 @@ FB_API void fb_prim(int kind, const float xform[16], int r, int g, int b, int a,
 
 /* Roughness/metallic in 0..1, bump strength (1 = normal). Call before mapped draws. */
 FB_API void fb_mat_params(float roughness, float metallic, float bump, float tile, float triplanar);
+/* The next mapped draw (fb_prim_maps / fb_model): depth of its height map
+   in texture repeats (0 = flat, up to 0.2; parallax, so grooves sink and
+   bumps hide what is behind them), how much the bumps shadow themselves
+   from the sun (0..1), and an AO map (RGB, red used) that darkens only
+   the light from the sky and the room. Cleared after that draw. */
+FB_API void fb_mat_surface(float depth, float shadow, const unsigned char* ao, int aw, int ah);
 
 /* Same as fb_prim, but with optional PBR maps (null skips). Maps are sampled
    with the mesh UVs into Filament's standard lit inputs. Height is vertex

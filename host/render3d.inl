@@ -882,10 +882,12 @@ static void model_bind_maps(Model& m, const std::string& objPath, const std::str
 
 struct EntMapSet {
     MapImg base, nrm, metal, rough, height;
+    MapImg ao;   /* Filament only: kept apart; other renderers bake it into base */
 };
 
 struct EntMapCache {
     std::string albedo, normal, rough, metal, height, ao, model;
+    bool fil = false;
     EntMapSet maps;
     int ready = 0;
     int fails = 0;
@@ -921,14 +923,23 @@ static void ent_load_map_path(const std::string& rel, MapImg& out) {
     model_load_image(asset_resolve(rel), out);
 }
 
-/* Load entity-assigned maps. AO darkens albedo when both are present. */
-static void ent_fill_maps(const Entity& e, EntMapSet& m) {
+/* Load entity-assigned maps. AO darkens albedo when both are present;
+   Filament (fil) keeps it as its own map, so it only darkens the light
+   from the sky and the room. */
+static void ent_fill_maps(const Entity& e, EntMapSet& m, bool fil = false) {
     ent_load_map_path(e.texAlbedo, m.base);
     ent_load_map_path(e.texNormal, m.nrm);
     ent_load_map_path(e.texRough, m.rough);
     ent_load_map_path(e.texMetal, m.metal);
     ent_load_map_path(e.texHeight, m.height);
-    if (!e.texAO.empty()) {
+    if (fil) {
+        ent_load_map_path(e.texAO, m.ao);
+        /* an AO map alone still needs the mapped path, which wants a color */
+        if (m.ao.w > 0 && m.base.w <= 0) {
+            m.base.w = m.base.h = 1;
+            m.base.rgb.assign(3, 255);
+        }
+    } else if (!e.texAO.empty()) {
         MapImg ao;
         ent_load_map_path(e.texAO, ao);
         if (ao.w > 0 && m.base.w <= 0) {
@@ -941,11 +952,11 @@ static void ent_fill_maps(const Entity& e, EntMapSet& m) {
 }
 
 /* Entity paths override model MTL/sidecar maps; unset slots keep the model. */
-static void ent_merge_model_maps(const Entity& e, const Model& model, EntMapSet& out) {
-    ent_fill_maps(e, out);
+static void ent_merge_model_maps(const Entity& e, const Model& model, EntMapSet& out, bool fil) {
+    ent_fill_maps(e, out, fil);
     if (out.base.w <= 0) {
         out.base = model.base;
-        if (!e.texAO.empty() && out.base.w > 0) {
+        if (!fil && !e.texAO.empty() && out.base.w > 0) {
             MapImg ao;
             ent_load_map_path(e.texAO, ao);
             model_bake_ao(out.base, ao);
@@ -968,22 +979,25 @@ static const MapImg* ent_emis_map(const Entity& e) {
 }
 
 static bool ent_maps_any(const EntMapSet& m) {
-    return m.base.w > 0 || m.nrm.w > 0 || m.metal.w > 0 || m.rough.w > 0 || m.height.w > 0;
+    return m.base.w > 0 || m.nrm.w > 0 || m.metal.w > 0 || m.rough.w > 0 || m.height.w > 0 || m.ao.w > 0;
 }
 
+#include "surfaces.inl"
+
 /* Stable maps for a slot so Filament/GL do not copy or re-upload 2K images every frame. */
-static const EntMapSet* ent_maps_for_draw(int slot, const Entity& e, const Model* model) {
+static const EntMapSet* ent_maps_for_draw(int slot, const Entity& e, const Model* model, bool fil = false) {
     if (!ent_has_tex(e)) return nullptr;
     std::string modelKey = model ? e.model : std::string();
     EntMapCache& c = g_entMapCache[slot];
     if (c.ready && c.albedo == e.texAlbedo && c.normal == e.texNormal && c.rough == e.texRough
         && c.metal == e.texMetal && c.height == e.texHeight && c.ao == e.texAO
-        && c.model == modelKey) {
+        && c.model == modelKey && c.fil == fil) {
         return &c.maps;
     }
     bool pathChange = c.albedo != e.texAlbedo || c.normal != e.texNormal || c.rough != e.texRough
         || c.metal != e.texMetal || c.height != e.texHeight || c.ao != e.texAO
-        || c.model != modelKey;
+        || c.model != modelKey || c.fil != fil;
+    c.fil = fil;
     if (pathChange) c.fails = 0;
     c.albedo = e.texAlbedo;
     c.normal = e.texNormal;
@@ -993,8 +1007,8 @@ static const EntMapSet* ent_maps_for_draw(int slot, const Entity& e, const Model
     c.ao = e.texAO;
     c.model = modelKey;
     c.maps = {};
-    if (model) ent_merge_model_maps(e, *model, c.maps);
-    else ent_fill_maps(e, c.maps);
+    if (model) ent_merge_model_maps(e, *model, c.maps, fil);
+    else ent_fill_maps(e, c.maps, fil);
     /* Do not freeze an empty result — project root may not be ready on first try. */
     if (ent_maps_any(c.maps)) {
         c.ready = 1;

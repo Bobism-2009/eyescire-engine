@@ -17,6 +17,7 @@ static void (*p_fb_ambient)(float, float, float) = nullptr;
 static void (*p_fb_sky)(const unsigned char* const*, const int*, const char*) = nullptr;
 static void (*p_fb_prim)(int, const float*, int, int, int, int, int, int) = nullptr;
 static void (*p_fb_mat_params)(float, float, float, float, float) = nullptr;
+static void (*p_fb_mat_surface)(float, float, const unsigned char*, int, int) = nullptr;
 static void (*p_fb_prim_maps)(int, const float*, int, int, int, int, int, int,
                               const unsigned char*, int, int, const unsigned char*, int, int,
                               const unsigned char*, int, int, const unsigned char*, int, int,
@@ -104,6 +105,7 @@ static int fil_bind() {
     p_fb_sky = (decltype(p_fb_sky))sym("fb_sky");
     p_fb_prim = (decltype(p_fb_prim))sym("fb_prim");
     p_fb_mat_params = (decltype(p_fb_mat_params))sym("fb_mat_params");
+    p_fb_mat_surface = (decltype(p_fb_mat_surface))sym("fb_mat_surface");
     p_fb_prim_maps = (decltype(p_fb_prim_maps))sym("fb_prim_maps");
     p_fb_model = (decltype(p_fb_model))sym("fb_model");
     p_fb_model_forget = (decltype(p_fb_model_forget))sym("fb_model_forget");
