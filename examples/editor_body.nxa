@@ -363,7 +363,10 @@ let edit_anchor: int = 0;
 
 let new_proj_path: string = "";
 let new_proj_name: string = "MyGame";
-let new_proj_template: string = "topdown";
+let new_proj_template: string = "empty";
+let new_proj_loc: string = "";        /* folder the new project folder is made in */
+let new_proj_filter: string = "all";  /* all, 2d, 3d */
+let new_proj_search: string = "";
 
 let want_play: int = 0;
 let want_stop: int = 0;
@@ -1234,8 +1237,8 @@ fn mcp_op_open_project(path: string) {
 fn mcp_op_create_project(path: string, name: string, template: string) {
     let why: string = mcp_block_reason();
     if (why.len() > 0) { eng_mcp_edit_done(0, why); return; }
-    if (template != "empty" && template != "topdown" && template != "3d") {
-        eng_mcp_edit_done(0, "unknown template '" + template + "' (use empty, topdown or 3d)");
+    if (template != "empty" && template != "empty3d" && template != "topdown" && template != "3d") {
+        eng_mcp_edit_done(0, "unknown template '" + template + "' (use empty, empty3d, topdown or 3d)");
         return;
     }
     /* proj_create overwrites project.eye, so refuse to touch an existing project. */
@@ -1872,69 +1875,131 @@ fn welcome_draw_recent(cx: int, cy: int, cw: int, ch: int) {
     }
 }
 
-/* Soft mini-preview for a new-project template card. */
-fn welcome_template_preview(pv: Rect, id: string) {
-    th_fill(pv, TH_RADIUS, col_viewport());
-    /* gentle inner plate */
-    th_fill_a(rect(pv.x + 6, pv.y + 6, pv.w - 12, pv.h - 12), TH_RADIUS - 2, col_panel_med(), 70);
+/* ----- New Project: template gallery + details panel -----
+   Templates fill the left as cards (filter + search above them); the panel on
+   the right shows the chosen template and takes the name and the folder the
+   project folder goes into. Pictures are icons/tpl_<id>_card.png (cards) and
+   icons/tpl_<id>.png (panel), made by icons/make_template_previews.py. */
 
-    let ac: Color = col_accent();
-    let coin: Color = rgb(210, 168, 88);
-    let soft: Color = rgb(70, 70, 70);
+let NEW_TPL_COUNT: int = 2;
 
-    if (id == "empty") {
-        /* blank canvas: muted document plate + empty glyph */
-        let plate: Rect = rect(pv.x + pv.w / 2 - 22, pv.y + 16, 44, 48);
-        th_fill(plate, 8, soft);
-        th_fill(rect(plate.x + 4, plate.y + 4, plate.w - 8, plate.h - 8), 6, col_viewport());
-        icon_draw("empty", pv.x + pv.w / 2 - 12, pv.y + pv.h / 2 - 10, 24, 24, col_text_dim());
-    } else if (id == "topdown") {
-        /* top-down arena: soft ground disc, player, coins */
-        let gx: int = pv.x + pv.w / 2 - 34;
-        let gy: int = pv.y + pv.h / 2 - 26;
-        eng_fill_round_a(gx, gy, 68, 52, 26, soft.r, soft.g, soft.b, 220);
-        eng_fill_round_a(gx + 8, gy + 6, 52, 40, 20, 32, 32, 32, 255);
-        /* player (top-down capsule) */
-        icon_draw("capsule", pv.x + pv.w / 2 - 11, pv.y + pv.h / 2 - 14, 22, 28, ac);
-        /* coins */
-        icon_draw("sphere", pv.x + 22, pv.y + 18, 14, 14, coin);
-        icon_draw("sphere", pv.x + pv.w - 36, pv.y + pv.h - 28, 14, 14, coin);
-        icon_draw("sphere", pv.x + pv.w - 48, pv.y + 20, 11, 11, th_shade(coin, 40));
-    } else if (id == "3d") {
-        /* soft platform + cube + coin + camera cue */
-        let fx: int = pv.x + 18;
-        let fw: int = pv.w - 36;
-        let fy: int = pv.y + pv.h - 20;
-        eng_fill_round_a(fx + 10, fy - 10, fw - 20, 14, 7, soft.r, soft.g, soft.b, 200);
-        eng_fill_round_a(fx, fy - 2, fw, 12, 6, 48, 48, 48, 255);
-        icon_draw("cube", pv.x + pv.w / 2 - 16, fy - 42, 28, 28, ac);
-        icon_draw("sphere", pv.x + 36, fy - 36, 16, 16, coin);
-        icon_draw("camera", pv.x + pv.w - 34, pv.y + 12, 16, 16, col_text_dim());
-    } else {
-        icon_draw("scene", pv.x + pv.w / 2 - 14, pv.y + pv.h / 2 - 14, 28, 28, col_text_dim());
+fn new_tpl_id(i: int): string {
+    if (i == 1) return "empty3d";
+    return "empty";
+}
+fn new_tpl_title(id: string): string {
+    if (id == "empty3d") return "Empty 3D";
+    return "Empty 2D";
+}
+fn new_tpl_tag(id: string): string {
+    if (id == "empty3d") return "3D";
+    return "2D";
+}
+fn new_tpl_short(id: string): string {
+    if (id == "empty3d") return "A blank 3D scene: sun, sky, floor, cube.";
+    return "A blank 2D scene with a camera.";
+}
+/* Details-panel description, one line per index ("" ends it). */
+fn new_tpl_line(id: string, i: int): string {
+    if (id == "empty3d") {
+        if (i == 0) return "A 3D scene with a camera, a sun, a day sky,";
+        if (i == 1) return "a floor and one cube to build from.";
+        if (i == 2) return "No scripts yet.";
+        return "";
     }
+    if (i == 0) return "An empty 2D scene with just a camera. Add";
+    if (i == 1) return "sprites, tiles and scripts as you go.";
+    return "";
+}
+/* Details-panel chips, "" ends the list. */
+fn new_tpl_chip(id: string, i: int): string {
+    if (id == "empty3d") {
+        if (i == 0) return "3D";
+        if (i == 1) return "Filament";
+        if (i == 2) return "Jolt physics";
+        return "";
+    }
+    if (i == 0) return "2D";
+    if (i == 1) return "Box2D physics";
+    return "";
 }
 
-fn welcome_template_card(rx: int, ry: int, rw: int, rh: int, id: string, title: string, desc: string): int {
-    let mx: int = eng_mouse_x();
-    let my: int = eng_mouse_y();
+fn ascii_lower(s: string): string {
+    let up: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lo: string = "abcdefghijklmnopqrstuvwxyz";
+    let out: string = "";
+    let i: int = 0;
+    while (i < s.len()) {
+        let ch: string = s.substring(i, 1);
+        let k: int = 0;
+        while (k < 26) {
+            if (up.substring(k, 1) == ch) { ch = lo.substring(k, 1); k = 26; }
+            k = k + 1;
+        }
+        out = out + ch;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn new_tpl_visible(id: string): int {
+    if (new_proj_filter == "2d" && new_tpl_tag(id) != "2D") return 0;
+    if (new_proj_filter == "3d" && new_tpl_tag(id) != "3D") return 0;
+    if (new_proj_search.len() > 0) {
+        let q: string = ascii_lower(new_proj_search);
+        if (match_substr(ascii_lower(new_tpl_title(id)), q) == 0 &&
+            match_substr(ascii_lower(new_tpl_short(id)), q) == 0) return 0;
+    }
+    return 1;
+}
+
+/* Template picture in r; falls back to a plain plate if the png is missing. */
+fn new_tpl_picture(r: Rect, id: string, card: int) {
+    let fname: string = "tpl_" + id;
+    if (id == "empty") fname = "tpl_empty2d";
+    if (card == 1) fname = fname + "_card";
+    let img: int = eng_image_load_cached(icon_path(fname));
+    if (img == 0) {
+        th_fill(r, 8, col_viewport());
+        icon_draw("scene", r.x + r.w / 2 - 14, r.y + r.h / 2 - 14, 28, 28, col_text_dim());
+        return;
+    }
+    eng_image_blit_scaled(img, r.x, r.y, r.w, r.h);
+}
+
+fn new_chip_w(label: string): int {
+    th_font_semi(11);
+    let w: int = eng_text_width(label) + 16;
+    th_font(14);
+    return w;
+}
+
+fn welcome_template_card(rx: int, ry: int, rw: int, rh: int, id: string): int {
     let card: Rect = rect(rx, ry, rw, rh);
-    let hover: bool = point_in_rect(mx, my, card);
+    let hover: bool = point_in_rect(eng_mouse_x(), eng_mouse_y(), card);
     let active: int = 0;
     if (new_proj_template == id) active = 1;
     let card_hover: int = 0;
     if (hover) card_hover = 1;
     th_card(card, active, card_hover);
 
-    /* preview block — soft filled mini-scene, no hairline art */
-    let pv: Rect = rect(card.x + 12, card.y + 12, card.w - 24, 80);
-    welcome_template_preview(pv, id);
-    if (active == 1) th_chip(rect(pv.x + pv.w - 74, pv.y + 8, 66, 20), "SELECTED", col_accent());
+    let pv: Rect = rect(card.x + 10, card.y + 10, card.w - 20, rh - 66);
+    new_tpl_picture(pv, id, 1);
+    if (active == 1) {
+        /* dark backing so the chip reads on bright pictures too */
+        let sr: Rect = rect(pv.x + pv.w - 78, pv.y + 8, 70, 20);
+        th_fill_a(sr, 10, rgb(18, 18, 18), 215);
+        th_chip(sr, "SELECTED", col_accent());
+    }
 
+    let ty: int = pv.y + pv.h + 12;
     th_font_semi(14);
-    draw_text(card.x + 14, card.y + 104, title, col_text_main());
+    draw_text(card.x + 14, ty, new_tpl_title(id), col_text_main());
+    let tag: string = new_tpl_tag(id);
+    let tw: int = new_chip_w(tag);
+    th_chip(rect(card.x + card.w - 14 - tw, ty - 1, tw, 20), tag, col_accent());
     th_font(12);
-    draw_text(card.x + 14, card.y + 126, desc, col_text_dim());
+    draw_text(card.x + 14, ty + 24, new_tpl_short(id), col_text_dim());
     th_font(14);
 
     if (hover && mouse_pressed(MOUSE_LEFT)) {
@@ -1944,53 +2009,178 @@ fn welcome_template_card(rx: int, ry: int, rw: int, rh: int, id: string, title: 
     return 0;
 }
 
-fn welcome_draw_new_panel(cx: int, cy: int, cw: int, ch: int) {
-    welcome_section_header(cx, cy, "New Project", "set a folder, name, and starter template");
+/* s in the current font, cut from the front with "..." to fit max_w. */
+fn fit_text_left(s: string, max_w: int): string {
+    if (eng_text_width(s) <= max_w) return s;
+    let i: int = 1;
+    while (i < s.len()) {
+        let t: string = "..." + s.substring(i, s.len() - i);
+        if (eng_text_width(t) <= max_w) return t;
+        i = i + 1;
+    }
+    return "...";
+}
 
-    let yy: int = cy + 80;
+/* Why the project can't be created yet, or "" when it can. */
+fn new_proj_problem(target: string): string {
+    if (new_proj_name.len() == 0) return "Give the project a name.";
+    let bad: string = "\\/:*?\"<>|";
+    let i: int = 0;
+    while (i < bad.len()) {
+        if (match_substr(new_proj_name, bad.substring(i, 1)) == 1) return "A name can't contain \\ / : * ? \" < > |";
+        i = i + 1;
+    }
+    if (new_proj_loc.len() == 0) return "Choose the folder to put it in.";
+    if (eng_fs_exists(proj_path_join(target, "project.eye")) == 1) return "A project already exists in that folder.";
+    return "";
+}
 
-    chrome_field_label(cx, yy, "Project folder");
-    let path_r: Rect = rect(cx, yy + 18, cw - 112, 32);
-    new_proj_path = ui_field("new_path", path_r, new_proj_path);
-    let path_focus: int = 0;
-    if (edit_target == "new_path") path_focus = 1;
-    ui_field_placeholder(path_r, new_proj_path, path_focus, "e.g. D:\\Games\\MyGame");
-    if (ui_pill(rect(cx + cw - 104, yy + 18, 104, 32), "Browse...", 0) == 1) {
-        let picked: string = eng_open_folder_dialog("Choose the new project's folder", new_proj_path);
+fn welcome_draw_new_details(px: int, py: int, pw: int, ph: int) {
+    th_card(rect(px, py, pw, ph), 0, 0);
+    let id: string = new_proj_template;
+    let iw: int = pw - 28;
+    let ih: int = (iw * 255) / 468;
+    new_tpl_picture(rect(px + 14, py + 14, iw, ih), id, 0);
+
+    let y: int = py + 14 + ih + 16;
+    th_font_semi(18);
+    draw_text(px + 18, y, new_tpl_title(id), col_text_main());
+    y = y + 30;
+    let cxp: int = px + 18;
+    let i: int = 0;
+    while (new_tpl_chip(id, i).len() > 0) {
+        let lab: string = new_tpl_chip(id, i);
+        let w: int = new_chip_w(lab);
+        th_chip(rect(cxp, y, w, 20), lab, col_accent());
+        cxp = cxp + w + 6;
+        i = i + 1;
+    }
+    y = y + 32;
+    th_font(12);
+    i = 0;
+    while (new_tpl_line(id, i).len() > 0) {
+        draw_text(px + 18, y, new_tpl_line(id, i), col_text_dim());
+        y = y + 17;
+        i = i + 1;
+    }
+    th_font(14);
+    y = y + 10;
+    eng_fill_round_a(px + 18, y, pw - 36, 1, 0, 40, 40, 40, 255);
+    y = y + 20;
+
+    chrome_field_label(px + 18, y, "Project name");
+    let name_r: Rect = rect(px + 18, y + 18, pw - 36, 32);
+    new_proj_name = ui_field("new_name", name_r, new_proj_name);
+    let name_focus: int = 0;
+    if (edit_target == "new_name") name_focus = 1;
+    ui_field_placeholder(name_r, new_proj_name, name_focus, "e.g. MyGame");
+    y = y + 64;
+
+    chrome_field_label(px + 18, y, "Create in folder");
+    let loc_r: Rect = rect(px + 18, y + 18, pw - 36 - 84, 32);
+    new_proj_loc = ui_field("new_loc", loc_r, new_proj_loc);
+    let loc_focus: int = 0;
+    if (edit_target == "new_loc") loc_focus = 1;
+    ui_field_placeholder(loc_r, new_proj_loc, loc_focus, "e.g. D:\\Games");
+    if (ui_pill(rect(px + pw - 18 - 76, y + 18, 76, 32), "Browse...", 0) == 1) {
+        let picked: string = eng_open_folder_dialog("Choose where the new project goes", new_proj_loc);
         if (picked.len() > 0) {
-            new_proj_path = picked;
+            new_proj_loc = picked;
             edit_target = "";
         }
     }
-    yy = yy + 64;
+    y = y + 66;
 
-    chrome_field_label(cx, yy, "Project name");
-    new_proj_name = ui_field("new_name", rect(cx, yy + 18, cw, 32), new_proj_name);
-    yy = yy + 64;
+    let target: string = "";
+    if (new_proj_loc.len() > 0 && new_proj_name.len() > 0) target = proj_path_join(new_proj_loc, new_proj_name);
+    let problem: string = new_proj_problem(target);
+    th_font(12);
+    if (problem.len() == 0) {
+        let lead: string = "Creates  ";
+        let lw: int = eng_text_width(lead);
+        draw_text(px + 18, y, lead + fit_text_left(target, pw - 36 - lw), rgb(96, 96, 96));
+    } else if (new_proj_name.len() > 0 && new_proj_loc.len() > 0) {
+        draw_text(px + 18, y, problem, col_warn());
+    } else {
+        draw_text(px + 18, y, problem, rgb(96, 96, 96));
+    }
+    th_font(14);
 
-    chrome_field_label(cx, yy, "Template");
-    let card_w: int = (cw - 16) / 2;
-    let card_h: int = 156;
-    welcome_template_card(cx,               yy + 18, card_w, card_h, "empty",   "Empty",   "blank 2D scene, no scripts");
-    welcome_template_card(cx + card_w + 16, yy + 18, card_w, card_h, "topdown", "Topdown", "2D: player + coins, WASD movement");
-    welcome_template_card(cx,               yy + 18 + card_h + 12, card_w, card_h, "3d",      "3D Platformer", "3D: physics player, coins, tilted camera");
-    yy = yy + 18 + card_h + 12 + card_h + 24;
-
-    let can_create: int = 0;
-    if (new_proj_path.len() > 0 && new_proj_name.len() > 0) can_create = 1;
-    if (can_create == 1) {
-        if (ui_pill(rect(cx, yy, 150, 36), "Create Project", 1) == 1) {
-            project_create_and_open(new_proj_path, new_proj_name, new_proj_template);
+    let by: int = py + ph - 18 - 36;
+    let cw: int = pw - 36 - 104;
+    if (problem.len() == 0) {
+        if (ui_pill(rect(px + 18, by, cw, 36), "Create Project", 1) == 1) {
+            project_create_and_open(target, new_proj_name, new_proj_template);
         }
     } else {
-        ui_pill_disabled(rect(cx, yy, 150, 36), "Create Project");
+        ui_pill_disabled(rect(px + 18, by, cw, 36), "Create Project");
     }
-    if (ui_pill(rect(cx + 158, yy, 96, 36), "Cancel", 0) == 1) {
+    if (ui_pill(rect(px + pw - 18 - 96, by, 96, 36), "Cancel", 0) == 1) {
         welcome_action = "recent";
     }
-    if (can_create == 0) {
-        th_font(12);
-        draw_text(cx + 268, th_text_y(yy, 36), "Fill in a folder and a name to create the project.", col_text_dim());
+}
+
+fn welcome_draw_new_panel(cx: int, cy: int, cw: int, ch: int) {
+    welcome_section_header(cx, cy, "New Project", "pick a starter template, then name it");
+
+    /* a filter or search that hides the chosen template picks the first shown one */
+    if (new_tpl_visible(new_proj_template) == 0) {
+        let k: int = 0;
+        while (k < NEW_TPL_COUNT) {
+            if (new_tpl_visible(new_tpl_id(k)) == 1) { new_proj_template = new_tpl_id(k); k = NEW_TPL_COUNT; }
+            k = k + 1;
+        }
+    }
+
+    let pw: int = 340;
+    let px: int = cx + cw - pw;
+    let gw: int = cw - pw - 20;
+    welcome_draw_new_details(px, cy, pw, ch);
+
+    /* filter row: All / 2D / 3D, search on the right */
+    let fy: int = cy + 76;
+    let fk: string = "secondary";
+    if (new_proj_filter == "all") fk = "primary";
+    if (ui_button_kind(rect(cx, fy, 64, 26), "All", fk) == 1) new_proj_filter = "all";
+    fk = "secondary";
+    if (new_proj_filter == "2d") fk = "primary";
+    if (ui_button_kind(rect(cx + 70, fy, 64, 26), "2D", fk) == 1) new_proj_filter = "2d";
+    fk = "secondary";
+    if (new_proj_filter == "3d") fk = "primary";
+    if (ui_button_kind(rect(cx + 140, fy, 64, 26), "3D", fk) == 1) new_proj_filter = "3d";
+    let sw: int = 200;
+    if (gw - 214 < sw) sw = gw - 214;
+    if (sw >= 90) {
+        let sr: Rect = rect(cx + gw - sw, fy, sw, 26);
+        new_proj_search = ui_field("tpl_search", sr, new_proj_search);
+        let sf: int = 0;
+        if (edit_target == "tpl_search") sf = 1;
+        ui_field_placeholder(sr, new_proj_search, sf, "Search templates");
+    }
+
+    /* card grid: two columns, one when the window is narrow */
+    let cols: int = 2;
+    if (gw < 440) cols = 1;
+    let gap: int = 14;
+    let card_w: int = (gw - gap * (cols - 1)) / cols;
+    let pic_h: int = ((card_w - 20) * 150) / 444;
+    let card_h: int = pic_h + 66;
+    let gy: int = fy + 40;
+    let shown: int = 0;
+    let i: int = 0;
+    while (i < NEW_TPL_COUNT) {
+        let id: string = new_tpl_id(i);
+        if (new_tpl_visible(id) == 1) {
+            let col: int = shown % cols;
+            let row: int = shown / cols;
+            welcome_template_card(cx + col * (card_w + gap), gy + row * (card_h + 12), card_w, card_h, id);
+            shown = shown + 1;
+        }
+        i = i + 1;
+    }
+    if (shown == 0) {
+        th_font(13);
+        draw_text(cx, gy + 10, "No templates match.", col_text_dim());
         th_font(14);
     }
 }

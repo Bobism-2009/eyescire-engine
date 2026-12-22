@@ -458,7 +458,7 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "path": {"type": "string", "description": "Absolute path to the new project folder"},
                 "name": {"type": "string", "description": "Display name (defaults to the folder name)"},
-                "template": {"type": "string", "enum": ["empty", "topdown", "3d"], "default": "empty"},
+                "template": {"type": "string", "enum": ["empty", "empty3d", "topdown", "3d"], "default": "empty", "description": "empty = blank 2D scene, empty3d = blank 3D scene (camera, sun, sky, floor), topdown = 2D sample game, 3d = 3D platformer sample"},
             },
             "required": ["path"],
         },

@@ -158,6 +158,21 @@ SCENE scenes/main.scene
 | `game.cfg` | runtime preferences written at export |
 | `splash.cfg` | splash screen layers |
 
+**New Project** on the start screen shows the templates as cards, with All /
+2D / 3D filters and a search box. The panel on the right shows the chosen
+template, a project name, and the folder to create it in; the project goes in
+`<folder>\<name>`, and Create stays off while the name is invalid or a
+project already exists there.
+
+| Template | What you get |
+|----------|--------------|
+| Empty 2D (`empty`) | a blank 2D scene |
+| Empty 3D (`empty3d`) | a 3D scene with a camera, sun, day sky, floor and one cube |
+
+The MCP `create_project` call also takes the sample templates `topdown` and
+`3d`. Template pictures are `icons/tpl_*.png`, made by
+`python icons/make_template_previews.py`.
+
 ### Scene format
 
 Scenes are line-based UTF-8 text, currently **version 9**:

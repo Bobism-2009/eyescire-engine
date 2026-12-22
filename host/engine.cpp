@@ -10731,6 +10731,16 @@ static void proj_write_template_empty(const std::string& root) {
     sc << "EYESCIRE_SCENE 2\nNEXT_ID 1\n";
 }
 
+/* Empty 3D: a camera, a sun, a day sky, a floor and one cube; no scripts. */
+static void proj_write_template_empty3d(const std::string& root) {
+    std::ofstream sc(proj_join(root, "scenes\\main.scene"), std::ios::binary);
+    sc << "EYESCIRE_SCENE 8\nNEXT_ID 5\nGRAVITY 0 2940\nPPM 150\nRENDER 3D\nSKY day\n"
+       << "ENTITY 1|Main Camera|camera|0|0|3840|2160|90|200|120||||0|18|1|0|1|1|0.3|0|1|0|0|0|\n"
+       << "ENTITY 2|Sun|light_directional|180|360|144|144|255|244|214||||0|335|0|0|1|1|0.3|0|1|0|0|0||60|1200|45|35\n"
+       << "ENTITY 3|Floor|cube|-4080|1800|12000|120|150|152|158||||0|0|0|1|0|1|0.8|0|1|0|-6000|12000|\n"
+       << "ENTITY 4|Cube|cube|1800|1560|240|240|214|216|222||||0|0|0|1|0|1|0.8|0|1|0|-120|240|\n";
+}
+
 extern "C" int engine_project_create(const char* path, const char* name, const char* template_id) {
     if (!path || !name) return 0;
     std::error_code ec;
@@ -10752,6 +10762,7 @@ extern "C" int engine_project_create(const char* path, const char* name, const c
     std::string tpl = template_id ? template_id : "empty";
     if (tpl == "topdown")  proj_write_template_topdown(root);
     else if (tpl == "3d")  proj_write_template_3d(root);
+    else if (tpl == "empty3d") proj_write_template_empty3d(root);
     else                   proj_write_template_empty(root);
 
     {
