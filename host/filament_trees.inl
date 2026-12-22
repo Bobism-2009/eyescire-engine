@@ -326,12 +326,13 @@ Material* make_tree_mat() {
         "  float snow = materialParams.season.y * smoothstep(0.35, 0.85, shading_normal.y);"
         "  col = mix(col, vec3(0.8, 0.82, 0.85), snow);"
         "  float cs = esCloudShadow();"
-        "  material.baseColor = vec4(col * (0.5 + 0.5 * cs), 1.0);"
+        "  vec3 wt = esWaterFlat(shading_normal);"
+        "  material.baseColor = vec4(col * (0.5 + 0.5 * cs) * wt, 1.0);"
         "  material.roughness = mix(rough, 0.8, snow);"
         "  material.ambientOcclusion = ao;"
         "  material.thickness = mix(1.0, 0.4, leafy);"
         "  material.subsurfacePower = 5.0;"
-        "  material.subsurfaceColor = col * vec3(0.9, 1.1, 0.45) * leafy * (1.0 - snow) * cs;"
+        "  material.subsurfaceColor = col * vec3(0.9, 1.1, 0.45) * leafy * (1.0 - snow) * cs * wt;"
         "}";
     filamat::MaterialBuilder b;
     b.name("EyescireTree")
@@ -369,6 +370,8 @@ Material* make_tree_mat() {
         .parameter("sp", backend::UniformType::FLOAT4)
         .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("water", 16, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .materialVertex(v.c_str())
         .material(f.c_str());
     return build_package(b);

@@ -177,6 +177,10 @@ struct App {
         mat4f xf; int r, g, b;
         int water = 0;
         float clarity = 0.5f, wave = 0.3f, speed = 0.4f, flowDeg = 0.f, flow = 0.f;
+        /* fb_water_look: deep color (sRGB), visibility (m), caustics, bend,
+           pool depth below the surface */
+        float deep[3] = { 8, 46, 62 };
+        float vis = 20.f, caustic = 0.6f, bend = 0.5f, depth = 1.f;
     };
     std::vector<MirrorReq> mirrors;
     struct MirrorSlot {
@@ -307,6 +311,104 @@ float esCloudShadow() {
     return 1.0 - cb.y * smoothstep(0.0, 0.55, c);
 }
 
+/* Water (fb_water_look): up to four pools, four vec4 each in
+   materialParams.water. a: the middle of the surface, pool depth; b: across
+   axis over its half width, caustics; c: the other axis over its half
+   width, murk per meter; d: deep color (linear), the pool's own clock.
+   materialParams.waterT.y counts them. Under a surface, the sun and sky
+   reaching a point are tinted and dimmed by the water above it, and the
+   sun's share dances with caustics. Just above one, walls facing the water
+   catch a little of the sun it throws back. */
+float esCaustic(highp vec2 p, float t) {
+    highp vec2 i = p;
+    float c = 1.0;
+    for (int n = 0; n < 4; n++) {
+        float tt = t * (1.0 - 3.5 / float(n + 1));
+        i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
+        c += 1.0 / length(vec2(p.x / (sin(i.x + tt) / 0.005), p.y / (cos(i.y + tt) / 0.005)));
+    }
+    c /= 4.0;
+    c = 1.17 - pow(c, 1.4);
+    return pow(abs(c), 5.0);
+}
+
+/* the pattern where the sun's light crosses the surface at s, two layers
+   so it does not read as one tile; it averages 1 */
+float esCausticAt(highp vec3 s, highp vec4 a, highp vec4 b, highp vec4 c, float t) {
+    highp vec3 rel = s - a.xyz;
+    highp vec2 q = vec2(dot(rel, b.xyz) / length(b.xyz), dot(rel, c.xyz) / length(c.xyz));
+    highp vec2 p1 = mod(q * (6.2831853 / 4.0), 6.2831853) - 250.0;
+    highp vec2 p2 = mod(q.yx * (6.2831853 / 5.5) + 1.3, 6.2831853) - 250.0;
+    return (0.65 * esCaustic(p1, t) + 0.45 * esCaustic(p2, t * 0.8 + 11.0)) * 3.7;
+}
+
+vec3 esWSun = vec3(1.0);   /* the sun's light reaching this point, through water */
+vec3 esWAmb = vec3(1.0);   /* the sky's */
+float esWBounce = 0.0;     /* sun thrown back off a water surface onto this point */
+
+void esWaterAt(highp vec3 wp, vec3 n) {
+    esWSun = vec3(1.0); esWAmb = vec3(1.0); esWBounce = 0.0;
+    float count = materialParams.waterT.y;
+    highp vec3 L = frameUniforms.lightDirection;
+    for (int k = 0; k < 4; k++) {
+        if (float(k) >= count) break;
+        highp vec4 a = materialParams.water[k * 4];
+        highp vec4 b = materialParams.water[k * 4 + 1];
+        highp vec4 c = materialParams.water[k * 4 + 2];
+        vec4 d = materialParams.water[k * 4 + 3];
+        highp vec3 N = normalize(cross(b.xyz, c.xyz));
+        highp vec3 rel = wp - a.xyz;
+        float edge = max(abs(dot(rel, b.xyz)), abs(dot(rel, c.xyz)));
+        float h = dot(rel, N);
+        float sunN = dot(L, N);
+        if (h <= 0.0) {
+            float dep = -h;
+            if (edge > 1.0 || dep > a.w + 0.05) continue;
+            vec3 dn = d.rgb / max(max(d.r, d.g), max(d.b, 1e-3));
+            vec3 ext = c.w * mix(vec3(1.35), vec3(0.7), dn);
+            esWAmb = exp(-ext * dep * 0.6);
+            vec3 sun = exp(-ext * dep / max(sunN, 0.25));
+            float cs = 0.0;
+            if (b.w > 0.0 && sunN > 0.02) {
+                /* the sun's ray bends toward straight down as it enters */
+                highp vec3 Lr = normalize(L + N * (sunN * 0.6 + 0.4));
+                highp vec3 s = wp + Lr * (dep / max(dot(Lr, N), 0.05));
+                float fade = smoothstep(0.0, 0.3, dep) * exp(-c.w * dep * 0.35)
+                           * (1.0 - smoothstep(0.96, 1.0, edge));
+                /* brighter lines, darker gaps, the same light overall */
+                cs = b.w * fade * (esCausticAt(s, a, b, c, d.w) - 1.0);
+            }
+            esWSun = sun * max(1.0 + 2.2 * cs, 0.1);
+            return;
+        }
+        if (b.w > 0.0 && h < 3.0 && sunN > 0.05) {
+            highp vec3 R = reflect(-L, N);   /* the sun's light, thrown back up */
+            float rN = dot(R, N);
+            highp vec3 s = wp - R * (h / max(rN, 0.05));
+            highp vec3 rs = s - a.xyz;
+            if (max(abs(dot(rs, b.xyz)), abs(dot(rs, c.xyz))) < 1.0) {
+                float face = max(dot(n, -R), 0.0);
+                float near = 1.0 - smoothstep(0.0, 3.0, h);
+                float pat = esCausticAt(s, a, b, c, d.w);
+                esWBounce = max(esWBounce, b.w * 0.3 * face * near * near * pat * pat);
+            }
+        }
+    }
+}
+
+/* lit materials with the custom shading: the sky's share goes on the base
+   color here, the sun's in surfaceShading */
+void esWaterApply(inout MaterialInputs material) {
+    esWaterAt(getUserWorldPosition(), shading_normal);
+    material.baseColor.rgb *= esWAmb;
+}
+
+/* the rest (grass, rocks, trees): one tint for all their light */
+vec3 esWaterFlat(vec3 n) {
+    esWaterAt(getUserWorldPosition(), n);
+    return mix(esWAmb, esWSun, 0.6) + vec3(esWBounce);
+}
+
 )GLSL";
 
 /* Contact shadows for the sun, in the lit materials. Filament's own
@@ -383,11 +485,34 @@ vec3 surfaceShading(const MaterialInputs materialInputs, const ShadingData sd, c
     vec3 Fr = (distribution(sd.roughness, NoH, h) * visibility(sd.roughness, NoV, NoL)) * fresnel(sd.f0, LoH);
     vec3 Fd = sd.diffuseColor * diffuse(sd.roughness, NoV, NoL, LoH);
     float vis = light.visibility;
-    if (first && vis > 0.0 && NoL > 0.0 && dot(light.l, frameUniforms.lightDirection) > 0.999)
+    bool sun = first && dot(light.l, frameUniforms.lightDirection) > 0.999;
+    if (sun && vis > 0.0 && NoL > 0.0)
         vis *= esContactShadow() * esCloudShadow();
-    return (Fd + Fr) * light.colorIntensity.rgb * (light.colorIntensity.w * light.attenuation * NoL * vis);
+    vec3 c = (Fd + Fr) * light.colorIntensity.rgb * (light.colorIntensity.w * light.attenuation * NoL * vis);
+    if (sun) {
+        /* under water: the sun's light over the sky's, which the base color has */
+        c *= esWSun / max(esWAmb, vec3(1e-3));
+        if (esWBounce > 0.0)
+            c += sd.diffuseColor * light.colorIntensity.rgb * (light.colorIntensity.w * esWBounce * esCloudShadow());
+    }
+    return c;
 }
 )GLSL";
+
+/* The pools kCloudShader's esWaterAt reads: last frame's water, nearest
+   the camera first (water_collect). */
+float4 g_water[16] = {};
+float4 g_waterT{ 0, 0, 0, 0 };   /* x time (s), y count */
+
+void water_params(filamat::MaterialBuilder& b) {
+    b.parameter("water", 16, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
+    b.parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
+}
+
+void water_bind(MaterialInstance* mi) {
+    mi->setParameter("water", g_water, 16);
+    mi->setParameter("waterT", g_waterT);
+}
 
 Material* make_mat(const char* name, Shading shading, BlendingMode blend,
                    bool depthWrite, bool depthCull, VertexDomain domain,
@@ -431,6 +556,7 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         b.parameter("contact", backend::UniformType::FLOAT4);
         b.parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
         b.parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
+        water_params(b);
     }
     if (uv) b.require(VertexAttribute::UV0);
     if (std::strstr(code, "getColor()")) b.require(VertexAttribute::COLOR);
@@ -467,10 +593,15 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
     return Material::Builder().package(pkg.getData(), pkg.getSize()).build(*A->engine);
 }
 
-/* Water: unlit and see-through, shaded by hand. The vertex stage lifts the
-   grid into a few long swells; the fragment stage adds fine ripples that
-   drift with the flow, then mixes the live reflection (bent by the ripples),
-   the water color and a sun glint by a Fresnel term. */
+/* Water: unlit, shaded by hand. The vertex stage lifts the grid into a few
+   long swells; the fragment stage adds fine ripples that drift with the
+   flow. Under the surface it shows the scene behind it (Filament's
+   screen-space refraction copy), bent by the ripples, and fades that to
+   the deep color by how far the eye looks through water (the depth pass
+   gives what lies below). Over that go the live reflection (bent too) and
+   a sun glint by a Fresnel term. The material is blended so the depth pass
+   leaves it out, but refraction puts it in its own pass after the opaque
+   scene, and it writes depth for what is drawn after it. */
 Material* make_water_mat() {
     /* Shared by both stages: height (x) and slope (yz) of the swells at p,
        in world units along the surface's own axes. */
@@ -501,7 +632,23 @@ Material* make_water_mat() {
         "  material.worldPosition.xyz += materialParams.axisN * s.x;"
         "  material.wavePos = vec4(p, s.x, 0.0);"
         "}";
-    std::string fcode = std::string(swell) +
+    /* view depth (m) of the opaque scene at a viewport point; far when it
+       is sky or the depth pass is missing */
+    /* (depth-only and reflection variants have neither buffer) */
+    static const char* sceneZ =
+        "\n#if defined(VARIANT_DEPTH) || defined(VARIANT_HAS_SSR)\n"
+        "float esSceneZ(vec2 uv) { return 1e6; }"
+        "vec3 esSeen(vec2 uv) { return vec3(0.0); }"
+        "\n#else\n"
+        "float esSceneZ(vec2 uv) {"
+        "  highp float zb = textureLod(sampler0_structure, uvToRenderTargetUV(uv), 0.0).r;"
+        "  if (zb >= 0.99999 || zb <= 0.0) return 1e6;"
+        "  highp mat4 pm = getViewFromClipMatrix();"
+        "  return -(zb * pm[2].z + pm[3].z) / max(zb * pm[2].w + pm[3].w, 1.0 / 16777216.0);"
+        "}"
+        "vec3 esSeen(vec2 uv) { return textureLod(sampler0_ssr, vec3(uvToRenderTargetUV(uv), 0.0), 0.0).rgb; }"
+        "\n#endif\n";
+    std::string fcode = std::string(swell) + sceneZ +
         "void material(inout MaterialInputs material) {"
         "  prepareMaterial(material);"
         "  vec2 p = variable_wavePos.xy;"
@@ -534,13 +681,44 @@ Material* make_water_mat() {
         "  float lit = 0.35 + 0.65 * clamp(dot(materialParams.axisN, L), 0.0, 1.0);"
         "  vec3 sunC = materialParams.sunCol.rgb;"
         "  float sunOn = step(1e-3, sunC.r + sunC.g + sunC.b);"
-        "  vec3 body = materialParams.tint.rgb * mix(vec3(0.45), sunC * lit, sunOn);"
         "  vec3 H = normalize(L + V);"
         "  vec3 spec = sunC * pow(clamp(dot(N, H), 0.0, 1.0), 600.0) * 6.0 * sunOn;"
-        "  float bodyA = mix(0.94, 0.18, materialParams.flow.w);"
-        "  float a = clamp(bodyA * (1.0 - F) + F, 0.0, 1.0);"
-        /* Transparent blending is premultiplied. */
-        "  material.baseColor = vec4(body * bodyA * (1.0 - F) + refl * F + spec, a);"
+        /* how far the eye looks through water to what lies below */
+        "  highp vec3 wp = getWorldPosition();"
+        "  highp mat4 vw = getViewFromWorldMatrix();"
+        "  highp mat4 cv = getClipFromViewMatrix();"
+        "  highp vec3 vp = (vw * vec4(wp, 1.0)).xyz;"
+        "  float surfZ = max(-vp.z, 1e-3);"
+        "  float toEye = length(vp) / surfZ;"
+        "  bool above = dot(V, materialParams.axisN) > 0.0;"
+        "  vec2 uv = getNormalizedViewportCoord().xy;"
+        "  float z0 = esSceneZ(uv);"
+        "  float thick0 = max(z0 - surfZ, 0.0);"
+        /* the bend: the ripples' tilt, seen from the camera, pushes the
+           lookup further the more water there is to look through */
+        "  vec3 tilt = N - materialParams.axisN * dot(N, materialParams.axisN);"
+        "  vec3 tv = mat3(vw) * tilt;"
+        "  float shift = materialParams.look.y * 0.6 * min(thick0, 3.0);"
+        "  vec2 uvR = uv + vec2(cv[0][0] * tv.x, cv[1][1] * tv.y) * (0.5 * shift / surfZ);"
+        "  uvR = clamp(uvR, vec2(0.002), vec2(0.998));"
+        "  float zR = esSceneZ(uvR);"
+        /* never bend in something that is in front of the water */
+        "  if (zR < surfZ) { uvR = uv; zR = z0; }"
+        "  float path = above ? max(zR - surfZ, 0.0) * toEye : 0.0;"
+        "  vec3 seen = esSeen(uvR);"
+        /* murk: what lies below fades to the deep color; red goes first
+           when the deep color is blue */
+        "  vec3 deep = materialParams.deep.rgb;"
+        "  vec3 dn = deep / max(max(deep.r, deep.g), max(deep.b, 1e-3));"
+        "  vec3 ext = materialParams.deep.w * mix(vec3(1.35), vec3(0.7), dn);"
+        "  vec3 T = exp(-ext * path);"
+        "  vec3 deepLit = deep * mix(vec3(0.45), sunC * lit + materialParams.sky.rgb * 0.25, sunOn);"
+        "  vec3 shallow = mix(vec3(1.0), materialParams.tint.rgb / max(max(materialParams.tint.r, materialParams.tint.g), max(materialParams.tint.b, 1e-3)), (1.0 - materialParams.flow.w) * 0.5);"
+        "  vec3 body = seen * T * shallow + deepLit * (1.0 - T);"
+        /* a soft shoreline: no sheen where the water is a film */
+        "  float film = above ? smoothstep(0.0, 0.12, path) : 1.0;"
+        "  F *= film; spec *= film;"
+        "  material.baseColor = vec4(body * (1.0 - F) + refl * F + spec, 1.0);"
         "}";
     filamat::MaterialBuilder b;
     b.name("EyescireWater")
@@ -548,8 +726,9 @@ Material* make_water_mat() {
         .blending(BlendingMode::TRANSPARENT)
         .culling(backend::CullingMode::NONE)
         .doubleSided(true)
-        .depthWrite(false)
+        .depthWrite(true)
         .depthCulling(true)
+        .refractionMode(filamat::MaterialBuilder::RefractionMode::SCREEN_SPACE)
         .vertexDomain(VertexDomain::OBJECT)
         .platform(filamat::MaterialBuilder::Platform::DESKTOP)
         .shadowFarAttenuation(true)   /* shadows fade out before the shadow distance */
@@ -569,6 +748,8 @@ Material* make_water_mat() {
         .parameter("sunDir", backend::UniformType::FLOAT4)
         .parameter("sunCol", backend::UniformType::FLOAT4)
         .parameter("hasRefl", backend::UniformType::FLOAT)
+        .parameter("deep", backend::UniformType::FLOAT4)
+        .parameter("look", backend::UniformType::FLOAT4)
         .materialVertex(vcode.c_str())
         .material(fcode.c_str());
     filamat::Package pkg = b.build(A->engine->getJobSystem());
@@ -727,8 +908,12 @@ VertexBuffer* make_pos_vb(const float* pos, int count) {
 
 void track_entity(utils::Entity e) { A->ents.push_back(e); }
 
+bool g_noReceive = false;   /* add_mesh: the next mesh takes no shadows (unlit water) */
+
 void add_mesh(VertexBuffer* vb, IndexBuffer* ib, uint32_t count, const mat4f& xf,
               MaterialInstance* mi, int castShadow, int priority, bool keep, int layer) {
+    bool receive = !g_noReceive;
+    g_noReceive = false;
     auto& em = utils::EntityManager::get();
     utils::Entity e = em.create();
     A->engine->getTransformManager().create(e, {}, xf);
@@ -738,7 +923,7 @@ void add_mesh(VertexBuffer* vb, IndexBuffer* ib, uint32_t count, const mat4f& xf
         .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, vb, ib, 0, count)
         .culling(A->meshCull)
         .castShadows(castShadow != 0)
-        .receiveShadows(true)
+        .receiveShadows(receive)
         .priority((uint8_t)priority)
         .layerMask(0xFF, (uint8_t)layer)
         .build(*A->engine, e);
@@ -890,6 +1075,44 @@ static void apply_maps(MaterialInstance* mi,
     (void)height; (void)hw; (void)hh;
 }
 
+/* This frame's water, for the next frame's materials (kCloudShader's
+   esWaterAt): the four pools nearest the camera. */
+void water_collect() {
+    struct Pool { float dist; float4 v[4]; };
+    std::vector<Pool> pools;
+    double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - A->t0).count();
+    float t = (float)std::fmod(secs, 3600.0);
+    auto lin = [](float c) { float v = c / 255.f; return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+    for (const App::MirrorReq& m : A->mirrors) {
+        if (!m.water) continue;
+        float3 X{ m.xf[0].x, m.xf[0].y, m.xf[0].z };
+        float3 Y{ m.xf[1].x, m.xf[1].y, m.xf[1].z };
+        float3 c{ m.xf[3].x, m.xf[3].y, m.xf[3].z };
+        float hx = std::max(length(X), 1e-4f), hy = std::max(length(Y), 1e-4f);
+        float3 e{ (float)A->eye.x, (float)A->eye.y, (float)A->eye.z };
+        float3 r = e - c;
+        float u = std::max(std::fabs(dot(r, X / hx)) - hx, 0.f);
+        float w = std::max(std::fabs(dot(r, Y / hy)) - hy, 0.f);
+        float n = dot(r, normalize(cross(X, Y)));
+        Pool p;
+        p.dist = std::sqrt(u * u + w * w + n * n);
+        /* caustics need waves to make them; still water keeps a little */
+        float caus = m.caustic * (0.35f + 0.65f * m.wave);
+        p.v[0] = float4{ c, m.depth };
+        p.v[1] = float4{ X / (hx * hx), caus };
+        p.v[2] = float4{ Y / (hy * hy), 2.3f / std::max(m.vis, 0.5f) };
+        p.v[3] = float4{ lin(m.deep[0]), lin(m.deep[1]), lin(m.deep[2]),
+                         std::fmod(t * (0.4f + 1.4f * m.speed), 3000.f) };
+        pools.push_back(p);
+    }
+    std::sort(pools.begin(), pools.end(), [](const Pool& a, const Pool& b) { return a.dist < b.dist; });
+    int n = std::min((int)pools.size(), 4);
+    for (int i = 0; i < 16; ++i) g_water[i] = float4{ 0, 0, 0, 0 };
+    for (int i = 0; i < n; ++i)
+        for (int k = 0; k < 4; ++k) g_water[i * 4 + k] = pools[i].v[k];
+    g_waterT = float4{ t, (float)n, 0, 0 };
+}
+
 void destroy_frame() {
     if (!A || !A->engine) return;
     for (utils::Entity e : A->ents) {
@@ -912,6 +1135,7 @@ void destroy_frame() {
     for (IndexBuffer* ib : A->dynIb) A->engine->destroy(ib);
     A->dynIb.clear();
     A->lines.clear();
+    water_collect();
     A->mirrors.clear();
     A->sunCol[0] = A->sunCol[1] = A->sunCol[2] = 0.f;
     A->haveOverlay = 0;
@@ -1416,6 +1640,12 @@ void water_draw(const App::MirrorReq& m, Texture* refl) {
     mi->setParameter("sunDir", float4{ A->sunDir[0], A->sunDir[1], A->sunDir[2], 0.f });
     mi->setParameter("sunCol", float4{ A->sunCol[0], A->sunCol[1], A->sunCol[2], 0.f });
     mi->setParameter("hasRefl", refl ? 1.f : 0.f);
+    mi->setParameter("deep", float4{ lin((int)m.deep[0]), lin((int)m.deep[1]), lin((int)m.deep[2]),
+                                     2.3f / std::max(m.vis, 0.5f) });
+    mi->setParameter("look", float4{ m.caustic, m.bend, m.depth, 0.f });
+    /* unlit: no shadows to take, and as a receiver it would stretch the
+       sun's shadow map */
+    g_noReceive = true;
     add_mesh(A->grid.vb, A->grid.ib, A->grid.count, m.xf, mi, 0, 4, true, 4);
 }
 
@@ -1622,6 +1852,7 @@ extern "C" int fb_init(void* hwnd) {
             "  material.reflectance = materialParams.reflectance;"
             "  material.emissive = vec4(materialParams.emissive.rgb, 0.0);"
             "  giApply(material);"
+            "  esWaterApply(material);"
             "}";
         const char* litCode = litStr.c_str();
         /* Filament's lit path: tangent-space normal before prepareMaterial,
@@ -1642,6 +1873,7 @@ extern "C" int fb_init(void* hwnd) {
             "  material.reflectance = 0.5;"
             "  material.emissive = vec4(materialParams.emissive.rgb * texture(materialParams_emissiveMap, uv).rgb, 0.0);"
             "  giApply(material);"
+            "  esWaterApply(material);"
             "}";
         const char* texCode = texStr.c_str();
         const char* unlitCode =
@@ -2023,6 +2255,17 @@ extern "C" void fb_water(const float xform[16], int r, int g, int b,
     m.flowDeg = flow_deg;
     m.flow = std::clamp(flow, 0.f, 1.f);
     A->mirrors.push_back(m);
+    g_depthWanted = true;   /* the water looks through to the depth pass */
+}
+
+extern "C" void fb_water_look(const float* v, int n) {
+    if (!A || !A->engine || !v || A->mirrors.empty() || !A->mirrors.back().water) return;
+    App::MirrorReq& m = A->mirrors.back();
+    for (int i = 0; i < 3 && i < n; ++i) m.deep[i] = std::clamp(v[i], 0.f, 255.f);
+    if (n > 3) m.vis = std::clamp(v[3], 0.5f, 200.f);
+    if (n > 4) m.caustic = std::clamp(v[4], 0.f, 1.f);
+    if (n > 5) m.bend = std::clamp(v[5], 0.f, 1.f);
+    if (n > 6) m.depth = std::max(v[6], 0.f);
 }
 
 extern "C" void fb_wind(float strength, float dir_x, float dir_z) {

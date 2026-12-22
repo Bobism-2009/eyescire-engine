@@ -100,6 +100,7 @@ void material(inout MaterialInputs material) {
         material.metallic = 0.0;
         material.reflectance = 0.3;
         giApply(material);
+        esWaterApply(material);
         return;
     }
     float N = materialParams.info.x;
@@ -184,6 +185,7 @@ void material(inout MaterialInputs material) {
     material.reflectance = mix(0.3, 0.5, b[4]);
     material.ambientOcclusion = mix(0.75, 1.0, smoothstep(0.0, 0.25, b0 + 0.1));
     giApply(material);
+    esWaterApply(material);
 }
 )GLSL";
 
@@ -221,6 +223,8 @@ Material* terr_make_mat() {
         .parameter("contact", backend::UniformType::FLOAT4)
         .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("water", 16, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("splat", backend::SamplerType::SAMPLER_2D)
         .parameter("layers", backend::SamplerType::SAMPLER_2D_ARRAY)
         .parameter("size", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)

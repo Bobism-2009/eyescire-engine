@@ -165,6 +165,12 @@ FB_API void fb_layer(int layer);
 FB_API void fb_water(const float xform[16], int r, int g, int b,
                      float clarity, float wave, float speed, float flow_deg, float flow);
 
+/* How the last water from fb_water looks inside, from n of these floats:
+   deep color r, g, b (sRGB 0..255), visibility in meters (how far you can
+   see through it), caustics 0..1, bend 0..1, depth of the pool in world
+   units (below the surface). Call right after fb_water. */
+FB_API void fb_water_look(const float* v, int n);
+
 /* Wind for grass this frame: strength 0..1 and a world direction (x, z). */
 FB_API void fb_wind(float strength, float dir_x, float dir_z);
 

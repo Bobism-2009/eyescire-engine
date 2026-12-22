@@ -1536,6 +1536,23 @@ fn ent_water_flow_dir(slot: int): int { return ent_water_get(slot, 3); }
 fn ent_set_water_flow_dir(slot: int, deg: int) { ent_water_set(slot, 3, deg); }
 fn ent_water_flow(slot: int): int { return ent_water_get(slot, 4); }
 fn ent_set_water_flow(slot: int, v: int) { ent_water_set(slot, 4, v); }
+/* Looking into the water. Deep color (0..255 each) is what deep water fades
+   to; visibility is how far you can see through it, in meters (1..100);
+   caustics (0..100) is the strength of the moving light patterns on the
+   bottom, on things under the water and, faintly, on walls just above it;
+   bend (0..100) is how strongly the waves bend the view of the bottom. */
+fn ent_water_deep_r(slot: int): int { return ent_water_get(slot, 5); }
+fn ent_water_deep_g(slot: int): int { return ent_water_get(slot, 6); }
+fn ent_water_deep_b(slot: int): int { return ent_water_get(slot, 7); }
+fn ent_set_water_deep_color(slot: int, r: int, g: int, b: int) {
+    ent_water_set(slot, 5, r); ent_water_set(slot, 6, g); ent_water_set(slot, 7, b);
+}
+fn ent_water_visibility(slot: int): int { return ent_water_get(slot, 8); }
+fn ent_set_water_visibility(slot: int, meters: int) { ent_water_set(slot, 8, meters); }
+fn ent_water_caustics(slot: int): int { return ent_water_get(slot, 9); }
+fn ent_set_water_caustics(slot: int, v: int) { ent_water_set(slot, 9, v); }
+fn ent_water_bend(slot: int): int { return ent_water_get(slot, 10); }
+fn ent_set_water_bend(slot: int, v: int) { ent_water_set(slot, 10, v); }
 fn ent_mat_rough(slot: int): int { let r: int = 55; inline_cpp! { r = engine_entity_mat_rough(slot); } return r; }
 fn ent_set_mat_rough(slot: int, v: int) { inline_cpp! { engine_entity_set_mat_rough(slot, v); } }
 fn ent_mat_metal(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_mat_metal(slot); } return r; }

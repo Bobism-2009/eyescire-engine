@@ -532,6 +532,7 @@ void sky_live_frame(const float* p, int n) {
 void cloud_bind(MaterialInstance* mi) {
     mi->setParameter("cloudA", g_cloudA);
     mi->setParameter("cloudB", g_cloudB);
+    water_bind(mi);   /* every material with the cloud shadow has the water too */
 }
 
 void sky_live_shutdown() {

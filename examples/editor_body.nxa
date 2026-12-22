@@ -5909,10 +5909,20 @@ fn insp_water(s: int, x: int, yy: int, w: int): int {
     yy = insp_water_row(s, 2, "water_speed", "Wave speed", x, yy, w, 100, 40, "%");
     yy = insp_water_row(s, 4, "water_flow", "Flow", x, yy, w, 100, 0, "%");
     if (ent_water_flow(s) > 0) yy = insp_water_row(s, 3, "water_dir", "Direction", x, yy, w, 359, 0, " deg");
+    /* looking into it: how far you see, the deep color it fades to, the
+       light patterns on the bottom and the bend through the surface */
+    yy = insp_water_row(s, 8, "water_vis", "See (m)", x, yy, w, 100, 20, " m");
+    yy = insp_water_row(s, 9, "water_caus", "Caustics", x, yy, w, 100, 60, "%");
+    yy = insp_water_row(s, 10, "water_bend", "Bend", x, yy, w, 100, 50, "%");
+    yy = insp_water_row(s, 5, "water_deep_r", "Deep red", x, yy, w, 255, 8, "");
+    yy = insp_water_row(s, 6, "water_deep_g", "Deep green", x, yy, w, 255, 46, "");
+    yy = insp_water_row(s, 7, "water_deep_b", "Deep blue", x, yy, w, 255, 62, "");
     th_font(11);
     draw_text(x, yy - 4, "The top face is the surface.", col_text_dim());
     yy = yy + 16;
-    draw_text(x, yy - 4, "Color sets the water color.", col_text_dim());
+    draw_text(x, yy - 4, "Color tints shallow water; deep", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "water fades to the deep color.", col_text_dim());
     yy = yy + 16;
     draw_text(x, yy - 4, "Shares the 4 live reflections", col_text_dim());
     yy = yy + 16;

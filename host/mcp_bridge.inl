@@ -449,8 +449,11 @@ static std::string entity_to_json(int s, bool full = false) {
     }
     if (full || e.kind == "water") {
         std::snprintf(buf, sizeof(buf),
-            ",\"water_clarity\":%d,\"water_waves\":%d,\"water_speed\":%d,\"water_flow_dir\":%d,\"water_flow\":%d",
-            e.waterClarity, e.waterWave, e.waterSpeed, e.waterFlowDir, e.waterFlow);
+            ",\"water_clarity\":%d,\"water_waves\":%d,\"water_speed\":%d,\"water_flow_dir\":%d,\"water_flow\":%d"
+            ",\"water_deep_r\":%d,\"water_deep_g\":%d,\"water_deep_b\":%d,\"water_visibility\":%d"
+            ",\"water_caustics\":%d,\"water_bend\":%d",
+            e.waterClarity, e.waterWave, e.waterSpeed, e.waterFlowDir, e.waterFlow,
+            e.waterDeepR, e.waterDeepG, e.waterDeepB, e.waterVis, e.waterCaustic, e.waterBend);
         o += buf;
     }
 
@@ -563,6 +566,12 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "water_speed", iv))    engine_entity_set_water(s, 2, iv);
     if (jget_int(req, "water_flow_dir", iv)) engine_entity_set_water(s, 3, iv);
     if (jget_int(req, "water_flow", iv))     engine_entity_set_water(s, 4, iv);
+    if (jget_int(req, "water_deep_r", iv))   engine_entity_set_water(s, 5, iv);
+    if (jget_int(req, "water_deep_g", iv))   engine_entity_set_water(s, 6, iv);
+    if (jget_int(req, "water_deep_b", iv))   engine_entity_set_water(s, 7, iv);
+    if (jget_int(req, "water_visibility", iv)) engine_entity_set_water(s, 8, iv);
+    if (jget_int(req, "water_caustics", iv)) engine_entity_set_water(s, 9, iv);
+    if (jget_int(req, "water_bend", iv))     engine_entity_set_water(s, 10, iv);
     if (jget_int(req, "scatter", iv))        engine_entity_set_scatter(s, 0, iv);
     if (jget_int(req, "grass_density", iv))  engine_entity_set_scatter(s, 1, iv);
     if (jget_int(req, "grass_height", iv))   engine_entity_set_scatter(s, 2, iv);

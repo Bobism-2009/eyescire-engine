@@ -258,8 +258,19 @@ the Inspector.
   clear), Waves, Wave speed, Flow and its Direction. Scripts can change them
   while the game runs (`ent_set_water_waves`, `ent_set_water_clarity`,
   `ent_set_water_speed`, `ent_set_water_flow`, `ent_set_water_flow_dir`).
-  Water shares the four live reflections with mirrors; without one it
-  reflects a flat sky. It is only a surface: nothing floats or swims yet.
+  You can see into it: the bottom and anything under the surface show
+  through, bent by the waves, and fade to a **Deep color** the further you
+  look through the water, so shallows stay clear and deep water darkens.
+  Sunlight under the water makes moving light patterns (caustics) on the
+  bottom and on submerged objects, which take the water's tint and darken
+  with depth; walls, rocks and hulls just above the surface catch a faint
+  dancing light thrown back off the water. Inspector > Water sets **See (m)**
+  (how far you can see through it), **Caustics**, **Bend** and the Deep color;
+  scripts use `ent_set_water_visibility`, `ent_set_water_caustics`,
+  `ent_set_water_bend` and `ent_set_water_deep_color`, and MCP the
+  `water_visibility`, `water_caustics`, `water_bend` and `water_deep_r/g/b`
+  fields. Water shares the four live reflections with mirrors; without one it
+  reflects a flat sky. Nothing floats or swims in it yet.
 - **Grass and rocks** (Filament only). Turn on Inspector > Scatter on a cube or
   cylinder and its top face fills with real 3D grass blades and generated
   rocks. Grass has Density, Height, Flowers (a mix of wildflowers) and Dry
