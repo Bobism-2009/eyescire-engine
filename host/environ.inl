@@ -28,6 +28,17 @@ static const int kCloudDef[kCloudCount] = { 45, 70, 1500, 100, 255, 255, 255, 1,
 static const int kCloudLo[kCloudCount] = { 0, 0, 200, 0, 0, 0, 0, 0, 0, 0, -1 };
 static const int kCloudHi[kCloudCount] = { 100, 100, 6000, 300, 255, 255, 255, 2, 100, 100, 100 };
 
+/* Weather (Filament), 0..100 unless noted: 0 puddles, 1 snow (how deep it
+   can build), 2 speed (how fast things get wet, snow builds, and dry or
+   melt), 3 storms (lightning and thunder in rain), 4 gusts, 5 weather cycle
+   (0/1), 6 cycle seconds (20..900, roughly how long each spell lasts),
+   7 shelter (0/1: no rain or snow under roofs), 8 haze (heavy rain and snow
+   fade the distance), 9 sounds (rain, wind and thunder volume). */
+constexpr int kWxCount = 10;
+static const int kWxDef[kWxCount] = { 50, 70, 50, 0, 40, 0, 120, 1, 50, 70 };
+static const int kWxLo[kWxCount] = { 0, 0, 0, 0, 0, 0, 20, 0, 0, 0 };
+static const int kWxHi[kWxCount] = { 100, 100, 100, 100, 100, 1, 900, 1, 100, 100 };
+
 struct EnvState {
     int dayCycle = 0;
     int dayPaused = 0;
@@ -40,6 +51,7 @@ struct EnvState {
     float snowCover = 0.f;     /* 0..1, lerps toward snow */
 
     float camSx = 640.f, camSy = 360.f, camSz = 0.f; /* last 3D focus, scene px */
+    float camFx = 0.f, camFz = -1.f;                 /* view direction, render x and z */
     int rainImg = 0;
     int snowImg = 0;
     float weatherAcc = 0.f;
@@ -56,6 +68,31 @@ struct EnvState {
     int shad[kShadCount] = { 100, 150, 1, 40 };
     int cloud[kCloudCount] = { 45, 70, 1500, 100, 255, 255, 255, 1, 40, 70, -1 };
     int dayCount = 0;   /* whole days gone round since load (moon phases) */
+    int wx[kWxCount] = { 50, 70, 50, 0, 40, 0, 120, 1, 50, 70 };
+
+    /* What the weather is doing now (the settings, or the cycle, reached
+       smoothly): kind and how hard, and how stormy. */
+    int curType = 0;
+    float curInt = 0.f;
+    float storm = 0.f;
+    float puddle = 0.f;     /* 0..1 how full the puddles are */
+    float gust = 0.f;       /* 0..1 the gust blowing now */
+    float cloudy = 0.f;     /* 0..1 extra cloud from the cycle */
+    /* lightning */
+    float strikeIn = 6.f;
+    float boltAge = 99.f;   /* seconds since the last strike */
+    float bolt[3] = { 0.f, 0.f, 0.f };   /* where it came down (render m) */
+    unsigned boltSeed = 1;
+    float thunderIn = -1.f;
+    float thunderGain = 0.f;
+    int thunderNear = 0;
+    /* the cycle */
+    float cycT = -1.f;
+    int cycType = 0;
+    float cycInt = 0.f, cycStorm = 0.f, cycCloud = 0.f;
+    unsigned rng = 12345u;
+    double lastStep = -1.0;  /* when Play last stepped the weather */
+    int rainVoice = -1, windVoice = -1;
 };
 
 static EnvState g_env;
@@ -288,14 +325,21 @@ static void env_ensure_weather_sprites() {
     }
 }
 
+namespace r3d { static float rain_occ_top_scene(float sx, float sz); }   /* filament_draw.inl */
+static float env_wind_now();
+
 static void env_weather_spawn(float dt) {
-    if (g_env.weather == 0 || g_env.weatherIntensity <= 0) return;
+    if (g_env.curType == 0 || g_env.curInt <= 0.01f) return;
     if (!g.render3d) return;
     env_ensure_weather_sprites();
-    int img = g_env.weather == 2 ? g_env.snowImg : g_env.rainImg;
+    int img = g_env.curType == 2 ? g_env.snowImg : g_env.rainImg;
     if (!img) return;
-    float inten = g_env.weatherIntensity / 100.f;
-    float rate = inten * (g_env.weather == 2 ? 110.f : 220.f);
+    float inten = g_env.curInt;
+    float rate = inten * (g_env.curType == 2 ? 140.f : 300.f);
+    /* the wind carries it: scene px/s along the wind (x, and z into the scene) */
+    float wa = g_env.windDir * 0.017453293f;
+    float wv = env_wind_now();
+    float wdx = std::cos(wa), wdz = std::sin(wa);
     g_env.weatherAcc += dt * rate;
     int guard = 32;
     int dim = 1;
@@ -308,34 +352,357 @@ static void env_weather_spawn(float dt) {
         float x = g_env.camSx + rx;
         float y = g_env.camSy + ry;
         float z = g_env.camSz + rz;
-        if (g_env.weather == 2) {
+        /* start upwind, so the slant brings it over the camera */
+        int pi = -1;
+        if (g_env.curType == 2) {
             float size = 8.f + part_rnd() * 16.f;
-            float wind = (part_rnd() - 0.5f) * 55.f;
-            float drift = (part_rnd() - 0.5f) * 45.f;
+            float push = wv * 160.f;
+            float wind = (part_rnd() - 0.5f) * 55.f + wdx * push;
+            float drift = (part_rnd() - 0.5f) * 45.f + wdz * push;
             float fall = 25.f + part_rnd() * 35.f;
             float life = 2.8f + part_rnd() * 2.2f;
+            x -= wind * life * 0.5f; z -= drift * life * 0.5f;
             int a = 160 + (int)(part_rnd() * 70.f);
-            part_spawn_vel(img, -3, x, y, z, size, wind, fall, drift, life,
-                           248, 250, 255, a, 1, dim, 0);
+            pi = part_spawn_vel(img, -3, x, y, z, size, wind, fall, drift, life,
+                                248, 250, 255, a, 1, dim, 0);
         } else {
-            /* Near-vertical drop with a little wind; streak billboard does the look. */
+            /* falls at the wind's slant; the streak follows its motion */
             float size = 55.f + part_rnd() * 45.f;
-            float wind = (part_rnd() - 0.5f) * 35.f;
-            float fall = 520.f + part_rnd() * 280.f;
+            float push = wv * 300.f;
+            float wind = (part_rnd() - 0.5f) * 35.f + wdx * push;
+            float side = (part_rnd() - 0.5f) * 10.f + wdz * push;
+            float fall = 620.f + part_rnd() * 280.f;
             float life = 0.55f + part_rnd() * 0.35f;
+            x -= wind * life * 0.5f; z -= side * life * 0.5f;
             int a = 140 + (int)(part_rnd() * 80.f);
-            part_spawn_vel(img, -2, x, y, z, size, wind, fall, wind * 0.25f, life,
-                           190, 205, 230, a, 0, dim, 1);
+            pi = part_spawn_vel(img, -2, x, y, z, size, wind, fall, side, life,
+                                190, 205, 230, a, 0, dim, 1);
+        }
+        /* it stops on the first roof or ground below (when sheltering is
+           on): where it lands, found from how long the fall takes */
+        if (pi >= 0 && g_env.wx[7]) {
+            const Part& q = g_part[pi];
+            float top = r3d::rain_occ_top_scene(q.x, q.z);
+            if (top < 1e29f && q.vy > 1.f) {
+                float tf = std::max(0.f, (top - q.y) / q.vy);
+                float top2 = r3d::rain_occ_top_scene(q.x + q.vx * tf, q.z + q.vz * tf);
+                if (top2 < 1e29f) top = top2;
+            }
+            if (top < 1e29f) g_part[pi].killY = top;
         }
     }
 }
 
+static double env_clock();
+static void env_lightning_strike();
+
+static float env_rnd() {
+    g_env.rng = g_env.rng * 1664525u + 1013904223u;
+    return (g_env.rng >> 8) * (1.f / 16777216.f);
+}
+
+/* Rain or snow falling now, 0..1. */
+static float env_rain_now() { return g_env.curType == 1 ? g_env.curInt : 0.f; }
+static float env_snow_now() { return g_env.curType == 2 ? g_env.curInt : 0.f; }
+/* Wind strength now, 0..2: the setting and the gust on top. */
+static float env_wind_now() { return g_env.windStrength / 100.f * (1.f + 1.4f * g_env.gust) + 0.35f * g_env.gust; }
+
+/* What the weather is heading for: the scene's settings, or the cycle. */
+static void env_wx_target(int& type, float& inten, float& storm) {
+    if (g_env.wx[5]) {
+        type = g_env.cycType; inten = g_env.cycInt; storm = g_env.cycStorm;
+    } else {
+        type = g_env.weather; inten = g_env.weatherIntensity / 100.f; storm = g_env.wx[3] / 100.f;
+    }
+    if (type == 0) inten = 0.f;
+}
+
+/* The cycle picks the next spell: clear, cloudy, showers, a downpour or a
+   storm; snow instead of rain in winter. Each lasts about the cycle time. */
+static void env_cycle_next() {
+    float r = env_rnd();
+    int type = 0;
+    float inten = 0.f, storm = 0.f, cloud = 0.f;
+    if (r < 0.32f) { cloud = 0.f; }
+    else if (r < 0.52f) { cloud = 0.6f; }
+    else if (r < 0.72f) { type = 1; inten = 0.3f + 0.25f * env_rnd(); cloud = 0.7f; }
+    else if (r < 0.88f) { type = 1; inten = 0.7f + 0.3f * env_rnd(); cloud = 1.f; }
+    else { type = 1; inten = 0.85f + 0.15f * env_rnd(); storm = 0.5f + 0.5f * env_rnd(); cloud = 1.f; }
+    bool winter = g_env.season >= 63 && g_env.season < 88;
+    if (type == 1 && winter) { type = 2; storm = 0.f; }
+    g_env.cycType = type; g_env.cycInt = inten; g_env.cycStorm = storm; g_env.cycCloud = cloud;
+    g_env.cycT = g_env.wx[6] * (0.6f + 0.8f * env_rnd());
+}
+
+/* Wetness, puddles and snow build while it rains or snows and go again
+   after, at the Speed setting; melting snow leaves things wet. */
 static void env_weather_lerp(float dt) {
-    float targetWet = (g_env.weather == 1) ? env_clampf(g_env.weatherIntensity / 100.f, 0.f, 1.f) : 0.f;
-    float targetSnow = (g_env.weather == 2) ? env_clampf(g_env.weatherIntensity / 100.f, 0.f, 1.f) : 0.f;
-    float k = 1.f - std::exp(-dt * 0.7f);
-    g_env.wetness += (targetWet - g_env.wetness) * k;
-    g_env.snowCover += (targetSnow - g_env.snowCover) * k;
+    if (g_env.wx[5]) {
+        if (g_env.cycT < 0.f) {   /* just switched on: start from the settings */
+            g_env.cycType = g_env.weather;
+            g_env.cycInt = g_env.weatherIntensity / 100.f;
+            g_env.cycStorm = g_env.wx[3] / 100.f;
+            g_env.cycCloud = g_env.weather ? 0.8f : 0.f;
+            g_env.cycT = g_env.wx[6] * (0.6f + 0.8f * env_rnd());
+        }
+        g_env.cycT -= dt;
+        if (g_env.cycT <= 0.f) env_cycle_next();
+    } else {
+        g_env.cycT = -1.f;
+    }
+    int tt; float ti, ts;
+    env_wx_target(tt, ti, ts);
+    if (g_env.curType != tt) {
+        /* the old kind tapers off before the new one starts */
+        g_env.curInt -= dt * 0.3f;
+        if (g_env.curInt <= 0.f) { g_env.curInt = 0.f; g_env.curType = tt; }
+    } else {
+        g_env.curInt += (ti - g_env.curInt) * std::min(1.f, dt * 0.2f);
+    }
+    g_env.storm += (ts - g_env.storm) * std::min(1.f, dt * 0.2f);
+    float cloudT = g_env.wx[5] ? g_env.cycCloud : 0.f;
+    g_env.cloudy += (cloudT - g_env.cloudy) * std::min(1.f, dt * 0.1f);
+
+    float speed = std::pow(4.f, (g_env.wx[2] - 50) / 50.f);
+    float rain = env_rain_now(), snow = env_snow_now();
+    if (rain > 0.02f) {
+        float tgt = std::min(1.f, 0.35f + rain);
+        if (g_env.wetness < tgt) g_env.wetness = std::min(tgt, g_env.wetness + dt * speed * (0.2f + rain) / 12.f);
+        g_env.puddle = std::min(1.f, g_env.puddle + dt * speed * rain / 40.f);
+    } else {
+        g_env.wetness = std::max(0.f, g_env.wetness - dt * speed / 90.f);
+        g_env.puddle = std::max(0.f, g_env.puddle - dt * speed / 150.f);
+    }
+    float snowMax = g_env.wx[1] / 100.f;
+    if (snow > 0.02f) {
+        g_env.snowCover = std::min(snowMax, g_env.snowCover + dt * speed * (0.15f + snow) / 60.f);
+    } else if (g_env.snowCover > 0.f) {
+        g_env.snowCover = std::max(0.f, g_env.snowCover - dt * speed / 120.f);
+        g_env.wetness = std::max(g_env.wetness, std::min(0.7f, g_env.snowCover * 3.f));
+    }
+    if (g_env.snowCover > snowMax) g_env.snowCover = std::max(snowMax, g_env.snowCover - dt * speed / 60.f);
+
+    /* gusts: overlapping slow waves, sharpened into bursts */
+    float t = (float)env_clock();
+    float wave = std::sin(t * 0.23f) + 0.6f * std::sin(t * 0.71f + 2.f) + 0.4f * std::sin(t * 1.7f + 5.f);
+    float burst = std::max(0.f, wave / 2.f);
+    float amt = g_env.wx[4] / 100.f * (0.35f + 0.65f * std::max(rain, snow)) + 0.5f * g_env.storm * rain;
+    g_env.gust = std::clamp(amt * burst * burst * 1.6f, 0.f, 1.f);
+
+    /* lightning in stormy rain */
+    g_env.boltAge += dt;
+    if (rain > 0.2f && g_env.storm > 0.01f) {
+        g_env.strikeIn -= dt;
+        if (g_env.strikeIn <= 0.f) {
+            env_lightning_strike();
+            float gap = 40.f + (5.f - 40.f) * g_env.storm;
+            g_env.strikeIn = gap * (0.4f + 1.2f * env_rnd());
+        }
+    }
+}
+
+/* A raindrop hitting a roof or the ground: a couple of tiny droplets
+   jump up. Kept sparse so it never crowds out the rain. */
+static void env_rain_splash(float x, float y, float z) {
+    if (!g_env.snowImg || env_rnd() > 0.55f) return;
+    int free = 0;
+    for (int i = 0; i < kPartMax && free < 160; ++i) if (!g_part[i].alive) ++free;
+    if (free < 160) return;
+    int n = 1 + (env_rnd() < 0.5f ? 1 : 0);
+    for (int k = 0; k < n; ++k) {
+        float a = env_rnd() * 6.2831853f, sp = 25.f + 45.f * env_rnd();
+        int pi = part_spawn_vel(g_env.snowImg, -5, x, y - 1.f, z, 3.f + 3.f * env_rnd(),
+                                std::cos(a) * sp, -(70.f + 90.f * env_rnd()), std::sin(a) * sp,
+                                0.35f, 215, 225, 240, 150, 1, 1, 0);
+        if (pi >= 0) g_part[pi].killY = y;
+    }
+}
+
+/* Where snow is carried: the wind, harder in a gust (scene px/s). */
+static void env_snow_wind(float& vx, float& vz) {
+    float wa = g_env.windDir * 0.017453293f;
+    float push = env_wind_now() * 160.f;
+    vx = std::cos(wa) * push;
+    vz = std::sin(wa) * push;
+}
+
+/* Brightness of the lightning now: a quick flash with a flicker or two. */
+static float env_flash() {
+    float a = g_env.boltAge;
+    if (a > 1.f) return 0.f;
+    float f = std::exp(-a * 14.f);
+    float b = (g_env.boltSeed & 1) ? std::exp(-std::fabs(a - 0.13f) * 30.f) * 0.8f : 0.f;
+    float c = (g_env.boltSeed & 2) ? std::exp(-std::fabs(a - 0.28f) * 26.f) * 0.5f : 0.f;
+    return std::min(1.f, f + b + c);
+}
+
+/* ---- weather sounds, made here rather than loaded ---- */
+
+/* Brown noise (deep rumble) and a light lowpass, for thunder and wind. */
+static std::vector<int16_t> env_synth_thunder(bool near_, unsigned seed) {
+    const int rate = 22050;
+    int n = (int)(rate * (near_ ? 5.5f : 6.5f));
+    std::vector<int16_t> out((size_t)n * 2);
+    unsigned r = seed * 2654435761u + 1u;
+    auto rnd = [&]() { r = r * 1664525u + 1013904223u; return ((r >> 8) * (1.f / 16777216.f)) * 2.f - 1.f; };
+    float bL = 0.f, bR = 0.f, lpL = 0.f, lpR = 0.f, crk = 0.f;
+    /* a few rolling swells of the rumble */
+    float sw[5], sd[5];
+    for (int i = 0; i < 5; ++i) { sw[i] = 0.15f + i * 0.9f + rnd() * 0.4f; sd[i] = 0.5f + 0.5f * std::fabs(rnd()); }
+    for (int i = 0; i < n; ++i) {
+        float t = (float)i / rate;
+        bL = (bL + 0.02f * rnd()) * 0.995f;
+        bR = (bR + 0.02f * rnd()) * 0.995f;
+        lpL += (bL - lpL) * 0.08f;
+        lpR += (bR - lpR) * 0.08f;
+        float env = 0.f;
+        for (int k = 0; k < 5; ++k) {
+            float d = t - sw[k];
+            if (d > -0.4f) env += sd[k] * std::exp(-d * d / (d < 0.f ? 0.03f : 0.6f + k * 0.2f));
+        }
+        env *= std::exp(-t * 0.35f);
+        float v = (lpL + lpR) * 0.5f;
+        float l = lpL * env * 5.f, rr = lpR * env * 5.f;
+        if (near_) {
+            /* the crack: bright noise for a fraction of a second */
+            crk = rnd() * std::exp(-t * 18.f) * (t < 0.02f ? t / 0.02f : 1.f);
+            l += crk * 0.5f; rr += crk * 0.5f;
+        }
+        (void)v;
+        out[(size_t)i * 2] = (int16_t)std::clamp((int)(l * 32767.f), -32767, 32767);
+        out[(size_t)i * 2 + 1] = (int16_t)std::clamp((int)(rr * 32767.f), -32767, 32767);
+    }
+    return out;
+}
+
+/* A seamless loop: rain is hiss with patter, wind a slow moaning rush.
+   The end fades into the start so it never clicks. */
+static std::vector<int16_t> env_synth_loop(bool wind) {
+    const int rate = 22050;
+    int n = rate * 6, fade = rate / 2;
+    std::vector<float> L((size_t)n + fade), Rv((size_t)n + fade);
+    unsigned r = wind ? 777u : 4242u;
+    auto rnd = [&]() { r = r * 1664525u + 1013904223u; return ((r >> 8) * (1.f / 16777216.f)) * 2.f - 1.f; };
+    float a1 = 0.f, a2 = 0.f, b1 = 0.f, b2 = 0.f, hp1 = 0.f, hp2 = 0.f, pt = 0.f;
+    for (int i = 0; i < n + fade; ++i) {
+        float t = (float)i / rate;
+        if (wind) {
+            a1 = (a1 + 0.02f * rnd()) * 0.997f; a2 = (a2 + 0.02f * rnd()) * 0.997f;
+            b1 += (a1 - b1) * 0.03f; b2 += (a2 - b2) * 0.03f;
+            float sw = 0.6f + 0.4f * std::sin(t * 6.2831853f / 6.f) * std::sin(t * 6.2831853f / 3.f + 1.f);
+            L[i] = b1 * 6.f * sw; Rv[i] = b2 * 6.f * sw;
+        } else {
+            float w1 = rnd(), w2 = rnd();
+            hp1 = 0.85f * (hp1 + w1 - a1); a1 = w1;
+            hp2 = 0.85f * (hp2 + w2 - a2); a2 = w2;
+            b1 += (hp1 - b1) * 0.5f; b2 += (hp2 - b2) * 0.5f;
+            /* drops: little clicks that ring off */
+            if (rnd() > 0.9985f) pt = 0.5f + 0.5f * std::fabs(rnd());
+            pt *= 0.996f;
+            float drop = pt * std::sin(t * 9000.f + pt * 40.f) * 0.25f;
+            L[i] = b1 * 0.22f + drop; Rv[i] = b2 * 0.22f + drop * 0.7f;
+        }
+    }
+    std::vector<int16_t> out((size_t)n * 2);
+    for (int i = 0; i < n; ++i) {
+        float l = L[i], rr = Rv[i];
+        if (i < fade) {
+            float k = (float)i / fade;
+            l = L[i] * k + L[(size_t)n + i] * (1.f - k);
+            rr = Rv[i] * k + Rv[(size_t)n + i] * (1.f - k);
+        }
+        out[(size_t)i * 2] = (int16_t)std::clamp((int)(l * 32767.f), -32767, 32767);
+        out[(size_t)i * 2 + 1] = (int16_t)std::clamp((int)(rr * 32767.f), -32767, 32767);
+    }
+    return out;
+}
+
+/* A strike somewhere around the camera: the flash now, thunder later (the
+   further away, the later and quieter, and only rumble when far). */
+static void env_lightning_strike() {
+    g_env.boltAge = 0.f;
+    g_env.boltSeed = (unsigned)(env_rnd() * 1e6f) + 1u;
+    /* anywhere around, but more often where the camera looks */
+    float a = env_rnd() < 0.6f ? std::atan2(g_env.camFz, g_env.camFx) + (env_rnd() - 0.5f) * 1.4f
+                               : env_rnd() * 6.2831853f;
+    float dist = 250.f + 1000.f * env_rnd() * env_rnd();
+    const float u = 1.f / 32.f;
+    float cx = g_env.camSx * u, cz = -g_env.camSz * u;
+    g_env.bolt[0] = cx + std::cos(a) * dist;
+    g_env.bolt[1] = -g_env.camSy * u;
+    g_env.bolt[2] = cz + std::sin(a) * dist;
+    g_env.thunderIn = std::min(dist / 343.f, 3.5f);
+    g_env.thunderGain = std::clamp(1.2f - dist / 1300.f, 0.25f, 1.f);
+    g_env.thunderNear = dist < 600.f ? 1 : 0;
+}
+
+/* Rain and wind loops follow the weather; thunder rolls in after a strike.
+   Only while Play runs. */
+static void env_weather_sounds(float dt) {
+    float vol = g_env.wx[9] / 100.f;
+    float rain = env_rain_now(), snow = env_snow_now();
+    float rainG = vol * std::min(1.f, rain * 1.2f) * 0.9f;
+    float windG = vol * std::min(1.f, (0.25f * g_env.windStrength / 100.f + 0.9f * g_env.gust)
+                                      * std::max(rain, snow) * 1.3f) * 0.8f;
+    auto loop = [](int& voice, const char* key, bool wind, float gain) {
+        if (gain < 0.01f) {
+            if (voice >= 0) { sfx_slot_stop(voice); voice = -1; }
+            return;
+        }
+        if (!sfx_slot_is(voice, key)) {
+            static std::vector<int16_t> rainPcm, windPcm;
+            std::vector<int16_t>& pcm = wind ? windPcm : rainPcm;
+            if (pcm.empty()) pcm = env_synth_loop(wind);
+            voice = sfx_play_pcm(key, pcm, 22050, 1, gain);
+        } else {
+            sfx_slot_gain(voice, gain);
+        }
+    };
+    loop(g_env.rainVoice, "<weather:rain>", false, rainG);
+    loop(g_env.windVoice, "<weather:wind>", true, windG);
+    if (g_env.thunderIn >= 0.f) {
+        g_env.thunderIn -= dt;
+        if (g_env.thunderIn < 0.f && vol > 0.01f) {
+            static std::vector<int16_t> nearPcm[2], farPcm[2];
+            int v = (int)(g_env.boltSeed % 2);
+            std::vector<int16_t>& pcm = g_env.thunderNear ? nearPcm[v] : farPcm[v];
+            if (pcm.empty()) pcm = env_synth_thunder(g_env.thunderNear != 0, 31u + v * 17u + g_env.thunderNear * 5u);
+            std::string key = std::string("<weather:thunder") + (g_env.thunderNear ? "N" : "F") + std::to_string(v) + ">";
+            sfx_play_pcm(key, pcm, 22050, 0, vol * g_env.thunderGain);
+        }
+    }
+}
+
+static void env_weather_sounds_stop() {
+    if (g_env.rainVoice >= 0) { sfx_slot_stop(g_env.rainVoice); g_env.rainVoice = -1; }
+    if (g_env.windVoice >= 0) { sfx_slot_stop(g_env.windVoice); g_env.windVoice = -1; }
+    g_env.thunderIn = -1.f;
+}
+
+/* Outside Play (the editor) the weather does not run: show it as it would
+   have settled, so wet, snowy and puddled scenes can be set up and seen.
+   Called each frame by the renderer. */
+static void env_weather_view() {
+    double now = env_clock();
+    /* Play is running (or only paused): leave the weather as it is */
+    if (g_env.lastStep >= 0.0 && (now - g_env.lastStep < 0.3 || g_gamePaused)) return;
+    g_env.lastStep = -1.0;
+    if (g_env.rainVoice >= 0 || g_env.windVoice >= 0) env_weather_sounds_stop();
+    g_env.cycT = -1.f;
+    g_env.curType = g_env.weather;
+    g_env.curInt = g_env.weather ? g_env.weatherIntensity / 100.f : 0.f;
+    g_env.storm = g_env.wx[3] / 100.f;
+    g_env.cloudy = 0.f;
+    g_env.gust = 0.f;
+    float rain = env_rain_now(), snow = env_snow_now();
+    g_env.wetness = rain > 0.02f ? std::min(1.f, 0.35f + rain) : 0.f;
+    g_env.puddle = rain > 0.02f ? std::min(1.f, 0.3f + rain) : 0.f;
+    g_env.snowCover = snow > 0.02f ? g_env.wx[1] / 100.f * (0.5f + 0.5f * snow) : 0.f;
+    /* a strike from the editor's Lightning button still plays out */
+    static double lastView = -1.0;
+    float dt = lastView < 0.0 ? 0.f : (float)std::clamp(now - lastView, 0.0, 0.1);
+    lastView = now;
+    g_env.boltAge = std::min(99.f, g_env.boltAge + dt);
 }
 
 /* Tint mesh albedo for wet / snow ground look. */
@@ -382,13 +749,19 @@ static void env_reset() {
     for (int i = 0; i < kShadCount; ++i) g_env.shad[i] = kShadDef[i];
     for (int i = 0; i < kCloudCount; ++i) g_env.cloud[i] = kCloudDef[i];
     g_env.dayCount = 0;
+    for (int i = 0; i < kWxCount; ++i) g_env.wx[i] = kWxDef[i];
+    g_env.curType = 0; g_env.curInt = 0.f; g_env.storm = 0.f; g_env.puddle = 0.f;
+    g_env.gust = 0.f; g_env.cloudy = 0.f; g_env.boltAge = 99.f; g_env.cycT = -1.f;
     /* Keep procedural image ids; they live in g.images until cache clear. */
 }
 
 static void env_step(float dt) {
     if (dt < 0.f) dt = 0.f;
     if (dt > 0.05f) dt = 0.05f;
+    if (g_env.lastStep < 0.0) env_weather_view();   /* Play has just started: begin from the settled look */
+    g_env.lastStep = env_clock();
     env_weather_lerp(dt);
+    env_weather_sounds(dt);
     if (g_env.dayCycle && !g_env.dayPaused && g_env.dayLength > 0.5f) {
         g_env.dayTime += dt / g_env.dayLength;
         while (g_env.dayTime >= 1.f) { g_env.dayTime -= 1.f; ++g_env.dayCount; }
@@ -470,7 +843,8 @@ static void env_sky_live(SkyLive& o) {
     static double last = -1.0;
     static float wx = 0.f;
     double now = env_clock();
-    float target = g_env.weather ? 0.55f + 0.45f * g_env.weatherIntensity / 100.f : 0.f;
+    float target = g_env.curType ? 0.55f + 0.45f * g_env.curInt : 0.f;
+    target = std::max(target, 0.75f * g_env.cloudy);
     if (last < 0.0) wx = target;
     else wx += (target - wx) * std::min(1.f, (float)(now - last) * 0.6f);
     last = now;
@@ -484,7 +858,7 @@ static void env_sky_live(SkyLive& o) {
     o.density = env_lerp(dens, std::max(dens, 0.95f), wx);
     float oc = env_clampf((o.cover - 0.72f) / 0.28f, 0.f, 1.f);
     o.overcast = env_clampf(oc * oc * (3.f - 2.f * oc) * (0.4f + 0.6f * o.density), 0.f, 1.f);
-    o.dark = wx * (g_env.weather == 2 ? 0.35f : 0.65f);
+    o.dark = wx * (g_env.curType == 2 ? 0.35f : 0.65f + 0.25f * g_env.storm);
     o.moonPhase = env_moon_phase();
     o.starRot = g_env.dayTime * 6.2831853f;
 }
@@ -608,6 +982,18 @@ extern "C" void engine_set_weather_intensity(int v) {
     if (v > 100) v = 100;
     g_env.weatherIntensity = v;
 }
+extern "C" int engine_wx_get(int which) { return which >= 0 && which < kWxCount ? g_env.wx[which] : 0; }
+extern "C" void engine_wx_set(int which, int v) {
+    if (which < 0 || which >= kWxCount) return;
+    g_env.wx[which] = v < kWxLo[which] ? kWxLo[which] : (v > kWxHi[which] ? kWxHi[which] : v);
+}
+/* A lightning strike now (thunder follows), whatever the weather. */
+extern "C" void engine_weather_lightning() { env_lightning_strike(); }
+/* What the weather is doing now: 0 clear, 1 rain, 2 snow, and how hard
+   (0..100), puddles 0..100. With the cycle on these drift by themselves. */
+extern "C" int engine_weather_now() { return g_env.curInt > 0.01f ? g_env.curType : 0; }
+extern "C" int engine_weather_now_intensity() { return (int)std::lround(g_env.curInt * 100.f); }
+extern "C" int engine_puddles_now() { return (int)std::lround(std::min(1.f, g_env.puddle) * 100.f); }
 extern "C" float engine_wetness() { return g_env.wetness; }
 extern "C" float engine_snow_cover() { return g_env.snowCover; }
 extern "C" void engine_set_wetness(float v) { g_env.wetness = env_clampf(v, 0.f, 1.f); }
@@ -645,6 +1031,13 @@ static void env_save_header(std::ostream& f) {
           << g_env.dayLength << " " << (g_env.dayPaused ? 1 : 0) << "\n";
     if (g_env.weather || g_env.weatherIntensity != 50)
         f << "WEATHER " << g_env.weather << " " << g_env.weatherIntensity << "\n";
+    bool wxs = false;
+    for (int i = 0; i < kWxCount; ++i) wxs = wxs || g_env.wx[i] != kWxDef[i];
+    if (wxs) {
+        f << "WXSET";
+        for (int i = 0; i < kWxCount; ++i) f << " " << g_env.wx[i];
+        f << "\n";
+    }
     if (g_env.windStrength != 30 || g_env.windDir != 45)
         f << "WIND " << g_env.windStrength << " " << g_env.windDir << "\n";
     if (g_env.season != 30)
@@ -695,6 +1088,15 @@ static int env_try_load_line(const std::string& line) {
         if (inten > 100) inten = 100;
         g_env.weather = mode;
         g_env.weatherIntensity = inten;
+        return 1;
+    }
+    if (line.rfind("WXSET ", 0) == 0) {
+        std::istringstream ls(line.substr(6));
+        for (int i = 0; i < kWxCount; ++i) {
+            int v = kWxDef[i];
+            if (!(ls >> v)) break;
+            engine_wx_set(i, v);
+        }
         return 1;
     }
     if (line.rfind("CLOUDS ", 0) == 0) {

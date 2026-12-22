@@ -1125,6 +1125,14 @@ EYESCIRE_API void  engine_day_apply();
 EYESCIRE_API int   engine_weather();
 EYESCIRE_API void  engine_set_weather(int mode);
 EYESCIRE_API int   engine_weather_intensity();        /* 0..100 */
+/* Weather settings (index: 0 puddles, 1 snow max, 2 speed, 3 storms, 4 gusts,
+   5 cycle on, 6 cycle seconds, 7 shelter, 8 haze, 9 sounds) */
+EYESCIRE_API int   engine_wx_get(int which);
+EYESCIRE_API void  engine_wx_set(int which, int v);
+EYESCIRE_API void  engine_weather_lightning(void);
+EYESCIRE_API int   engine_weather_now(void);            /* 0 clear, 1 rain, 2 snow */
+EYESCIRE_API int   engine_weather_now_intensity(void);  /* 0..100 */
+EYESCIRE_API int   engine_puddles_now(void);            /* 0..100 */
 EYESCIRE_API void  engine_set_weather_intensity(int v);
 EYESCIRE_API float engine_wetness();
 EYESCIRE_API float engine_snow_cover();

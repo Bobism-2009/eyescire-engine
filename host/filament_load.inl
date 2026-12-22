@@ -18,6 +18,9 @@ static void (*p_fb_sky)(const unsigned char* const*, const int*, const char*) = 
 static void (*p_fb_prim)(int, const float*, int, int, int, int, int, int) = nullptr;
 static void (*p_fb_mat_params)(float, float, float, float, float) = nullptr;
 static void (*p_fb_mat_surface)(float, float, const unsigned char*, int, int) = nullptr;
+static void (*p_fb_sprite_add)(float, float) = nullptr;
+static void (*p_fb_sprite_batch)(const void*, const unsigned char*, int, int, const float*, const unsigned char*, int, float, float) = nullptr;
+static void (*p_fb_weather)(const float*, int, const unsigned char*, int, unsigned) = nullptr;
 static void (*p_fb_prim_maps)(int, const float*, int, int, int, int, int, int,
                               const unsigned char*, int, int, const unsigned char*, int, int,
                               const unsigned char*, int, int, const unsigned char*, int, int,
@@ -106,6 +109,9 @@ static int fil_bind() {
     p_fb_prim = (decltype(p_fb_prim))sym("fb_prim");
     p_fb_mat_params = (decltype(p_fb_mat_params))sym("fb_mat_params");
     p_fb_mat_surface = (decltype(p_fb_mat_surface))sym("fb_mat_surface");
+    p_fb_weather = (decltype(p_fb_weather))sym("fb_weather");
+    p_fb_sprite_add = (decltype(p_fb_sprite_add))sym("fb_sprite_add");
+    p_fb_sprite_batch = (decltype(p_fb_sprite_batch))sym("fb_sprite_batch");
     p_fb_prim_maps = (decltype(p_fb_prim_maps))sym("fb_prim_maps");
     p_fb_model = (decltype(p_fb_model))sym("fb_model");
     p_fb_model_forget = (decltype(p_fb_model_forget))sym("fb_model_forget");

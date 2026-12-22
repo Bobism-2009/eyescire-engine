@@ -225,6 +225,8 @@ Material* terr_make_mat() {
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
         .parameter("splat", backend::SamplerType::SAMPLER_2D)
         .parameter("layers", backend::SamplerType::SAMPLER_2D_ARRAY)
         .parameter("size", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)

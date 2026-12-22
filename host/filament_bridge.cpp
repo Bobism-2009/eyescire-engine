@@ -4,6 +4,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <map>
 #include <windows.h>
 
 #include "filament_bridge.h"
@@ -102,6 +103,7 @@ struct App {
     Material* unlitFront = nullptr;
     Material* hull = nullptr;
     Material* sprite = nullptr;
+    Material* spriteBatch = nullptr;   /* many sprites of one picture, one draw */
     Material* overlayMat = nullptr;
 
     Texture* white = nullptr;
@@ -432,6 +434,152 @@ void esWaterAt(highp vec3 wp, vec3 n) {
     }
 }
 
+/* Weather on surfaces (wthr): [0] wetness, snow cover, rain now, clock;
+   [1] puddles, shelter map middle x, z, 1/size; [2] map base height,
+   height range, shelter on, flash; [3] wind x, z, snow now, gust.
+   rainOcc holds the top of whatever stands over each cell, two bytes of
+   height (0 = open sky), and its underside in the third. */
+float esShelterAt(highp vec2 p, highp float y) {
+    vec4 w1 = materialParams.wthr[1];
+    vec4 w2 = materialParams.wthr[2];
+    highp vec2 uv = (p - w1.yz) * w1.w + 0.5;
+    if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return 0.0;
+    vec3 t = textureLod(materialParams_rainOcc, uv, 0.0).rgb;
+    highp float q = floor(t.r * 255.0 + 0.5) * 256.0 + floor(t.g * 255.0 + 0.5);
+    if (q < 0.5) return 0.0;
+    highp float top = w2.x + q / 65535.0 * w2.y;
+    highp float bot = w2.x + floor(t.b * 255.0 + 0.5) / 255.0 * w2.y;
+    /* under it only if it stands clear above: not beside a box on the ground */
+    return smoothstep(0.05, 0.35, top - y) * smoothstep(0.05, 0.25, bot - y);
+}
+
+/* 0 out in the open, 1 under a roof. A wall looks a little out from its
+   face (its own top does not keep it dry); the rain comes in slanted with
+   the wind, so the look goes a little upwind too. */
+float esShelter(highp vec3 wp, vec3 n, int taps) {
+    if (materialParams.wthr[2].z < 0.5) return 0.0;
+    highp vec2 p = wp.xz + n.xz * 0.6 - materialParams.wthr[3].xy * 0.35;
+    if (taps < 2) return esShelterAt(p, wp.y);
+    /* most of a map step each way, so the dry patch's edge is soft; any
+       wider and the ground beside a solid box would read as under it */
+    float cell = 0.75 / materialParams.wthr[1].w / 128.0;
+    float s = esShelterAt(p + vec2(-cell, -cell), wp.y) + esShelterAt(p + vec2(cell, -cell), wp.y)
+            + esShelterAt(p + vec2(-cell, cell), wp.y) + esShelterAt(p + vec2(cell, cell), wp.y);
+    return s * 0.25;
+}
+
+/* rings where drops land on standing water: a slope to add to the flat
+   normal (x, z) */
+vec2 esRainRings(highp vec2 p, highp float t, float amt) {
+    vec2 g = vec2(0.0);
+    for (int L = 0; L < 3; ++L) {
+        highp vec2 q = p * 3.0 + vec2(float(L) * 0.37, float(L) * 0.61);
+        highp vec2 c = floor(q);
+        vec2 f = vec2(q - c) - 0.5;
+        uint h = esHash(uint(int(c.x) & 0xffff), uint(int(c.y) & 0xffff), uint(L) + 31u);
+        if (float((h >> 26) & 63u) / 63.0 > amt) continue;
+        float life = fract(float(t) * (0.9 + 0.1 * float(L)) + float(h & 1023u) / 1023.0);
+        vec2 off = (vec2(float((h >> 10) & 255u), float((h >> 18) & 255u)) / 255.0 - 0.5) * 0.4;
+        vec2 d = f - off;
+        float dl = length(d);
+        float r = life * 0.4;
+        float x = (dl - r) * 30.0;
+        float ring = sin(x * 3.0) * exp(-x * x) * (1.0 - life) * (1.0 - life);
+        g += d / max(dl, 1e-3) * ring;
+    }
+    return g;
+}
+
+float esSnowMask(highp vec3 wp, float up, float cov) {
+    float nz = esVNoise(fract(wp.xz / 24.0), 16, 21u) * 0.6 + esVNoise(fract(wp.xz / 4.0), 16, 22u) * 0.4;
+    float e = up * 0.75 + nz * 0.25;
+    float t = 1.0 - cov * 1.05;
+    return smoothstep(t, t + 0.12, e) * smoothstep(0.08, 0.35, up) * min(cov * 3.0, 1.0);
+}
+
+void esWeatherApply(inout MaterialInputs material) {
+    vec4 w0 = materialParams.wthr[0];
+    vec4 w1 = materialParams.wthr[1];
+    if (w0.x < 0.003 && w0.y < 0.003) return;
+    highp vec3 wp = getUserWorldPosition();
+    highp vec3 n = shading_normal;
+    float open = 1.0 - esShelter(wp, n, 4);
+    if (open < 0.01) return;
+    float up = n.y;
+    highp vec3 N = n;
+    bool bent = false;
+
+    /* wet: porous stuff darkens, everything gets glossy; on walls the
+       water runs down in streaks */
+    float wet = w0.x * open;
+    float side = 1.0 - smoothstep(0.3, 0.7, abs(up));
+    if (side > 0.0 && wet > 0.0) {
+        highp vec2 hv = normalize(vec2(-n.z, n.x) + vec2(1e-5));
+        highp float along = dot(wp.xz, hv);
+        float st = esVNoise(fract(vec2(along / 3.0, (wp.y + float(w0.w) * 0.4 * w0.z) / 48.0)), 16, 23u);
+        wet *= mix(1.0, 0.35 + 0.75 * smoothstep(0.3, 0.75, st), side);
+    }
+    if (up < -0.3) wet *= 0.3;   /* undersides stay mostly dry */
+    float por = 1.0 - 0.7 * material.metallic;
+    vec3 bc = material.baseColor.rgb;
+    material.baseColor.rgb = mix(bc, pow(bc, vec3(1.45)) * 0.78, wet * por * 0.9);
+    material.roughness = mix(material.roughness, min(material.roughness, 0.32), wet * 0.85);
+
+    /* puddles: water standing in the low spots of upward faces */
+    float pud = 0.0;
+    if (w1.x > 0.003 && up > 0.85) {
+        /* three sizes, the smaller turned, so no grid shows in the edges */
+        highp vec2 rq = mat2(0.8, -0.6, 0.6, 0.8) * wp.xz;
+        highp vec2 rq2 = mat2(0.28, 0.96, -0.96, 0.28) * wp.xz;
+        float nz = esVNoise(fract(wp.xz / 48.0), 16, 24u) * 0.5
+                 + esVNoise(fract(rq / 14.0), 16, 25u) * 0.32
+                 + esVNoise(fract(rq2 / 5.0), 16, 30u) * 0.18;
+        float t = 1.0 - min(w1.x, 1.4) * 0.42;
+        pud = smoothstep(t, t + 0.03, nz) * smoothstep(0.88, 0.97, up) * open * smoothstep(0.1, 0.4, w0.x);
+        if (pud > 0.0) {
+            material.baseColor.rgb *= mix(1.0, 0.72, pud);
+            material.roughness = mix(material.roughness, 0.03, pud);
+            vec2 g = w0.z > 0.01 ? esRainRings(wp.xz, w0.w, w0.z) * 0.35 : vec2(0.0);
+            N = normalize(mix(n, vec3(0.0, 1.0, 0.0), pud) + vec3(-g.x, 0.0, -g.y) * pud);
+            bent = true;
+        }
+    }
+
+    /* snow: settles on what faces up, in drifts, softens the shape under it */
+    if (w0.y > 0.003) {
+        float s = esSnowMask(wp, up, w0.y) * open;
+        if (s > 0.0) {
+            float fine = esVNoise(fract(wp.xz / 1.5), 16, 26u);
+            material.baseColor.rgb = mix(material.baseColor.rgb, vec3(0.83, 0.86, 0.9) * (0.93 + 0.07 * fine), s);
+            /* a few grains catch the sun */
+            highp vec2 gq = floor(wp.xz * 60.0);
+            uint gh = esHash(uint(int(gq.x) & 0xffff), uint(int(gq.y) & 0xffff), 27u);
+            float glint = float((gh & 255u) < 3u);
+            material.roughness = mix(material.roughness, mix(0.8, 0.12, glint), s);
+            material.metallic = mix(material.metallic, 0.0, s);
+            vec3 lump = vec3(esVNoise(fract(wp.xz / 6.0), 16, 28u) - 0.5, 0.0, esVNoise(fract(wp.zx / 6.0), 16, 29u) - 0.5) * 0.25;
+            N = normalize(mix(N, normalize(vec3(0.0, 1.0, 0.0) + lump), s * 0.7));
+            bent = true;
+        }
+    }
+    if (bent) {
+        shading_normal = N;
+        shading_reflected = reflect(-shading_view, N);
+        shading_NoV = clampNoV(dot(N, shading_view));
+    }
+}
+
+/* grass, rocks and trees: wet darkens them, snow whitens what faces up */
+vec3 esWeatherFlat(vec3 col, vec3 n) {
+    vec4 w0 = materialParams.wthr[0];
+    if (w0.x < 0.003 && w0.y < 0.003) return col;
+    highp vec3 wp = getUserWorldPosition();
+    float open = 1.0 - esShelter(wp, n, 1);
+    col *= 1.0 - 0.3 * w0.x * open;
+    if (w0.y > 0.003) col = mix(col, vec3(0.8, 0.83, 0.87), esSnowMask(wp, n.y, w0.y) * open);
+    return col;
+}
+
 /* lit materials with the custom shading: the sky's share goes on the base
    color here, the sun's in surfaceShading */
 void esWaterApply(inout MaterialInputs material) {
@@ -441,6 +589,7 @@ void esWaterApply(inout MaterialInputs material) {
     vec3 bc = material.baseColor.rgb;
     material.baseColor.rgb = mix(bc, pow(bc, vec3(1.5)) * 0.85, esWWet);
     material.roughness = mix(material.roughness, min(material.roughness, 0.2), esWWet * 0.85);
+    esWeatherApply(material);
 }
 
 /* the rest (grass, rocks, trees): one tint for all their light */
@@ -544,14 +693,24 @@ vec3 surfaceShading(const MaterialInputs materialInputs, const ShadingData sd, c
 float4 g_water[20] = {};
 float4 g_waterT{ 0, 0, 0, 0 };   /* x time (s), y count */
 
+/* the weather on surfaces (fb_weather) and the rain-shelter map */
+float4 g_wthr[4] = {};
+Texture* g_rainOcc = nullptr;
+int g_rainOccN = 0;
+unsigned g_rainOccRev = 0xffffffffu;
 void water_params(filamat::MaterialBuilder& b) {
     b.parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
     b.parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
+    b.parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
+    b.parameter("rainOcc", backend::SamplerType::SAMPLER_2D);
 }
 
 void water_bind(MaterialInstance* mi) {
     mi->setParameter("water", g_water, 20);
     mi->setParameter("waterT", g_waterT);
+    mi->setParameter("wthr", g_wthr, 4);
+    if (mi->getMaterial()->hasParameter("rainOcc"))
+        mi->setParameter("rainOcc", g_rainOcc ? g_rainOcc : A->black, A->sampEdge);
 }
 
 Material* make_mat(const char* name, Shading shading, BlendingMode blend,
@@ -614,8 +773,7 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
     } else if (shading == Shading::LIT && sampler) {
         b.parameter("albedo", backend::SamplerType::SAMPLER_2D);
         b.parameter("normalMap", backend::SamplerType::SAMPLER_2D);
-        b.parameter("roughnessMap", backend::SamplerType::SAMPLER_2D);
-        b.parameter("metallicMap", backend::SamplerType::SAMPLER_2D);
+        b.parameter("roughMetalMap", backend::SamplerType::SAMPLER_2D);
         b.parameter("baseColor", backend::UniformType::FLOAT4);
         b.parameter("roughness", backend::UniformType::FLOAT);
         b.parameter("metallic", backend::UniformType::FLOAT);
@@ -632,6 +790,10 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         b.parameter("color", backend::UniformType::FLOAT4);
     } else if (std::strcmp(name, "EyescireSprite") == 0 || std::strcmp(name, "EyescireMirror") == 0) {
         b.parameter("color", backend::UniformType::FLOAT4);
+        /* sprites: x how far toward adding light (rain), y brightness */
+        if (std::strcmp(name, "EyescireSprite") == 0) b.parameter("spriteMode", backend::UniformType::FLOAT2);
+    } else if (std::strcmp(name, "EyescireSpriteBatch") == 0) {
+        b.parameter("spriteMode", backend::UniformType::FLOAT2);
     }
     filamat::Package pkg = b.build(A->engine->getJobSystem());
     if (!pkg.isValid() || pkg.getSize() == 0) return nullptr;
@@ -1300,8 +1462,7 @@ MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
         mi->setParameter("tile", g_matTile);
         mi->setParameter("albedo", A->white, A->samp);
         mi->setParameter("normalMap", A->flatN, A->samp);
-        mi->setParameter("roughnessMap", A->white, A->samp);
-        mi->setParameter("metallicMap", A->white, A->samp);
+        mi->setParameter("roughMetalMap", A->white, A->samp);
         Texture* em = emis_map_pending()
             ? cached_rgb(g_emis.map, g_emis.map, g_emis.w, g_emis.h, true) : nullptr;
         mi->setParameter("emissiveMap", em ? em : A->white, A->samp);
@@ -1372,6 +1533,36 @@ Texture* cached_rgb(const void* key, const unsigned char* rgb, int w, int h, boo
     return t;
 }
 
+/* Roughness (R) and metallic (G) in one texture: the textured material
+   would otherwise be over the 8 samplers it may have. A missing one is
+   white, so its scalar factor is what you get. */
+struct RmRec { Texture* tex; int w, h; };
+std::map<std::pair<const void*, const void*>, RmRec> g_rmTex;
+
+Texture* cached_rough_metal(const unsigned char* rough, int rw, int rh,
+                            const unsigned char* metal, int mw, int mh) {
+    auto key = std::make_pair((const void*)rough, (const void*)metal);
+    int w = rough ? rw : mw, h = rough ? rh : mh;
+    auto it = g_rmTex.find(key);
+    if (it != g_rmTex.end() && it->second.w == w && it->second.h == h) return it->second.tex;
+    std::vector<unsigned char> rgb((size_t)w * h * 3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            unsigned char* d = rgb.data() + ((size_t)y * w + x) * 3;
+            d[0] = rough ? rough[((size_t)y * w + x) * 3] : 255;
+            if (metal) {
+                int mx = std::min(mw - 1, x * mw / w), my = std::min(mh - 1, y * mh / h);
+                d[1] = metal[((size_t)my * mw + mx) * 3];
+            } else d[1] = 255;
+            d[2] = 0;
+        }
+    Texture* t = upload_rgb(rgb.data(), w, h, false, true);
+    if (!t) return nullptr;
+    if (it != g_rmTex.end() && it->second.tex) A->engine->destroy(it->second.tex);
+    g_rmTex[key] = RmRec{ t, w, h };
+    return t;
+}
+
 static void apply_maps(MaterialInstance* mi,
                        const unsigned char* albedo, int aw, int ah,
                        const unsigned char* normal, int nw, int nh,
@@ -1387,13 +1578,10 @@ static void apply_maps(MaterialInstance* mi,
         Texture* nt = cached_rgb(normal, normal, nw, nh, false);
         if (nt) mi->setParameter("normalMap", nt, A->samp);
     }
-    if (rough && rw > 0 && rh > 0) {
-        Texture* rt = cached_rgb(rough, rough, rw, rh, false);
-        if (rt) mi->setParameter("roughnessMap", rt, A->samp);
-    }
-    if (metal && mw > 0 && mh > 0) {
-        Texture* mt = cached_rgb(metal, metal, mw, mh, false);
-        if (mt) mi->setParameter("metallicMap", mt, A->samp);
+    bool hasR = rough && rw > 0 && rh > 0, hasM = metal && mw > 0 && mh > 0;
+    if (hasR || hasM) {
+        Texture* rm = cached_rough_metal(hasR ? rough : nullptr, rw, rh, hasM ? metal : nullptr, mw, mh);
+        if (rm) mi->setParameter("roughMetalMap", rm, A->samp);
     }
     if (height && hw > 0 && hh > 0 && g_surf.depth > 0.f) {
         Texture* ht = cached_rgb(height, height, hw, hh, false);
@@ -2171,6 +2359,36 @@ extern "C" void fb_sky_live(const float* p, int n) {
     sky_live_frame(p, n);
 }
 
+/* The weather on surfaces: 16 numbers (see esWeatherApply) and the
+   shelter map, occN x occN RGB, sent again only when rev changes. */
+extern "C" void fb_weather(const float* p, int n, const unsigned char* occ, int occN, unsigned rev) {
+    if (!A || !A->engine) return;
+    float v[16] = {};
+    for (int i = 0; i < 16 && i < n && p; ++i) v[i] = p[i];
+    for (int i = 0; i < 4; ++i) g_wthr[i] = float4{ v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3] };
+    if (!occ || occN < 1 || rev == g_rainOccRev) return;
+    g_rainOccRev = rev;
+    if (g_rainOcc && g_rainOccN != occN) { A->engine->destroy(g_rainOcc); g_rainOcc = nullptr; }
+    if (!g_rainOcc) {
+        g_rainOcc = Texture::Builder()
+            .width((uint32_t)occN).height((uint32_t)occN).levels(1)
+            .sampler(Texture::Sampler::SAMPLER_2D)
+            .format(Texture::InternalFormat::RGBA8)
+            .build(*A->engine);
+        g_rainOccN = occN;
+        if (!g_rainOcc) return;
+    }
+    auto* bytes = new std::vector<unsigned char>((size_t)occN * occN * 4);
+    for (size_t k = 0; k < (size_t)occN * occN; ++k) {
+        (*bytes)[k * 4] = occ[k * 3];
+        (*bytes)[k * 4 + 1] = occ[k * 3 + 1];
+        (*bytes)[k * 4 + 2] = occ[k * 3 + 2];
+        (*bytes)[k * 4 + 3] = 255;
+    }
+    g_rainOcc->setImage(*A->engine, 0, Texture::PixelBufferDescriptor(
+        bytes->data(), bytes->size(), Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, bytes));
+}
+
 /* The next mapped draw: how deep its height map looks (in texture
    repeats, 0 flat) and how much it shadows itself, and an AO map that
    darkens only the light from the sky and the room. */
@@ -2315,8 +2533,9 @@ extern "C" int fb_init(void* hwnd) {
             "  material.baseColor = texture(materialParams_albedo, uv) * materialParams.baseColor;"
             "  material.baseColor.rgb *= 1.0 - 0.6 * selfSh;"
             "  if (materialParams.pom.z > 0.5) material.ambientOcclusion = texture(materialParams_aoMap, uv).r;"
-            "  material.roughness = texture(materialParams_roughnessMap, uv).r * materialParams.roughness;"
-            "  material.metallic = texture(materialParams_metallicMap, uv).r * materialParams.metallic;"
+            "  vec2 rmv = texture(materialParams_roughMetalMap, uv).rg;"
+            "  material.roughness = rmv.x * materialParams.roughness;"
+            "  material.metallic = rmv.y * materialParams.metallic;"
             "  material.reflectance = 0.5;"
             "  material.emissive = vec4(materialParams.emissive.rgb * texture(materialParams_emissiveMap, uv).rgb, 0.0);"
             "  giApply(material);"
@@ -2334,7 +2553,8 @@ extern "C" int fb_init(void* hwnd) {
             "  vec4 c = texture(materialParams_image, getUV0()) * materialParams.color;"
             /* Filament's transparent blend is premultiplied (src = ONE). A straight-alpha
                sprite would add its full color on every soft edge and bloom into a blob. */
-            "  material.baseColor = vec4(c.rgb * c.a, c.a);"
+            "  vec2 m = materialParams.spriteMode;"
+            "  material.baseColor = vec4(c.rgb * c.a * m.y, c.a * (1.0 - m.x));"
             "}";
         /* The mirror's view is rendered from the camera reflected in the glass,
            which flips it left to right; reading x mirrored lines it up again. */
@@ -2358,6 +2578,16 @@ extern "C" int fb_init(void* hwnd) {
         A->unlitFront = make_mat("EyescireFront", Shading::UNLIT, BlendingMode::TRANSPARENT, false, false, VertexDomain::OBJECT, false, false, unlitCode);
         A->hull = make_mat("EyescireHull", Shading::UNLIT, BlendingMode::OPAQUE, true, true, VertexDomain::OBJECT, false, false, unlitCode,
                            nullptr, false, backend::CullingMode::FRONT);
+        /* the batch: the sprite's own color comes in with each corner */
+        const char* batchCode =
+            "void material(inout MaterialInputs material) {"
+            "  prepareMaterial(material);"
+            "  vec4 v = getColor();"
+            "  vec4 c = texture(materialParams_image, getUV0()) * vec4(pow(v.rgb, vec3(2.2)), v.a);"
+            "  vec2 m = materialParams.spriteMode;"
+            "  material.baseColor = vec4(c.rgb * c.a * m.y, c.a * (1.0 - m.x));"
+            "}";
+        A->spriteBatch = make_mat("EyescireSpriteBatch", Shading::UNLIT, BlendingMode::TRANSPARENT, false, true, VertexDomain::OBJECT, true, true, batchCode);
         A->sprite = make_mat("EyescireSprite", Shading::UNLIT, BlendingMode::TRANSPARENT, false, true, VertexDomain::OBJECT, true, true, spriteCode);
         A->overlayMat = make_mat("EyescireOverlay", Shading::UNLIT, BlendingMode::TRANSPARENT, false, false, VertexDomain::DEVICE, true, true, overCode);
         /* Optional: without it mirrors fall back to shiny metal. */
@@ -2453,16 +2683,20 @@ extern "C" void fb_shutdown(void) {
         trail_shutdown();
         terrain_shutdown();
         sky_live_shutdown();
+        if (g_rainOcc) { A->engine->destroy(g_rainOcc); g_rainOcc = nullptr; }
+        g_rainOccN = 0; g_rainOccRev = 0xffffffffu;
         gi_shutdown();
         for (auto& kv : A->models) destroy_mesh(kv.second);
         A->models.clear();
         for (auto& kv : A->textures) if (kv.second.tex) A->engine->destroy(kv.second.tex);
         A->textures.clear();
+        for (auto& kv : g_rmTex) if (kv.second.tex) A->engine->destroy(kv.second.tex);
+        g_rmTex.clear();
         if (A->sky) { A->scene->setSkybox(nullptr); A->engine->destroy(A->sky); A->sky = nullptr; }
         if (A->skyTex) { A->engine->destroy(A->skyTex); A->skyTex = nullptr; }
         if (A->ibl) { A->scene->setIndirectLight(nullptr); A->engine->destroy(A->ibl); A->ibl = nullptr; }
         if (A->ovTex) { A->engine->destroy(A->ovTex); A->ovTex = nullptr; }
-        Material* ms[] = { A->lit, A->litFade, A->tex, A->texFade, A->unlit, A->unlitFront, A->hull, A->sprite, A->overlayMat };
+        Material* ms[] = { A->lit, A->litFade, A->tex, A->texFade, A->unlit, A->unlitFront, A->hull, A->sprite, A->spriteBatch, A->overlayMat };
         for (Material* m : ms) if (m) A->engine->destroy(m);
         if (A->mirrorMat) A->engine->destroy(A->mirrorMat);
         if (A->waterMat) A->engine->destroy(A->waterMat);
@@ -2792,7 +3026,7 @@ extern "C" void fb_water_waves(const float* hdr, int nh, const float* waves, int
 
 extern "C" void fb_wind(float strength, float dir_x, float dir_z) {
     if (!A) return;
-    A->windStr = std::clamp(strength, 0.f, 1.f);
+    A->windStr = std::clamp(strength, 0.f, 1.4f);   /* above 1 in gusts */
     float l = std::sqrt(dir_x * dir_x + dir_z * dir_z);
     if (l > 1e-5f) { A->windDir[0] = dir_x / l; A->windDir[1] = dir_z / l; }
 }
@@ -3416,6 +3650,77 @@ extern "C" void fb_line(float x1, float y1, float z1, float x2, float y2, float 
     A->lines.push_back(L);
 }
 
+/* Rain: sprites after this add light rather than cover what is behind
+   (add 0..1, gain the brightness); fb_sprite_add(0, 1) for normal again. */
+float g_spriteAdd = 0.f, g_spriteGain = 1.f;
+extern "C" void fb_sprite_add(float add, float gain) {
+    g_spriteAdd = std::clamp(add, 0.f, 1.f);
+    g_spriteGain = std::max(gain, 0.f);
+}
+
+/* The picture behind a sprite key, uploaded once. */
+static Texture* sprite_tex(const void* key, const unsigned char* rgba, int tw, int th) {
+    auto it = A->textures.find(key);
+    if (it != A->textures.end() && it->second.w == tw && it->second.h == th) return it->second.tex;
+    auto* bytes = new std::vector<unsigned char>(rgba, rgba + (size_t)tw * th * 4);
+    Texture* tex = Texture::Builder()
+        .width((uint32_t)tw).height((uint32_t)th).levels(1)
+        .sampler(Texture::Sampler::SAMPLER_2D)
+        .format(Texture::InternalFormat::SRGB8_A8)
+        .build(*A->engine);
+    if (!tex) { delete bytes; return nullptr; }
+    tex->setImage(*A->engine, 0, Texture::PixelBufferDescriptor(
+        bytes->data(), bytes->size(), Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, bytes));
+    if (it != A->textures.end() && it->second.tex) A->engine->destroy(it->second.tex);
+    A->textures[key] = TexRec{ tex, tw, th };
+    return tex;
+}
+
+/* n sprites of one picture in one draw (rain, snow): pos is 4 corners
+   each (n * 12, in the order of fb_sprite's uv 0,1 1,1 1,0 0,0), col RGBA
+   bytes each. Unsorted among themselves, so only for sprites alike. */
+extern "C" void fb_sprite_batch(const void* key, const unsigned char* rgba, int tw, int th,
+                                const float* pos, const unsigned char* col, int n,
+                                float add, float gain) {
+    if (!A || !A->engine || !A->spriteBatch || !key || !rgba || !pos || !col || n < 1 || tw < 1 || th < 1) return;
+    Texture* tex = sprite_tex(key, rgba, tw, th);
+    if (!tex) return;
+    struct V { float p[3]; float u, v; unsigned char c[4]; };
+    static const float kUv[8] = { 0, 1, 1, 1, 1, 0, 0, 0 };
+    static const int kOrder[6] = { 0, 1, 2, 0, 2, 3 };
+    uint32_t count = (uint32_t)n * 6;
+    auto* heap = new std::vector<unsigned char>(count * sizeof(V));
+    auto* verts = reinterpret_cast<V*>(heap->data());
+    for (int s = 0; s < n; ++s)
+        for (int i = 0; i < 6; ++i) {
+            int k = kOrder[i];
+            V& o = verts[s * 6 + i];
+            o.p[0] = pos[s * 12 + k * 3]; o.p[1] = pos[s * 12 + k * 3 + 1]; o.p[2] = pos[s * 12 + k * 3 + 2];
+            o.u = kUv[k * 2]; o.v = kUv[k * 2 + 1];
+            for (int c = 0; c < 4; ++c) o.c[c] = col[s * 4 + c];
+        }
+    VertexBuffer* vb = VertexBuffer::Builder()
+        .vertexCount(count).bufferCount(1)
+        .attribute(VertexAttribute::POSITION, 0, VertexBuffer::AttributeType::FLOAT3, 0, sizeof(V))
+        .attribute(VertexAttribute::UV0, 0, VertexBuffer::AttributeType::FLOAT2, 12, sizeof(V))
+        .attribute(VertexAttribute::COLOR, 0, VertexBuffer::AttributeType::UBYTE4, 20, sizeof(V))
+        .normalized(VertexAttribute::COLOR)
+        .build(*A->engine);
+    IndexBuffer* ib = make_ib(count);
+    if (!vb || !ib) {
+        delete heap;
+        if (vb) A->engine->destroy(vb);
+        if (ib) A->engine->destroy(ib);
+        return;
+    }
+    vb->setBufferAt(*A->engine, 0, VertexBuffer::BufferDescriptor(heap->data(), heap->size(), free_buf, heap));
+    MaterialInstance* mi = A->spriteBatch->createInstance();
+    mi->setParameter("image", tex, A->sampSprite);
+    mi->setParameter("spriteMode", float2{ std::clamp(add, 0.f, 1.f), add > 0.f ? std::max(gain, 0.f) : 1.f });
+    g_noReceive = true;   /* and so no shadows thrown either */
+    add_mesh(vb, ib, count, mat4f(), mi, 0, 5, false, A->drawLayer);
+}
+
 extern "C" void fb_sprite(const void* key, const unsigned char* rgba, int tw, int th,
                           const float pos[12], const float uv[8],
                           int r, int g, int b, int a) {
@@ -3468,6 +3773,10 @@ extern "C" void fb_sprite(const void* key, const unsigned char* rgba, int tw, in
     MaterialInstance* mi = A->sprite->createInstance();
     mi->setParameter("color", RgbaType::sRGB, float4{ r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f });
     mi->setParameter("image", tex, A->sampSprite);
+    mi->setParameter("spriteMode", float2{ g_spriteAdd, g_spriteAdd > 0.f ? g_spriteGain : 1.f });
+    /* with receivers as casters a sprite that took shadows would also
+       throw them: every raindrop a dark streak on the ground */
+    g_noReceive = true;
     add_mesh(vb, ib, 6, mat4f(), mi, 0, 5, false, A->drawLayer);
 }
 

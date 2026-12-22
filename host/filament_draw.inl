@@ -1014,10 +1014,15 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
     p_fb_prim(kind, shape, r, g, b, a, cast, mode);
 }
 
+/* How bright rain is: lit by the sky, so a share of the ambient light. */
+static float g_rainGain = 1.1f;
+
 static void fil_particles() {
     if (!p_fb_sprite) return;
     PartDraw buf[kPartMax];
     int n = part_collect_3d(buf, kPartMax);
+    struct WxBatch { int image; bool rain; const PartPix* pix; std::vector<float> pos; std::vector<unsigned char> col; };
+    std::vector<WxBatch> batches;
     for (int i = 0; i < n; ++i) {
         const PartDraw& d = buf[i];
         const PartPix* pix = part_pixels(d.image);
@@ -1025,12 +1030,15 @@ static void fil_particles() {
         float cx = d.x * kUnit, cy = -d.y * kUnit, cz = -d.z * kUnit;
         V3 c = v3(cx, cy, cz), p0, p1, p2, p3;
         if (d.streak) {
-            V3 along = v3(0, -1, 0);
+            /* along its motion, so wind-driven rain slants */
+            V3 along = v3(d.vx, -d.vy, -d.vz);
+            if (dot(along, along) < 1e-6f) along = v3(0, -1, 0);
+            along = norm(along);
             V3 across = cross(C.fwd, along);
             if (dot(across, across) < 1e-8f) across = C.right;
             across = norm(across);
             float hw = d.size * kUnit * 0.06f;
-            float hh = d.size * kUnit * 0.55f;
+            float hh = d.size * kUnit * 0.35f;
             if (hw < 0.01f) hw = 0.01f;
             p0 = c - across * hw - along * hh;
             p1 = c + across * hw - along * hh;
@@ -1044,10 +1052,27 @@ static void fil_particles() {
             p3 = c - C.right * hs + C.up * hs;
         }
         float pos[12] = { p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z };
+        /* rain catches the light rather than darkening what is behind */
+        bool rain = d.streak && d.image == g_env.rainImg;
+        /* weather (rain, snow, splashes): hundreds alike, one draw a picture */
+        if (p_fb_sprite_batch && (d.tag == -2 || d.tag == -3 || d.tag == -5)) {
+            WxBatch* bt = nullptr;
+            for (WxBatch& w : batches) if (w.image == d.image && w.rain == rain) { bt = &w; break; }
+            if (!bt) { batches.push_back(WxBatch{ d.image, rain, pix, {}, {} }); bt = &batches.back(); }
+            bt->pos.insert(bt->pos.end(), pos, pos + 12);
+            unsigned char c4[4] = { (unsigned char)d.r, (unsigned char)d.g, (unsigned char)d.b, (unsigned char)std::clamp(d.a, 0, 255) };
+            bt->col.insert(bt->col.end(), c4, c4 + 4);
+            continue;
+        }
         /* Row 0 of the picture is the top. v = 0 is that row, so the top of the quad uses it. */
         float uv[8] = { 0, 1, 1, 1, 1, 0, 0, 0 };
+        if (p_fb_sprite_add) p_fb_sprite_add(rain ? 1.f : 0.f, rain ? g_rainGain : 1.f);
         p_fb_sprite(pix, pix->rgba.data(), pix->w, pix->h, pos, uv, d.r, d.g, d.b, d.a);
     }
+    if (p_fb_sprite_add) p_fb_sprite_add(0.f, 1.f);
+    for (const WxBatch& w : batches)
+        p_fb_sprite_batch(w.pix, w.pix->rgba.data(), w.pix->w, w.pix->h, w.pos.data(), w.col.data(),
+                          (int)w.col.size() / 4, w.rain ? 1.f : 0.f, w.rain ? g_rainGain : 1.f);
 }
 
 static void fil_outline(int or_, int og, int ob) {
@@ -1109,6 +1134,12 @@ static void fil_lights() {
         ag = (ag + (lum - ag) * oc * 0.6f) * k;
         ab = (ab + (lum - ab) * oc * 0.6f) * k;
     }
+    /* lightning lights everything from the sky for a moment */
+    float fl = env_flash();
+    if (fl > 0.f) {
+        float k = fl * (1.2f + 1.5f * g_env.storm);
+        ar += 0.75f * k; ag += 0.8f * k; ab += 1.f * k;
+    }
     p_fb_ambient(ar, ag, ab);
     for (int li = 0; li < (int)g_lights.size(); ++li) {
         const Light& l = g_lights[li];
@@ -1157,16 +1188,19 @@ static void fil_sky_live() {
     const SkyLive& L = g_skyLiveNow;
     const int* c = g_env.cloud;
     float a = g_env.windDir * 0.017453293f;
-    float speed = c[3] / 100.f * (1.5f + 16.f * g_env.windStrength / 100.f);
-    float p[22] = {
+    float speed = c[3] / 100.f * (1.5f + 16.f * std::min(1.5f, env_wind_now()));
+    /* the flash lights the clouds most toward the bolt */
+    V3 bd = v3(g_env.bolt[0] - C.eye.x, std::max(g_env.cloud[2] * 0.5f, 300.f), g_env.bolt[2] - C.eye.z);
+    bd = norm(bd);
+    float p[26] = {
         L.sun[0], L.sun[1], L.sun[2], 1.f,
         L.moon[0], L.moon[1], L.moon[2], L.moonPhase,
         (float)c[7], L.cover, L.density, (float)c[2], L.overcast, L.dark,
         c[4] / 255.f, c[5] / 255.f, c[6] / 255.f, L.starRot,
         std::cos(a) * speed, -std::sin(a) * speed,
-        c[9] / 100.f, c[8] / 100.f
+        c[9] / 100.f, c[8] / 100.f, env_flash(), bd.x, bd.y, bd.z
     };
-    p_fb_sky_live(p, 22);
+    p_fb_sky_live(p, 26);
 }
 
 /* Post-processing settings, in the order of filament_bridge.h's FB_POST_*.
@@ -1236,15 +1270,14 @@ static void fil_vfog() {
     const int* v = g_env.vfog;
     bool vols = false;
     for (const Entity& e : g.entities) if (e.active && e.kind == "fog_volume") { vols = true; break; }
-    if (!v[0] && !vols) return;
+    /* weather: rain and snow hang in the air and hide the distance */
+    float hz = g_env.wx[8] / 50.f;
+    float weather = (0.004f * env_rain_now() + 0.006f * env_snow_now()) * hz;
+    if (!v[0] && !vols && weather <= 0.0005f) return;
     float on = v[0] ? 1.f : 0.f;
     float haze = on * std::pow(v[1] / 100.f, 2.f) * 0.08f;
     float ground = on * std::pow(v[2] / 100.f, 2.f) * 0.3f;
     float height = 0.5f + v[3] / 100.f * 20.f;
-    /* weather: rain and snow hang in the air */
-    float weather = 0.f;
-    if (g_env.weather == 1) weather = 0.012f * g_env.weatherIntensity / 100.f;
-    if (g_env.weather == 2) weather = 0.02f * g_env.weatherIntensity / 100.f;
     /* a misty morning around sunrise when the day goes round */
     if (g_env.dayCycle) {
         float t = g_env.dayTime;
@@ -1272,7 +1305,7 @@ static void fil_vfog() {
 static void fil_wind() {
     if (p_fb_wind) {
         float a = g_env.windDir * 0.017453293f;
-        p_fb_wind(g_env.windStrength / 100.f, std::cos(a), -std::sin(a));
+        p_fb_wind(std::min(1.4f, env_wind_now()), std::cos(a), -std::sin(a));
     }
     if (p_fb_season) p_fb_season(g_env.season / 100.f, g_env.snowCover);
     if (!p_fb_benders) return;
@@ -1309,6 +1342,197 @@ static void fil_wind() {
 
 #include "trail3d.inl"
 
+/* ---- weather: where rain and snow cannot reach, and what to draw ----
+   The shelter map: looking down on a square around the camera, the top of
+   whatever is highest in each cell (roofs, objects, terrain), in render
+   meters. Rain stops on it; surfaces under it stay dry and free of snow. */
+constexpr int kOccN = 128;
+constexpr float kOccSize = 64.f;   /* meters across */
+struct RainOcc {
+    float cx = 0.f, cz = 0.f;      /* middle, render x and z */
+    float base = 0.f, range = 1.f;
+    std::vector<float> h;          /* -1e9 where nothing is */
+    std::vector<float> bot;        /* the underside of what h is the top of */
+    std::vector<unsigned char> tex;
+    unsigned rev = 0;
+    double built = -1.0;
+    bool any = false;
+};
+static RainOcc g_rocc;
+
+static bool rocc_kind(const Entity& e) {
+    if (e.isCamera) return false;
+    return e.kind == "cube" || e.kind == "sphere" || e.kind == "cylinder" || e.kind == "capsule"
+        || e.kind == "model" || e.kind == "terrain";
+}
+
+static void rain_occ_build() {
+    double now = env_clock();
+    float ex = C.eye.x, ez = C.eye.z;
+    bool moved = std::fabs(ex - g_rocc.cx) > 4.f || std::fabs(ez - g_rocc.cz) > 4.f;
+    if (!moved && g_rocc.built >= 0.0 && now - g_rocc.built < 0.25) return;
+    g_rocc.built = now;
+    g_rocc.cx = std::round(ex * 2.f) * 0.5f;
+    g_rocc.cz = std::round(ez * 2.f) * 0.5f;
+    const float cell = kOccSize / kOccN;
+    const float x0 = g_rocc.cx - kOccSize * 0.5f, z0 = g_rocc.cz - kOccSize * 0.5f;
+    g_rocc.h.assign((size_t)kOccN * kOccN, -1e9f);
+    g_rocc.bot.assign((size_t)kOccN * kOccN, -1e9f);
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        const Entity& e = g.entities[s];
+        if (!e.active || !rocc_kind(e) || !entity_shown(s)) continue;
+        if (e.kind == "terrain") {
+            for (int j = 0; j < kOccN; ++j)
+                for (int i = 0; i < kOccN; ++i) {
+                    float wx = x0 + (i + 0.5f) * cell, wz = z0 + (j + 0.5f) * cell;
+                    float sy;
+                    if (!terr_surface_y(e, wx / kUnit, -wz / kUnit, sy)) continue;
+                    size_t k = (size_t)j * kOccN + i;
+                    if (-sy * kUnit > g_rocc.h[k]) { g_rocc.h[k] = -sy * kUnit; g_rocc.bot[k] = -1e9f; }
+                }
+            continue;
+        }
+        float shape[16];
+        int kind = 1;
+        const Model* model = nullptr;
+        if (!fil_shape(e, shape, &kind, &model)) continue;
+        /* the box's corners in the world */
+        float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+        for (int k = 0; k < 8; ++k) {
+            float a = (k & 1) ? 0.5f : -0.5f, b = (k & 2) ? 0.5f : -0.5f, c = (k & 4) ? 0.5f : -0.5f;
+            for (int d = 0; d < 3; ++d) {
+                float v = shape[d] * a + shape[4 + d] * b + shape[8 + d] * c + shape[12 + d];
+                lo[d] = std::min(lo[d], v); hi[d] = std::max(hi[d], v);
+            }
+        }
+        int i0 = (int)std::floor((lo[0] - x0) / cell), i1 = (int)std::floor((hi[0] - x0) / cell);
+        int j0 = (int)std::floor((lo[2] - z0) / cell), j1 = (int)std::floor((hi[2] - z0) / cell);
+        if (i1 < 0 || j1 < 0 || i0 >= kOccN || j0 >= kOccN) continue;
+        i0 = std::max(i0, 0); j0 = std::max(j0, 0);
+        i1 = std::min(i1, kOccN - 1); j1 = std::min(j1, kOccN - 1);
+        for (int j = j0; j <= j1; ++j)
+            for (int i = i0; i <= i1; ++i) {
+                size_t k = (size_t)j * kOccN + i;
+                if (hi[1] > g_rocc.h[k]) { g_rocc.h[k] = hi[1]; g_rocc.bot[k] = lo[1]; }
+            }
+    }
+    float mn = 1e30f, mx = -1e30f;
+    for (float v : g_rocc.h) if (v > -1e8f) { mn = std::min(mn, v); mx = std::max(mx, v); }
+    g_rocc.any = mx > -1e29f;
+    g_rocc.base = g_rocc.any ? mn - 1.f : 0.f;
+    g_rocc.range = g_rocc.any ? std::max(2.f, mx - g_rocc.base + 1.f) : 1.f;
+    /* two bytes of height (0 = nothing there), one of the underside */
+    g_rocc.tex.assign((size_t)kOccN * kOccN * 3, 0);
+    for (size_t k = 0; k < g_rocc.h.size(); ++k) {
+        float v = g_rocc.h[k];
+        if (v < -1e8f) continue;
+        int q = std::clamp((int)std::lround((v - g_rocc.base) / g_rocc.range * 65535.f), 1, 65535);
+        g_rocc.tex[k * 3] = (unsigned char)(q >> 8);
+        g_rocc.tex[k * 3 + 1] = (unsigned char)(q & 255);
+        /* its underside, coarser: a roof stands clear of the ground, a box
+           sits on it (and the ground beside the box stays out in the rain) */
+        float b = g_rocc.bot[k];
+        g_rocc.tex[k * 3 + 2] = b < -1e8f ? 0 : (unsigned char)std::clamp((int)std::lround((b - g_rocc.base) / g_rocc.range * 255.f), 0, 255);
+    }
+    ++g_rocc.rev;
+}
+
+/* The top of whatever is under scene x, z (scene y, so smaller is higher),
+   or 1e30 when nothing is or it is off the map. */
+static float rain_occ_top_scene(float sx, float sz) {
+    if (!g_rocc.any || g_rocc.h.empty()) return 1e30f;
+    const float cell = kOccSize / kOccN;
+    float wx = sx * kUnit, wz = -sz * kUnit;
+    int i = (int)std::floor((wx - (g_rocc.cx - kOccSize * 0.5f)) / cell);
+    int j = (int)std::floor((wz - (g_rocc.cz - kOccSize * 0.5f)) / cell);
+    if (i < 0 || j < 0 || i >= kOccN || j >= kOccN) return 1e30f;
+    float v = g_rocc.h[(size_t)j * kOccN + i];
+    return v < -1e8f ? 1e30f : -v / kUnit;
+}
+
+/* The lightning bolt: a jagged glowing stroke from the clouds down, with a
+   branch or two, for the moment of the flash. */
+static void fil_bolt() {
+    if (!p_fb_trail || g_env.boltAge > 0.35f) return;
+    float fl = env_flash();
+    if (fl < 0.05f) return;
+    unsigned r = g_env.boltSeed * 2654435761u + 7u;
+    auto rnd = [&]() { r = r * 1664525u + 1013904223u; return (r >> 8) * (1.f / 16777216.f); };
+    float top = std::max(g_env.cloud[2] * 0.6f, 350.f);
+    V3 a = v3(g_env.bolt[0], g_env.bolt[1] + top, g_env.bolt[2]);
+    V3 b = v3(g_env.bolt[0], g_env.bolt[1] - 2.f, g_env.bolt[2]);
+    std::vector<float> pos, nrm, col;
+    /* the path: halve each step and push the middle aside, again and again,
+       so it is jagged at every size like the real thing */
+    auto path = [&](V3 p0, V3 p1, int depth, float rough) {
+        std::vector<V3> pts = { p0, p1 };
+        for (int d = 0; d < depth; ++d) {
+            std::vector<V3> nx;
+            for (size_t k = 0; k + 1 < pts.size(); ++k) {
+                V3 m = (pts[k] + pts[k + 1]) * 0.5f;
+                float len = std::sqrt(dot(pts[k + 1] - pts[k], pts[k + 1] - pts[k]));
+                float j = len * rough;
+                m = m + v3((rnd() - 0.5f) * j, (rnd() - 0.5f) * j * 0.3f, (rnd() - 0.5f) * j);
+                nx.push_back(pts[k]);
+                nx.push_back(m);
+            }
+            nx.push_back(pts.back());
+            pts.swap(nx);
+        }
+        return pts;
+    };
+    auto stroke = [&](const std::vector<V3>& pts, float width, float alpha) {
+        for (size_t k = 1; k < pts.size(); ++k) {
+            V3 prev = pts[k - 1], p = pts[k];
+            V3 mid = (prev + p) * 0.5f;
+            V3 side = cross(p - prev, mid - C.eye);
+            if (dot(side, side) < 1e-8f) side = C.right;
+            side = norm(side) * (width * 0.5f);
+            V3 q[4] = { prev - side, prev + side, p + side, p - side };
+            int idx[6] = { 0, 1, 2, 0, 2, 3 };
+            V3 n = norm(C.eye - mid);
+            for (int m = 0; m < 6; ++m) {
+                pos.push_back(q[idx[m]].x); pos.push_back(q[idx[m]].y); pos.push_back(q[idx[m]].z);
+                nrm.push_back(n.x); nrm.push_back(n.y); nrm.push_back(n.z);
+                col.push_back(0.85f); col.push_back(0.9f); col.push_back(1.f); col.push_back(alpha * fl);
+            }
+        }
+    };
+    float dist = std::sqrt(dot(a - C.eye, a - C.eye));
+    float w = std::max(0.6f, dist * 0.0018f);
+    std::vector<V3> main = path(a, b, 6, 0.8f);
+    stroke(main, w * 3.5f, 0.05f);   /* the glow round it */
+    stroke(main, w, 1.f);
+    int branches = 2 + (int)(rnd() * 3.f);
+    for (int k = 0; k < branches; ++k) {
+        size_t at = (size_t)((0.1f + 0.55f * rnd()) * (main.size() - 1));
+        V3 from = main[at];
+        V3 to = from + v3((rnd() - 0.5f) * top * 0.5f, -top * (0.1f + 0.2f * rnd()), (rnd() - 0.5f) * top * 0.5f);
+        std::vector<V3> br = path(from, to, 4, 0.8f);
+        stroke(br, w * 0.5f, 0.6f);
+    }
+    if (pos.size() >= 9) p_fb_trail(pos.data(), nrm.data(), col.data(), (int)pos.size() / 3, 0, 12.f, 1.f);
+}
+
+/* What the materials need this frame: how wet and snowy, the puddles and
+   rain, the wind, the shelter map and the flash. */
+static void fil_weather() {
+    if (C.fwd.x * C.fwd.x + C.fwd.z * C.fwd.z > 1e-6f) { g_env.camFx = C.fwd.x; g_env.camFz = C.fwd.z; }
+    rain_occ_build();
+    if (p_fb_weather) {
+        float wa = g_env.windDir * 0.017453293f;
+        float wv = env_wind_now();
+        float p[16] = {
+            g_env.wetness, g_env.snowCover, env_rain_now(), (float)env_clock(),
+            g_env.puddle * g_env.wx[0] / 50.f, g_rocc.cx, g_rocc.cz, 1.f / kOccSize,
+            g_rocc.base, g_rocc.range, (g_env.wx[7] && g_rocc.any) ? 1.f : 0.f, env_flash(),
+            std::cos(wa) * wv, -std::sin(wa) * wv, env_snow_now(), g_env.gust
+        };
+        p_fb_weather(p, 16, g_rocc.tex.empty() ? nullptr : g_rocc.tex.data(), kOccN, g_rocc.rev);
+    }
+    fil_bolt();
+}
+
 static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     if (!p_fb_begin) return 0;
     g_filSel.clear();
@@ -1317,6 +1541,7 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     p_fb_begin(C.eye.x, C.eye.y, C.eye.z, C.target.x, C.target.y, C.target.z,
                C.up.x, C.up.y, C.up.z, (float)fov, aspect, w, h, br, bg, bb,
                g_aa, g_shadows, g_fog, g_fogR, g_fogG, g_fogB, dist);
+    env_weather_view();
     fil_post();
     fil_shadows();
     fil_probe();
@@ -1327,5 +1552,6 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     fil_lights();
     fil_sky_live();
     fil_trails();
+    fil_weather();
     return 1;
 }

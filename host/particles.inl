@@ -25,6 +25,8 @@ struct PartDraw {
     int r, g, b, a;
     int soft;
     int streak;
+    int tag;
+    float vx, vy, vz;
 };
 
 struct PartPix {
@@ -52,11 +54,12 @@ static int part_slot() {
     return -1;
 }
 
-static void part_spawn_vel(int image, int tag, float x, float y, float z, float size,
-                           float vx, float vy, float vz, float life,
-                           int r, int g, int b, int a, int soft, int dim, int streak) {
+/* The particle's index, or -1. */
+static int part_spawn_vel(int image, int tag, float x, float y, float z, float size,
+                          float vx, float vy, float vz, float life,
+                          int r, int g, int b, int a, int soft, int dim, int streak) {
     int i = part_slot();
-    if (i < 0 || image == 0) return;
+    if (i < 0 || image == 0) return -1;
     Part& p = g_part[i];
     p.alive = 1;
     p.image = image;
@@ -71,6 +74,7 @@ static void part_spawn_vel(int image, int tag, float x, float y, float z, float 
     p.maxLife = life > 0.05f ? life : 0.05f;
     p.size = size;
     p.killY = 1e30f;
+    return i;
 }
 
 static void part_spawn(int image, int tag, float x, float y, float z, float size, float speed,
@@ -159,9 +163,14 @@ static int part_collect_3d(PartDraw* out, int cap) {
         d.r = p.r; d.g = p.g; d.b = p.b; d.a = a;
         d.soft = p.soft;
         d.streak = p.streak;
+        d.vx = p.vx; d.vy = p.vy; d.vz = p.vz;
+        d.tag = p.tag;
     }
     return n;
 }
+
+static void env_rain_splash(float x, float y, float z);   /* environ.inl */
+static void env_snow_wind(float& vx, float& vz);           /* environ.inl */
 
 static void part_tick() {
     float dt = (float)g.dtSeconds;
@@ -201,13 +210,16 @@ static void part_tick() {
         if (p.life <= 0) { p.alive = 0; continue; }
         /* Snow (tag -3) falls gently and drifts; rain keeps a hard drop. */
         if (p.tag == -3) {
+            /* flakes drift toward the wind and swirl in its gusts */
             p.vy += 70.f * dt;
-            p.vx += (part_rnd() - 0.5f) * 18.f * dt;
-            p.vz += (part_rnd() - 0.5f) * 18.f * dt;
-            if (p.vx > 40.f) p.vx = 40.f;
-            if (p.vx < -40.f) p.vx = -40.f;
-            if (p.vz > 40.f) p.vz = 40.f;
-            if (p.vz < -40.f) p.vz = -40.f;
+            float tx = 0.f, tz = 0.f;
+            env_snow_wind(tx, tz);
+            float ph = (float)i * 1.7f + p.life * 2.3f;
+            tx += std::sin(ph) * 30.f;
+            tz += std::cos(ph * 1.3f) * 30.f;
+            float k = std::min(1.f, dt * 1.5f);
+            p.vx += (tx - p.vx) * k + (part_rnd() - 0.5f) * 18.f * dt;
+            p.vz += (tz - p.vz) * k + (part_rnd() - 0.5f) * 18.f * dt;
         } else if (p.tag == -2) {
             p.vy += 520.f * dt;
         } else {
@@ -216,7 +228,10 @@ static void part_tick() {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.z += p.vz * dt;
-        if (p.vy > 0.f && p.y > p.killY) p.alive = 0;
+        if (p.vy > 0.f && p.y > p.killY) {
+            if (p.tag == -2) env_rain_splash(p.x, p.killY, p.z);
+            p.alive = 0;
+        }
     }
 }
 

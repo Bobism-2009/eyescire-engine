@@ -179,12 +179,13 @@ Material* make_grass_mat() {
         "  prepareMaterial(material);"
         "  float cs = esCloudShadow();"
         "  vec3 wt = esWaterFlat(vec3(0.0, 1.0, 0.0));"
-        "  material.baseColor = vec4(variable_gcol.rgb * (0.5 + 0.5 * cs) * wt, 1.0);"
+        "  vec3 gc = esWeatherFlat(variable_gcol.rgb, vec3(0.0, 1.0, 0.0));"
+        "  material.baseColor = vec4(gc * (0.5 + 0.5 * cs) * wt, 1.0);"
         "  material.roughness = 0.7;"
         "  material.ambientOcclusion = variable_gcol.a;"
         "  material.thickness = 0.45;"
         "  material.subsurfacePower = 6.0;"
-        "  material.subsurfaceColor = variable_gcol.rgb * vec3(0.8, 0.95, 0.45) * cs * wt;"
+        "  material.subsurfaceColor = gc * vec3(0.8, 0.95, 0.45) * cs * wt;"
         "}";
     filamat::MaterialBuilder b;
     b.name("EyescireGrass")
@@ -220,6 +221,8 @@ Material* make_grass_mat() {
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
         .materialVertex(v.c_str())
         .material(f.c_str());
     return build_package(b);
@@ -259,6 +262,7 @@ Material* make_rock_mat() {
         "  base *= 0.85 + 0.3 * fine;"
         "  float moss = smoothstep(0.45, 0.85, variable_rn.y) * smoothstep(0.45, 0.7, sNoise3(p * 1.3 + 7.0)) * 0.7;"
         "  base = mix(base, vec3(0.05, 0.08, 0.02), moss);"
+        "  base = esWeatherFlat(base, normalize(variable_rn.xyz));"
         "  material.baseColor = vec4(base * (0.5 + 0.5 * esCloudShadow()) * esWaterFlat(normalize(variable_rn.xyz)), 1.0);"
         "  material.roughness = mix(0.82, 0.95, moss);"
         "  material.metallic = 0.0;"
@@ -288,6 +292,8 @@ Material* make_rock_mat() {
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
         .materialVertex(v)
         .material(f.c_str());
     return build_package(b);

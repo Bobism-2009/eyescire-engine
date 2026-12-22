@@ -3456,6 +3456,7 @@ let season_dirty: int = 0;
 let vfog_dirty: int = 0;
 let shadow_dirty: int = 0;
 let cloud_dirty: int = 0;
+let wx_dirty: int = 0;
 let noent_scroll: int = 0;   /* scene panel (nothing selected) scroll, px */
 
 fn inspector_draw_no_selection() {
@@ -3588,7 +3589,7 @@ fn inspector_draw_no_selection() {
 
         yy = chrome_section(x, yy, w, "WEATHER");
         th_font(11);
-        draw_text(x, yy, "Rain and snow. Wetness and snow tint the scene in Play.", col_text_dim());
+        draw_text(x, yy, "Rain wets and puddles, snow builds up, in Play. Filament.", col_text_dim());
         th_font(14);
         yy = yy + 18;
         let wm: int = weather();
@@ -3619,7 +3620,55 @@ fn inspector_draw_no_selection() {
             set_weather_intensity(parse_int_or(wib, weather_intensity()));
             insp_buf_wx_i = wib;
         }
-        yy = yy + 40;
+        if (ui_button(rect(x + half + 8, yy, half, 24), "Lightning") == 1) weather_lightning();
+        yy = yy + 34;
+        /* setting index, slider id, label, lo, hi, default, unit */
+        let wx_i = [0, 1, 2, 3, 4, 8, 9];
+        let wx_id = ["env_wx_pud", "env_wx_snow", "env_wx_speed", "env_wx_storm", "env_wx_gust", "env_wx_haze", "env_wx_snd"];
+        let wx_lb = ["Puddles", "Snow max", "Speed", "Storms", "Gusts", "Haze", "Sounds"];
+        let wx_df = [50, 70, 50, 0, 40, 50, 70];
+        let wr: int = 0;
+        let wheld: int = 0;
+        while (wr < 7) {
+            let wwi: int = wx_i[wr];
+            let w0: int = weather_setting_get(wwi);
+            let w1: int = insp_plain_row(wx_id[wr], wx_lb[wr], x, yy, w, w0, 0, 100, wx_df[wr], "%");
+            if (w1 != w0) { weather_setting_set(wwi, w1); wx_dirty = 1; }
+            if (ui_hslider_held(wx_id[wr]) == 1) wheld = 1;
+            yy = yy + 34;
+            wr = wr + 1;
+        }
+        let shel: int = weather_setting_get(7);
+        let shk: string = "secondary";
+        if (shel == 1) shk = "primary";
+        if (ui_button_kind(rect(x, yy, half, 26), "Shelter", shk) == 1) {
+            weather_setting_set(7, 1 - shel);
+            save_active_scene();
+        }
+        let cyc: int = weather_setting_get(5);
+        let cyk: string = "secondary";
+        if (cyc == 1) cyk = "primary";
+        if (ui_button_kind(rect(x + half + 8, yy, half, 26), "Cycle", cyk) == 1) {
+            weather_setting_set(5, 1 - cyc);
+            save_active_scene();
+        }
+        yy = yy + 34;
+        if (cyc == 1) {
+            let cs0: int = weather_setting_get(6);
+            let cs1: int = insp_plain_row("env_wx_cyc", "Change every", x, yy, w, cs0, 20, 900, 120, " s");
+            if (cs1 != cs0) { weather_setting_set(6, cs1); wx_dirty = 1; }
+            if (ui_hslider_held("env_wx_cyc") == 1) wheld = 1;
+            yy = yy + 34;
+        }
+        th_font(11);
+        draw_text(x, yy - 4, "Shelter keeps rain off under roofs. Cycle changes the", col_text_dim());
+        draw_text(x, yy + 10, "weather by itself in Play (snow in winter).", col_text_dim());
+        th_font(14);
+        yy = yy + 34;
+        if (wx_dirty == 1 && wheld == 0) {
+            wx_dirty = 0;
+            save_active_scene();
+        }
 
         yy = chrome_section(x, yy, w, "WIND");
         th_font(11);

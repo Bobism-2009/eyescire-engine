@@ -403,6 +403,12 @@ extern "C" int    engine_weather();
 extern "C" void   engine_set_weather(int);
 extern "C" int    engine_weather_intensity();
 extern "C" void   engine_set_weather_intensity(int);
+extern "C" int    engine_wx_get(int);
+extern "C" void   engine_wx_set(int, int);
+extern "C" void   engine_weather_lightning();
+extern "C" int    engine_weather_now();
+extern "C" int    engine_weather_now_intensity();
+extern "C" int    engine_puddles_now();
 extern "C" float  engine_wetness();
 extern "C" float  engine_snow_cover();
 extern "C" void   engine_set_wetness(float);
@@ -1673,6 +1679,38 @@ fn wetness(): float { let r: float = 0.0; inline_cpp! { r = engine_wetness(); } 
 fn snow_cover(): float { let r: float = 0.0; inline_cpp! { r = engine_snow_cover(); } return r; }
 fn set_wetness(v: float) { inline_cpp! { engine_set_wetness(v); } }
 fn set_snow_cover(v: float) { inline_cpp! { engine_set_snow_cover(v); } }
+/* Weather settings (Filament), saved with the scene: 0 puddles, 1 snow max,
+   2 speed, 3 storms, 4 gusts, 8 haze, 9 sounds (0..100); 5 cycle on (0/1),
+   6 cycle seconds (20..900), 7 shelter under roofs (0/1). */
+fn weather_setting_get(which: int): int { let r: int = 0; inline_cpp! { r = engine_wx_get(which); } return r; }
+fn weather_setting_set(which: int, v: int) { inline_cpp! { engine_wx_set(which, v); } }
+fn weather_puddles(): int { return weather_setting_get(0); }
+fn set_weather_puddles(v: int) { weather_setting_set(0, v); }
+fn weather_snow_max(): int { return weather_setting_get(1); }
+fn set_weather_snow_max(v: int) { weather_setting_set(1, v); }
+fn weather_speed(): int { return weather_setting_get(2); }
+fn set_weather_speed(v: int) { weather_setting_set(2, v); }
+fn weather_storms(): int { return weather_setting_get(3); }
+fn set_weather_storms(v: int) { weather_setting_set(3, v); }
+fn weather_gusts(): int { return weather_setting_get(4); }
+fn set_weather_gusts(v: int) { weather_setting_set(4, v); }
+fn weather_cycle(): int { return weather_setting_get(5); }
+fn set_weather_cycle(on: int) { weather_setting_set(5, on); }
+fn weather_cycle_seconds(): int { return weather_setting_get(6); }
+fn set_weather_cycle_seconds(sec: int) { weather_setting_set(6, sec); }
+fn weather_shelter(): int { return weather_setting_get(7); }
+fn set_weather_shelter(on: int) { weather_setting_set(7, on); }
+fn weather_haze(): int { return weather_setting_get(8); }
+fn set_weather_haze(v: int) { weather_setting_set(8, v); }
+fn weather_sounds(): int { return weather_setting_get(9); }
+fn set_weather_sounds(v: int) { weather_setting_set(9, v); }
+/* A lightning strike now: flash, bolt, thunder a moment later. */
+fn weather_lightning() { inline_cpp! { engine_weather_lightning(); } }
+/* What the weather is doing this moment (the cycle moves it): 0 clear,
+   1 rain, 2 snow; how hard 0..100; puddles 0..100. */
+fn weather_now(): int { let r: int = 0; inline_cpp! { r = engine_weather_now(); } return r; }
+fn weather_now_intensity(): int { let r: int = 0; inline_cpp! { r = engine_weather_now_intensity(); } return r; }
+fn puddles_now(): int { let r: int = 0; inline_cpp! { r = engine_puddles_now(); } return r; }
 /* Wind for grass (Filament): strength 0..100, direction in degrees (0 = +x, 90 = into the scene). */
 fn wind_strength(): int { let r: int = 30; inline_cpp! { r = engine_wind_strength(); } return r; }
 fn set_wind_strength(v: int) { inline_cpp! { engine_set_wind_strength(v); } }

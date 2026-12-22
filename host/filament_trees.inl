@@ -325,6 +325,7 @@ Material* make_tree_mat() {
         /* snow settles on whatever faces up */
         "  float snow = materialParams.season.y * smoothstep(0.35, 0.85, shading_normal.y);"
         "  col = mix(col, vec3(0.8, 0.82, 0.85), snow);"
+        "  col = esWeatherFlat(col, shading_normal);"
         "  float cs = esCloudShadow();"
         "  vec3 wt = esWaterFlat(shading_normal);"
         "  material.baseColor = vec4(col * (0.5 + 0.5 * cs) * wt, 1.0);"
@@ -372,6 +373,8 @@ Material* make_tree_mat() {
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
         .materialVertex(v.c_str())
         .material(f.c_str());
     return build_package(b);

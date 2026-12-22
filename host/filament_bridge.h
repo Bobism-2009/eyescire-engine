@@ -16,6 +16,10 @@ extern "C" {
    The window must not already have a pixel format. */
 FB_API int fb_init(void* hwnd);
 FB_API void fb_shutdown(void);
+FB_API void fb_sprite_add(float add, float gain);
+FB_API void fb_sprite_batch(const void* key, const unsigned char* rgba, int tw, int th,
+                            const float* pos, const unsigned char* col, int n, float add, float gain);
+FB_API void fb_weather(const float* p, int n, const unsigned char* occ, int occN, unsigned rev);
 FB_API int fb_ok(void);
 FB_API const char* fb_last_error(void);
 

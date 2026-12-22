@@ -530,6 +530,42 @@ the Inspector.
     `sky` 5 and the `cloud_*` and `moon_phase` fields, plus `day_cycle`,
     `day_time`, `day_length`, `day_paused`, `weather` and
     `weather_intensity`.
+- **Weather** (surfaces, storms and the bolt need Filament). Inspector
+  (nothing selected) > Weather: **Clear**, **Rain** or **Snow** and how
+  hard. The editor shows the settled look; in Play it builds up and wears
+  off over time.
+  - Rain wets everything it falls on: porous stuff darkens and everything
+    turns glossy, water runs down walls in streaks, and **Puddles** collect
+    on upward faces, reflecting the scene, with rings where drops land.
+    When the rain stops, things dry and the puddles shrink.
+  - Snow settles on whatever faces up, in drifts, and builds up to
+    **Snow max**; it melts (leaving things wet) when the snow stops.
+    Grass, rocks and trees darken in the rain and whiten in the snow.
+  - **Shelter**: roofs and overhangs keep the rain and snow off what is
+    under them (the drops stop on the roof), with the dry patch moved
+    downwind.
+  - **Speed** (how fast things wet, puddle, gather snow, dry and melt),
+    **Storms** (lightning in heavy rain: a bolt, a flash that lights the
+    scene and the clouds, thunder later the further away it is), **Gusts**
+    (bursts of wind that slant the rain and snow and shake the plants),
+    **Haze** (rain and snow hiding the distance), **Sounds** (rain, wind and
+    thunder, made by the engine) and a **Lightning** button to strike now.
+  - **Cycle**: the weather changes by itself in Play every **Change every**
+    seconds or so, between clear, cloudy, rain and storms (snow in the
+    winter season), easing from one to the next.
+  - Saved with the scene. Scripts: `set_weather_puddles`,
+    `set_weather_snow_max`, `set_weather_speed`, `set_weather_storms`,
+    `set_weather_gusts`, `set_weather_cycle`, `set_weather_cycle_seconds`,
+    `set_weather_shelter`, `set_weather_haze`, `set_weather_sounds` (and the
+    matching getters, or `weather_setting_get` / `weather_setting_set` by
+    index), `weather_lightning()`, and `weather_now()`,
+    `weather_now_intensity()` and `puddles_now()` for what the weather is
+    doing this moment. MCP: `update_scene_settings` with `weather_puddles`,
+    `weather_snow`, `weather_speed`, `weather_storms`, `weather_gusts`,
+    `weather_cycle`, `weather_cycle_seconds`, `weather_shelter`,
+    `weather_haze`, `weather_sounds` and `lightning: 1`; the reply also has
+    `weather_now`, `weather_now_intensity`, `puddles_now`, `wetness_now`
+    and `snow_now`.
 
 ## Scripting
 

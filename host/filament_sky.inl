@@ -388,6 +388,13 @@ void material(inout MaterialInputs material) {
     /* overcast: the whole sky greys over */
     float oc = materialParams.sky3.z;
     if (oc > 0.0) lin = mix(lin, pow(esOvercast(d, s), vec3(2.2)), oc);
+    /* lightning: the clouds light up from inside, most toward the bolt */
+    float fl = materialParams.sky5.x;
+    if (fl > 0.0) {
+        float toward = 0.35 + 0.65 * esSmooth(0.2, 0.95, dot(d, normalize(materialParams.sky5.yzw)));
+        float cloudy = max(1.0 - cl.a, oc);
+        lin += vec3(0.7, 0.76, 0.95) * fl * toward * (0.15 + 2.2 * cloudy) * esSmooth(-0.1, 0.05, d.y);
+    }
     /* one bad pixel would smear through bloom over the whole frame */
     if (any(isnan(lin)) || any(isinf(lin))) lin = vec3(0.0);
     material.baseColor = vec4(min(lin, vec3(64.0)) * frameUniforms.iblLuminance, 1.0);
@@ -423,6 +430,7 @@ Material* sky_make_mat() {
         .parameter("sky2", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("sky3", backend::UniformType::FLOAT4)
         .parameter("sky4", backend::UniformType::FLOAT4)
+        .parameter("sky5", backend::UniformType::FLOAT4)
         .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("noise2", backend::SamplerType::SAMPLER_2D)
@@ -519,6 +527,9 @@ void sky_live_frame(const float* p, int n) {
     mi->setParameter("sky2", float4{ (float)A->eye.x, (float)A->eye.y, (float)A->eye.z, p[8] });
     mi->setParameter("sky3", float4{ thick, g_sl.time, p[12], p[13] });
     mi->setParameter("sky4", float4{ p[14], p[15], p[16], p[17] });
+    /* 22 lightning flash, 23..25 toward the bolt */
+    if (n >= 26) mi->setParameter("sky5", float4{ p[22], p[23], p[24], p[25] });
+    else mi->setParameter("sky5", float4{ 0, 0, 1, 0 });
     mi->setParameter("cloudA", ca);
     mi->setParameter("cloudB", cb);
     /* ground shadows: under the middle of the slab, a touch softer than the

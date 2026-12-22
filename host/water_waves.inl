@@ -387,7 +387,7 @@ static void splash_spray(const Entity& w, double x, double wy, double z, float s
 static void ripples_send(const Entity& e) {
     if (!p_fb_water_ripples) return;
     float info[4] = { 0.f, 0.f, e.waterRipple / 100.f, e.waterSplash / 100.f };
-    if (g_env.weather == 1) info[1] = std::clamp(g_env.weatherIntensity / 100.f, 0.f, 1.f);
+    info[1] = std::clamp(env_rain_now(), 0.f, 1.f);
     float v[kRipMax * 8];
     int n = 0;
     auto it = g_ripples.find(e.id);

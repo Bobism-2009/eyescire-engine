@@ -1366,6 +1366,17 @@ static std::string handle_request(const std::string& req) {
                           engine_day_paused(), engine_weather(), engine_weather_intensity());
             o += db;
         }
+        {
+            static const char* kWx[] = { "weather_puddles", "weather_snow", "weather_speed", "weather_storms",
+                                         "weather_gusts", "weather_cycle", "weather_cycle_seconds",
+                                         "weather_shelter", "weather_haze", "weather_sounds" };
+            for (int i = 0; i < 10; ++i) o += ",\"" + std::string(kWx[i]) + "\":" + std::to_string(engine_wx_get(i));
+            o += ",\"weather_now\":" + std::to_string(engine_weather_now());
+            o += ",\"weather_now_intensity\":" + std::to_string(engine_weather_now_intensity());
+            o += ",\"puddles_now\":" + std::to_string(engine_puddles_now());
+            o += ",\"wetness_now\":" + std::to_string((int)std::lround(engine_wetness() * 100.f));
+            o += ",\"snow_now\":" + std::to_string((int)std::lround(engine_snow_cover() * 100.f));
+        }
         o += ",\"r3d_backend\":" + jesc(engine_r3d_backend_name());
         o += ",\"sky_faces\":[";
         for (int f = 0; f < 6; ++f) {
@@ -1420,6 +1431,11 @@ static std::string handle_request(const std::string& req) {
             if (jget_int(req, "day_paused", iv)) engine_set_day_paused(iv);
             if (jget_int(req, "weather", iv)) engine_set_weather(iv);
             if (jget_int(req, "weather_intensity", iv)) engine_set_weather_intensity(iv);
+            static const char* kWx[] = { "weather_puddles", "weather_snow", "weather_speed", "weather_storms",
+                                         "weather_gusts", "weather_cycle", "weather_cycle_seconds",
+                                         "weather_shelter", "weather_haze", "weather_sounds" };
+            for (int i = 0; i < 10; ++i) if (jget_int(req, kWx[i], iv)) engine_wx_set(i, iv);
+            if (jget_int(req, "lightning", iv) && iv) engine_weather_lightning();
         }
         return handle_request("{\"cmd\":\"get_scene_settings\"}");
     }

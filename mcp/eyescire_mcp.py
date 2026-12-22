@@ -597,7 +597,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_update_scene_settings",
-        "description": "Update scene-wide render, environment, or physics settings (render3d, clear_r/g/b, fov, sky 0..5, sky_right/left/up/down/front/back, gravity_x/y, physics_ppm, day/night, weather, wind, live sky clouds, fog, shadows).",
+        "description": "Update scene-wide render, environment, or physics settings (render3d, clear_r/g/b, fov, sky 0..5, sky_right/left/up/down/front/back, gravity_x/y, physics_ppm, day/night, weather with puddles, snow, storms, gusts and the weather cycle, wind, live sky clouds, fog, shadows). The reply also has weather_now, weather_now_intensity, puddles_now, wetness_now and snow_now, what the weather is doing this moment.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -652,6 +652,17 @@ TOOLS: List[Dict[str, Any]] = [
                 "day_paused": {"type": "integer", "description": "Day/night cycle paused (1) or running (0)"},
                 "weather": {"type": "integer", "description": "0 clear, 1 rain, 2 snow; rain and snow also bring overcast to the live sky"},
                 "weather_intensity": {"type": "integer", "description": "Rain/snow intensity 0..100"},
+                "weather_puddles": {"type": "integer", "description": "Puddles 0..100: how much standing water rain leaves on upward faces (50 default)"},
+                "weather_snow": {"type": "integer", "description": "Most snow can build up to, 0..100 (70 default)"},
+                "weather_speed": {"type": "integer", "description": "How fast surfaces get wet, puddle, gather snow, dry and melt, 0..100 (50 default; 100 is 4x, 0 is 1/4)"},
+                "weather_storms": {"type": "integer", "description": "Storms 0..100 in rain: lightning, thunder and a darker sky (0 none)"},
+                "weather_gusts": {"type": "integer", "description": "Wind gusts 0..100 that slant the rain and snow and shake the plants"},
+                "weather_cycle": {"type": "integer", "description": "1 lets the weather change by itself (clear, rain, storms; snow in winter), 0 keeps what is set"},
+                "weather_cycle_seconds": {"type": "integer", "description": "Average seconds between weather changes with the cycle on (20..900)"},
+                "weather_shelter": {"type": "integer", "description": "1: roofs and overhangs keep the rain and snow off what is under them; 0: off"},
+                "weather_haze": {"type": "integer", "description": "Haze from rain and snow, 0..100 (50 default)"},
+                "weather_sounds": {"type": "integer", "description": "Volume of the rain, wind and thunder sounds, 0..100 (0 silent)"},
+                "lightning": {"type": "integer", "description": "1 strikes lightning now (flash, bolt, thunder after); not saved"},
             },
         },
     },

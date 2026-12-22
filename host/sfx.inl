@@ -51,6 +51,7 @@ struct SfxSlot {
     int range = 800;
     std::string path;
     PcmClip* clip = nullptr;
+    float gain = 1.f;   /* on top of the master volume (weather sounds fade) */
 };
 
 static const int kSfxMax = 16;
@@ -318,7 +319,7 @@ static void sfx_apply(SfxSlot& s, const SfxEar& L) {
         if (pan < -1.f) pan = -1.f;
         if (pan > 1.f) pan = 1.f;
     }
-    float gain = master * atten;
+    float gain = master * atten * s.gain;
     float angle = (pan + 1.f) * 0.78539816f;
     float left = std::cos(angle) * gain;
     float right = std::sin(angle) * gain;
@@ -343,23 +344,24 @@ static int sfx_acquire() {
     return -1;
 }
 
-static int sfx_start(const std::string& resolved, float x, float y, float z,
-                     int range, int loop, int spatial, int follow, int entity) {
-    if (!sfx_engine_ok()) return 0;
+/* The slot that is playing, or -1. */
+static int sfx_start_idx(const std::string& resolved, float x, float y, float z,
+                         int range, int loop, int spatial, int follow, int entity, float gain = 1.f) {
+    if (!sfx_engine_ok()) return -1;
     PcmClip* clip = sfx_decode(resolved);
     if (!clip || !clip->wf()) {
         sfx_log_once(std::string("[sfx] could not play: ") + resolved);
-        return 0;
+        return -1;
     }
     int idx = sfx_acquire();
-    if (idx < 0) return 0;
+    if (idx < 0) return -1;
     SfxSlot& s = g_sfxSlot[idx];
     sfx_voice_stop(s);
     HRESULT hr = g_xa->CreateSourceVoice(&s.voice, clip->wf(), 0, 1.0f, &s.cb);
     if (FAILED(hr) || !s.voice) {
         s.loop = 0;
         sfx_log_once(std::string("[sfx] could not play: ") + resolved);
-        return 0;
+        return -1;
     }
     s.loop = loop ? 1 : 0;
     XAUDIO2_BUFFER buf{};
@@ -371,7 +373,7 @@ static int sfx_start(const std::string& resolved, float x, float y, float z,
     if (FAILED(hr)) {
         sfx_voice_stop(s);
         sfx_log_once(std::string("[sfx] could not play: ") + resolved);
-        return 0;
+        return -1;
     }
     s.used = 1;
     s.spatial = spatial ? 1 : 0;
@@ -381,10 +383,53 @@ static int sfx_start(const std::string& resolved, float x, float y, float z,
     s.range = range > 0 ? range : 800;
     s.path = resolved;
     s.clip = clip;
+    s.gain = gain;
     s.done.store(0);
     sfx_apply(s, sfx_ear());
     s.voice->Start(0);
-    return 1;
+    return idx;
+}
+
+static int sfx_start(const std::string& resolved, float x, float y, float z,
+                     int range, int loop, int spatial, int follow, int entity) {
+    return sfx_start_idx(resolved, x, y, z, range, loop, spatial, follow, entity) >= 0 ? 1 : 0;
+}
+
+/* Sound made by the engine (weather): 16-bit stereo samples kept under a
+   name that is not a file. The slot that plays it, or -1. */
+static int sfx_play_pcm(const std::string& key, const std::vector<int16_t>& stereo, int rate,
+                        int loop, float gain) {
+    if (!sfx_engine_ok() || stereo.size() < 4) return -1;
+    if (!g_pcmCache.count(key)) {
+        auto clip = std::make_unique<PcmClip>();
+        clip->fmt.assign(sizeof(WAVEFORMATEX), 0);
+        WAVEFORMATEX* wf = (WAVEFORMATEX*)clip->fmt.data();
+        wf->wFormatTag = WAVE_FORMAT_PCM;
+        wf->nChannels = 2;
+        wf->nSamplesPerSec = (DWORD)rate;
+        wf->wBitsPerSample = 16;
+        wf->nBlockAlign = 4;
+        wf->nAvgBytesPerSec = (DWORD)rate * 4;
+        clip->pcm.resize(stereo.size() * 2);
+        std::memcpy(clip->pcm.data(), stereo.data(), clip->pcm.size());
+        g_pcmCache[key] = std::move(clip);
+    }
+    return sfx_start_idx(key, 0, 0, 0, 800, loop, 0, 0, -1, gain);
+}
+
+/* Whether slot idx is still playing key. */
+static bool sfx_slot_is(int idx, const std::string& key) {
+    return idx >= 0 && idx < kSfxMax && g_sfxSlot[idx].used && !g_sfxSlot[idx].done.load()
+        && g_sfxSlot[idx].path == key;
+}
+static void sfx_slot_gain(int idx, float gain) {
+    if (idx < 0 || idx >= kSfxMax || !g_sfxSlot[idx].used) return;
+    g_sfxSlot[idx].gain = gain;
+    sfx_apply(g_sfxSlot[idx], sfx_ear());
+}
+static void sfx_slot_stop(int idx) {
+    if (idx < 0 || idx >= kSfxMax || !g_sfxSlot[idx].used) return;
+    sfx_voice_stop(g_sfxSlot[idx]);
 }
 
 static std::string sfx_resolve(const char* path) {
@@ -511,4 +556,8 @@ extern "C" int engine_sfx_preview(const char*) { return 0; }
 extern "C" int engine_sfx_preview_on() { return 0; }
 extern "C" int engine_sfx_play_at(const char*, float, float, float) { return 0; }
 extern "C" void engine_sfx_set_live(int) {}
+static int sfx_play_pcm(const std::string&, const std::vector<int16_t>&, int, int, float) { return -1; }
+static bool sfx_slot_is(int, const std::string&) { return false; }
+static void sfx_slot_gain(int, float) {}
+static void sfx_slot_stop(int) {}
 #endif
