@@ -1436,7 +1436,7 @@ void tree_one(int id, const float* xform, const float* p) {
 /* A forest over a surface. xform as for fb_scatter (the -1..1 square of the
    top, local +z up). inst: n trees of (a, b, scale, yaw, species, look),
    a and b in world units from the centre along local x and y. */
-void tree_forest(int id, const float* xform, const float* inst, int n, int rev) {
+void tree_forest(int id, const float* xform, const float* inst, int n, int rev, int stride) {
     if (!tree_ready()) return;
     mat4f X = mat_from(xform);
     float3 ax = X[0].xyz, ay = X[1].xyz;
@@ -1460,13 +1460,16 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev) 
         const unsigned char* c = (const unsigned char*)d;
         for (size_t i = 0; i < nb; ++i) { key ^= c[i]; key *= 1099511628211ull; }
     };
-    mix(&rev, 4); mix(&n, 4); mix(&hx, 4); mix(&hy, 4);
+    mix(&rev, 4); mix(&n, 4); mix(&hx, 4); mix(&hy, 4); mix(&stride, 4);
     bool changed = key != f.key;
     if (changed) {
+        /* kept as 7 floats: the 7th is the ground height (0 on a flat top) */
         f.key = key;
-        f.inst.assign(inst, inst + (size_t)std::max(n, 0) * 6);
+        f.inst.assign((size_t)std::max(n, 0) * 7, 0.f);
+        for (int i = 0; i < n; ++i)
+            for (int k = 0; k < stride && k < 7; ++k) f.inst[(size_t)i * 7 + k] = inst[(size_t)i * stride + k];
     }
-    int count = (int)f.inst.size() / 6;
+    int count = (int)f.inst.size() / 7;
     if (count == 0) return;
     float3 cam = toLocal(float3{ (float)A->eye.x, (float)A->eye.y, (float)A->eye.z });
     /* bands are rebuilt when the camera has moved a little */
@@ -1484,12 +1487,12 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev) 
                     float lo = band == 0 ? 0.f : edges[band - 1], hi = edges[band];
                     float fw = band == 2 ? S.fade * 2.5f : S.fade;
                     for (int i = 0; i < count; ++i) {
-                        const float* t = &f.inst[(size_t)i * 6];
+                        const float* t = &f.inst[(size_t)i * 7];
                         if ((int)t[4] != sp || (int)t[5] != var) continue;
                         float s = t[2];
                         TreeLook* L = tree_look(sp, var);
                         if (!L) continue;
-                        float3 base{ t[0], 0.f, -t[1] };
+                        float3 base{ t[0], t[6], -t[1] };
                         float d = length(cam - (base + float3{ 0, L->H * s * 0.5f, 0 }));
                         if (d > hi + 0.5f * fw || (lo > 0.f && d < lo - 0.5f * fw)) continue;
                         float c = std::cos(t[3]) * s, sn = std::sin(t[3]) * s;

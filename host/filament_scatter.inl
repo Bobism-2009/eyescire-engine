@@ -14,6 +14,17 @@
    its settings change, then drawn instanced from a float texture of
    transforms. */
 
+/* A terrain under the surface lifts grass and rocks onto its ground
+   (filament_terrain.inl, included later). */
+struct TerrRec;
+const TerrRec* terr_find(int id);
+float terr_rec_h(const TerrRec& r, float u, float v);
+Texture* terr_hmap_of(const TerrRec& r);
+int terr_n_of(const TerrRec& r);
+float terr_top_of(const TerrRec& r);
+int terr_rev_of(const TerrRec& r);
+Texture* g_scatterNoH = nullptr;   /* 1 x 1 R32F zero, for surfaces without a terrain */
+
 constexpr float kChunk = 2.0f;            /* patch size, units; far chunks stretch it */
 constexpr float kGrassR0 = 12.0f;         /* full detail out to here */
 constexpr float kGrassR1 = 30.0f;         /* medium detail */
@@ -46,6 +57,20 @@ Material* build_package(filamat::MaterialBuilder& b) {
 
 Material* make_grass_mat() {
     std::string v = std::string(kScatterNoise) +
+        /* ground height under r (surface frame), bilinear from the terrain's heights */
+        "float gH(vec2 r) {"
+        "  if (materialParams.hp.y < 0.5) return 0.0;"
+        "  vec2 q = r / materialParams.area.xy;"
+        "  float N = materialParams.hp.x;"
+        "  vec2 g = clamp(vec2(q.x, -q.y) * 0.5 + 0.5, 0.0, 1.0) * (N - 1.0);"
+        "  ivec2 i = min(ivec2(floor(g)), ivec2(int(N) - 2));"
+        "  vec2 f = g - vec2(i);"
+        "  float a = texelFetch(materialParams_hmap, i, 0).r;"
+        "  float b = texelFetch(materialParams_hmap, i + ivec2(1, 0), 0).r;"
+        "  float c = texelFetch(materialParams_hmap, i + ivec2(0, 1), 0).r;"
+        "  float d = texelFetch(materialParams_hmap, i + ivec2(1, 1), 0).r;"
+        "  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);"
+        "}"
         "void materialVertex(inout MaterialVertexInputs material) {"
         "  vec3 P = getPosition().xyz;"
         "  vec4 c0 = getCustom0();"
@@ -68,11 +93,12 @@ Material* make_grass_mat() {
         "  float m = textureLod(materialParams_mask, vec2(q.x, -q.y) * 0.5 + 0.5, 0.0).r;"
         "  vec3 cam = materialParams.cam.xyz;"
         "  vec2 cc = cell * S + 0.5 * S;"
-        "  float dc = length(vec3(cc.x, 0.0, cc.y) - cam);"
+        "  float gh = gH(root);"
+        "  float dc = length(vec3(cc.x, gH(cc), cc.y) - cam);"
         "  float band = step(materialParams.band.x, dc) * (1.0 - step(materialParams.band.y, dc));"
         "  float isF = c1.w * step(c1.z, materialParams.p.z);"
         "  float vis = inside * band * step(r0, materialParams.p.x * m);"
-        "  float db = length(vec3(root.x, 0.0, root.y) - cam);"
+        "  float db = length(vec3(root.x, gh, root.y) - cam);"
         "  float fade = 1.0 - smoothstep(materialParams.band.z * 0.7, materialParams.band.z, db);"
         "  float patchN = sNoise2(root * 0.06);"
         "  float H = materialParams.p.y * (0.55 + 0.9 * c1.x) * (0.75 + 0.5 * patchN)"
@@ -95,15 +121,20 @@ Material* make_grass_mat() {
         "    vec2 d = root - bd.xz;"
         "    float dl = length(d);"
         "    float near = (1.0 - smoothstep(bd.w * 0.85, bd.w * 1.5, dl))"
-        "               * (1.0 - smoothstep(bd.w, bd.w + H * 1.5 + 0.3, bd.y));"
+        "               * (1.0 - smoothstep(bd.w, bd.w + H * 1.5 + 0.3, bd.y - gh));"
         "    L += (d / max(dl, 1e-3)) * near * 1.3;"
         "    flatK = max(flatK, near);"
         "  }"
         "  float ll = length(L);"
         "  if (ll > 1.25) { L *= 1.25 / ll; ll = 1.25; }"
         "  H *= 1.0 - 0.5 * flatK;"
+        /* on a terrain the ground has open sides: wide far blades stop short of them */
+        "  if (materialParams.hp.y > 0.5) {"
+        "    float edge = min(materialParams.area.x - abs(root.x), materialParams.area.y - abs(root.y));"
+        "    H *= smoothstep(0.0, 0.35 * materialParams.cam.w + 0.1, edge);"
+        "  }"
         "  float lean = max(1.0 - 0.55 * ll * ll * t, 0.2);"
-        "  vec3 lpos = vec3(root.x + L.x * H * t * t * 0.85, H * t * sqrt(lean), root.y + L.y * H * t * t * 0.85);"
+        "  vec3 lpos = vec3(root.x + L.x * H * t * t * 0.85, gh + H * t * sqrt(lean), root.y + L.y * H * t * t * 0.85);"
         "  vec3 dir = normalize(vec3(L.x * H * 1.7 * t + 1e-4, max(H, 1e-4) * lean, L.y * H * 1.7 * t));"
         "  vec3 sv = vec3(s.x, 0.0, s.y);"
         "  vec3 n;"
@@ -170,6 +201,9 @@ Material* make_grass_mat() {
         .require(VertexAttribute::CUSTOM1)
         .variable(filamat::MaterialBuilder::Variable::CUSTOM0, "gcol")
         .parameter("mask", backend::SamplerType::SAMPLER_2D)
+        .parameter("hmap", backend::SamplerType::SAMPLER_2D, backend::SamplerFormat::FLOAT,
+                   filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("hp", backend::UniformType::FLOAT4)
         .parameter("grid", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cam", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("band", backend::UniformType::FLOAT4)
@@ -464,7 +498,8 @@ float mask_at(const std::vector<unsigned char>& mk, int mw, int mh, int ch, floa
 /* Places the rocks of one surface; rows of the data texture are the top
    three rows of each rock's local transform, grouped by mesh. */
 void build_rocks(App::ScatterRec& r, int id, float hx, float hy, bool round,
-                 const std::vector<unsigned char>& mk, int mw, int mh, float density, float size) {
+                 const std::vector<unsigned char>& mk, int mw, int mh, float density, float size,
+                 const TerrRec* terr) {
     for (int v = 0; v < kRockVariants; ++v) { r.rockStart[v] = 0; r.rockCount[v] = 0; }
     if (r.rockData) { A->engine->destroy(r.rockData); r.rockData = nullptr; }
     if (density <= 0.f || size <= 0.f) return;
@@ -487,7 +522,8 @@ void build_rocks(App::ScatterRec& r, int id, float hx, float hy, bool round,
                 * mat3f::rotation(tz, float3{ 0, 0, 1 });
         mat3f M = R * mat3f(float3{ sx, 0, 0 }, float3{ 0, sy, 0 }, float3{ 0, 0, sz });
         RI ri;
-        float3 o{ a, -0.25f * sy, -b };
+        float gy = terr ? terr_rec_h(*terr, qa * 0.5f + 0.5f, qb * 0.5f + 0.5f) - 0.12f * sy : 0.f;
+        float3 o{ a, -0.25f * sy + gy, -b };
         for (int row = 0; row < 3; ++row) {
             ri.m[row * 4 + 0] = M[0][row];
             ri.m[row * 4 + 1] = M[1][row];
@@ -545,6 +581,7 @@ void scatter_shutdown() {
     for (auto& m : A->rockMesh) destroy_mesh(m);
     if (A->grassMat) { A->engine->destroy(A->grassMat); A->grassMat = nullptr; }
     if (A->rockMat) { A->engine->destroy(A->rockMat); A->rockMat = nullptr; }
+    if (g_scatterNoH) { A->engine->destroy(g_scatterNoH); g_scatterNoH = nullptr; }
 }
 
 /* Built the first time a surface asks; a failure only switches scatter off. */
@@ -553,7 +590,14 @@ bool scatter_ready() {
     A->scatterTried = true;
     A->grassMat = make_grass_mat();
     A->rockMat = make_rock_mat();
-    A->scatterOk = A->grassMat && A->rockMat && build_grass_lods() && build_rock_meshes();
+    g_scatterNoH = Texture::Builder().width(1).height(1).levels(1)
+        .sampler(Texture::Sampler::SAMPLER_2D).format(Texture::InternalFormat::R32F).build(*A->engine);
+    if (g_scatterNoH) {
+        auto* z = new std::vector<unsigned char>(4, 0);
+        g_scatterNoH->setImage(*A->engine, 0, Texture::PixelBufferDescriptor(
+            z->data(), z->size(), Texture::Format::R, Texture::Type::FLOAT, free_buf, z));
+    }
+    A->scatterOk = A->grassMat && A->rockMat && g_scatterNoH && build_grass_lods() && build_rock_meshes();
     if (!A->scatterOk) note("scatter: materials or meshes failed");
     return A->scatterOk;
 }
@@ -578,7 +622,9 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
 
     App::ScatterRec& r = A->scatter[id];
     r.lastFrame = A->frameNo;
-    const float tall = std::max(p[1] * 2.f, p[5]) + 0.5f;
+    const TerrRec* terr = terr_find(id);
+    float ground = terr ? terr_top_of(*terr) : 0.f;
+    const float tall = std::max(p[1] * 2.f, p[5]) + 0.5f + ground;
     const Box box = Box().set(float3{ -hx, -0.5f, -hy }, float3{ hx, tall, hy });
     bool haveMask = mask && mw > 0 && mh > 0;
     if (haveMask && (r.rev != rev || r.mw != mw || r.mh != mh || !r.mask)) {
@@ -610,9 +656,11 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
         for (size_t i = 0; i < n; ++i) { key ^= c[i]; key *= 1099511628211ull; }
     };
     mix(&hx, 4); mix(&hy, 4); mix(&p[4], 8); mix(&p[6], 4); mix(&rev, 4); mix(&haveMask, 1);
+    int trev = terr ? terr_rev_of(*terr) : -7;
+    mix(&trev, 4);
     if (key != r.rockKey) {
         r.rockKey = key;
-        build_rocks(r, id, hx, hy, round, r.maskCopy, r.mw, r.mh, p[4], p[5]);
+        build_rocks(r, id, hx, hy, round, r.maskCopy, r.mw, r.mh, p[4], p[5], terr);
     }
     if (r.rockData) {
         for (int v = 0; v < kRockVariants; ++v) {
@@ -628,7 +676,8 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
     if (p[0] <= 0.f || p[1] <= 0.f) return;
     float3 cam = toLocal(float3{ (float)A->eye.x, (float)A->eye.y, (float)A->eye.z });
     float ca = std::clamp(cam.x, -hx, hx), cb = std::clamp(-cam.z, -hy, hy);
-    float gap = std::sqrt((cam.x - ca) * (cam.x - ca) + (-cam.z - cb) * (-cam.z - cb) + cam.y * cam.y);
+    float camUp = cam.y - (terr ? terr_rec_h(*terr, ca / hx * 0.5f + 0.5f, cb / hy * 0.5f + 0.5f) : 0.f);
+    float gap = std::sqrt((cam.x - ca) * (cam.x - ca) + (-cam.z - cb) * (-cam.z - cb) + camUp * camUp);
     if (gap > kGrassR3) return;
     float3 wd = dirLocal(float3{ A->windDir[0], 0.f, A->windDir[1] });
     float wl = std::sqrt(wd.x * wd.x + wd.z * wd.z);
@@ -666,6 +715,9 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
         float gx = centre(cam.x, mx), gz = centre(cam.z, mz);
         MaterialInstance* mi = A->grassMat->createInstance();
         mi->setParameter("mask", r.mask ? r.mask : A->white, A->sampSprite);
+        Texture* hm = terr ? terr_hmap_of(*terr) : nullptr;
+        mi->setParameter("hmap", hm ? hm : g_scatterNoH, A->sampEdge);
+        mi->setParameter("hp", float4{ hm ? (float)terr_n_of(*terr) : 2.f, hm ? 1.f : 0.f, 0.f, 0.f });
         mi->setParameter("grid", float4{ (float)N, S, gx, gz });
         mi->setParameter("cam", float4{ cam.x, cam.y, cam.z, widen[lod] });
         mi->setParameter("band", float4{ radii[lod], radii[lod + 1], kGrassR3, round ? 1.f : 0.f });

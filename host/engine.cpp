@@ -422,6 +422,32 @@ struct Entity {
     int         trailLength    = 320;
     std::string trailTarget;
     int         trailReset     = 0;
+    /* Terrain (kind "terrain"): see host/terrain.inl. terrN x terrN heights
+       (0..65535 over the box's height, row j along +z), terrPaint the five
+       painted layer weights per point. Generator: terrSeed, terrStyle (0
+       hills, 1 mountains, 2 plateaus, 3 valleys, 4 island, 5 flat),
+       terrRough, terrScale, terrErode 0..100. Rules: terrRockSlope degrees,
+       terrSandLevel / terrSnowLevel % of the height (100 snow = none),
+       terrDirt 0..100. terrTex: an image per layer ("" = built in), tiled
+       every terrTile meters. terrDetail 0..3 = 65, 129, 257, 513 points.
+       Scene fields 145..163. terrRev / terrSplatRev are runtime. */
+    int         terrN          = 0;
+    std::vector<uint16_t> terrH;
+    std::vector<uint8_t>  terrPaint;
+    int         terrDetail     = 1;
+    int         terrSeed       = 1;
+    int         terrStyle      = 0;
+    int         terrRough      = 50;
+    int         terrScale      = 50;
+    int         terrErode      = 30;
+    int         terrRockSlope  = 38;
+    int         terrSandLevel  = 0;
+    int         terrSnowLevel  = 100;
+    int         terrDirt       = 30;
+    int         terrTile       = 4;
+    std::string terrTex[5];
+    int         terrRev        = 0;
+    int         terrSplatRev   = 0;
     bool        visible    = true;  /* drawn when this and every parent are visible */
     /* Button colors. custom 0 = derived from the base color (darker on hover
        and press, lighter when toggled on). */
@@ -532,6 +558,8 @@ static std::vector<uint8_t> scatter_mask_decode(const std::string& s) {
     return m;
 }
 
+#include "terrain.inl"
+
 /* ---- Forest placement --------------------------------------------------
    Trees and bushes over a scatter surface, worked out here so the renderer
    and the physics (solid trunks) agree. inst holds n x 6 floats: a, b
@@ -541,6 +569,7 @@ struct ForestLayout {
     uint64_t key = 0;
     int rev = 0;
     std::vector<float> inst;
+    std::vector<float> lift;   /* per instance: ground height above the top, world units (terrain) */
 };
 static std::unordered_map<int, ForestLayout> g_forest;
 static int g_forestRevSeq = 0;
@@ -583,12 +612,16 @@ static const ForestLayout& forest_layout(const Entity& e, float hx, float hy, bo
         const unsigned char* c = (const unsigned char*)d;
         for (size_t i = 0; i < n; ++i) { key ^= c[i]; key *= 1099511628211ull; }
     };
-    int fields[6] = { e.forestTrees, e.forestBushes, e.forestSize, e.forestKind, e.scatterRev, round ? 1 : 0 };
+    bool terr = terr_ok(e);
+    int fields[8] = { e.forestTrees, e.forestBushes, e.forestSize, e.forestKind, e.scatterRev, round ? 1 : 0,
+                      terr ? e.terrSplatRev : 0, terr ? e.h : 0 };
     mix(fields, sizeof(fields)); mix(&hx, 4); mix(&hy, 4);
     if (key == L.key && L.rev) return L;
     L.key = key;
     L.rev = ++g_forestRevSeq;
     L.inst.clear();
+    L.lift.clear();
+    const std::vector<uint8_t>* splat = terr ? &terr_splat_cached(e) : nullptr;
     auto place = [&](float density, float spFar, float spNear, int layer, int cap) {
         if (density <= 0.f) return;
         float sp = spFar * std::pow(spNear / spFar, density);
@@ -604,6 +637,13 @@ static const ForestLayout& forest_layout(const Entity& e, float hx, float hy, bo
                 float qa = a / hx, qb = b / hy;
                 if (round && qa * qa + qb * qb > 1.f) continue;
                 float m = forest_mask_at(e.forestMask, layer, qa * 0.5f + 0.5f, qb * 0.5f + 0.5f);
+                /* on a terrain: where grass grows, and not up cliffs */
+                if (splat) {
+                    float u = qa * 0.5f + 0.5f, v = qb * 0.5f + 0.5f;
+                    m *= std::clamp(terr_grass_at(e, *splat, u, v) * 1.6f - 0.3f, 0.f, 1.f);
+                    int gi = (int)std::lround(u * (e.terrN - 1)), gj = (int)std::lround(v * (e.terrN - 1));
+                    if (terr_slope_deg(e, gi, gj) > (layer == 0 ? 30.f : 38.f)) m = 0.f;
+                }
                 if (forest_hash(i, j, seed + 202) >= m) continue;
                 float r = forest_hash(i, j, seed + 303);
                 int sp_ = 0;
@@ -628,6 +668,8 @@ static const ForestLayout& forest_layout(const Entity& e, float hx, float hy, bo
                 int look = (int)(forest_hash(i, j, seed + 606) * 4.f) & 3;
                 float row[6] = { a, b, scale, yaw, (float)sp_, (float)look };
                 L.inst.insert(L.inst.end(), row, row + 6);
+                /* sunk a little so roots do not float on a slope */
+                L.lift.push_back(splat ? terr_h01(e, qa * 0.5f + 0.5f, qb * 0.5f + 0.5f) * e.h / 32.f - 0.15f * scale : 0.f);
                 ++made;
             }
     };
@@ -4778,6 +4820,114 @@ extern "C" void engine_entity_trail_preset(int s, int preset) {
     e.trailLength = v[17];
 }
 
+/* Terrain settings. which: 0 detail (0..3; resamples), 1 seed, 2 style
+   (0 hills, 1 mountains, 2 plateaus, 3 valleys, 4 island, 5 flat), 3 rough,
+   4 scale, 5 erode (0..100; used by generate), 6 rock slope degrees,
+   7 sand level %, 8 snow level % (100 = none), 9 dirt patches, 10 texture
+   size in meters. */
+static int* terr_field(int s, int which, int* lo, int* hi) {
+    if (!active_slot(s)) return nullptr;
+    Entity& e = g.entities[s];
+    struct F { int Entity::*m; int lo, hi; };
+    static const F k[] = {
+        { &Entity::terrDetail, 0, 3 },     { &Entity::terrSeed, 0, 999999 },
+        { &Entity::terrStyle, 0, 5 },      { &Entity::terrRough, 0, 100 },
+        { &Entity::terrScale, 0, 100 },    { &Entity::terrErode, 0, 100 },
+        { &Entity::terrRockSlope, 5, 85 }, { &Entity::terrSandLevel, 0, 100 },
+        { &Entity::terrSnowLevel, 0, 100 },{ &Entity::terrDirt, 0, 100 },
+        { &Entity::terrTile, 1, 200 },
+    };
+    if (which < 0 || which >= (int)(sizeof(k) / sizeof(k[0]))) return nullptr;
+    if (lo) *lo = k[which].lo;
+    if (hi) *hi = k[which].hi;
+    return &(e.*(k[which].m));
+}
+extern "C" int engine_entity_terrain(int s, int which) {
+    int* f = terr_field(s, which, nullptr, nullptr);
+    return f ? *f : 0;
+}
+extern "C" void engine_entity_set_terrain(int s, int which, int v) {
+    int lo = 0, hi = 0;
+    int* f = terr_field(s, which, &lo, &hi);
+    if (!f) return;
+    v = std::clamp(v, lo, hi);
+    Entity& e = g.entities[s];
+    if (which == 0) { if (e.kind == "terrain") terr_resample(e, v); else *f = v; return; }
+    *f = v;
+    if (which >= 6) terr_touch(e, false);
+}
+extern "C" const char* engine_entity_terrain_tex(int s, int layer) {
+    if (!active_slot(s) || layer < 0 || layer > 4) return "";
+    return g.entities[s].terrTex[layer].c_str();
+}
+extern "C" void engine_entity_set_terrain_tex(int s, int layer, const char* path) {
+    if (!active_slot(s) || layer < 0 || layer > 4) return;
+    entity_set_tex_path(g.entities[s].terrTex[layer], path);   /* project-relative, no separators */
+    terr_touch(g.entities[s], false);
+}
+/* New hills from the generator settings (clears the paint). */
+extern "C" void engine_terrain_generate(int s) {
+    if (!active_slot(s) || g.entities[s].kind != "terrain") return;
+    terr_generate(g.entities[s]);
+}
+/* Surface y (scene px) under scene x, z; -1e9 when outside the terrain. */
+extern "C" double engine_terrain_height_at(int s, double x, double z) {
+    float y;
+    if (!active_slot(s) || !terr_ok(g.entities[s]) || !terr_surface_y(g.entities[s], (float)x, (float)z, y)) return -1e9;
+    return y;
+}
+/* The first terrain under scene x, z (-1 = none), its surface y in *y. */
+extern "C" int engine_terrain_find(double x, double z, double* y) {
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        float h;
+        if (g.entities[s].active && terr_ok(g.entities[s]) && terr_surface_y(g.entities[s], (float)x, (float)z, h)) {
+            if (y) *y = h;
+            return s;
+        }
+    }
+    return -1;
+}
+static std::unordered_map<int, float> g_terrTarget;   /* flatten / path height of the stroke, by slot */
+/* Start a new stroke: the next flatten or path dab picks its height. */
+extern "C" void engine_terrain_stroke(int s) { g_terrTarget[s] = -1.f; }
+/* A brush dab at scene x, z. tool: 0 raise, 1 lower, 2 smooth, 3 flatten,
+   4 noise, 5 erode, 6 path, 10..14 paint grass, dirt, rock, sand, snow,
+   15 paint back to the rules. radius px, strength 0..100. 1 when it hit. */
+extern "C" int engine_terrain_brush_at(int s, int tool, double x, double z, double radius, int strength) {
+    if (!active_slot(s) || !terr_ok(g.entities[s])) return 0;
+    Entity& e = g.entities[s];
+    float u = (float)((x - e.x) / e.w), v = (float)((z - e.z) / terr_depth(e));
+    if (u < -0.1f || u > 1.1f || v < -0.1f || v > 1.1f) return 0;
+    auto it = g_terrTarget.find(s);
+    float tgt = it == g_terrTarget.end() ? -1.f : it->second;
+    terr_brush(e, u, v, tool, (float)radius, (float)strength, tgt);
+    g_terrTarget[s] = tgt;
+    return 1;
+}
+/* Paint a layer (0..4) over the whole terrain; -1 wipes the paint. */
+extern "C" void engine_terrain_fill(int s, int layer) {
+    if (!active_slot(s) || !terr_ok(g.entities[s])) return;
+    Entity& e = g.entities[s];
+    size_t n = (size_t)e.terrN * e.terrN;
+    e.terrPaint.assign(n * kTerrLayers, 0);
+    if (layer >= 0 && layer < kTerrLayers)
+        for (size_t k = 0; k < n; ++k) e.terrPaint[k * kTerrLayers + layer] = 255;
+    terr_touch(e, false);
+}
+/* Copy heights, paint and settings (duplicate). */
+extern "C" void engine_entity_terrain_copy(int dst, int src) {
+    if (!active_slot(dst) || !active_slot(src)) return;
+    Entity& d = g.entities[dst];
+    const Entity& s = g.entities[src];
+    d.terrN = s.terrN; d.terrH = s.terrH; d.terrPaint = s.terrPaint;
+    d.terrDetail = s.terrDetail; d.terrSeed = s.terrSeed; d.terrStyle = s.terrStyle;
+    d.terrRough = s.terrRough; d.terrScale = s.terrScale; d.terrErode = s.terrErode;
+    d.terrRockSlope = s.terrRockSlope; d.terrSandLevel = s.terrSandLevel; d.terrSnowLevel = s.terrSnowLevel;
+    d.terrDirt = s.terrDirt; d.terrTile = s.terrTile;
+    for (int l = 0; l < 5; ++l) d.terrTex[l] = s.terrTex[l];
+    terr_touch(d, true);
+}
+
 /* Wipe what the trail has laid so far, e.g. after a teleport. */
 extern "C" void engine_entity_trail_clear(int s) {
     if (active_slot(s)) ++g.entities[s].trailReset;
@@ -5118,6 +5268,11 @@ extern "C" int engine_entity_create(const char* kind, const char* name,
             e.x = x; e.y = y; e.w = (w < 4 ? 4 : w); e.h = (h < 4 ? 4 : h);
             e.r = r; e.g = g_; e.b = b;
             e.fontPx = seed_font_px(e.kind, e.h);
+            if (e.kind == "terrain") {
+                e.depth = e.w;
+                e.terrSeed = 1 + (int)(e.id * 7919 % 99991);
+                terr_generate(e);
+            }
             return s;
         }
     }
@@ -5294,7 +5449,7 @@ extern "C" void engine_set_self(int s) { g.selfSlot = s; }
 
 static int solid_depth(const Entity& e) {
     if (e.depth > 0) return e.depth;
-    if (e.kind == "cube" || e.kind == "cylinder") return e.w > 0 ? e.w : 1;
+    if (e.kind == "cube" || e.kind == "cylinder" || e.kind == "terrain") return e.w > 0 ? e.w : 1;
     if (e.kind == "sphere" || e.kind == "capsule") return e.w < e.h ? e.w : e.h;
     if (e.kind == "model") return e.w > e.h ? e.w : e.h;
     return 0;
@@ -5329,6 +5484,7 @@ extern "C" int engine_first_overlap(int slot, const char* prefix) {
 }
 
 static bool fps_blocks(const Entity& e) {
+    if (e.active && e.kind == "terrain") return true;   /* always solid ground */
     if (!e.active || !e.hasBody || e.bodyType != 0) return false;
     if (e.kind == "camera" || e.kind == "label") return false;
     if (e.kind.compare(0, 5, "light") == 0) return false;
@@ -5344,6 +5500,7 @@ static int fps_rot(const Entity& e) {
 }
 
 static bool fps_surface(const Entity& e, float px, float pz, float& surf) {
+    if (e.kind == "terrain") return terr_ok(e) && terr_surface_y(e, px, pz, surf);
     int depth = solid_depth(e);
     if (depth <= 0) return false;
     if (pz < (float)e.z || pz > (float)e.z + depth) return false;
@@ -5372,7 +5529,7 @@ static void fps_push(int self, float& cx, float& cz, float R, float head, float 
         for (int s = 0; s < (int)g.entities.size(); ++s) {
             if (s == self) continue;
             const Entity& o = g.entities[s];
-            if (!fps_blocks(o)) continue;
+            if (!fps_blocks(o) || o.kind == "terrain") continue;
             int rot = fps_rot(o);
             if (rot <= -8 || rot >= 8) continue;
             float top = (float)o.y;
@@ -5453,7 +5610,7 @@ extern "C" int engine_fps_move(int slot, float yaw_deg, float forward, float str
     for (int s = 0; s < (int)g.entities.size() && dy < -0.5f; ++s) {
         if (s == slot) continue;
         const Entity& o = g.entities[s];
-        if (!fps_blocks(o)) continue;
+        if (!fps_blocks(o) || o.kind == "terrain") continue;
         int depth = solid_depth(o);
         if (depth <= 0) continue;
         if (cx < o.x || cx > o.x + o.w) continue;
@@ -5482,7 +5639,8 @@ extern "C" int engine_fps_move(int slot, float yaw_deg, float forward, float str
         if (!fps_blocks(o)) continue;
         float surf = 0.f;
         if (!fps_surface(o, cx, cz, surf)) continue;
-        if (surf < lo || surf > hi) continue;
+        /* never sink into a terrain: climb back onto it from below too */
+        if (surf < (o.kind == "terrain" ? head0 - e.h : lo) || surf > hi) continue;
         if (!any || surf < best) { best = surf; any = true; }
     }
     if (any) {
@@ -7441,7 +7599,14 @@ extern "C" int engine_scene_save(const char* path) {
           << e.trailShape << "|" << e.trailBeam << "|" << e.trailLife << "|" << e.trailWidth << "|"
           << e.trailTaper << "|" << e.trailEndR << "|" << e.trailEndG << "|" << e.trailEndB << "|"
           << e.trailEndA << "|" << e.trailGlow << "|" << e.trailLit << "|" << e.trailMinSpeed << "|"
-          << e.trailSoft << "|" << e.trailLength << "|" << pipe_esc(e.trailTarget) << "\n";
+          << e.trailSoft << "|" << e.trailLength << "|" << pipe_esc(e.trailTarget) << "|"
+          << e.terrDetail << "|" << e.terrSeed << "|" << e.terrStyle << "|" << e.terrRough << "|"
+          << e.terrScale << "|" << e.terrErode << "|" << e.terrRockSlope << "|" << e.terrSandLevel << "|"
+          << e.terrSnowLevel << "|" << e.terrDirt << "|" << e.terrTile << "|"
+          << pipe_esc(e.terrTex[0]) << "|" << pipe_esc(e.terrTex[1]) << "|" << pipe_esc(e.terrTex[2]) << "|"
+          << pipe_esc(e.terrTex[3]) << "|" << pipe_esc(e.terrTex[4]) << "|"
+          << (e.kind == "terrain" ? terr_encode_heights(e) : std::string()) << "|"
+          << (e.kind == "terrain" ? terr_encode_paint(e) : std::string()) << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -7781,6 +7946,25 @@ extern "C" int engine_scene_load(const char* path) {
                         if (f) ival(130 + t, *f, lo, hi);
                     }
                     if (parts.size() >= 145) e.trailTarget = parts[144];
+                    ival(145, e.terrDetail, 0, 3);
+                    ival(146, e.terrSeed, 0, 999999);
+                    ival(147, e.terrStyle, 0, 5);
+                    ival(148, e.terrRough, 0, 100);
+                    ival(149, e.terrScale, 0, 100);
+                    ival(150, e.terrErode, 0, 100);
+                    ival(151, e.terrRockSlope, 5, 85);
+                    ival(152, e.terrSandLevel, 0, 100);
+                    ival(153, e.terrSnowLevel, 0, 100);
+                    ival(154, e.terrDirt, 0, 100);
+                    ival(155, e.terrTile, 1, 200);
+                    for (int l = 0; l < 5; ++l) if (parts.size() > (size_t)(156 + l)) e.terrTex[l] = parts[156 + l];
+                    if (e.kind == "terrain") {
+                        if (parts.size() > 161 && terr_decode_heights(e, parts[161]))
+                            terr_decode_paint(e, parts.size() > 162 ? parts[162] : std::string());
+                        else
+                            terr_generate(e);
+                        terr_touch(e, true);
+                    }
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then

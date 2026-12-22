@@ -17,6 +17,7 @@
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Geometry/Triangle.h>
@@ -265,6 +266,28 @@ static ShapeRefC jolt_make_shape(const Entity& e, float ppm) {
 }
 
 static uint32_t g_forestBody = kJoltInvalid;   /* all forest trunks while playing */
+static std::vector<uint32_t> g_terrBodies;      /* one static height field per terrain */
+
+/* A terrain's ground as a Jolt height field (rows flipped so +z runs the
+   way Jolt expects and the surface faces up). */
+static void jolt_add_terrain(const Entity& e, float ppm) {
+    if (!terr_ok(e)) return;
+    int N = e.terrN;
+    std::vector<float> samples((size_t)N * N);
+    for (int r = 0; r < N; ++r)
+        for (int i = 0; i < N; ++i) samples[(size_t)r * N + i] = terr_at(e, i, N - 1 - r);
+    float depth = (float)terr_depth(e);
+    Vec3 offset(e.x / ppm, -(float)(e.y + e.h) / ppm, -((float)e.z + depth) / ppm);
+    Vec3 scale((float)e.w / (N - 1) / ppm, (float)e.h / ppm, depth / (N - 1) / ppm);
+    HeightFieldShapeSettings hs(samples.data(), offset, scale, (uint32)N);
+    hs.SetEmbedded();
+    ShapeSettings::ShapeResult r = hs.Create();
+    if (!r.IsValid()) return;
+    BodyCreationSettings bs(r.Get(), RVec3::sZero(), Quat::sIdentity(), EMotionType::Static, jolt_layer(0));
+    bs.mFriction = 0.8f;
+    BodyID id = g_jolt.system->GetBodyInterface().CreateAndAddBody(bs, EActivation::DontActivate);
+    if (!id.IsInvalid()) g_terrBodies.push_back(id.GetIndexAndSequenceNumber());
+}
 
 static void jolt_create_body(int slot) {
     if (!g_jolt.system || !active_slot(slot)) return;
@@ -281,6 +304,7 @@ static void jolt_create_body(int slot) {
     float cz = e.z + d * 0.5f;
 
     if (e.kind == "tree" && e.treeSpecies >= 3) return;   /* bushes and ferns: walk-through */
+    if (e.kind == "terrain") return;   /* its height field is made in jolt_begin */
     ShapeRefC shape = jolt_make_shape(e, ppm);
     if (shape == nullptr) return;
 
@@ -361,6 +385,9 @@ static void jolt_begin() {
         if (g.entities[s].active && g.entities[s].hasBody)
             jolt_create_body(s);
     }
+    /* Terrains: always solid ground. */
+    for (const Entity& e : g.entities)
+        if (e.active && e.kind == "terrain") jolt_add_terrain(e, ppm);
     /* Forest trunks: one static body holding them all. */
     {
         std::vector<float> tr;
@@ -396,6 +423,12 @@ static void jolt_end() {
         bi.DestroyBody(fid);
         g_forestBody = kJoltInvalid;
     }
+    for (uint32_t t : g_terrBodies) {
+        BodyID tid(t);
+        bi.RemoveBody(tid);
+        bi.DestroyBody(tid);
+    }
+    g_terrBodies.clear();
     for (Entity& e : g.entities) {
         if (jolt_has(e)) {
             BodyID id = jolt_id(e);

@@ -218,6 +218,18 @@ FB_API void fb_fog_volume(const float xform[16], float r, float g, float b, floa
 FB_API void fb_trail(const float* pos, const float* nrm, const float* rgba, int count,
                      int lit, float glow, float additive);
 
+/* A terrain, once a frame. xform places its corner (i = 0, j = 0) at the
+   base; heights: n * n metres above the base, row j along -z; n - 1 must be
+   a multiple of 32. rev / splat_rev change when heights / weights do.
+   splat: n * n * 8 bytes, layer weights grass, dirt, rock, sand, snow.
+   p: width, depth, height (metres), tile (metres per layer picture).
+   layer_rgb / layer_wh: 5 optional RGB pictures (row 0 at the bottom). */
+FB_API void fb_terrain(int id, const float xform[16], const float* heights, int n, int rev,
+                       const unsigned char* splat, int splat_rev, const float p[8],
+                       const unsigned char* const* layer_rgb, const int* layer_wh);
+/* fb_forest with a 7th float per tree: its ground height along local +z. */
+FB_API void fb_forest2(int id, const float xform[16], const float* inst, int n, int rev);
+
 /* Bounce light (Light Probe Volumes): once a frame fb_gi_begin2(scene serial,
    bake serial), then fb_gi_volume2 per volume (xform maps -1..1 to world;
    p = strength, live, detail 1..3, unused; key = what is in the volume, a new

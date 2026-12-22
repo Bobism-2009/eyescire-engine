@@ -426,6 +426,19 @@ extern "C" const char* engine_entity_trail_target(int);
 extern "C" void   engine_entity_set_trail_target(int, const char*);
 extern "C" void   engine_entity_trail_clear(int);
 extern "C" void   engine_entity_trail_preset(int, int);
+extern "C" int    engine_entity_terrain(int, int);
+extern "C" void   engine_entity_set_terrain(int, int, int);
+extern "C" const char* engine_entity_terrain_tex(int, int);
+extern "C" void   engine_entity_set_terrain_tex(int, int, const char*);
+extern "C" void   engine_terrain_generate(int);
+extern "C" double engine_terrain_height_at(int, double, double);
+extern "C" int    engine_terrain_find(double, double, double*);
+extern "C" void   engine_terrain_stroke(int);
+extern "C" int    engine_terrain_brush_at(int, int, double, double, double, int);
+extern "C" void   engine_terrain_fill(int, int);
+extern "C" void   engine_entity_terrain_copy(int, int);
+extern "C" int    engine_terrain_hit(int, int, int);
+extern "C" int    engine_terrain_brush(int, int, int, int, double, int);
 extern "C" int    engine_shadow_get(int);
 extern "C" void   engine_shadow_set(int, int);
 extern "C" int    engine_season();
@@ -1671,6 +1684,60 @@ fn ent_set_trail_target(slot: int, name: string) { inline_cpp! { engine_entity_s
 fn ent_trail_clear(slot: int) { inline_cpp! { engine_entity_trail_clear(slot); } }
 /* 0 sword slash, 1 rocket smoke, 2 laser, 3 magic, 4 tire marks. Sets the color too. */
 fn ent_trail_preset(slot: int, preset: int) { inline_cpp! { engine_entity_trail_preset(slot, preset); } }
+
+/* Terrain (Filament): hills over the object's box, walkable and solid.
+   which: 0 detail (0..3), 1 seed, 2 style (0 hills, 1 mountains, 2 plateaus,
+   3 valleys, 4 island, 5 flat), 3 roughness, 4 feature size, 5 erosion
+   (0..100; used by terrain_generate), 6 rock slope (degrees), 7 sand level %,
+   8 snow level % (100 = none), 9 dirt patches, 10 layer picture size m. */
+fn ent_terrain(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_terrain(slot, which); } return r; }
+fn ent_set_terrain(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_terrain(slot, which, v); } }
+fn ent_terrain_seed(slot: int): int { return ent_terrain(slot, 1); }
+fn ent_set_terrain_seed(slot: int, v: int) { ent_set_terrain(slot, 1, v); }
+fn ent_terrain_style(slot: int): int { return ent_terrain(slot, 2); }
+fn ent_set_terrain_style(slot: int, v: int) { ent_set_terrain(slot, 2, v); }
+fn ent_terrain_rough(slot: int): int { return ent_terrain(slot, 3); }
+fn ent_set_terrain_rough(slot: int, v: int) { ent_set_terrain(slot, 3, v); }
+fn ent_terrain_scale(slot: int): int { return ent_terrain(slot, 4); }
+fn ent_set_terrain_scale(slot: int, v: int) { ent_set_terrain(slot, 4, v); }
+fn ent_terrain_erode(slot: int): int { return ent_terrain(slot, 5); }
+fn ent_set_terrain_erode(slot: int, v: int) { ent_set_terrain(slot, 5, v); }
+fn ent_terrain_rock_slope(slot: int): int { return ent_terrain(slot, 6); }
+fn ent_set_terrain_rock_slope(slot: int, deg: int) { ent_set_terrain(slot, 6, deg); }
+fn ent_terrain_sand(slot: int): int { return ent_terrain(slot, 7); }
+fn ent_set_terrain_sand(slot: int, pct: int) { ent_set_terrain(slot, 7, pct); }
+fn ent_terrain_snow(slot: int): int { return ent_terrain(slot, 8); }
+fn ent_set_terrain_snow(slot: int, pct: int) { ent_set_terrain(slot, 8, pct); }
+fn ent_terrain_dirt(slot: int): int { return ent_terrain(slot, 9); }
+fn ent_set_terrain_dirt(slot: int, v: int) { ent_set_terrain(slot, 9, v); }
+fn ent_terrain_tile(slot: int): int { return ent_terrain(slot, 10); }
+fn ent_set_terrain_tile(slot: int, m: int) { ent_set_terrain(slot, 10, m); }
+fn ent_terrain_detail(slot: int): int { return ent_terrain(slot, 0); }
+fn ent_set_terrain_detail(slot: int, v: int) { ent_set_terrain(slot, 0, v); }
+/* Layer 0 grass, 1 dirt, 2 rock, 3 sand, 4 snow: a picture ("" = built in). */
+fn ent_terrain_tex(slot: int, layer: int): string { let s: string = ""; inline_cpp! { s = engine_entity_terrain_tex(slot, layer); } return s; }
+fn ent_set_terrain_tex(slot: int, layer: int, path: string) { inline_cpp! { engine_entity_set_terrain_tex(slot, layer, path.c_str()); } }
+/* New hills from the settings above (clears paint). */
+fn terrain_generate(slot: int) { inline_cpp! { engine_terrain_generate(slot); } }
+/* Ground y (scene px) under x, z on this terrain; -1000000000 off it. */
+fn terrain_height_at(slot: int, x: float, z: float): float { let r: float = 0.0; inline_cpp! { r = engine_terrain_height_at(slot, x, z); } return r; }
+/* The first terrain under x, z (-1 = none); terrain_height_at gives its ground. */
+fn terrain_find(x: float, z: float): int { let r: int = 0; inline_cpp! { r = engine_terrain_find(x, z, nullptr); } return r; }
+/* Sculpt or paint at scene x, z: tool 0 raise, 1 lower, 2 smooth, 3 flatten,
+   4 noise, 5 erode, 6 path, 10..14 paint grass, dirt, rock, sand, snow,
+   15 back to the rules. radius px, strength 0..100 per call. */
+fn terrain_brush(slot: int, tool: int, x: float, z: float, radius: float, strength: int): int {
+    let r: int = 0; inline_cpp! { r = engine_terrain_brush_at(slot, tool, x, z, radius, strength); } return r;
+}
+/* Start a new stroke (flatten and path pick their height again). */
+fn terrain_stroke(slot: int) { inline_cpp! { engine_terrain_stroke(slot); } }
+/* Paint one layer everywhere; -1 clears the paint back to the rules. */
+fn terrain_fill(slot: int, layer: int) { inline_cpp! { engine_terrain_fill(slot, layer); } }
+fn terrain_copy(dst: int, src: int) { inline_cpp! { engine_entity_terrain_copy(dst, src); } }
+fn terrain_hit(slot: int, mx: int, my: int): int { let r: int = 0; inline_cpp! { r = engine_terrain_hit(slot, mx, my); } return r; }
+fn terrain_brush_px(slot: int, mx: int, my: int, tool: int, radius_m: float, strength: int): int {
+    let r: int = 0; inline_cpp! { r = engine_terrain_brush(slot, mx, my, tool, radius_m, strength); } return r;
+}
 
 /* Grass and rocks on the top of a cube or cylinder (Filament). All 0..100. */
 fn ent_scatter_get(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_scatter(slot, which); } return r; }

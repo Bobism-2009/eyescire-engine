@@ -992,6 +992,35 @@ EYESCIRE_API const char* engine_entity_trail_target(int slot);
 EYESCIRE_API void engine_entity_set_trail_target(int slot, const char* name);
 EYESCIRE_API void engine_entity_trail_clear(int slot);
 EYESCIRE_API void engine_entity_trail_preset(int slot, int preset);
+/* Terrain (Filament): a height grid over its box (width x depth, height =
+   the tallest hill), saved with the scene. which: 0 detail (0..3 = 65, 129,
+   257, 513 points a side; resamples), 1 seed, 2 style (0 hills, 1 mountains,
+   2 plateaus, 3 valleys, 4 island, 5 flat), 3 roughness, 4 feature size,
+   5 erosion (0..100; these four are used by generate), 6 rock above this
+   slope (degrees), 7 sand below this height %, 8 snow above this height %
+   (100 = none), 9 dirt patches, 10 layer picture size in meters. Layers:
+   0 grass, 1 dirt, 2 rock, 3 sand, 4 snow; a texture path replaces the
+   built-in look of a layer ("" = built in). generate makes new hills and
+   clears the paint. height_at gives the ground's scene y under scene x, z
+   (-1e9 off the terrain); find gives the first terrain there. brush_at is
+   one dab at scene x, z (radius px, strength 0..100), tool 0 raise, 1 lower,
+   2 smooth, 3 flatten, 4 noise, 5 erode, 6 path, 10..14 paint a layer,
+   15 paint back to the rules; call stroke first so flatten and path pick
+   their height anew. fill paints one layer everywhere (-1 = clear paint).
+   hit / brush: the same under a pixel of the editor view (radius meters). */
+EYESCIRE_API int  engine_entity_terrain(int slot, int which);
+EYESCIRE_API void engine_entity_set_terrain(int slot, int which, int v);
+EYESCIRE_API const char* engine_entity_terrain_tex(int slot, int layer);
+EYESCIRE_API void engine_entity_set_terrain_tex(int slot, int layer, const char* path);
+EYESCIRE_API void engine_terrain_generate(int slot);
+EYESCIRE_API double engine_terrain_height_at(int slot, double x, double z);
+EYESCIRE_API int  engine_terrain_find(double x, double z, double* y);
+EYESCIRE_API void engine_terrain_stroke(int slot);
+EYESCIRE_API int  engine_terrain_brush_at(int slot, int tool, double x, double z, double radius, int strength);
+EYESCIRE_API void engine_terrain_fill(int slot, int layer);
+EYESCIRE_API void engine_entity_terrain_copy(int dst, int src);
+EYESCIRE_API int  engine_terrain_hit(int slot, int x, int y);
+EYESCIRE_API int  engine_terrain_brush(int slot, int x, int y, int tool, double radius_m, int strength);
 /* Scene shadows (Filament): which = 0 softness (0..400, 100 = natural),
    1 distance in meters (10..2000; shadows fade out before it), 2 contact
    shadows (0/1), 3 contact reach in cm (5..300). Saved with the scene. */

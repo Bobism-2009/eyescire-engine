@@ -428,6 +428,16 @@ static std::string entity_to_json(int s, bool full = false) {
         o += buf;
         o += ",\"trail_target\":" + jesc(e.trailTarget);
     }
+    if (full || e.kind == "terrain") {
+        std::snprintf(buf, sizeof(buf),
+            ",\"terrain_detail\":%d,\"terrain_points\":%d,\"terrain_seed\":%d,\"terrain_style\":%d,"
+            "\"terrain_rough\":%d,\"terrain_scale\":%d,\"terrain_erode\":%d,\"terrain_rock_slope\":%d,"
+            "\"terrain_sand\":%d,\"terrain_snow\":%d,\"terrain_dirt\":%d,\"terrain_tile\":%d",
+            e.terrDetail, e.terrN, e.terrSeed, e.terrStyle, e.terrRough, e.terrScale, e.terrErode,
+            e.terrRockSlope, e.terrSandLevel, e.terrSnowLevel, e.terrDirt, e.terrTile);
+        o += buf;
+        for (int l = 0; l < 5; ++l) o += ",\"terrain_tex" + std::to_string(l) + "\":" + jesc(e.terrTex[l]);
+    }
     if (full || e.kind == "light_directional" || e.kind == "light_point" || e.kind == "light_spot") {
         std::snprintf(buf, sizeof(buf), ",\"light_shadow\":%d,\"light_soft\":%d", e.lightShadow, e.lightSoft);
         o += buf;
@@ -591,6 +601,33 @@ static void apply_entity_props(int s, const std::string& req) {
             if (jget_int(req, kTrailKeys[t], iv)) engine_entity_set_trail(s, t, iv);
         if (jget_str(req, "trail_target", sv)) engine_entity_set_trail_target(s, sv.c_str());
         if (jget_int(req, "trail_clear", iv) && iv) engine_entity_trail_clear(s);
+    }
+    /* Terrain: settings, then generate, sculpt and paint on top */
+    {
+        static const char* kTerrKeys[] = {
+            "terrain_detail", "terrain_seed", "terrain_style", "terrain_rough", "terrain_scale",
+            "terrain_erode", "terrain_rock_slope", "terrain_sand", "terrain_snow", "terrain_dirt", "terrain_tile"
+        };
+        for (int t = 0; t < 11; ++t)
+            if (t != 0 && jget_int(req, kTerrKeys[t], iv)) engine_entity_set_terrain(s, t, iv);
+        for (int l = 0; l < 5; ++l)
+            if (jget_str(req, ("terrain_tex" + std::to_string(l)).c_str(), sv)) engine_entity_set_terrain_tex(s, l, sv.c_str());
+        if (jget_int(req, "terrain_generate", iv) && iv) engine_terrain_generate(s);
+        if (jget_int(req, "terrain_detail", iv)) engine_entity_set_terrain(s, 0, iv);
+        if (jget_int(req, "terrain_fill", iv)) engine_terrain_fill(s, iv);
+        /* "tool,x,z,radius,strength;..." in scene px; one stroke */
+        if (jget_str(req, "terrain_brush", sv) && !sv.empty()) {
+            engine_terrain_stroke(s);
+            size_t p0 = 0;
+            while (p0 < sv.size()) {
+                size_t p1 = sv.find(';', p0);
+                if (p1 == std::string::npos) p1 = sv.size();
+                double v[5] = { 0, 0, 0, 64, 50 };
+                int n = std::sscanf(sv.substr(p0, p1 - p0).c_str(), "%lf,%lf,%lf,%lf,%lf", &v[0], &v[1], &v[2], &v[3], &v[4]);
+                if (n >= 3) engine_terrain_brush_at(s, (int)v[0], v[1], v[2], v[3], (int)v[4]);
+                p0 = p1 + 1;
+            }
+        }
     }
     if (jget_int(req, "gi_strength", iv))    engine_entity_set_gi(s, 0, iv);
     if (jget_int(req, "gi_live", iv))        engine_entity_set_gi(s, 1, iv);
@@ -786,7 +823,16 @@ static std::string handle_request(const std::string& req) {
     if (cmd == "get_entity") {
         int s = resolve_slot(req);
         if (s < 0) return "{\"ok\":false,\"error\":\"entity not found\"}";
-        return "{\"ok\":true,\"entity\":" + entity_to_json(s, true) + "}";
+        std::string j = entity_to_json(s, true);
+        int px = 0, pz = 0;
+        if (jget_int(req, "probe_x", px) && jget_int(req, "probe_z", pz) && !j.empty()) {
+            /* ground height of a terrain under scene x, z */
+            double gy = engine_terrain_height_at(s, px, pz);
+            char gb[64];
+            std::snprintf(gb, sizeof(gb), ",\"ground_y\":%.2f", gy);
+            j.insert(j.size() - 1, gb);
+        }
+        return "{\"ok\":true,\"entity\":" + j + "}";
     }
 
     if (cmd == "create_entity") {

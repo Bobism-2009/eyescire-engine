@@ -1490,6 +1490,7 @@ void refl_shutdown() {
 #include "filament_gi.inl"
 #include "filament_vfog.inl"
 #include "filament_trail.inl"
+#include "filament_terrain.inl"
 
 } // namespace
 
@@ -1688,6 +1689,7 @@ extern "C" void fb_shutdown(void) {
         tree_shutdown();
         fog_shutdown();
         trail_shutdown();
+        terrain_shutdown();
         gi_shutdown();
         for (auto& kv : A->models) destroy_mesh(kv.second);
         A->models.clear();
@@ -1734,6 +1736,7 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     destroy_frame();
     ++A->frameNo;
     scatter_gc();
+    terrain_gc();
     tree_gc();
     g_fog.on = false;
     g_fog.volCount = 0;
@@ -1989,7 +1992,7 @@ extern "C" void fb_tree(int id, const float xform[16], const float p[8]) {
 extern "C" void fb_forest(int id, const float xform[16], const float* inst, int n, int rev) {
     if (!A || !A->engine || !xform) return;
     if (n > 0 && !inst) return;
-    tree_forest(id, xform, inst, n, rev);
+    tree_forest(id, xform, inst, n, rev, 6);
 }
 
 /* Volumetric fog for this frame; see fb_vfog in filament_bridge.h. */
@@ -2003,6 +2006,19 @@ extern "C" void fb_vfog(const float* p, int n) {
 extern "C" void fb_trail(const float* pos, const float* nrm, const float* rgba, int count,
                          int lit, float glow, float additive) {
     trail_submit(pos, nrm, rgba, count, lit, glow, additive);
+}
+
+extern "C" void fb_terrain(int id, const float xform[16], const float* heights, int n, int rev,
+                           const unsigned char* splat, int splat_rev, const float p[8],
+                           const unsigned char* const* layer_rgb, const int* layer_wh) {
+    if (!A || !A->engine || !xform || !heights || !p || n < 3) return;
+    terrain_submit(id, xform, heights, n, rev, splat, splat_rev, p, layer_rgb, layer_wh);
+}
+
+extern "C" void fb_forest2(int id, const float xform[16], const float* inst, int n, int rev) {
+    if (!A || !A->engine || !xform) return;
+    if (n > 0 && !inst) return;
+    tree_forest(id, xform, inst, n, rev, 7);
 }
 
 extern "C" void fb_fog_volume(const float xform[16], float r, float g, float b, float density, float edge) {

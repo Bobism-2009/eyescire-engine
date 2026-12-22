@@ -403,6 +403,46 @@ the Inspector.
     `ent_set_trail_target`, `ent_trail_clear` (and the matching getters).
     MCP: create kind `trail3d`, and the `trail_*` fields of `update_entity`
     (`trail_preset`, `trail_clear` and the settings above).
+- **Terrain** (Filament only). Hills, mountains and valleys over a large box
+  (100 x 100 m to start; the box height is the tallest hill). It is solid
+  for physics, and the FPS player walks on it.
+  - Create > 3D Object > Nature > Terrain. It starts as generated hills with
+    grass on them.
+  - Inspector > Terrain > Generate: **Style** (Hills, Mountains, Plateaus,
+    Valleys, Island, Flat), **Roughness**, **Hill size**, **Erosion** (water
+    cut gullies), **New seed** and **Generate**. Generating replaces the
+    hills and clears the paint.
+  - **Sculpt & paint**: pick a tool, then drag on the ground in the 3D view.
+    Raise, Lower, Smooth, Flatten (holds the height where the stroke
+    started), Noise, Erode and Path (a smooth track that follows the land).
+    Shift smooths and Ctrl turns Raise into Lower. Paint Grass, Dirt, Rock,
+    Sand or Snow, or Auto to go back to the rules. **Brush size** (meters)
+    and **Strength**.
+  - **Ground rules** cover the terrain until you paint: rock on slopes
+    steeper than **Rock slope**, sand below **Sand below**, snow above
+    **Snow above**, and **Dirt** patches in the grass. Layers meet with a
+    natural, broken edge.
+  - **Layer pictures**: give any layer your own picture in place of its
+    built-in look. **Picture size** is how many meters one copy covers;
+    cliffs take the picture from the side, so it does not stretch.
+  - **Detail**: 65, 129, 257 or 513 points a side. Far parts of the terrain
+    draw with fewer triangles, so even 513 stays quick.
+  - Inspector > Grass, rocks, trees: grass grows on grass and dirt, rocks
+    and trees on the ground (no trees on steep slopes); paint and density
+    work as on a cube's top.
+  - Heights, paint and settings are saved with the scene; undo and
+    duplicate keep them.
+  - Scripts: `terrain_generate`, `terrain_height_at` (the ground's y under
+    an x, z), `terrain_find`, `terrain_brush` and `terrain_stroke` (sculpt or
+    paint from a script), `terrain_fill`, `ent_set_terrain_style`,
+    `ent_set_terrain_seed`, `ent_set_terrain_rough`, `ent_set_terrain_scale`,
+    `ent_set_terrain_erode`, `ent_set_terrain_rock_slope`,
+    `ent_set_terrain_sand`, `ent_set_terrain_snow`, `ent_set_terrain_dirt`,
+    `ent_set_terrain_tile`, `ent_set_terrain_detail`, `ent_set_terrain_tex`
+    (and the matching getters). MCP: create kind `terrain`; the `terrain_*`
+    fields of `update_entity`, including `terrain_generate`, `terrain_fill`
+    and `terrain_brush` (dabs as `tool,x,z,radius,strength;...`); and
+    `probe_x` / `probe_z` on `get_entity` to read the ground height.
 
 ## Scripting
 

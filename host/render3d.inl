@@ -2645,8 +2645,60 @@ static float ray_capsule_t(V3 o, V3 d, float hy, float R) {
     return best < 1e29f ? best : -1.f;
 }
 
+/* Nearest hit of a world-space ray on a terrain's ground, or < 0: steps
+   through its box, then narrows the crossing down. */
+static float ray_terrain(const Entity& e, V3 o, V3 dir) {
+    if (!terr_ok(e)) return -1;
+    float w = (float)e.w, h = (float)e.h, d = (float)terr_depth(e);
+    if (w <= 0 || d <= 0) return -1;
+    float bmin[3] = { e.x * kUnit, -(e.y + h) * kUnit, -(e.z + d) * kUnit };
+    float bmax[3] = { (e.x + w) * kUnit, -e.y * kUnit + 0.01f, -e.z * kUnit };
+    const float po[3] = { o.x, o.y, o.z }, pd[3] = { dir.x, dir.y, dir.z };
+    float t0 = 0, t1 = 1e30f;
+    for (int k = 0; k < 3; ++k) {
+        if (std::fabs(pd[k]) < 1e-9f) {
+            if (po[k] < bmin[k] || po[k] > bmax[k]) return -1;
+            continue;
+        }
+        float ta = (bmin[k] - po[k]) / pd[k], tb = (bmax[k] - po[k]) / pd[k];
+        if (ta > tb) std::swap(ta, tb);
+        t0 = std::max(t0, ta);
+        t1 = std::min(t1, tb);
+        if (t0 > t1) return -1;
+    }
+    float base = -(e.y + h) * kUnit, hk = h * kUnit;
+    auto above = [&](float t) {
+        V3 p = o + dir * t;
+        float u = std::clamp((p.x / kUnit - e.x) / w, 0.f, 1.f);
+        float v = std::clamp((-p.z / kUnit - e.z) / d, 0.f, 1.f);
+        return p.y - (base + terr_h01(e, u, v) * hk);
+    };
+    float cell = std::min(w, d) / (float)(e.terrN - 1) * kUnit;
+    float len = std::sqrt(dot(dir, dir));
+    float step = std::max(cell * 0.5f / std::max(len, 1e-6f), (t1 - t0) / 4000.f);
+    float pt = t0, pv = above(t0);
+    if (pv <= 0) return t0 > 0 ? t0 : -1;
+    for (float t = t0 + step; ; t += step) {
+        bool last = t >= t1;
+        if (last) t = t1;
+        float v = above(t);
+        if (v <= 0) {
+            float a = pt, b = t;
+            for (int i = 0; i < 20; ++i) {
+                float m = (a + b) * 0.5f;
+                if (above(m) > 0) a = m; else b = m;
+            }
+            return b;
+        }
+        pt = t; pv = v;
+        if (last) break;
+    }
+    return -1;
+}
+
 /* Nearest hit of a world-space ray on an entity's shape, or < 0. */
 static float ray_entity(const Entity& e, V3 o, V3 dir) {
+    if (e.kind == "terrain") return ray_terrain(e, o, dir);
     float w = (float)e.w, h = (float)e.h, d = (float)depth_of(e);
     if (w <= 0 || h <= 0) return -1;
     V3 c = v3((e.x + w * 0.5f) * kUnit, -(e.y + h * 0.5f) * kUnit, -(e.z + d * 0.5f) * kUnit);
@@ -2824,6 +2876,10 @@ extern "C" void engine_r3d_view_hold(int slot) { r3d::g_viewSlot = slot; }
 static void draw_entity_mesh(const Entity& e, int s, int pickable) {
     using namespace r3d;
     if (pickable) g_drawn.push_back(s);
+    if (e.kind == "terrain") {   /* Filament only; no tint copy of its heights */
+        if (g_useFilament) fil_entity(e, s, 0, 0, 0, 0);
+        return;
+    }
     Entity tinted = e;
     env_tint_rgb(tinted.r, tinted.g, tinted.b);
     if (g_useFilament) { fil_entity(tinted, s, 0, 0, 0, 0); return; }
@@ -3562,17 +3618,24 @@ static bool scatter_ray_hit(int slot, int x, int y, float& a, float& b, float& h
     using namespace r3d;
     if (!C.valid || slot < 0 || slot >= (int)g.entities.size() || !g.entities[slot].active) return false;
     float sf[16];
-    if (!scatter_frame(g.entities[slot], sf)) return false;
+    const Entity& se = g.entities[slot];
+    if (!scatter_frame(se, sf)) return false;
     V3 ax = v3(sf[0], sf[1], sf[2]), ay = v3(sf[4], sf[5], sf[6]);
     V3 n = v3(sf[8], sf[9], sf[10]), o = v3(sf[12], sf[13], sf[14]);
     hx = std::sqrt(dot(ax, ax));
     hy = std::sqrt(dot(ay, ay));
     if (hx < 1e-4f || hy < 1e-4f) return false;
     V3 dir = pixel_ray(x, y);
-    float den = dot(dir, n);
-    if (std::fabs(den) < 1e-5f) return false;
-    float t = dot(o - C.eye, n) / den;
-    if (t <= 0) return false;
+    float t;
+    if (se.kind == "terrain") {
+        t = ray_terrain(se, C.eye, dir);   /* on the ground, not its base */
+        if (t <= 0) return false;
+    } else {
+        float den = dot(dir, n);
+        if (std::fabs(den) < 1e-5f) return false;
+        t = dot(o - C.eye, n) / den;
+        if (t <= 0) return false;
+    }
     V3 hit = C.eye + dir * t;
     V3 d = hit - o;
     a = dot(d, ax) / hx;
@@ -3619,6 +3682,30 @@ extern "C" int engine_scatter_paint(int slot, int x, int y, int layer, int add, 
     return 1;
 }
 
+/* ---- Terrain sculpting (editor) ---- */
+
+/* 1 when the mouse is over the terrain's ground (hit in r3d_hx/hy/hz). */
+extern "C" int engine_terrain_hit(int slot, int x, int y) {
+    using namespace r3d;
+    if (!C.valid || slot < 0 || slot >= (int)g.entities.size()) return 0;
+    const Entity& e = g.entities[slot];
+    if (!e.active || e.kind != "terrain") return 0;
+    V3 dir = pixel_ray(x, y);
+    float t = ray_terrain(e, C.eye, dir);
+    if (t <= 0) return 0;
+    V3 hit = C.eye + dir * t;
+    g_hx = hit.x / kUnit;
+    g_hy = -hit.y / kUnit;
+    g_hz = -hit.z / kUnit;
+    return 1;
+}
+
+/* One sculpt or paint dab under pixel (x, y); radius in metres. */
+extern "C" int engine_terrain_brush(int slot, int x, int y, int tool, double radius_m, int strength) {
+    if (!engine_terrain_hit(slot, x, y)) return 0;
+    return engine_terrain_brush_at(slot, tool, r3d::g_hx, r3d::g_hz, radius_m * 32.0, strength);
+}
+
 /* Trunks of every forest that is on (see eyescire_forest_trunks in
    engine.cpp): centre x, y, z in scene px, radius and half height in px. */
 void eyescire_forest_trunks(std::vector<float>& out) {
@@ -3635,12 +3722,14 @@ void eyescire_forest_trunks(std::vector<float>& out) {
         if (hx < 1e-4f || hy < 1e-4f) continue;
         V3 ex = ax * (1.f / hx), ey = ay * (1.f / hy);
         const ForestLayout& L = forest_layout(e, hx, hy, e.kind == "cylinder");
+        bool lifted = L.lift.size() * 6 == L.inst.size();
         for (size_t i = 0; i + 5 < L.inst.size(); i += 6) {
             int sp = (int)L.inst[i + 4];
             if (sp < 0 || sp > 2) continue;
             float sc = L.inst[i + 2];
             float hh = std::min(kTreeNatH[sp] * sc * 0.35f, 4.f);
-            V3 c = o + ex * L.inst[i] + ey * L.inst[i + 1] + n * hh;
+            float up = lifted ? L.lift[i / 6] : 0.f;
+            V3 c = o + ex * L.inst[i] + ey * L.inst[i + 1] + n * (hh + up);
             out.insert(out.end(), { c.x / kUnit, -c.y / kUnit, -c.z / kUnit,
                                     kTreeTrunkR[sp] * sc / kUnit, hh / kUnit });
         }

@@ -333,13 +333,27 @@ static bool fil_shape(const Entity& e, float* shape, int* kind, const Model** mo
 }
 
 /* Kinds whose top face can carry grass and rocks. */
-static bool scatter_kind(const Entity& e) { return e.kind == "cube" || e.kind == "cylinder"; }
+static bool scatter_kind(const Entity& e) { return e.kind == "cube" || e.kind == "cylinder" || e.kind == "terrain"; }
 
 /* The top face of a cube or cylinder as the square -1..1 (local x across,
    local y into the scene, +z up), lifted a hair so grass roots do not
    flicker against the face. */
 static bool scatter_frame(const Entity& e, float* out) {
     if (!scatter_kind(e)) return false;
+    if (e.kind == "terrain") {
+        /* a terrain's base (height 0), not rotated; grass and rocks are
+           lifted onto the ground from its heights */
+        float d = (float)terr_depth(e);
+        for (int i = 0; i < 16; ++i) out[i] = 0.f;
+        out[0] = e.w * 0.5f * kUnit;
+        out[6] = -d * 0.5f * kUnit;
+        out[9] = 1.f;
+        out[12] = (e.x + e.w * 0.5f) * kUnit;
+        out[13] = -(float)(e.y + e.h) * kUnit + 0.002f;
+        out[14] = -(e.z + d * 0.5f) * kUnit;
+        out[15] = 1.f;
+        return true;
+    }
     float shape[16];
     int kind = 1;
     const Model* model = nullptr;
@@ -357,6 +371,38 @@ static bool scatter_frame(const Entity& e, float* out) {
     return true;
 }
 
+/* A terrain's grass and rock mask: what was painted, times where the ground
+   lets grass grow (none on rock, sand or snow). */
+struct FilTerrMask { int scatterRev = -1, splatRev = -1, rev = 0; std::vector<uint8_t> m; };
+static std::unordered_map<int, FilTerrMask> g_filTerrMask;
+static int g_filTerrMaskSeq = 1 << 24;
+
+static const FilTerrMask& fil_terr_mask(const Entity& e) {
+    FilTerrMask& c = g_filTerrMask[e.id];
+    if (c.scatterRev == e.scatterRev && c.splatRev == e.terrSplatRev && !c.m.empty()) return c;
+    c.scatterRev = e.scatterRev;
+    c.splatRev = e.terrSplatRev;
+    c.rev = ++g_filTerrMaskSeq;
+    const int N = kScatterMask;
+    const std::vector<uint8_t>& sp = terr_splat_cached(e);
+    bool painted = e.scatterMask.size() == (size_t)N * N * 2;
+    c.m.assign((size_t)N * N * 2, 255);
+    int TN = e.terrN;
+    for (int j = 0; j < N; ++j)
+        for (int i = 0; i < N; ++i) {
+            float u = (i + 0.5f) / N, v = (j + 0.5f) / N;
+            int ti = std::clamp((int)std::lround(u * (TN - 1)), 0, TN - 1), tj = std::clamp((int)std::lround(v * (TN - 1)), 0, TN - 1);
+            const uint8_t* w = &sp[((size_t)tj * TN + ti) * 8];
+            float grass = std::clamp((w[0] + 0.35f * w[1]) / 255.f, 0.f, 1.f);
+            float rocks = std::clamp(1.f - (w[3] * 0.8f + w[4]) / 255.f, 0.f, 1.f);
+            size_t k = ((size_t)j * N + i) * 2;
+            float pg = painted ? e.scatterMask[k] / 255.f : 1.f, pr = painted ? e.scatterMask[k + 1] / 255.f : 1.f;
+            c.m[k] = (uint8_t)std::lround(pg * grass * 255.f);
+            c.m[k + 1] = (uint8_t)std::lround(pr * rocks * 255.f);
+        }
+    return c;
+}
+
 static void fil_scatter(const Entity& e) {
     if (!p_fb_scatter || !e.scatterOn) return;
     float sf[16];
@@ -372,14 +418,66 @@ static void fil_scatter(const Entity& e) {
         0.f,
     };
     bool painted = e.scatterMask.size() == (size_t)kScatterMask * kScatterMask * 2;
-    p_fb_scatter(e.id, sf, painted ? e.scatterMask.data() : nullptr,
-                 painted ? kScatterMask : 0, painted ? kScatterMask : 0, e.scatterRev, p);
+    if (terr_ok(e)) {
+        const FilTerrMask& tm = fil_terr_mask(e);
+        p_fb_scatter(e.id, sf, tm.m.data(), kScatterMask, kScatterMask, tm.rev, p);
+    } else {
+        p_fb_scatter(e.id, sf, painted ? e.scatterMask.data() : nullptr,
+                     painted ? kScatterMask : 0, painted ? kScatterMask : 0, e.scatterRev, p);
+    }
     if (p_fb_forest && (e.forestTrees > 0 || e.forestBushes > 0)) {
         float hx = std::sqrt(sf[0] * sf[0] + sf[1] * sf[1] + sf[2] * sf[2]);
         float hy = std::sqrt(sf[4] * sf[4] + sf[5] * sf[5] + sf[6] * sf[6]);
         const ForestLayout& L = forest_layout(e, hx, hy, e.kind == "cylinder");
-        if (!L.inst.empty()) p_fb_forest(e.id, sf, L.inst.data(), (int)(L.inst.size() / 6), L.rev);
+        if (!L.inst.empty()) {
+            if (terr_ok(e) && p_fb_forest2 && L.lift.size() * 6 == L.inst.size()) {
+                /* with each tree's ground height */
+                static std::vector<float> in7;
+                size_t n = L.lift.size();
+                in7.resize(n * 7);
+                for (size_t i = 0; i < n; ++i) {
+                    for (int k = 0; k < 6; ++k) in7[i * 7 + k] = L.inst[i * 6 + k];
+                    in7[i * 7 + 6] = L.lift[i];
+                }
+                p_fb_forest2(e.id, sf, in7.data(), (int)n, L.rev);
+            } else {
+                p_fb_forest(e.id, sf, L.inst.data(), (int)(L.inst.size() / 6), L.rev);
+            }
+        }
     }
+}
+
+/* A terrain: its heights (world units above the base), layer weights and
+   layer images, to the renderer. */
+struct FilTerrHeights { int rev = -1; std::vector<float> h; };
+static std::unordered_map<int, FilTerrHeights> g_filTerrH;
+struct FilTerrTex { MapImg img; int tries = 0; };
+static std::unordered_map<std::string, FilTerrTex> g_filTerrTex;
+
+static void fil_terrain(const Entity& e) {
+    if (!p_fb_terrain || !terr_ok(e)) return;
+    int N = e.terrN;
+    FilTerrHeights& H = g_filTerrH[e.id];
+    if (H.rev != e.terrRev || H.h.size() != (size_t)N * N) {
+        H.rev = e.terrRev;
+        H.h.resize((size_t)N * N);
+        float k = e.h * kUnit / 65535.f;
+        for (size_t i = 0; i < H.h.size(); ++i) H.h[i] = e.terrH[i] * k;
+    }
+    const std::vector<uint8_t>& sp = terr_splat_cached(e);
+    const unsigned char* tex[5] = {};
+    int wh[10] = {};
+    for (int l = 0; l < 5; ++l) {
+        if (e.terrTex[l].empty()) continue;
+        FilTerrTex& t = g_filTerrTex[e.terrTex[l]];
+        if (t.img.w <= 0 && t.tries < 3) { ++t.tries; ent_load_map_path(e.terrTex[l], t.img); }
+        if (t.img.w > 0) { tex[l] = t.img.rgb.data(); wh[l * 2] = t.img.w; wh[l * 2 + 1] = t.img.h; }
+    }
+    float d = (float)terr_depth(e);
+    float xf[16] = { 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,
+                     e.x * kUnit, -(float)(e.y + e.h) * kUnit, -(float)e.z * kUnit, 1 };
+    float p[8] = { e.w * kUnit, d * kUnit, e.h * kUnit, (float)e.terrTile, 0, 0, 0, 0 };
+    p_fb_terrain(e.id, xf, H.h.data(), N, e.terrRev, sp.data(), e.terrSplatRev, p, tex, wh);
 }
 
 /* A tree object: its box, ground to top, and the tree's settings. */
@@ -637,6 +735,14 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
     if (!p_fb_prim || !p_fb_model || !p_fb_tris) return;
     if (e.kind == "light_probe_volume" || e.kind == "fog_volume" || e.kind == "trail3d") return;   /* the editor draws a marker */
     if (e.kind == "tree") { if (!outline) fil_tree(e); return; }
+    if (e.kind == "terrain") {
+        if (!outline) {
+            if (!terr_ok(e)) terr_generate(g.entities[slot]);
+            fil_terrain(e);
+            fil_scatter(e);
+        }
+        return;
+    }
     float shape[16];
     int kind = 1;
     const Model* model = nullptr;

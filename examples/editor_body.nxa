@@ -4903,7 +4903,7 @@ let scatter_stroke: int = 0;        /* 1 while the left button paints */
 
 fn scatter_surface_kind(s: int): int {
     let k: string = ent_kind(s);
-    if (k == "cube" || k == "cylinder") return 1;
+    if (k == "cube" || k == "cylinder" || k == "terrain") return 1;
     return 0;
 }
 
@@ -4943,6 +4943,10 @@ fn scatter_brush_ring() {
     let rad: float = scatter_brush_size * 1.0;
     let ac: Color = col_accent();
     if (scatter_brush_erase == 1) ac = rgb(230, 90, 80);
+    if (ent_kind(scatter_paint_slot) == "terrain") {
+        terrain_ring(scatter_paint_slot, cx, cz, rad, ac);
+        return;
+    }
     let i: int = 0;
     while (i < 48) {
         let a0: float = i * 7.5;          /* degrees */
@@ -4951,6 +4955,297 @@ fn scatter_brush_ring() {
                       cx + m3_cos(a1) * rad, cy, cz + m3_sin(a1) * rad, ac.r, ac.g, ac.b, 230);
         i = i + 1;
     }
+}
+
+/* A brush ring laid over a terrain's ground; cx, cz, rad in world units. */
+fn terrain_ring(s: int, cx: float, cz: float, rad: float, ac: Color) {
+    let i: int = 0;
+    let px: float = 0.0;
+    let py: float = 0.0;
+    let pz: float = 0.0;
+    while (i <= 64) {
+        let a: float = i * 5.625;
+        let x: float = cx + m3_cos(a) * rad;
+        let z: float = cz + m3_sin(a) * rad;
+        let gy: float = terrain_height_at(s, x / V3_UNIT, 0.0 - z / V3_UNIT);
+        let y: float = 0.0;
+        if (gy > -100000000.0) y = 0.06 - gy * V3_UNIT;
+        else y = 0.06 - r3d_hy() * V3_UNIT;
+        if (i > 0) r3d_line_over(px, py, pz, x, y, z, ac.r, ac.g, ac.b, 230);
+        px = x; py = y; pz = z;
+        i = i + 1;
+    }
+}
+
+/* Terrain brush: sculpts or paints the selected terrain. */
+let terr_brush_on: int = 0;         /* 1 = left-drag in the 3D view uses it */
+let terr_brush_slot: int = -1;
+let terr_brush_tool: int = 0;       /* 0 raise .. 6 path, 10..14 paint, 15 auto */
+let terr_brush_size: int = 6;       /* radius, meters */
+let terr_brush_strength: int = 50;
+let terr_stroke: int = 0;
+
+fn terr_brush_live(): int {
+    if (terr_brush_on == 0) return 0;
+    let s: int = terr_brush_slot;
+    if (s < 0 || ent_active(s) == 0 || ent_selected(s) == 0 || sel_count() != 1 || ent_kind(s) != "terrain") {
+        terr_brush_on = 0;
+        terr_stroke = 0;
+        return 0;
+    }
+    if (viewport_mode == "play") return 0;
+    return 1;
+}
+
+/* Shift smooths; Ctrl turns raise into lower (and back). */
+fn terr_brush_tool_now(): int {
+    let t: int = terr_brush_tool;
+    if (t >= 10) return t;
+    if (shift_held()) return 2;
+    if (ctrl_held()) {
+        if (t == 0) return 1;
+        if (t == 1) return 0;
+    }
+    return t;
+}
+
+fn terr_brush_ring() {
+    if (terr_brush_live() == 0) return;
+    let v: Rect = viewport_rect();
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (point_in_rect(mx, my, v) == false) return;
+    if (terrain_hit(terr_brush_slot, mx, my) == 0) return;
+    let ac: Color = col_accent();
+    let t: int = terr_brush_tool_now();
+    if (t == 1) ac = rgb(230, 90, 80);
+    if (t == 2) ac = rgb(120, 200, 255);
+    if (t >= 10) ac = rgb(250, 210, 90);
+    terrain_ring(terr_brush_slot, r3d_hx() * V3_UNIT, 0.0 - r3d_hz() * V3_UNIT, terr_brush_size * 1.0, ac);
+    /* a smaller inner ring: where the brush is at full strength */
+    terrain_ring(terr_brush_slot, r3d_hx() * V3_UNIT, 0.0 - r3d_hz() * V3_UNIT, terr_brush_size * 0.45, ac);
+}
+
+/* Left button in the 3D view while the brush is on. 1 = it took the click. */
+fn terr_brush_input(mx: int, my: int): int {
+    if (terr_stroke == 1) {
+        if (mouse_down(MOUSE_LEFT)) {
+            if (terr_brush_live() == 1)
+                terrain_brush_px(terr_brush_slot, mx, my, terr_brush_tool_now(), terr_brush_size * 1.0, terr_brush_strength);
+        } else {
+            terr_stroke = 0;
+        }
+        return 1;
+    }
+    if (terr_brush_live() == 0) return 0;
+    if (mouse_pressed(MOUSE_LEFT) == false || alt_held()) return 0;
+    if (terrain_hit(terr_brush_slot, mx, my) == 0) {
+        if (view3d_pick(mx, my) == terr_brush_slot) return 1;
+        return 0;
+    }
+    undo_save_modify(terr_brush_slot);
+    terrain_stroke(terr_brush_slot);
+    terr_stroke = 1;
+    terrain_brush_px(terr_brush_slot, mx, my, terr_brush_tool_now(), terr_brush_size * 1.0, terr_brush_strength);
+    return 1;
+}
+
+fn insp_terr_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int,
+                 lo: int, hi: int, def: int, unit: string): int {
+    draw_text(x, th_text_y(yy, 28), label, col_text_main());
+    let tx: int = x + 92;
+    let tw: int = w - 92 - 64;
+    if (tw < 40) tw = 40;
+    let v: int = ent_terrain(s, which);
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = ui_hslider(id, tx, yy, tw, v, lo, hi, def, 1);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_set_terrain(s, which, nv);
+        v = ent_terrain(s, which);
+    }
+    draw_text_right(x + w - 60, yy, 60, 28, "" + v + unit, col_text_dim());
+    return yy + 34;
+}
+
+/* Button labels: group 0 styles, 1 sculpt tools, 2 paint layers, 3 detail. */
+fn terr_label(group: int, i: int): string {
+    if (group == 0) {
+        if (i == 0) return "Hills";
+        if (i == 1) return "Mountains";
+        if (i == 2) return "Plateaus";
+        if (i == 3) return "Valleys";
+        if (i == 4) return "Island";
+        return "Flat";
+    }
+    if (group == 1) {
+        if (i == 0) return "Raise";
+        if (i == 1) return "Lower";
+        if (i == 2) return "Smooth";
+        if (i == 3) return "Flatten";
+        if (i == 4) return "Noise";
+        if (i == 5) return "Erode";
+        return "Path";
+    }
+    if (group == 2) {
+        if (i == 0) return "Grass";
+        if (i == 1) return "Dirt";
+        if (i == 2) return "Rock";
+        if (i == 3) return "Sand";
+        if (i == 4) return "Snow";
+        return "Auto";
+    }
+    if (i == 0) return "65";
+    if (i == 1) return "129";
+    if (i == 2) return "257";
+    return "513";
+}
+
+/* A row of picker buttons; returns the index clicked, or -1. */
+fn terr_pick_row(x: int, yy: int, w: int, group: int, first: int, n: int, cur: int): int {
+    let bw: int = (w - (n - 1) * 6) / n;
+    let i: int = 0;
+    let hit: int = -1;
+    while (i < n) {
+        let k: string = "secondary";
+        if (first + i == cur) k = "primary";
+        if (ui_button_kind(rect(x + i * (bw + 6), yy, bw, 24), terr_label(group, first + i), k) == 1) hit = first + i;
+        i = i + 1;
+    }
+    return hit;
+}
+
+/* Inspector > Terrain: generate, sculpt, paint, ground rules, pictures. */
+fn insp_terrain(s: int, x: int, yy: int, w: int): int {
+    chrome_field_label(x, yy, "GENERATE");
+    yy = yy + 18;
+    let st: int = ent_terrain_style(s);
+    let ps: int = terr_pick_row(x, yy, w, 0, 0, 3, st);
+    yy = yy + 30;
+    let ps2: int = terr_pick_row(x, yy, w, 0, 3, 3, st);
+    yy = yy + 32;
+    if (ps2 >= 0) ps = ps2;
+    if (ps >= 0 && ps != st) {
+        undo_save_modify(s);
+        ent_set_terrain_style(s, ps);
+        terrain_generate(s);
+    }
+    yy = insp_terr_row(s, 3, "tr_rough", "Roughness", x, yy, w, 0, 100, 50, "%");
+    yy = insp_terr_row(s, 4, "tr_scale", "Hill size", x, yy, w, 0, 100, 50, "%");
+    yy = insp_terr_row(s, 5, "tr_erode", "Erosion", x, yy, w, 0, 100, 30, "%");
+    draw_text(x, th_text_y(yy, 24), "Seed " + ent_terrain_seed(s), col_text_main());
+    let half: int = (w - 8) / 2;
+    if (ui_button(rect(x + w - half, yy, half, 24), "New seed") == 1) {
+        undo_save_modify(s);
+        ent_set_terrain_seed(s, (ent_terrain_seed(s) * 7919 + 104729) % 999983);
+        terrain_generate(s);
+    }
+    yy = yy + 32;
+    if (ui_button_kind(rect(x, yy, w, 26), "Generate", "primary") == 1) {
+        undo_save_modify(s);
+        terrain_generate(s);
+    }
+    yy = yy + 30;
+    th_font(11);
+    draw_text(x, yy - 2, "Generate replaces the hills and clears paint.", col_text_dim());
+    th_font(14);
+    yy = yy + 20;
+
+    chrome_field_label(x, yy, "SCULPT & PAINT");
+    yy = yy + 18;
+    let live: int = 0;
+    if (terr_brush_on == 1 && terr_brush_slot == s) live = 1;
+    let bk: string = "secondary";
+    let bl: string = "Brush in the view";
+    if (live == 1) { bk = "primary"; bl = "Brushing (click to stop)"; }
+    if (ui_button_kind(rect(x, yy, w, 26), bl, bk) == 1) {
+        if (live == 1) terr_brush_on = 0;
+        else { terr_brush_on = 1; terr_brush_slot = s; scatter_paint_on = 0; }
+    }
+    yy = yy + 34;
+    let t1: int = terr_pick_row(x, yy, w, 1, 0, 4, terr_brush_tool);
+    yy = yy + 30;
+    let t2: int = terr_pick_row(x, yy, w, 1, 4, 3, terr_brush_tool);
+    yy = yy + 30;
+    let pcur: int = terr_brush_tool - 10;
+    let p1: int = terr_pick_row(x, yy, w, 2, 0, 3, pcur);
+    yy = yy + 30;
+    let p2: int = terr_pick_row(x, yy, w, 2, 3, 3, pcur);
+    yy = yy + 32;
+    if (t2 >= 0) t1 = t2;
+    if (p2 >= 0) p1 = p2;
+    if (t1 >= 0) terr_brush_tool = t1;
+    if (p1 >= 0) terr_brush_tool = 10 + p1;
+    if (t1 >= 0 || p1 >= 0) { terr_brush_on = 1; terr_brush_slot = s; scatter_paint_on = 0; }
+    terr_brush_size = insp_plain_row("tr_bsize", "Brush size", x, yy, w, terr_brush_size, 1, 60, 6, " m");
+    yy = yy + 34;
+    terr_brush_strength = insp_plain_row("tr_bstr", "Strength", x, yy, w, terr_brush_strength, 5, 100, 50, "%");
+    yy = yy + 34;
+    th_font(11);
+    draw_text(x, yy - 4, "Drag on the ground. Shift smooths, Ctrl lowers.", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "Auto paints back to the ground rules.", col_text_dim());
+    th_font(14);
+    yy = yy + 20;
+
+    chrome_field_label(x, yy, "GROUND RULES");
+    yy = yy + 18;
+    yy = insp_terr_row(s, 6, "tr_rock", "Rock slope", x, yy, w, 5, 85, 38, " deg");
+    yy = insp_terr_row(s, 7, "tr_sand", "Sand below", x, yy, w, 0, 100, 0, "%");
+    yy = insp_terr_row(s, 8, "tr_snow", "Snow above", x, yy, w, 0, 100, 100, "%");
+    yy = insp_terr_row(s, 9, "tr_dirt", "Dirt", x, yy, w, 0, 100, 30, "%");
+    if (ui_button(rect(x, yy, w, 24), "Clear paint") == 1) {
+        undo_save_modify(s);
+        terrain_fill(s, -1);
+    }
+    yy = yy + 32;
+
+    chrome_field_label(x, yy, "LAYER PICTURES");
+    yy = yy + 18;
+    let li: int = 0;
+    while (li < 5) {
+        let cur: string = ent_terrain_tex(s, li);
+        draw_text(x, th_text_y(yy, 24), terr_label(2, li), col_text_main());
+        let shown: string = "built in";
+        if (cur.len() > 0) shown = path_basename(cur);
+        th_font(11);
+        draw_text(x + 60, th_text_y(yy, 24), shown, col_text_dim());
+        th_font(14);
+        if (cur.len() > 0) {
+            if (ui_button(rect(x + w - 128, yy, 40, 24), "x") == 1) {
+                undo_save_modify(s);
+                ent_set_terrain_tex(s, li, "");
+            }
+        }
+        if (ui_button(rect(x + w - 84, yy, 84, 24), "Browse...") == 1) {
+            let initial: string = "";
+            if (proj_loaded() == 1) initial = proj_path_join(proj_root(), "assets");
+            let chosen: string = eng_open_file_dialog("Choose a picture for " + terr_label(2, li), "Images|*.png;*.jpg;*.jpeg;*.bmp;*.tga|All files|*.*", initial);
+            if (chosen.len() > 0) {
+                undo_save_modify(s);
+                ent_set_terrain_tex(s, li, chosen);
+            }
+        }
+        yy = yy + 30;
+        li = li + 1;
+    }
+    yy = insp_terr_row(s, 10, "tr_tile", "Picture size", x, yy, w, 1, 200, 4, " m");
+
+    chrome_field_label(x, yy, "DETAIL");
+    yy = yy + 18;
+    let dcur: int = ent_terrain_detail(s);
+    let dp: int = terr_pick_row(x, yy, w, 3, 0, 4, dcur);
+    if (dp >= 0 && dp != dcur) {
+        undo_save_modify(s);
+        ent_set_terrain_detail(s, dp);
+    }
+    yy = yy + 30;
+    th_font(11);
+    draw_text(x, yy - 4, "Points a side. More is finer but slower to edit.", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "Needs Filament. Solid and walkable.", col_text_dim());
+    th_font(14);
+    return yy + 16;
 }
 
 /* Left button in the 3D view while the brush is on. 1 = it took the click. */
@@ -5074,7 +5369,7 @@ fn insp_scatter(s: int, x: int, yy: int, w: int): int {
     if (painting == 1) { pk = "primary"; plabel = "Painting (click to stop)"; }
     if (ui_button_kind(rect(x, yy, w, 26), plabel, pk) == 1) {
         if (painting == 1) scatter_paint_on = 0;
-        else { scatter_paint_on = 1; scatter_paint_slot = s; }
+        else { scatter_paint_on = 1; scatter_paint_slot = s; terr_brush_on = 0; }
     }
     yy = yy + 34;
     if (scatter_paint_on == 1 && scatter_paint_slot == s) {
@@ -8411,6 +8706,19 @@ fn inspector_draw_one(s: int) {
         yy = yy + 18;
         if (lk != "light_ambient") yy = insp_light_shadow(s, lk, x, yy, w);
         yy = yy + 8;
+        }
+    }
+
+    if (ent_kind(s) == "terrain") {
+        yy = insp_module(x, yy, w, "terrain", "Terrain");
+        if (insp_mod_open == 1) {
+            yy = insp_terrain(s, x, yy, w);
+            yy = yy + 8;
+        }
+        yy = insp_module(x, yy, w, "scatter", "Grass, rocks, trees");
+        if (insp_mod_open == 1) {
+            yy = insp_scatter(s, x, yy, w);
+            yy = yy + 8;
         }
     }
 
@@ -12019,6 +12327,7 @@ fn viewport3d_submit() {
     view3d_draw_grid();
     view3d_draw_meshes(1);
     scatter_brush_ring();
+    terr_brush_ring();
     view3d_draw_hitboxes();
     view3d_draw_light_beams();
     view3d_draw_gizmo_heads();
@@ -13335,6 +13644,7 @@ fn viewport3d_input() {
         orb_s_ez = orb_eye_z();
         return;
     }
+    if (terr_brush_input(mx, my) == 1) return;
     if (scatter_paint_input(mx, my) == 1) return;
     if (mouse_pressed(MOUSE_LEFT)) {
         mv3_recorded = 0;
@@ -14355,7 +14665,7 @@ fn cm_draw_3d_submenu(): int {
 
     let dw: int = 180;
     let item_h: int = 22;
-    let dh: int = 6 + item_h * 20 + 26 * 3 + 6;
+    let dh: int = 6 + item_h * 21 + 26 * 3 + 6;
 
     let rx: int = context_sub2_x;
     let ry: int = context_sub2_y;
@@ -14432,17 +14742,18 @@ fn cm_draw_3d_submenu(): int {
     th_caption(rx + 12, ny + 11, "NATURE");
     if (point_in_rect(mx, my, rect(rx, ny, dw, 26))) fhover = 1;
     ny = ny + 26;
-    let nlabels = ["Tree", "Bush", "Fern"];
-    let nspecies = [0, 3, 4];
+    let nlabels = ["Tree", "Bush", "Fern", "Terrain"];
+    let nspecies = [0, 3, 4, -1];
     let ni: int = 0;
-    while (ni < 3) {
+    while (ni < 4) {
         let nrow: Rect = rect(rx + 2, ny, dw - 4, item_h);
         if (point_in_rect(mx, my, nrow)) fhover = 1;
         if (menu_item(nrow.x, nrow.y, nrow.w, nlabels[ni], "") == 1) {
             let ncx: int = cm_spawn_x();
             let ncy: int = cm_spawn_y();
             context_menu_close();
-            cm_finish_create(spawn_tree_at(ncx, ncy, nspecies[ni]));
+            if (nspecies[ni] < 0) cm_finish_create(spawn_terrain_at(ncx, ncy));
+            else cm_finish_create(spawn_tree_at(ncx, ncy, nspecies[ni]));
             return 1;
         }
         ny = ny + item_h;
@@ -14879,6 +15190,7 @@ fn context_menu_draw() {
                         tw_i = tw_i + 1;
                     }
                     ent_set_trail_target(ns, ent_trail_target(s));
+                    if (ent_kind(s) == "terrain") terrain_copy(ns, s);
                     ent_set_visible(ns, ent_visible(s));
                     ent_set_alpha(ns, ent_a(s));
                     ent_set_body(ns, ent_has_body(s));
@@ -16269,6 +16581,24 @@ fn spawn_tree_at(x_screen: int, y_screen: int, species: int): int {
     }
     ent_set_tree_species(s, species);
     if (scene_render3d() == 0) eng_log("[3d] tip: trees only show in 3D scenes (Inspector, nothing selected: Rendering 3D)");
+    return s;
+}
+
+/* A 100 x 100 m terrain of generated hills up to 20 m, its base on the
+   spawn point, with grass and a few rocks growing on it. */
+fn spawn_terrain_at(x_screen: int, y_screen: int): int {
+    spawn_locate(x_screen, y_screen);
+    let ew: int = 3200;
+    let eh: int = 640;
+    let wx: int = spawn_wx - ew / 2;
+    let wy: int = spawn_wy - eh;
+    let s: int = ent_create("terrain", "Terrain", wx, wy, ew, eh, 90, 130, 70);
+    if (s < 0) return s;
+    ent_set_depth(s, ew);
+    let sz: int = spawn_wz - ew / 2;
+    if (view3d_active() == 1) ent_set_z(s, sz);
+    ent_set_scatter(s, 1);
+    if (scene_render3d() == 0) eng_log("[3d] tip: terrain only shows in 3D scenes with Filament (Inspector, nothing selected: Rendering 3D)");
     return s;
 }
 
@@ -19382,6 +19712,7 @@ fn edit_hotkeys() {
                         tw_i = tw_i + 1;
                     }
                     ent_set_trail_target(ns, ent_trail_target(s));
+                    if (ent_kind(s) == "terrain") terrain_copy(ns, s);
                     ent_set_visible(ns, ent_visible(s));
                     ent_set_alpha(ns, ent_a(s));
                     ent_set_body(ns, ent_has_body(s));
