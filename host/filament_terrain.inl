@@ -194,7 +194,7 @@ const char* kTerrVert =
     "}";
 
 Material* terr_make_mat() {
-    std::string f = std::string(kGiShader) + kContactShader + kTerrFrag;
+    std::string f = std::string(kGiShader) + kCloudShader + kContactShader + kTerrFrag;
     filamat::MaterialBuilder b;
     b.name("EyescireTerrain")
         .shading(Shading::LIT)
@@ -219,6 +219,8 @@ Material* terr_make_mat() {
         .parameter("giVol", 80, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("giCount", backend::UniformType::FLOAT)
         .parameter("contact", backend::UniformType::FLOAT4)
+        .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("splat", backend::SamplerType::SAMPLER_2D)
         .parameter("layers", backend::SamplerType::SAMPLER_2D_ARRAY)
         .parameter("size", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
@@ -575,6 +577,7 @@ void terrain_submit(int id, const float* xform, const float* heights, int N, int
     mi->setParameter("info", float4{ (float)N, on[4], 0.f, 0.f });
     gi_bind(mi);
     mi->setParameter("contact", A->contactParam);
+    cloud_bind(mi);
 
     /* one renderable per chunk, its detail from the camera's distance */
     float3 eye{ (float)A->eye.x, (float)A->eye.y, (float)A->eye.z };

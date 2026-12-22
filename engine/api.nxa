@@ -441,6 +441,8 @@ extern "C" int    engine_terrain_hit(int, int, int);
 extern "C" int    engine_terrain_brush(int, int, int, int, double, int);
 extern "C" int    engine_shadow_get(int);
 extern "C" void   engine_shadow_set(int, int);
+extern "C" int    engine_cloud_get(int);
+extern "C" void   engine_cloud_set(int, int);
 extern "C" int    engine_season();
 extern "C" void   engine_set_season(int);
 extern "C" int    engine_init_headless(int, int);
@@ -1637,6 +1639,34 @@ fn contact_shadows(): int { let r: int = 0; inline_cpp! { r = engine_shadow_get(
 fn set_contact_shadows(on: int) { inline_cpp! { engine_shadow_set(2, on); } }
 fn contact_shadow_reach(): int { let r: int = 0; inline_cpp! { r = engine_shadow_get(3); } return r; }
 fn set_contact_shadow_reach(cm: int) { inline_cpp! { engine_shadow_set(3, cm); } }
+/* Live sky (scene_set_sky(5)): the sky's colour follows the sun (blue day,
+   orange sunset, stars and moon at night) and clouds drift with the wind.
+   Rain and snow bring overcast on top of these. Saved with the scene. Cover,
+   density, change and shadows are 0..100; height is the cloud base in
+   meters (200..6000); speed 0..300 % of the wind; quality 0 flat layer,
+   1 medium, 2 high (Filament draws 3D clouds on 1 and 2); moon phase 0..100
+   (50 full) or -1 to follow the days. */
+fn cloud_get(which: int): int { let r: int = 0; inline_cpp! { r = engine_cloud_get(which); } return r; }
+fn cloud_set(which: int, v: int) { inline_cpp! { engine_cloud_set(which, v); } }
+fn sky_live(): int { if (scene_sky() == 5) return 1; return 0; }
+fn set_sky_live(on: int) { if (on == 1) scene_set_sky(5); else if (scene_sky() == 5) scene_set_sky(0); }
+fn cloud_cover(): int { return cloud_get(0); }
+fn set_cloud_cover(v: int) { cloud_set(0, v); }
+fn cloud_density(): int { return cloud_get(1); }
+fn set_cloud_density(v: int) { cloud_set(1, v); }
+fn cloud_height(): int { return cloud_get(2); }
+fn set_cloud_height(m: int) { cloud_set(2, m); }
+fn cloud_speed(): int { return cloud_get(3); }
+fn set_cloud_speed(v: int) { cloud_set(3, v); }
+fn set_cloud_tint(r: int, g: int, b: int) { cloud_set(4, r); cloud_set(5, g); cloud_set(6, b); }
+fn cloud_quality(): int { return cloud_get(7); }
+fn set_cloud_quality(q: int) { cloud_set(7, q); }
+fn cloud_change(): int { return cloud_get(8); }
+fn set_cloud_change(v: int) { cloud_set(8, v); }
+fn cloud_shadows(): int { return cloud_get(9); }
+fn set_cloud_shadows(v: int) { cloud_set(9, v); }
+fn moon_phase(): int { return cloud_get(10); }
+fn set_moon_phase(v: int) { cloud_set(10, v); }
 /* A light's shadows: cast -1 auto (the sun casts, lamps do not), 0 off,
    1 on; softness 0..400 (100 = natural). */
 fn ent_light_shadow(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_light_shadow(slot, 0); } return r; }

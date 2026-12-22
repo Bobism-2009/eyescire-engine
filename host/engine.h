@@ -1026,6 +1026,14 @@ EYESCIRE_API int  engine_terrain_brush(int slot, int x, int y, int tool, double 
    shadows (0/1), 3 contact reach in cm (5..300). Saved with the scene. */
 EYESCIRE_API int  engine_shadow_get(int which);
 EYESCIRE_API void engine_shadow_set(int which, int v);
+/* Live sky clouds (sky 5, Filament): which = 0 cover (0..100), 1 density
+   (0..100), 2 cloud base height in meters (200..6000), 3 drift speed (0..300
+   % of the wind), 4..6 tint red/green/blue, 7 quality (0 flat, 1 medium,
+   2 high), 8 cover changes by itself (0..100), 9 cloud shadows on the ground
+   (0..100), 10 moon phase (-1 by the days, else 0..100, 50 full). Saved
+   with the scene. Rain and snow bring overcast on top of these. */
+EYESCIRE_API int  engine_cloud_get(int which);
+EYESCIRE_API void engine_cloud_set(int which, int v);
 /* Editor brush: 1 when pixel (x, y) is over the slot's top face; the hit is
    in engine_r3d_hx / hy / hz. paint adds (add 1) or removes (add 0) grass
    (layer 0), rocks (1), trees (3) or bushes (4) in a soft circle; radius in world units,
@@ -1066,7 +1074,7 @@ EYESCIRE_API int  engine_scene_clear_b();
 EYESCIRE_API void engine_scene_set_clear(int r, int g, int b);
 EYESCIRE_API float engine_scene_fov();
 EYESCIRE_API void engine_scene_set_fov(float deg);
-EYESCIRE_API int  engine_scene_sky();                 /* 0 day, 1 sunset, 2 night, 3 custom, 4 solid */
+EYESCIRE_API int  engine_scene_sky();                 /* 0 day, 1 sunset, 2 night, 3 custom, 4 solid, 5 live */
 EYESCIRE_API void engine_scene_set_sky(int mode);
 EYESCIRE_API const char* engine_scene_sky_face(int face); /* 0..5: right left up down front back */
 EYESCIRE_API void engine_scene_set_sky_face(int face, const char* path);

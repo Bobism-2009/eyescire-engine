@@ -229,6 +229,14 @@ FB_API void fb_terrain(int id, const float xform[16], const float* heights, int 
                        const unsigned char* const* layer_rgb, const int* layer_wh);
 /* fb_forest with a 7th float per tree: its ground height along local +z. */
 FB_API void fb_forest2(int id, const float xform[16], const float* inst, int n, int rev);
+/* Live sky (sky mode 5), every frame after fb_sky; p null turns it off.
+   p: 0..2 toward the sun, 3 sun disc on, 4..6 moon direction, 7 moon phase
+   (0.5 full), 8 cloud quality (0 flat, 1 medium, 2 high), 9 cover 0..1,
+   10 density 0..1, 11 cloud base height (m), 12 overcast 0..1, 13 storm dark
+   0..1, 14..16 cloud tint (0..1), 17 star turn (rad), 18..19 cloud drift
+   (x, z in m/s), 20 cloud shadow strength 0..1, 21 how fast shapes change.
+   Lit materials take the clouds' shadows from it. */
+FB_API void fb_sky_live(const float* p, int n);
 
 /* Bounce light (Light Probe Volumes): once a frame fb_gi_begin2(scene serial,
    bake serial), then fb_gi_volume2 per volume (xform maps -1..1 to world;

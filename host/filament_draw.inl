@@ -1065,6 +1065,17 @@ static void fil_lights() {
             ar += l.r; ag += l.g; ab += l.b;
         }
     }
+    /* a grey sky holds back the sun and spreads its light round */
+    float sunK = 1.f;
+    if (g.skyMode == 5) {
+        float oc = g_skyLiveNow.overcast;
+        sunK = 1.f - 0.85f * oc;
+        float lum = (ar + ag + ab) / 3.f;
+        float k = 1.f + 0.35f * oc;
+        ar = (ar + (lum - ar) * oc * 0.6f) * k;
+        ag = (ag + (lum - ag) * oc * 0.6f) * k;
+        ab = (ab + (lum - ab) * oc * 0.6f) * k;
+    }
     p_fb_ambient(ar, ag, ab);
     for (int li = 0; li < (int)g_lights.size(); ++li) {
         const Light& l = g_lights[li];
@@ -1073,7 +1084,7 @@ static void fil_lights() {
             p_fb_light_shadow(l.type == 0 ? (l.shadow ? -1 : 0) : (lampCast[li] ? 1 : 0), l.soft > 0.f ? l.soft : 0.f);
         float cr = l.r / m, cg = l.g / m, cb = l.b / m;
         if (l.type == 0) {
-            p_fb_sun(l.dir.x, l.dir.y, l.dir.z, cr, cg, cb, m * 32000.0f, sun == 0 && g_shadows);
+            p_fb_sun(l.dir.x, l.dir.y, l.dir.z, cr, cg, cb, m * 32000.0f * sunK, sun == 0 && g_shadows);
             sun = 1;
         } else if (l.type == 1 && p_fb_point) {
             float range = l.range > 0.05f ? l.range : 0.05f;
@@ -1103,6 +1114,26 @@ static void fil_sky_submit() {
         wh[i * 2 + 1] = sky->face[i].h;
     }
     p_fb_sky(faces, wh, sky->stamp.c_str());
+}
+
+/* Live sky (sky mode 5): sun, moon, clouds and weather for filament_sky.inl.
+   fil_sky_submit has just worked out g_skyLiveNow through sky_cpu. */
+static void fil_sky_live() {
+    if (!p_fb_sky_live) return;
+    if (g.skyMode != 5) { p_fb_sky_live(nullptr, 0); return; }
+    const SkyLive& L = g_skyLiveNow;
+    const int* c = g_env.cloud;
+    float a = g_env.windDir * 0.017453293f;
+    float speed = c[3] / 100.f * (1.5f + 16.f * g_env.windStrength / 100.f);
+    float p[22] = {
+        L.sun[0], L.sun[1], L.sun[2], 1.f,
+        L.moon[0], L.moon[1], L.moon[2], L.moonPhase,
+        (float)c[7], L.cover, L.density, (float)c[2], L.overcast, L.dark,
+        c[4] / 255.f, c[5] / 255.f, c[6] / 255.f, L.starRot,
+        std::cos(a) * speed, -std::sin(a) * speed,
+        c[9] / 100.f, c[8] / 100.f
+    };
+    p_fb_sky_live(p, 22);
 }
 
 /* Post-processing settings, in the order of filament_bridge.h's FB_POST_*.
@@ -1261,6 +1292,7 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     fil_vfog();
     fil_sky_submit();
     fil_lights();
+    fil_sky_live();
     fil_trails();
     return 1;
 }

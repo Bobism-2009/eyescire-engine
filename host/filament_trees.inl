@@ -259,7 +259,7 @@ Material* make_tree_mat() {
         "  material.tv1 = vec4(ao, ltype, wv, lowerEdge);"
         "  material.tv2 = vec4(barkK, irand, P.y / max(materialParams.shape.x, 0.01), mode);"
         "}";
-    std::string f = std::string(kScatterNoise) + kTreeThinGlsl + kTreeColorGlsl +
+    std::string f = std::string(kScatterNoise) + kCloudShader + kTreeThinGlsl + kTreeColorGlsl +
         "void material(inout MaterialInputs material) {"
         "  float mode = variable_tv2.w;"
         "  float nz = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));"
@@ -325,12 +325,13 @@ Material* make_tree_mat() {
         /* snow settles on whatever faces up */
         "  float snow = materialParams.season.y * smoothstep(0.35, 0.85, shading_normal.y);"
         "  col = mix(col, vec3(0.8, 0.82, 0.85), snow);"
-        "  material.baseColor = vec4(col, 1.0);"
+        "  float cs = esCloudShadow();"
+        "  material.baseColor = vec4(col * (0.5 + 0.5 * cs), 1.0);"
         "  material.roughness = mix(rough, 0.8, snow);"
         "  material.ambientOcclusion = ao;"
         "  material.thickness = mix(1.0, 0.4, leafy);"
         "  material.subsurfacePower = 5.0;"
-        "  material.subsurfaceColor = col * vec3(0.9, 1.1, 0.45) * leafy * (1.0 - snow);"
+        "  material.subsurfaceColor = col * vec3(0.9, 1.1, 0.45) * leafy * (1.0 - snow) * cs;"
         "}";
     filamat::MaterialBuilder b;
     b.name("EyescireTree")
@@ -366,6 +367,8 @@ Material* make_tree_mat() {
         .parameter("season", backend::UniformType::FLOAT4)
         .parameter("shape", backend::UniformType::FLOAT4)
         .parameter("sp", backend::UniformType::FLOAT4)
+        .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .materialVertex(v.c_str())
         .material(f.c_str());
     return build_package(b);
@@ -1338,6 +1341,7 @@ void tree_draw(TreeLook& L, int sp, int band, Texture* data, int start, int coun
     mi->setParameter("season", float4{ g_tree.season, g_tree.snow, tree_fall_rate(g_tree.season) * S.deciduous, leaves });
     mi->setParameter("shape", float4{ L.H, L.R, L.crownY, L.crownR });
     mi->setParameter("sp", float4{ S.barkType, S.leafType, S.stiff, S.deciduous });
+    cloud_bind(mi);
     add_instanced(mesh, model, mi, count, band != 3 && A->shadows != 0, 1, box);
 }
 

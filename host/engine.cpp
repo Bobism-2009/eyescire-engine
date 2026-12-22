@@ -791,7 +791,7 @@ struct EngineState {
     float    pixelsPerMeter = 50.0f;
     int      clearR = 28, clearG = 32, clearB = 40;
     float    sceneFov = 60.0f;
-    int      skyMode = 4;             /* 0 day, 1 sunset, 2 night, 3 custom, 4 solid */
+    int      skyMode = 4;             /* 0 day, 1 sunset, 2 night, 3 custom, 4 solid, 5 live */
     std::string skyFace[6];           /* right left up down front back */
 
     std::vector<std::string> log;
@@ -4246,12 +4246,12 @@ extern "C" void engine_scene_set_fov(float deg) {
 }
 
 extern "C" int engine_scene_sky() {
-    if (g.skyMode < 0 || g.skyMode > 4) return 0;
+    if (g.skyMode < 0 || g.skyMode > 5) return 0;
     return g.skyMode;
 }
 extern "C" void engine_scene_set_sky(int mode) {
     if (mode < 0) mode = 0;
-    if (mode > 4) mode = 4;
+    if (mode > 5) mode = 5;
     g.skyMode = mode;
 }
 extern "C" const char* engine_scene_sky_face(int face) {
@@ -7537,6 +7537,7 @@ extern "C" int engine_scene_save(const char* path) {
     if (g.skyMode == 1) f << "SKY sunset\n";
     else if (g.skyMode == 2) f << "SKY night\n";
     else if (g.skyMode == 4) f << "SKY solid\n";
+    else if (g.skyMode == 5) f << "SKY live\n";
     else if (g.skyMode == 3) {
         f << "SKY custom";
         for (int i = 0; i < 6; ++i) f << (i ? "|" : " ") << g.skyFace[i];
@@ -7699,6 +7700,7 @@ extern "C" int engine_scene_load(const char* path) {
             } else if (rest == "sunset") g.skyMode = 1;
             else if (rest == "night") g.skyMode = 2;
             else if (rest == "solid") g.skyMode = 4;
+            else if (rest == "live") g.skyMode = 5;
             else g.skyMode = 0;
             continue;
         }

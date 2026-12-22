@@ -55,6 +55,7 @@ static void (*p_fb_trail)(const float*, const float*, const float*, int, int, fl
 static void (*p_fb_terrain)(int, const float*, const float*, int, int, const unsigned char*, int, const float*,
                             const unsigned char* const*, const int*) = nullptr; /* optional */
 static void (*p_fb_forest2)(int, const float*, const float*, int, int) = nullptr; /* optional */
+static void (*p_fb_sky_live)(const float*, int) = nullptr;                          /* optional */
 static void (*p_fb_layer)(int) = nullptr;                                      /* optional */
 static void (*p_fb_gi_begin2)(int, int) = nullptr;                             /* optional */
 static void (*p_fb_gi_volume2)(int, const float*, const float*, unsigned long long) = nullptr; /* optional */
@@ -128,6 +129,7 @@ static int fil_bind() {
     p_fb_trail = (decltype(p_fb_trail))sym("fb_trail");
     p_fb_terrain = (decltype(p_fb_terrain))sym("fb_terrain");
     p_fb_forest2 = (decltype(p_fb_forest2))sym("fb_forest2");
+    p_fb_sky_live = (decltype(p_fb_sky_live))sym("fb_sky_live");
     p_fb_layer = (decltype(p_fb_layer))sym("fb_layer");
     p_fb_gi_begin2 = (decltype(p_fb_gi_begin2))sym("fb_gi_begin2");
     p_fb_gi_volume2 = (decltype(p_fb_gi_volume2))sym("fb_gi_volume2");

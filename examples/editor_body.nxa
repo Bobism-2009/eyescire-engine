@@ -3455,6 +3455,7 @@ let wind_dirty: int = 0;
 let season_dirty: int = 0;
 let vfog_dirty: int = 0;
 let shadow_dirty: int = 0;
+let cloud_dirty: int = 0;
 let noent_scroll: int = 0;   /* scene panel (nothing selected) scroll, px */
 
 fn inspector_draw_no_selection() {
@@ -3658,6 +3659,94 @@ fn inspector_draw_no_selection() {
         if (season_dirty == 1 && ui_hslider_held("env_season") == 0) {
             season_dirty = 0;
             save_active_scene();
+        }
+
+        yy = chrome_section(x, yy, w, "SKY");
+        th_font(11);
+        draw_text(x, yy, "Live: colour from the sun, clouds, moon, stars.", col_text_dim());
+        th_font(14);
+        yy = yy + 18;
+        let lsk: int = scene_sky();
+        let lk0: string = "secondary";
+        let lk1: string = "secondary";
+        if (lsk == 5) lk1 = "primary";
+        else lk0 = "primary";
+        let lhalf: int = (w - 8) / 2;
+        if (ui_button_kind(rect(x, yy, lhalf, 26), "Fixed", lk0) == 1 && lsk == 5) {
+            scene_set_sky(0);
+            settings_save_scene();
+        }
+        if (ui_button_kind(rect(x + lhalf + 8, yy, lhalf, 26), "Live", lk1) == 1 && lsk != 5) {
+            sky_go_live();
+        }
+        yy = yy + 36;
+        if (scene_sky() == 5) {
+            /* setting index, slider id, label, lo, hi, default, unit */
+            let cl_i = [0, 1, 2, 3, 8, 9, 10];
+            let cl_id = ["env_cl_cover", "env_cl_dens", "env_cl_height", "env_cl_speed", "env_cl_change", "env_cl_shadow", "env_cl_moon"];
+            let cl_lb = ["Cover", "Density", "Height", "Speed", "Change", "Shadows", "Moon"];
+            let cl_lo = [0, 0, 200, 0, 0, 0, -1];
+            let cl_hi = [100, 100, 6000, 300, 100, 100, 100];
+            let cl_df = [45, 70, 1500, 100, 40, 70, -1];
+            let cl_un = ["%", "%", " m", "%", "%", "%", ""];
+            let cr: int = 0;
+            while (cr < 7) {
+                let cw: int = cl_i[cr];
+                let c0: int = cloud_get(cw);
+                let c1: int = insp_plain_row(cl_id[cr], cl_lb[cr], x, yy, w, c0, cl_lo[cr], cl_hi[cr], cl_df[cr], cl_un[cr]);
+                if (c1 != c0) { cloud_set(cw, c1); cloud_dirty = 1; }
+                yy = yy + 34;
+                cr = cr + 1;
+            }
+            let tc: int = 0;
+            let tclab = ["Red", "Green", "Blue"];
+            let tcid = ["env_cl_r", "env_cl_g", "env_cl_b"];
+            while (tc < 3) {
+                let t0: int = cloud_get(4 + tc);
+                let t1: int = insp_plain_row(tcid[tc], tclab[tc], x, yy, w, t0, 0, 255, 255, "");
+                if (t1 != t0) { cloud_set(4 + tc, t1); cloud_dirty = 1; }
+                yy = yy + 34;
+                tc = tc + 1;
+            }
+            let cq: int = cloud_get(7);
+            draw_text(x, th_text_y(yy, 24), "Clouds", col_text_main());
+            let qk0: string = "secondary";
+            let qk1: string = "secondary";
+            let qk2: string = "secondary";
+            if (cq == 0) qk0 = "primary";
+            else if (cq == 2) qk2 = "primary";
+            else qk1 = "primary";
+            let qw: int = (w - 92 - 16) / 3;
+            if (ui_button_kind(rect(x + 92, yy, qw, 24), "Flat", qk0) == 1 && cq != 0) {
+                cloud_set(7, 0);
+                save_active_scene();
+            }
+            if (ui_button_kind(rect(x + 92 + qw + 8, yy, qw, 24), "3D", qk1) == 1 && cq != 1) {
+                cloud_set(7, 1);
+                save_active_scene();
+            }
+            if (ui_button_kind(rect(x + 92 + (qw + 8) * 2, yy, qw, 24), "3D High", qk2) == 1 && cq != 2) {
+                cloud_set(7, 2);
+                save_active_scene();
+            }
+            yy = yy + 34;
+            th_font(11);
+            draw_text(x, yy - 4, "Speed follows the wind. Rain and snow bring", col_text_dim());
+            yy = yy + 16;
+            draw_text(x, yy - 4, "overcast. Moon -1 follows the days. Filament.", col_text_dim());
+            th_font(14);
+            yy = yy + 22;
+            let cheld: int = 0;
+            let ch: int = 0;
+            while (ch < 7) {
+                if (ui_hslider_held(cl_id[ch]) == 1) cheld = 1;
+                ch = ch + 1;
+            }
+            if (ui_hslider_held("env_cl_r") == 1 || ui_hslider_held("env_cl_g") == 1 || ui_hslider_held("env_cl_b") == 1) cheld = 1;
+            if (cloud_dirty == 1 && cheld == 0) {
+                cloud_dirty = 0;
+                save_active_scene();
+            }
         }
 
         yy = chrome_section(x, yy, w, "VOLUMETRIC FOG");
@@ -20259,13 +20348,15 @@ fn settings_page_player(x: int, y: int, w: int) {
     draw_text(x, y, "Fills the 3D view, Play, and exported 3D games.", col_text_dim());
     y = y + 24;
     let sky: int = scene_sky();
-    let fifth: int = (w - 32) / 5;
+    let fifth: int = (w - 40) / 6;
     let kday: string = "secondary";
     let kset: string = "secondary";
     let knight: string = "secondary";
     let ksolid: string = "secondary";
     let kown: string = "secondary";
-    if (sky == 1) kset = "primary";
+    let klive: string = "secondary";
+    if (sky == 5) klive = "primary";
+    else if (sky == 1) kset = "primary";
     else if (sky == 2) knight = "primary";
     else if (sky == 3) kown = "primary";
     else if (sky == 4) ksolid = "primary";
@@ -20275,6 +20366,7 @@ fn settings_page_player(x: int, y: int, w: int) {
     if (ui_button_kind(rect(x + (fifth + 8) * 2, y, fifth, 28), "Night", knight) == 1) settings_apply_sky(2);
     if (ui_button_kind(rect(x + (fifth + 8) * 3, y, fifth, 28), "Solid", ksolid) == 1) settings_apply_sky(4);
     if (ui_button_kind(rect(x + (fifth + 8) * 4, y, fifth, 28), "Custom", kown) == 1) settings_apply_sky(3);
+    if (ui_button_kind(rect(x + (fifth + 8) * 5, y, fifth, 28), "Live", klive) == 1 && sky != 5) sky_go_live();
     y = y + 40;
     if (sky == 3) {
         draw_text(x, y, "One picture for each side.", col_text_dim());
@@ -20337,6 +20429,35 @@ fn settings_page_player(x: int, y: int, w: int) {
     draw_text(x, y, "The editor camera, Play, and export use this angle.", col_text_dim());
     y = y + 28;
     settings_bottom = y;
+}
+
+/* Live sky. Its colour comes from the sun, so a sun below the horizon would
+   give a night sky; with the day/night cycle off, such a sun (the 3D starter's
+   lights faces from low down) is lifted to mid-afternoon first. */
+fn sky_go_live() {
+    scene_set_sky(5);
+    if (day_cycle() == 0) {
+        let sun: int = -1;
+        let i: int = 0;
+        while (i < ent_count() && sun < 0) {
+            if (ent_active(i) == 1 && ent_kind(i) == "light_directional") sun = i;
+            i = i + 1;
+        }
+        if (sun >= 0) {
+            let sr: float = ent_rot(sun);
+            let st: float = ent_light_tilt(sun);
+            let up: float = m3_cos(sr) * m3_cos(st);
+            if (up < 0.15) {
+                undo_save_modify(sun);
+                ent_set_rot(sun, 20);
+                ent_set_light_tilt(sun, 40);
+                eng_log("[sky] live sky: sun moved up to mid-afternoon");
+            }
+        }
+    } else {
+        day_apply();
+    }
+    settings_save_scene();
 }
 
 fn settings_apply_sky(mode: int) {

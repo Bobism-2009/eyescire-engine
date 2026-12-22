@@ -79,6 +79,9 @@ static void sky_mix(float& r, float& g, float& b, float tr, float tg, float tb, 
     b = b + (tb - b) * t;
 }
 
+static std::string sky_live_stamp();                                   /* environ.inl */
+static void sky_live_paint(float x, float y, float z, int& r, int& g, int& b);
+
 static void sky_paint(int mode, float x, float y, float z, int& or_, int& og, int& ob) {
     float len = std::sqrt(x * x + y * y + z * z);
     if (len < 1e-6f) len = 1.f;
@@ -149,6 +152,23 @@ static void sky_paint(int mode, float x, float y, float z, int& or_, int& og, in
 }
 
 static void sky_bake(SkyImg& im, int mode, int face, int n) {
+    if (mode == 5) {
+        im.w = n; im.h = n;
+        im.rgb.assign((size_t)n * n * 3, 0);
+        for (int j = 0; j < n; ++j) {
+            float v = ((j + 0.5f) / n) * 2.f - 1.f;
+            for (int i = 0; i < n; ++i) {
+                float u = ((i + 0.5f) / n) * 2.f - 1.f;
+                float x, y, z;
+                sky_dir(face, u, v, x, y, z);
+                int r, g, b;
+                sky_live_paint(x, y, z, r, g, b);
+                size_t p = ((size_t)j * n + i) * 3;
+                im.rgb[p] = (unsigned char)r; im.rgb[p + 1] = (unsigned char)g; im.rgb[p + 2] = (unsigned char)b;
+            }
+        }
+        return;
+    }
     im.w = n;
     im.h = n;
     im.rgb.assign((size_t)n * n * 3, 0);
@@ -278,6 +298,7 @@ static void sky_fill(SkyImg& im, int r, int g, int b) {
 }
 
 static std::string sky_stamp() {
+    if (g.skyMode == 5) return sky_live_stamp();
     if (g.skyMode == 1) return "sunset";
     if (g.skyMode == 2) return "night";
     if (g.skyMode == 4)
@@ -293,7 +314,11 @@ static std::string sky_stamp() {
 static void sky_rebuild(const std::string& stamp) {
     g_skyCpu.stamp = stamp;
     int mode = g.skyMode;
-    if (mode < 0 || mode > 4) mode = 0;
+    if (mode < 0 || mode > 5) mode = 0;
+    if (mode == 5) {
+        for (int f = 0; f < 6; ++f) sky_bake(g_skyCpu.face[f], 5, f, 128);
+        return;
+    }
     if (mode == 4) {
         int r = g.clearR, gc = g.clearG, b = g.clearB;
         if (r < 0) r = 0; if (r > 255) r = 255;

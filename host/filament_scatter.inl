@@ -172,15 +172,18 @@ Material* make_grass_mat() {
         "  material.worldPosition = getWorldFromModelMatrix() * vec4(lpos, 1.0);"
         "  material.worldNormal = normalize(getWorldFromModelNormalMatrix() * n);"
         "}";
-    const char* f =
+    /* under a cloud's shadow the sun's share goes (an approximation: this
+       shading model has no hook on the sun alone) */
+    std::string f = std::string(kCloudShader) +
         "void material(inout MaterialInputs material) {"
         "  prepareMaterial(material);"
-        "  material.baseColor = vec4(variable_gcol.rgb, 1.0);"
+        "  float cs = esCloudShadow();"
+        "  material.baseColor = vec4(variable_gcol.rgb * (0.5 + 0.5 * cs), 1.0);"
         "  material.roughness = 0.7;"
         "  material.ambientOcclusion = variable_gcol.a;"
         "  material.thickness = 0.45;"
         "  material.subsurfacePower = 6.0;"
-        "  material.subsurfaceColor = variable_gcol.rgb * vec3(0.8, 0.95, 0.45);"
+        "  material.subsurfaceColor = variable_gcol.rgb * vec3(0.8, 0.95, 0.45) * cs;"
         "}";
     filamat::MaterialBuilder b;
     b.name("EyescireGrass")
@@ -212,8 +215,10 @@ Material* make_grass_mat() {
         .parameter("wind", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("benders", 8, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("nb", backend::UniformType::FLOAT)
+        .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .materialVertex(v.c_str())
-        .material(f);
+        .material(f.c_str());
     return build_package(b);
 }
 
@@ -235,7 +240,7 @@ Material* make_rock_mat() {
         "  material.rp = vec4(p * 2.5 + vec3(float(i) * 3.17), fract(float(i) * 0.6180339));"
         "  material.rn = vec4(nl, 0.0);"
         "}";
-    std::string f = std::string(kScatterNoise) +
+    std::string f = std::string(kScatterNoise) + kCloudShader +
         "float rFbm(vec3 p) {"
         "  float s = 0.0; float a = 0.5;"
         "  for (int k = 0; k < 4; ++k) { s += a * sNoise3(p); p *= 2.07; a *= 0.5; }"
@@ -251,7 +256,7 @@ Material* make_rock_mat() {
         "  base *= 0.85 + 0.3 * fine;"
         "  float moss = smoothstep(0.45, 0.85, variable_rn.y) * smoothstep(0.45, 0.7, sNoise3(p * 1.3 + 7.0)) * 0.7;"
         "  base = mix(base, vec3(0.05, 0.08, 0.02), moss);"
-        "  material.baseColor = vec4(base, 1.0);"
+        "  material.baseColor = vec4(base * (0.5 + 0.5 * esCloudShadow()), 1.0);"
         "  material.roughness = mix(0.82, 0.95, moss);"
         "  material.metallic = 0.0;"
         "  material.reflectance = 0.35;"
@@ -276,6 +281,8 @@ Material* make_rock_mat() {
         .parameter("data", backend::SamplerType::SAMPLER_2D, backend::SamplerFormat::FLOAT,
                    filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("offset", backend::UniformType::FLOAT)
+        .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .materialVertex(v)
         .material(f.c_str());
     return build_package(b);
@@ -668,6 +675,7 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
             MaterialInstance* mi = A->rockMat->createInstance();
             mi->setParameter("data", r.rockData, A->sampEdge);
             mi->setParameter("offset", (float)r.rockStart[v]);
+            cloud_bind(mi);
             add_instanced(A->rockMesh[v], F, mi, r.rockCount[v], A->shadows != 0, 1, box);
         }
     }
@@ -726,6 +734,7 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
         mi->setParameter("wind", float4{ wind2.x, wind2.y, A->windStr, tm });
         mi->setParameter("benders", bend, 8);
         mi->setParameter("nb", (float)nb);
+        cloud_bind(mi);
         add_instanced(mesh, F, mi, N * N, false, 8, box);
     }
 }

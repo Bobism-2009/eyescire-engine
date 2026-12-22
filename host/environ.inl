@@ -17,6 +17,17 @@ static const int kShadDef[kShadCount] = { 100, 150, 1, 40 };
 static const int kShadLo[kShadCount] = { 0, 10, 0, 20 };
 static const int kShadHi[kShadCount] = { 400, 2000, 1, 300 };
 
+/* Live sky clouds (Filament; skyMode 5), by index: 0 cover (0..100),
+   1 density (0..100), 2 cloud base height in meters (200..6000), 3 drift
+   speed (0..300 % of the wind), 4..6 tint, 7 quality (0 flat layer, 1
+   medium, 2 high), 8 how much the cover changes by itself (0..100), 9 cloud
+   shadows on the ground (0..100), 10 moon phase (-1 by the days, else 0..100,
+   50 full). */
+constexpr int kCloudCount = 11;
+static const int kCloudDef[kCloudCount] = { 45, 70, 1500, 100, 255, 255, 255, 1, 40, 70, -1 };
+static const int kCloudLo[kCloudCount] = { 0, 0, 200, 0, 0, 0, 0, 0, 0, 0, -1 };
+static const int kCloudHi[kCloudCount] = { 100, 100, 6000, 300, 255, 255, 255, 2, 100, 100, 100 };
+
 struct EnvState {
     int dayCycle = 0;
     int dayPaused = 0;
@@ -43,6 +54,8 @@ struct EnvState {
     /* Volumetric fog and light beams (Filament); see engine_vfog. */
     int vfog[kVfogCount] = { 0, 10, 20, 25, 0, 205, 212, 222, 100, 50, 40, 200 };
     int shad[kShadCount] = { 100, 150, 1, 40 };
+    int cloud[kCloudCount] = { 45, 70, 1500, 100, 255, 255, 255, 1, 40, 70, -1 };
+    int dayCount = 0;   /* whole days gone round since load (moon phases) */
 };
 
 static EnvState g_env;
@@ -111,6 +124,8 @@ static int env_find_kind(const char* kind) {
     return -1;
 }
 
+static void env_live_path(float t, float sun[3], float moon[3]);
+
 static void env_apply_day() {
     if (!g_env.dayCycle) return;
     int sunR, sunG, sunB, sunI, ambR, ambG, ambB, ambI, cr, cg, cb;
@@ -122,6 +137,20 @@ static void env_apply_day() {
     sunI = (int)std::lround(sunI * dim);
     if (sunI < 0) sunI = 0;
 
+    /* The live sky moves the sun along a real arc, east to west and over
+       the top at noon, and hands the light to the moon at night. */
+    if (g.skyMode == 5) {
+        float sd[3], md[3];
+        env_live_path(g_env.dayTime, sd, md);
+        float w = env_clampf((sd[1] + 0.1f) / 0.15f, 0.f, 1.f);
+        w = w * w * (3.f - 2.f * w);
+        float d[3] = { md[0] + (sd[0] - md[0]) * w, md[1] + (sd[1] - md[1]) * w, md[2] + (sd[2] - md[2]) * w };
+        float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (l < 1e-5f) { d[0] = 0; d[1] = 1; d[2] = 0; l = 1; }
+        rot = std::atan2(d[0] / l, d[1] / l) * 57.29578f;
+        tilt = std::asin(env_clampf(d[2] / l, -1.f, 1.f)) * 57.29578f;
+        sunI = (int)std::lround(sunI * (0.35f + 0.65f * std::fabs(2.f * w - 1.f)));
+    }
     int sun = env_find_kind("light_directional");
     if (sun >= 0) {
         Entity& e = g.entities[sun];
@@ -139,7 +168,9 @@ static void env_apply_day() {
         e.r = ambR; e.g = ambG; e.b = ambB;
         e.lightIntensity = ambI;
     }
-    /* Continuous sky while the cycle runs. */
+    /* Continuous sky while the cycle runs. The live sky follows the sun by
+       itself, so it stays. */
+    if (g.skyMode == 5) return;
     g.skyMode = 4;
     g.clearR = cr; g.clearG = cg; g.clearB = cb;
     if (g_env.wetness > 0.05f) {
@@ -349,6 +380,8 @@ static void env_reset() {
     g_env.season = 30;
     for (int i = 0; i < kVfogCount; ++i) g_env.vfog[i] = kVfogDef[i];
     for (int i = 0; i < kShadCount; ++i) g_env.shad[i] = kShadDef[i];
+    for (int i = 0; i < kCloudCount; ++i) g_env.cloud[i] = kCloudDef[i];
+    g_env.dayCount = 0;
     /* Keep procedural image ids; they live in g.images until cache clear. */
 }
 
@@ -358,10 +391,187 @@ static void env_step(float dt) {
     env_weather_lerp(dt);
     if (g_env.dayCycle && !g_env.dayPaused && g_env.dayLength > 0.5f) {
         g_env.dayTime += dt / g_env.dayLength;
-        while (g_env.dayTime >= 1.f) g_env.dayTime -= 1.f;
+        while (g_env.dayTime >= 1.f) { g_env.dayTime -= 1.f; ++g_env.dayCount; }
     }
     if (g_env.dayCycle) env_apply_day();
     env_weather_spawn(dt);
+}
+
+/* ---- Live sky (skyMode 5) ----
+   The sky's colour comes from where the sun is: blue by day, orange and
+   purple round sunset, dark blue with stars at night. Clouds drift with the
+   wind and thicken with rain and snow. Filament draws it per pixel
+   (filament_sky.inl); here is what it needs each frame, and a small baked
+   copy for reflections and the other renderers. */
+struct SkyLive {
+    float sun[3] = { 0.f, 1.f, 0.f };   /* toward the sun, world space (y up) */
+    float cover = 0.45f;     /* 0..1 of the sky, after weather and drift */
+    float density = 0.7f;    /* 0..1 how solid the clouds are */
+    float overcast = 0.f;    /* 0..1 how grey the whole sky has gone */
+    float dark = 0.f;        /* 0..1 storm darkness */
+    float moon[3] = { 0.f, 1.f, 0.f };  /* toward the moon */
+    float moonPhase = 0.5f;  /* 0 new .. 0.5 full .. 1 new */
+    float starRot = 0.f;     /* radians the night sky has turned */
+};
+
+static double env_clock() {
+    static const auto t0 = std::chrono::steady_clock::now();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
+static void env_sun_toward(float out[3]) {
+    int s = env_find_kind("light_directional");
+    float x = -0.45f, y = 1.f, z = 0.75f;   /* render3d's default light */
+    if (s >= 0) {
+        const Entity& e = g.entities[s];
+        float r = e.rotDeg * 0.017453293f, t = e.lightTilt * 0.017453293f;
+        x = std::sin(r) * std::cos(t);
+        y = std::cos(r) * std::cos(t);
+        z = std::sin(t);
+    }
+    float l = std::sqrt(x * x + y * y + z * z);
+    if (l < 1e-6f) { x = 0; y = 1; z = 0; l = 1; }
+    out[0] = x / l; out[1] = y / l; out[2] = z / l;
+}
+
+/* The moon rides opposite the sun, swung round by its phase and a little
+   higher, so it is up for most of the night. */
+static void env_moon_from(const float sun[3], float phase, float out[3]) {
+    float ang = (phase - 0.5f) * 3.14159265f * 0.6f;
+    float mx = -sun[0], my = -sun[1] + 0.15f, mz = -sun[2];
+    float rx = mx * std::cos(ang) - mz * std::sin(ang), rz = mx * std::sin(ang) + mz * std::cos(ang);
+    float l = std::sqrt(rx * rx + my * my + rz * rz);
+    if (l < 1e-5f) { out[0] = 0; out[1] = 1; out[2] = 0; return; }
+    out[0] = rx / l; out[1] = my / l; out[2] = rz / l;
+}
+
+static float env_moon_phase() {
+    const int* c = g_env.cloud;
+    float ph = c[10] >= 0 ? c[10] / 100.f : (float)(g_env.dayCount + g_env.dayTime) / 8.f + 0.5f;
+    return ph - std::floor(ph);
+}
+
+/* Sun and moon for time of day t (0 midnight, 0.25 sunrise, 0.5 noon):
+   up in the east (+x), highest at noon a little behind the usual camera
+   (+z), down in the west. */
+static void env_live_path(float t, float sun[3], float moon[3]) {
+    float th = (t - 0.25f) * 6.2831853f;
+    float x = std::cos(th), y = std::sin(th) * 0.92f, z = 0.42f;
+    float l = std::sqrt(x * x + y * y + z * z);
+    sun[0] = x / l; sun[1] = y / l; sun[2] = z / l;
+    env_moon_from(sun, env_moon_phase(), moon);
+}
+
+static void env_sky_live(SkyLive& o) {
+    const int* c = g_env.cloud;
+    if (g_env.dayCycle) env_live_path(g_env.dayTime, o.sun, o.moon);
+    else { env_sun_toward(o.sun); env_moon_from(o.sun, env_moon_phase(), o.moon); }
+    /* weather comes and goes over a few seconds */
+    static double last = -1.0;
+    static float wx = 0.f;
+    double now = env_clock();
+    float target = g_env.weather ? 0.55f + 0.45f * g_env.weatherIntensity / 100.f : 0.f;
+    if (last < 0.0) wx = target;
+    else wx += (target - wx) * std::min(1.f, (float)(now - last) * 0.6f);
+    last = now;
+    /* cover wanders by itself: slow overlapping waves, minutes long */
+    float t = (float)now;
+    float wave = 0.5f * std::sin(t * 0.013f) + 0.3f * std::sin(t * 0.031f + 1.7f) + 0.2f * std::sin(t * 0.071f + 4.1f);
+    float cover = c[0] / 100.f + wave * 0.3f * c[8] / 100.f;
+    cover = env_clampf(cover, 0.f, 1.f);
+    o.cover = env_lerp(cover, 1.f, wx);
+    float dens = c[1] / 100.f;
+    o.density = env_lerp(dens, std::max(dens, 0.95f), wx);
+    float oc = env_clampf((o.cover - 0.72f) / 0.28f, 0.f, 1.f);
+    o.overcast = env_clampf(oc * oc * (3.f - 2.f * oc) * (0.4f + 0.6f * o.density), 0.f, 1.f);
+    o.dark = wx * (g_env.weather == 2 ? 0.35f : 0.65f);
+    o.moonPhase = env_moon_phase();
+    o.starRot = g_env.dayTime * 6.2831853f;
+}
+
+static float env_smooth(float a, float b, float x) {
+    float t = env_clampf((x - a) / (b - a), 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
+}
+
+/* The atmosphere on its own (no clouds, sun or stars), as display colour
+   0..1. Same formula as filament_sky.inl's esAtmos. */
+static void env_sky_atmos(const SkyLive& L, float dx, float dy, float dz, float rgb[3]) {
+    const float* s = L.sun;
+    float e = s[1];
+    float y = env_clampf(dy, 0.f, 1.f);
+    float day = env_smooth(-0.06f, 0.3f, e), dusk = env_smooth(-0.22f, 0.f, e);
+    float twi = dusk * (1.f - env_smooth(0.f, 0.3f, e));
+    float sl = std::sqrt(s[0] * s[0] + s[2] * s[2]), dl = std::sqrt(dx * dx + dz * dz);
+    float face = (sl > 1e-4f && dl > 1e-4f) ? ((dx * s[0] + dz * s[2]) / (sl * dl)) * 0.5f + 0.5f : 0.5f;
+    static const float zD[3] = { 0.20f, 0.42f, 0.80f }, hD[3] = { 0.66f, 0.80f, 0.94f };
+    static const float zT[3] = { 0.10f, 0.13f, 0.30f }, hTS[3] = { 1.0f, 0.48f, 0.18f }, hTA[3] = { 0.36f, 0.30f, 0.46f };
+    static const float zN[3] = { 0.05f, 0.08f, 0.18f }, hN[3] = { 0.10f, 0.12f, 0.20f };
+    float grad = std::pow(1.f - y, 3.f);
+    float mu = env_clampf(dx * s[0] + dy * s[1] + dz * s[2], 0.f, 1.f);
+    float am = 1.f / (std::max(e, 0.f) + 0.15f * std::pow(93.885f - std::acos(env_clampf(e, 0.f, 1.f)) * 57.29578f, -1.253f));
+    static const float kx[3] = { 0.021f, 0.052f, 0.12f };
+    float sunUp = env_smooth(-0.12f, 0.02f, e);
+    float glowK = 0.25f * std::pow(mu, 8.f) + 0.6f * std::pow(mu, 64.f) + 1.5f * twi * std::pow(mu, 4.f) * std::pow(1.f - y, 3.f);
+    float lum = 0.f;
+    for (int i = 0; i < 3; ++i) {
+        float hT = hTA[i] + (hTS[i] - hTA[i]) * face * face;
+        float zen = zN[i] + (zT[i] - zN[i]) * dusk; zen += (zD[i] - zen) * day;
+        float hor = hN[i] + (hT - hN[i]) * dusk;   hor += (hD[i] - hor) * day;
+        hor += (hT - hor) * twi * 0.85f;
+        float v = zen + (hor - zen) * grad;
+        v += glowK * std::exp(-kx[i] * am) * sunUp;
+        if (dy < 0.f) v = hor * (0.9f - 0.25f * env_smooth(0.f, 0.2f, -dy));
+        rgb[i] = v;
+        lum += v * (i == 1 ? 0.6f : 0.2f);
+    }
+    /* overcast: a flat grey as bright as the day is, darker in storms */
+    float grey = (0.06f + 0.62f * day + 0.12f * twi) * (1.f - 0.55f * L.dark) * (dy < 0.f ? 0.8f : 0.85f + 0.15f * y);
+    for (int i = 0; i < 3; ++i) {
+        float g2 = grey * (i == 2 ? 1.04f : (i == 0 ? 0.97f : 1.f));
+        rgb[i] += (g2 - rgb[i]) * L.overcast;
+    }
+    (void)lum;
+}
+
+/* Baked copy for reflections and the GL / software views: atmosphere, sun
+   and moon, and stars at night. */
+static void env_sky_paint(const SkyLive& L, float dx, float dy, float dz, int& r, int& g, int& b) {
+    float len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (len < 1e-6f) len = 1.f;
+    dx /= len; dy /= len; dz /= len;
+    float c[3];
+    env_sky_atmos(L, dx, dy, dz, c);
+    const float* s = L.sun;
+    float mu = dx * s[0] + dy * s[1] + dz * s[2];
+    float clear = 1.f - L.overcast;
+    if (mu > 0.9990f && dy > -0.02f) for (int i = 0; i < 3; ++i) c[i] += (1.f - c[i]) * clear;
+    float night = 1.f - env_smooth(-0.2f, 0.02f, s[1]);
+    if (night > 0.01f && dy > 0.f) {
+        int sx = (int)std::floor(dx * 160.f), sy = (int)std::floor(dy * 160.f), sz = (int)std::floor(dz * 160.f);
+        float star = sky_hash(sx * 7 + sz, sy * 19 + sz * 3);
+        if (star > 0.992f) {
+            float k = (star - 0.992f) / 0.008f * night * clear * env_smooth(0.f, 0.15f, dy);
+            for (int i = 0; i < 3; ++i) c[i] += (0.9f - c[i]) * k;
+        }
+    }
+    r = sky_chan(c[0] * 255.f); g = sky_chan(c[1] * 255.f); b = sky_chan(c[2] * 255.f);
+}
+
+static SkyLive g_skyLiveNow;   /* the latest, for sky.inl's bake */
+
+static std::string sky_live_stamp() {
+    env_sky_live(g_skyLiveNow);
+    const SkyLive& L = g_skyLiveNow;
+    char buf[160];
+    std::snprintf(buf, sizeof buf, "live %d %d %d %d %d", (int)std::lround(L.sun[0] * 60.f),
+                  (int)std::lround(L.sun[1] * 60.f), (int)std::lround(L.sun[2] * 60.f),
+                  (int)std::lround(L.overcast * 30.f), (int)std::lround(L.dark * 20.f));
+    return buf;
+}
+
+static void sky_live_paint(float x, float y, float z, int& r, int& g, int& b) {
+    env_sky_paint(g_skyLiveNow, x, y, z, r, g, b);
 }
 
 /* ---- C API ---- */
@@ -417,6 +627,11 @@ extern "C" void engine_shadow_set(int which, int v) {
     if (which < 0 || which >= kShadCount) return;
     g_env.shad[which] = v < kShadLo[which] ? kShadLo[which] : (v > kShadHi[which] ? kShadHi[which] : v);
 }
+extern "C" int engine_cloud_get(int which) { return which >= 0 && which < kCloudCount ? g_env.cloud[which] : 0; }
+extern "C" void engine_cloud_set(int which, int v) {
+    if (which < 0 || which >= kCloudCount) return;
+    g_env.cloud[which] = v < kCloudLo[which] ? kCloudLo[which] : (v > kCloudHi[which] ? kCloudHi[which] : v);
+}
 extern "C" int engine_season() { return g_env.season; }
 extern "C" void engine_set_season(int v) { g_env.season = ((v % 100) + 100) % 100; }
 
@@ -439,6 +654,13 @@ static void env_save_header(std::ostream& f) {
     if (vf) {
         f << "VFOG";
         for (int i = 0; i < kVfogCount; ++i) f << " " << g_env.vfog[i];
+        f << "\n";
+    }
+    bool cl = false;
+    for (int i = 0; i < kCloudCount; ++i) cl = cl || g_env.cloud[i] != kCloudDef[i];
+    if (cl) {
+        f << "CLOUDS";
+        for (int i = 0; i < kCloudCount; ++i) f << " " << g_env.cloud[i];
         f << "\n";
     }
     bool sh = false;
@@ -473,6 +695,15 @@ static int env_try_load_line(const std::string& line) {
         if (inten > 100) inten = 100;
         g_env.weather = mode;
         g_env.weatherIntensity = inten;
+        return 1;
+    }
+    if (line.rfind("CLOUDS ", 0) == 0) {
+        std::istringstream ls(line.substr(7));
+        for (int i = 0; i < kCloudCount; ++i) {
+            int v = kCloudDef[i];
+            if (!(ls >> v)) break;
+            engine_cloud_set(i, v);
+        }
         return 1;
     }
     if (line.rfind("VFOG ", 0) == 0) {

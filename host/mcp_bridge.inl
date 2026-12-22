@@ -1301,6 +1301,18 @@ static std::string handle_request(const std::string& req) {
         for (int i = 0; i < 12; ++i) o += ",\"" + std::string(kVf[i]) + "\":" + std::to_string(engine_vfog(i));
         static const char* kSh[] = { "shadow_soft", "shadow_dist", "shadow_contact", "shadow_contact_reach" };
         for (int i = 0; i < 4; ++i) o += ",\"" + std::string(kSh[i]) + "\":" + std::to_string(engine_shadow_get(i));
+        static const char* kCl[] = { "cloud_cover", "cloud_density", "cloud_height", "cloud_speed",
+                                     "cloud_r", "cloud_g", "cloud_b", "cloud_quality", "cloud_change",
+                                     "cloud_shadows", "moon_phase" };
+        for (int i = 0; i < 11; ++i) o += ",\"" + std::string(kCl[i]) + "\":" + std::to_string(engine_cloud_get(i));
+        {
+            char db[200];
+            std::snprintf(db, sizeof db, ",\"day_cycle\":%d,\"day_time\":%.4f,\"day_length\":%.2f,\"day_paused\":%d,"
+                          "\"weather\":%d,\"weather_intensity\":%d",
+                          engine_day_cycle(), (double)engine_day_time(), (double)engine_day_length(),
+                          engine_day_paused(), engine_weather(), engine_weather_intensity());
+            o += db;
+        }
         o += ",\"r3d_backend\":" + jesc(engine_r3d_backend_name());
         o += ",\"sky_faces\":[";
         for (int f = 0; f < 6; ++f) {
@@ -1345,6 +1357,16 @@ static std::string handle_request(const std::string& req) {
             for (int i = 0; i < 12; ++i) if (jget_int(req, kVf[i], iv)) engine_set_vfog(i, iv);
             static const char* kSh[] = { "shadow_soft", "shadow_dist", "shadow_contact", "shadow_contact_reach" };
             for (int i = 0; i < 4; ++i) if (jget_int(req, kSh[i], iv)) engine_shadow_set(i, iv);
+            static const char* kCl[] = { "cloud_cover", "cloud_density", "cloud_height", "cloud_speed",
+                                         "cloud_r", "cloud_g", "cloud_b", "cloud_quality", "cloud_change",
+                                         "cloud_shadows", "moon_phase" };
+            for (int i = 0; i < 11; ++i) if (jget_int(req, kCl[i], iv)) engine_cloud_set(i, iv);
+            if (jget_int(req, "day_cycle", iv)) engine_set_day_cycle(iv);
+            if (jget_num(req, "day_time", dv)) engine_set_day_time((float)dv);
+            if (jget_num(req, "day_length", dv)) engine_set_day_length((float)dv);
+            if (jget_int(req, "day_paused", iv)) engine_set_day_paused(iv);
+            if (jget_int(req, "weather", iv)) engine_set_weather(iv);
+            if (jget_int(req, "weather_intensity", iv)) engine_set_weather_intensity(iv);
         }
         return handle_request("{\"cmd\":\"get_scene_settings\"}");
     }

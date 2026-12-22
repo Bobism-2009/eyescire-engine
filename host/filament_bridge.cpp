@@ -256,6 +256,59 @@ void note(const char* s) {
     OutputDebugStringA("\n");
 }
 
+/* Cloud shadows from the live sky (filament_sky.inl): the same tiling noise
+   as the clouds, worked out here from its formula, looked up where the sun's
+   ray through this point crosses the cloud layer. materialParams.cloudA:
+   layer offsets; cloudB: x threshold, y strength (0 off), z height, w 1/scale. */
+static const char* kCloudShader = R"GLSL(
+uint esHash(uint x, uint y, uint s) {
+    uint h = (x * 0x8da6b343u) ^ (y * 0xd8163841u) ^ (s * 0xcb1ab31fu);
+    h ^= h >> 13u; h *= 0x5bd1e995u; h ^= h >> 15u;
+    return h;
+}
+
+float esLat(int x, int y, int c, uint s) {
+    return float(esHash(uint(x % c), uint(y % c), s) & 0xffffu) / 65535.0;
+}
+
+float esVNoise(highp vec2 q, int c, uint s) {
+    highp vec2 p = q * float(c);
+    highp vec2 i = floor(p);
+    vec2 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    int x = int(i.x), y = int(i.y);
+    float a = esLat(x, y, c, s), b = esLat(x + 1, y, c, s);
+    float d = esLat(x, y + 1, c, s), e = esLat(x + 1, y + 1, c, s);
+    return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
+}
+
+float esFbm(highp vec2 q, uint s) {
+    q = fract(q);
+    float sum = 0.0, w = 0.5, n = 0.0;
+    int c = 4;
+    for (int o = 0; o < 5; o++) {
+        sum += w * esVNoise(q, c, s + uint(o));
+        n += w; w *= 0.5; c *= 2;
+    }
+    return sum / n;
+}
+
+float esCloudShadow() {
+    highp vec4 cb = materialParams.cloudB;
+    if (cb.y <= 0.0) return 1.0;
+    highp vec3 wp = getUserWorldPosition();
+    highp vec3 L = frameUniforms.lightDirection;
+    if (L.y < 0.03) return 1.0;
+    highp vec2 xz = wp.xz + L.xz * ((cb.z - wp.y) / L.y);
+    highp vec4 ca = materialParams.cloudA;
+    highp vec2 q = xz * cb.w + ca.xy;
+    float m = 0.62 * esFbm(q, 1u) + 0.38 * esFbm(q * 1.7 + ca.zw, 17u);
+    float c = clamp((m - cb.x) / 0.16, 0.0, 1.0);
+    return 1.0 - cb.y * smoothstep(0.0, 0.55, c);
+}
+
+)GLSL";
+
 /* Contact shadows for the sun, in the lit materials. Filament's own
    screen-space contact shadows start the march on the surface itself, so a
    floor seen at a low angle finds itself in the depth pass and speckles.
@@ -331,7 +384,7 @@ vec3 surfaceShading(const MaterialInputs materialInputs, const ShadingData sd, c
     vec3 Fd = sd.diffuseColor * diffuse(sd.roughness, NoV, NoL, LoH);
     float vis = light.visibility;
     if (first && vis > 0.0 && NoL > 0.0 && dot(light.l, frameUniforms.lightDirection) > 0.999)
-        vis *= esContactShadow();
+        vis *= esContactShadow() * esCloudShadow();
     return (Fd + Fr) * light.colorIntensity.rgb * (light.colorIntensity.w * light.attenuation * NoL * vis);
 }
 )GLSL";
@@ -376,6 +429,8 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
     if (shading == Shading::LIT && std::strstr(code, "esContactShadow")) {
         b.customSurfaceShading(true);
         b.parameter("contact", backend::UniformType::FLOAT4);
+        b.parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
+        b.parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
     }
     if (uv) b.require(VertexAttribute::UV0);
     if (std::strstr(code, "getColor()")) b.require(VertexAttribute::COLOR);
@@ -722,6 +777,7 @@ struct EmisScope { ~EmisScope() { g_emis = EmisPending{}; g_matSet = false; } };
 Texture* cached_rgb(const void* key, const unsigned char* rgb, int w, int h, bool srgb);
 
 void gi_bind(MaterialInstance* mi);   /* filament_gi.inl */
+void cloud_bind(MaterialInstance* mi);   /* filament_sky.inl */
 
 MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
     bool fade = a < 250;
@@ -749,6 +805,7 @@ MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
     }
     gi_bind(mi);
     mi->setParameter("contact", A->contactParam);
+    cloud_bind(mi);
     return mi;
 }
 
@@ -1491,8 +1548,14 @@ void refl_shutdown() {
 #include "filament_vfog.inl"
 #include "filament_trail.inl"
 #include "filament_terrain.inl"
+#include "filament_sky.inl"
 
 } // namespace
+
+extern "C" void fb_sky_live(const float* p, int n) {
+    if (!A || !A->engine || !A->scene) return;
+    sky_live_frame(p, n);
+}
 
 extern "C" void fb_mat_params(float roughness, float metallic, float bump, float tile, float triplanar) {
     g_matRough = roughness < 0.04f ? 0.04f : (roughness > 1.f ? 1.f : roughness);
@@ -1550,7 +1613,7 @@ extern "C" int fb_init(void* hwnd) {
         clear.clearColor = { 0, 0, 0, 1 };
         A->renderer->setClearOptions(clear);
 
-        const std::string litStr = std::string(kGiShader) + kContactShader +
+        const std::string litStr = std::string(kGiShader) + kCloudShader + kContactShader +
             "void material(inout MaterialInputs material) {"
             "  prepareMaterial(material);"
             "  material.baseColor = materialParams.baseColor;"
@@ -1566,7 +1629,7 @@ extern "C" int fb_init(void* hwnd) {
            shading normal with the mesh tangent frame. A missing map is a
            white or flat texture, so the factors still apply. Height is not a
            material input; the mesh vertices are already displaced. */
-        const std::string texStr = std::string(kGiShader) + kContactShader +
+        const std::string texStr = std::string(kGiShader) + kCloudShader + kContactShader +
             "void material(inout MaterialInputs material) {"
             "  vec2 uv = getUV0() * max(materialParams.tile, 0.25);"
             "  vec3 n = texture(materialParams_normalMap, uv).xyz * 2.0 - 1.0;"
@@ -1690,6 +1753,7 @@ extern "C" void fb_shutdown(void) {
         fog_shutdown();
         trail_shutdown();
         terrain_shutdown();
+        sky_live_shutdown();
         gi_shutdown();
         for (auto& kv : A->models) destroy_mesh(kv.second);
         A->models.clear();

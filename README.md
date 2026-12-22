@@ -169,7 +169,7 @@ GRAVITY 0 2940
 PPM 150
 CLEAR r g b
 FOV 60
-SKY day|sunset|night|solid|custom f0|f1|...|f5
+SKY day|sunset|night|solid|live|custom f0|f1|...|f5
 RENDER 3D                     (3D scenes only)
 ...environment lines...
 ENTITY id|name|kind|x|y|w|h|r|g|b|sprite|text|script|parent|rot|...
@@ -224,8 +224,8 @@ the Inspector.
   - Alt+drag orbits, middle-drag pans, the wheel zooms, and F frames the
     selection.
   - Ctrl+drag moves the selection in depth.
-- Scenes can use skyboxes (built-in or a custom cube), a day/night cycle,
-  rain and snow.
+- Scenes can use skyboxes (built-in or a custom cube), a live sky, a
+  day/night cycle, rain and snow.
 - **Glow (emissive materials)** (Filament only, Inspector > Glow): a glow
   color and a strength from 0 to 10x for any 3D object. Past 1x the glow
   feeds bloom. **Cast light** adds a point light in the glow color at the
@@ -443,6 +443,34 @@ the Inspector.
     fields of `update_entity`, including `terrain_generate`, `terrain_fill`
     and `terrain_brush` (dabs as `tool,x,z,radius,strength;...`); and
     `probe_x` / `probe_z` on `get_entity` to read the ground height.
+- **Live sky and clouds** (clouds and the sun, moon and stars need
+  Filament; the other renderers show the sky's colours). The sky's colour
+  comes from where the sun is: blue by day, orange and purple round sunset,
+  dark blue with stars and the moon at night. It follows the scene's sun,
+  or the time of day when the day/night cycle is on.
+  - Inspector (nothing selected) > Sky > **Live**, or Scene settings > Sky >
+    Live. If the cycle is off and the sun is below the horizon (as the 3D
+    starter's low sun is), the sun is moved up to mid-afternoon first.
+  - **Cover** (how much of the sky), **Density** (thin and wispy to solid
+    and grey), **Height** (the cloud base, in meters), **Speed** (how fast
+    they drift with the scene's wind), **Change** (how much the cover forms
+    and breaks up by itself over a few minutes), **Shadows** (cloud shadows
+    passing over the ground, grass and trees), **Moon** (phase, 50 full; -1
+    goes through the phases over eight days) and a **Red / Green / Blue**
+    tint for the clouds.
+  - **Clouds**: Flat (one cloud layer, the cheapest), 3D (raymarched heaps
+    with dark bases and sunlit tops) or 3D High (more steps, finer detail).
+  - Rain and snow bring a grey overcast over a few seconds and dim the sun;
+    clearing weather lets the clouds break up again. With the cycle on, the
+    sun crosses the sky from east to west and the moon lights the night.
+  - Saved with the scene. Scripts: `set_sky_live`, `set_cloud_cover`,
+    `set_cloud_density`, `set_cloud_height`, `set_cloud_speed`,
+    `set_cloud_tint`, `set_cloud_quality`, `set_cloud_change`,
+    `set_cloud_shadows`, `set_moon_phase` (and the matching getters, or
+    `cloud_get` / `cloud_set` by index). MCP: `update_scene_settings` with
+    `sky` 5 and the `cloud_*` and `moon_phase` fields, plus `day_cycle`,
+    `day_time`, `day_length`, `day_paused`, `weather` and
+    `weather_intensity`.
 
 ## Scripting
 
