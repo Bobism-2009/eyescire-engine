@@ -76,6 +76,8 @@ _ENTITY_EXTRA_PROPS: Dict[str, Any] = {
     "fixed_rotation": {"type": "integer", "description": "0 or 1"},
     "ccd": {"type": "integer", "description": "Continuous Collision Detection for dynamic bodies (1=LinearCast default, 0=discrete)"},
     "hitbox": {"type": "integer", "description": "0=box/circle, 1..5=mesh outline detail"},
+    "buoyancy": {"type": "integer", "description": "3D physics, dynamic bodies over water: 0..200 (0 = ignores water, 100 = floats about half under like wood, 200 = very floaty); a higher density makes it sink. get_entity also reports water_depth (scene px the centre is below the surface, negative above) when over water"},
+    "water_drag": {"type": "integer", "description": "3D physics: 0..100, how much water slows a body and how gently it sinks and settles"},
     "vx": {"type": "number", "description": "Linear velocity X"},
     "vy": {"type": "number", "description": "Linear velocity Y"},
     "vz": {"type": "number", "description": "Linear velocity Z (3D)"},

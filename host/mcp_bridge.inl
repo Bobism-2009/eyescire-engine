@@ -358,12 +358,17 @@ static std::string entity_to_json(int s, bool full = false) {
         std::snprintf(buf, sizeof(buf),
             ",\"density\":%.3f,\"friction\":%.3f,\"restitution\":%.3f,"
             "\"gravity_scale\":%.3f,\"fixed_rotation\":%s,\"ccd\":%s,\"hitbox\":%d,"
-            "\"vx\":%.3f,\"vy\":%.3f,\"vz\":%.3f",
+            "\"vx\":%.3f,\"vy\":%.3f,\"vz\":%.3f,\"buoyancy\":%d,\"water_drag\":%d",
             (double)e.density, (double)e.friction, (double)e.restitution,
             (double)e.gravityScale, e.fixedRotation ? "true" : "false",
             e.ccd ? "true" : "false", e.hitbox,
-            vx, vy, vz);
+            vx, vy, vz, e.buoyancy, e.waterDrag);
         o += buf;
+        double wd = engine_entity_water_depth(s);
+        if (wd > -1e8) {
+            std::snprintf(buf, sizeof(buf), ",\"water_depth\":%.1f", wd);
+            o += buf;
+        }
     }
 
     bool is_light = e.kind.rfind("light_", 0) == 0;
@@ -524,6 +529,8 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_num(req, "gravity_scale", dv))  engine_entity_set_gravity_scale(s, (float)dv);
     if (jget_int(req, "fixed_rotation", iv)) engine_entity_set_fixed_rotation(s, iv);
     if (jget_int(req, "ccd", iv))            engine_entity_set_ccd(s, iv);
+    if (jget_int(req, "buoyancy", iv))       engine_entity_set_buoyancy(s, iv);
+    if (jget_int(req, "water_drag", iv))     engine_entity_set_water_drag(s, iv);
     if (jget_int(req, "hitbox", iv))         engine_entity_set_hitbox(s, iv);
     double vx = 0, vy = 0, vz = 0;
     bool has_vx = jget_num(req, "vx", vx), has_vy = jget_num(req, "vy", vy), has_vz = jget_num(req, "vz", vz);

@@ -9365,6 +9365,31 @@ fn inspector_draw_one(s: int) {
             else          ent_set_fixed_rotation(s, 1);
         }
         yy = yy + 32;
+        /* in water: how it floats and how much the water slows it */
+        if (ent_body_type(s) == 1) {
+            draw_text(x, th_text_y(yy, 28), "Buoyancy", col_text_main());
+            let bw: int = w - 92 - 64;
+            if (bw < 40) bw = 40;
+            let bv: int = ent_buoyancy(s);
+            let bh: int = ui_hslider_held("phys_buoy");
+            let nbv: int = ui_hslider("phys_buoy", x + 92, yy, bw, bv, 0, 200, 100, 1);
+            if (nbv != bv) {
+                if (bh == 0) undo_save_modify(s);
+                ent_set_buoyancy(s, nbv);
+            }
+            draw_text_right(x + w - 60, yy, 60, 28, "" + ent_buoyancy(s) + "%", col_text_dim());
+            yy = yy + 34;
+            draw_text(x, th_text_y(yy, 28), "Water drag", col_text_main());
+            let dv: int = ent_water_drag(s);
+            let dh: int = ui_hslider_held("phys_wdrag");
+            let ndv: int = ui_hslider("phys_wdrag", x + 92, yy, bw, dv, 0, 100, 50, 1);
+            if (ndv != dv) {
+                if (dh == 0) undo_save_modify(s);
+                ent_set_water_drag(s, ndv);
+            }
+            draw_text_right(x + w - 60, yy, 60, 28, "" + ent_water_drag(s) + "%", col_text_dim());
+            yy = yy + 34;
+        }
     }
     yy = yy + 8;
     }

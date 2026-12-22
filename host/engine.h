@@ -473,6 +473,15 @@ EYESCIRE_API int   engine_entity_body_type(int slot);          /* 0=static 1=dyn
 EYESCIRE_API void  engine_entity_set_body_type(int slot, int t);
 EYESCIRE_API float engine_entity_density(int slot);
 EYESCIRE_API void  engine_entity_set_density(int slot, float v);
+/* In water (3D physics, dynamic bodies): buoyancy 0..200 (0 = ignores
+   water, 100 = floats about half under; a higher Density sinks it) and
+   water drag 0..100. water_depth: how far the centre is below the water
+   surface in scene px (less than 0 above it), -1e9 with no water under it. */
+EYESCIRE_API int  engine_entity_buoyancy(int slot);
+EYESCIRE_API void engine_entity_set_buoyancy(int slot, int v);
+EYESCIRE_API int  engine_entity_water_drag(int slot);
+EYESCIRE_API void engine_entity_set_water_drag(int slot, int v);
+EYESCIRE_API double engine_entity_water_depth(int slot);
 EYESCIRE_API float engine_entity_friction(int slot);
 EYESCIRE_API void  engine_entity_set_friction(int slot, float v);
 EYESCIRE_API float engine_entity_restitution(int slot);

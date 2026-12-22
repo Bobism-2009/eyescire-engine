@@ -241,8 +241,10 @@ static float pond_at(const Entity& e, const WaterFrame& f, float t, float px, fl
     return h;
 }
 
-/* Scene y of the moving surface under scene x, z; false off the water. */
-static bool water_height(const Entity& e, double sx, double sz, double& sy) {
+/* Scene y of the moving surface under scene x, z; false off the water.
+   vel, when given, gets how the water there moves (scene px/s): the flow,
+   a slow drift with an ocean's wind, and the to-and-fro of the waves. */
+static bool water_height(const Entity& e, double sx, double sz, double& sy, float* vel = nullptr) {
     WaterFrame f;
     if (e.kind != "water" || !water_frame(e, f)) return false;
     float wx = (float)sx * kUnit, wz = -(float)sz * kUnit;
@@ -254,6 +256,13 @@ static bool water_height(const Entity& e, double sx, double sz, double& sy) {
     if (std::fabs(px) > f.hx || std::fabs(py) > f.hy) return false;
     float t = water_clock();
     float h;
+    float vx = 0.f, vy = 0.f;   /* along the surface's axes, m/s */
+    if (e.waterFlow > 0) {
+        float fr = e.waterFlowDir * 0.017453293f;
+        float sp = e.waterFlow / 100.f * 1.5f;
+        vx += std::cos(fr) * sp;
+        vy += std::sin(fr) * sp;
+    }
     if (e.waterOcean) {
         OceanWave wv[kOceanWaves];
         float Lp, qTot;
@@ -262,19 +271,42 @@ static bool water_height(const Entity& e, double sx, double sz, double& sy) {
         /* the water at p came from p0, pushed sideways by the waves */
         float ax = px, ay = py;
         V3 o = v3(0, 0, 0);
+        float d = 64.f, l = 0.f;
         for (int it = 0; it < 6; ++it) {
-            float d, l;
             shore_at(sg, f, Lp, ax, ay, d, l);
             o = ocean_at(wv, Lp, t, ax, ay, d, l);
             ax = std::clamp(px - o.x, -f.hx, f.hx);
             ay = std::clamp(py - o.y, -f.hy, f.hy);
         }
         h = o.z;
+        if (vel) {
+            /* wind drift, and each wave carrying the water to and fro */
+            float S = e.waterWave / 100.f;
+            float wind = e.waterWind * 0.017453293f;
+            vx += std::cos(wind) * 0.35f * S;
+            vy += std::sin(wind) * 0.35f * S;
+            float lagPh = 6.2831853f * l / Lp;
+            for (int i = 0; i < kOceanWaves; ++i) {
+                const OceanWave& w = wv[i];
+                float q = std::clamp(d / w.L / 0.3f, 0.f, 1.f);
+                float a = w.a * q * q * (3.f - 2.f * q);
+                float ph = w.k * (w.dx * ax + w.dy * ay) - w.w * t + i * 1.7f + lagPh;
+                float u = w.q * a * w.w * std::sin(ph);
+                vx += u * w.dx;
+                vy += u * w.dy;
+            }
+        }
     } else {
         h = pond_at(e, f, t, px, py);
     }
     V3 w = f.o + f.x * px + f.y * py + f.n * h;
     sy = -w.y / kUnit;
+    if (vel) {
+        V3 v = f.x * vx + f.y * vy;   /* render world, m/s */
+        vel[0] = v.x / kUnit;
+        vel[1] = -v.y / kUnit;
+        vel[2] = -v.z / kUnit;
+    }
     return true;
 }
 

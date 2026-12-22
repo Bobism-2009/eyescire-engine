@@ -447,6 +447,71 @@ static void jolt_end() {
     g_joltHold = 0;
 }
 
+/* render3d.inl: the water surface under scene x, z and how the water moves. */
+extern "C" int eyescire_water_probe(double x, double z, double* y, float* vel);
+
+/* Floating: before each slice, every dynamic body over water gets Jolt's
+   buoyancy and drag against the moving surface there. The surface is a
+   plane through the water height under the body's centre, tilted by the
+   heights to either side, so things bob, roll and pitch with the waves; the
+   water's motion (flow, wind drift, the waves' to-and-fro) carries them. */
+static void jolt_buoyancy(float dt) {
+    bool any = false;
+    for (const Entity& w : g.entities)
+        if (w.active && w.kind == "water") { any = true; break; }
+    if (!any) return;
+    float ppm = g.pixelsPerMeter;
+    if (ppm < 1.f) ppm = 50.f;
+    BodyInterface& bi = g_jolt.system->GetBodyInterface();
+    Vec3 grav = g_jolt.system->GetGravity();
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        Entity& e = g.entities[s];
+        if (!e.active || !e.hasBody || e.bodyType != 1 || e.buoyancy <= 0 || !jolt_has(e)) continue;
+        if (e.kind == "water" || e.kind == "terrain") continue;
+        BodyID id = jolt_id(e);
+        RVec3 p = bi.GetCenterOfMassPosition(id);
+        float cx, cy, cz;
+        jolt_to_scene(p, ppm, cx, cy, cz);
+        int d = solid_depth(e);
+        if (d < 4) d = e.w;
+        float r = 0.5f * (float)std::max({ e.w, e.h, d, 4 });
+        double wy;
+        float vel[3];
+        if (!eyescire_water_probe(cx, cz, &wy, vel)) continue;
+        if (cy + r * 1.8f < wy) continue;          /* well above the surface */
+        /* tilt of the surface across the body */
+        float sx = std::max(r, 16.f);
+        double a0, a1, b0, b1;
+        if (!eyescire_water_probe(cx + sx, cz, &a1, nullptr)) a1 = wy;
+        if (!eyescire_water_probe(cx - sx, cz, &a0, nullptr)) a0 = wy;
+        if (!eyescire_water_probe(cx, cz + sx, &b1, nullptr)) b1 = wy;
+        if (!eyescire_water_probe(cx, cz - sx, &b0, nullptr)) b0 = wy;
+        /* Jolt: up = -scene y, z = -scene z; the height rises as scene y falls */
+        float dHdX = -(float)(a1 - a0) / (2.f * sx);
+        float dHdZ = (float)(b1 - b0) / (2.f * sx);
+        Vec3 n = Vec3(-dHdX, 1.f, -dHdZ).Normalized();
+        float dens = e.density > 0.f ? e.density : 1.f;
+        float buoy = 2.f * (e.buoyancy / 100.f) / std::max(dens, 0.05f);
+        float lin = 0.1f + 0.9f * e.waterDrag / 100.f;
+        float ang = 0.005f + 0.06f * e.waterDrag / 100.f;
+        Vec3 fluid(vel[0] / ppm, -vel[1] / ppm, -vel[2] / ppm);
+        bi.ApplyBuoyancyImpulse(id, scene_to_jolt(cx, (float)wy, cz, ppm), n, buoy, lin, ang, fluid, grav, dt);
+        /* Water is thick: drag that grows with speed, on the part under, so
+           heavy things sink at a walking pace and settle instead of
+           dropping as through air, and spins die down. */
+        float sub = std::clamp(((cy + r) - (float)wy) / (2.f * r), 0.f, 1.f);
+        if (sub > 0.f) {
+            Vec3 v = bi.GetLinearVelocity(id);
+            Vec3 rel = v - fluid;
+            float c = (2.f + 30.f * e.waterDrag / 100.f) * sub;
+            float k = std::min(c * rel.Length() * dt, 0.9f);
+            bi.SetLinearVelocity(id, v - rel * k);
+            float ks = std::min((0.5f + 3.f * e.waterDrag / 100.f) * sub * dt, 0.5f);
+            bi.SetAngularVelocity(id, bi.GetAngularVelocity(id) * (1.f - ks));
+        }
+    }
+}
+
 /* One or two fixed 1/60 s slices. Frame-time jitter stays on one slice, a
    30 fps frame gets two, and a hitch cannot run the sim ahead. */
 static void jolt_step(float dt) {
@@ -458,8 +523,10 @@ static void jolt_step(float dt) {
         steps = 2;
     }
     const float h = 1.f / 60.f;
-    for (int i = 0; i < steps; ++i)
+    for (int i = 0; i < steps; ++i) {
+        jolt_buoyancy(h);
         g_jolt.system->Update(h, 1, g_jolt.temp, g_jolt.jobs);
+    }
 
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;

@@ -288,9 +288,16 @@ the Inspector.
   drawn, for floating things (scripts: `ent_set_water_ocean`,
   `ent_set_water_wind`, `ent_set_water_wave_size`; MCP: `water_ocean`,
   `water_wind`, `water_wave_size`, and `get_entity` with `probe_x`/`probe_z`
-  returns `water_y`). Water shares the four live reflections with mirrors;
-  without one it reflects a flat sky. Nothing floats or swims in it on its
-  own yet.
+  returns `water_y`). Dynamic 3D physics bodies float: they bob, roll and
+  pitch on the waves that are drawn, drift with the Flow and an ocean's
+  wind, and are slowed by the water, so heavy things sink at a walking pace
+  and settle on the bottom. Inspector > Physics sets **Buoyancy** (0 ignores
+  water, 100 floats about half under like wood, 200 very floaty; a higher
+  Density sinks it) and **Water drag** (scripts: `ent_set_buoyancy`,
+  `ent_set_water_drag`, and `ent_in_water` / `ent_water_depth` to ask
+  whether and how deep something is in the water; MCP: `buoyancy`,
+  `water_drag`, and `get_entity` reports `water_depth`). Water shares the
+  four live reflections with mirrors; without one it reflects a flat sky.
 - **Grass and rocks** (Filament only). Turn on Inspector > Scatter on a cube or
   cylinder and its top face fills with real 3D grass blades and generated
   rocks. Grass has Density, Height, Flowers (a mix of wildflowers) and Dry

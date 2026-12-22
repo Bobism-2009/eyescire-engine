@@ -3608,6 +3608,39 @@ extern "C" double engine_water_height_at(int s, double x, double z) {
     return r3d::water_height(g.entities[s], x, z, y) ? y : -1e9;
 }
 
+/* The water surface under scene x, z, over every water (the highest when
+   they overlap): its scene y and how the water moves there (scene px/s).
+   0 when there is no water under the point. For floating bodies. */
+extern "C" int eyescire_water_probe(double x, double z, double* y, float* vel) {
+    int hit = 0;
+    double best = 1e30;
+    for (const Entity& e : g.entities) {
+        if (!e.active || e.kind != "water") continue;
+        double wy;
+        float v[3];
+        if (!r3d::water_height(e, x, z, wy, vel ? v : nullptr)) continue;
+        if (wy < best) {
+            best = wy;
+            hit = 1;
+            if (vel) { vel[0] = v[0]; vel[1] = v[1]; vel[2] = v[2]; }
+        }
+    }
+    if (hit && y) *y = best;
+    return hit;
+}
+
+/* How far an object's centre is below the water surface (scene px; less
+   than 0 above it), -1e9 when there is no water under it. */
+extern "C" double engine_entity_water_depth(int s) {
+    if (s < 0 || s >= (int)g.entities.size() || !g.entities[s].active) return -1e9;
+    const Entity& e = g.entities[s];
+    if (e.kind == "water") return -1e9;
+    double cx = e.x + e.w * 0.5, cy = e.y + e.h * 0.5, cz = e.z + r3d::depth_of(e) * 0.5;
+    double wy;
+    if (!eyescire_water_probe(cx, cz, &wy, nullptr)) return -1e9;
+    return cy - wy;
+}
+
 extern "C" const char* engine_r3d_backend_name() {
     if (!r3d::C.valid) return "";
     if (r3d::g_useFilament) return "Filament";

@@ -503,6 +503,12 @@ struct Entity {
     float       gravityScale  = 1.0f;
     bool        fixedRotation = false;
     bool        ccd           = true;   /* Continuous Collision Detection (Jolt LinearCast) */
+    /* In water (3D physics): buoyancy 0..200 (0 = ignores water, 100 = floats
+       about half under, like wood; Density pulls it down, so dense things
+       sink) and water drag 0..100 (how much the water slows it, and how
+       gently it sinks). Scene fields 175..176. */
+    int         buoyancy      = 100;
+    int         waterDrag     = 50;
     /* 0 = the rectangle (or circle). 1..5 = a mesh outline; higher follows the
        model more closely. Scene field 53. */
     int         hitbox        = 0;
@@ -7022,6 +7028,14 @@ extern "C" void  engine_entity_set_density(int s, float v) {
         g.entities[s].body->ResetMassData();
     }
 }
+extern "C" int engine_entity_buoyancy(int s) { return active_slot(s) ? g.entities[s].buoyancy : 0; }
+extern "C" void engine_entity_set_buoyancy(int s, int v) {
+    if (active_slot(s)) g.entities[s].buoyancy = std::clamp(v, 0, 200);
+}
+extern "C" int engine_entity_water_drag(int s) { return active_slot(s) ? g.entities[s].waterDrag : 0; }
+extern "C" void engine_entity_set_water_drag(int s, int v) {
+    if (active_slot(s)) g.entities[s].waterDrag = std::clamp(v, 0, 100);
+}
 extern "C" float engine_entity_friction(int s) { return active_slot(s) ? g.entities[s].friction : 0.0f; }
 extern "C" void  engine_entity_set_friction(int s, float v) {
     if (!active_slot(s)) return;
@@ -7653,7 +7667,8 @@ extern "C" int engine_scene_save(const char* path) {
           << e.waterDeepR << "|" << e.waterDeepG << "|" << e.waterDeepB << "|"
           << e.waterVis << "|" << e.waterCaustic << "|" << e.waterBend << "|"
           << e.waterFoam << "|" << e.waterFoamW << "|" << e.waterWet << "|"
-          << e.waterOcean << "|" << e.waterWind << "|" << e.waterSize << "\n";
+          << e.waterOcean << "|" << e.waterWind << "|" << e.waterSize << "|"
+          << e.buoyancy << "|" << e.waterDrag << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -8025,6 +8040,8 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(172, e.waterOcean, 0, 1);
                     ival(173, e.waterWind, 0, 359);
                     ival(174, e.waterSize, 0, 100);
+                    ival(175, e.buoyancy, 0, 200);
+                    ival(176, e.waterDrag, 0, 100);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
