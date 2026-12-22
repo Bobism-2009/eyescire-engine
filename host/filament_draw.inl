@@ -635,7 +635,7 @@ static void fil_gi_save(std::vector<std::pair<int, GiSavedBake>>& out) {
 
 static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, int ob) {
     if (!p_fb_prim || !p_fb_model || !p_fb_tris) return;
-    if (e.kind == "light_probe_volume" || e.kind == "fog_volume") return;   /* the editor draws a marker */
+    if (e.kind == "light_probe_volume" || e.kind == "fog_volume" || e.kind == "trail3d") return;   /* the editor draws a marker */
     if (e.kind == "tree") { if (!outline) fil_tree(e); return; }
     float shape[16];
     int kind = 1;
@@ -1137,6 +1137,8 @@ static void fil_wind() {
     p_fb_benders(out, n);
 }
 
+#include "trail3d.inl"
+
 static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     if (!p_fb_begin) return 0;
     g_filSel.clear();
@@ -1153,5 +1155,6 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     fil_vfog();
     fil_sky_submit();
     fil_lights();
+    fil_trails();
     return 1;
 }

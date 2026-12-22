@@ -382,6 +382,27 @@ the Inspector.
     `ent_set_light_softness` (and the matching getters). MCP: the `shadow_*`
     scene settings, the `light_shadow` and `light_soft` fields of
     `update_entity`, and `shadow_quality` in the project settings.
+- **Trail 3D** (Filament only). Leaves a ribbon or tube behind a moving
+  object, or draws a straight beam such as a laser.
+  - Create > 3D Object > Trail 3D. Right-click an object first to put the
+    trail under it at its center, so it follows the object (movement from
+    physics, scripts and Motion animations all count).
+  - Inspector > Trail: **Presets** (Sword slash, Rocket smoke, Laser, Magic,
+    Tire marks); **Type** (Trail, or Beam); **Shape** (Ribbon facing the
+    camera, Flat across the object's up axis, or a round Tube); **Width**
+    and **End width** (over 100% widens, like smoke); **Life** and **Min
+    speed** (slower lays no new trail, so it shows only while moving); a
+    beam's **Length** or **Target** (the name of the object it ends at;
+    without one it points along the object's +X); **Glow** (adds light and
+    feeds bloom); **Soft edges**; **Lit by scene**; and the **End color** and
+    **End opacity** it fades to. The object's Color is the head color.
+  - Scripts: `ent_trail_preset`, `ent_set_trail_shape`, `ent_set_trail_beam`,
+    `ent_set_trail_life`, `ent_set_trail_width`, `ent_set_trail_end_width`,
+    `ent_set_trail_end_color`, `ent_set_trail_glow`, `ent_set_trail_lit`,
+    `ent_set_trail_min_speed`, `ent_set_trail_soft`, `ent_set_trail_length`,
+    `ent_set_trail_target`, `ent_trail_clear` (and the matching getters).
+    MCP: create kind `trail3d`, and the `trail_*` fields of `update_entity`
+    (`trail_preset`, `trail_clear` and the settings above).
 
 ## Scripting
 

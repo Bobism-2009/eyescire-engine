@@ -211,6 +211,12 @@ FB_API void fb_vfog(const float* p, int n);
 /* A box of fog for this frame (up to 8): xform maps the -1..1 box to world;
    color linear 0..1; density per unit; edge 0..0.5 how soft its sides are. */
 FB_API void fb_fog_volume(const float xform[16], float r, float g, float b, float density, float edge);
+/* Trail 3D: count world-space vertices (triangles, unindexed) with normals
+   and sRGB colors (rgba 0..1, alpha straight). lit 1 shades it with the
+   scene's lights; glow 0..4 brightens it (colors past 1 bloom); additive
+   0..1 how much it adds onto what is behind instead of covering it. */
+FB_API void fb_trail(const float* pos, const float* nrm, const float* rgba, int count,
+                     int lit, float glow, float additive);
 
 /* Bounce light (Light Probe Volumes): once a frame fb_gi_begin2(scene serial,
    bake serial), then fb_gi_volume2 per volume (xform maps -1..1 to world;

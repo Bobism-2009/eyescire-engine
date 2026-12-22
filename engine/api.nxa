@@ -420,6 +420,12 @@ extern "C" int    engine_entity_fog(int, int);
 extern "C" void   engine_entity_set_fog(int, int, int);
 extern "C" int    engine_entity_light_shadow(int, int);
 extern "C" void   engine_entity_set_light_shadow(int, int, int);
+extern "C" int    engine_entity_trail(int, int);
+extern "C" void   engine_entity_set_trail(int, int, int);
+extern "C" const char* engine_entity_trail_target(int);
+extern "C" void   engine_entity_set_trail_target(int, const char*);
+extern "C" void   engine_entity_trail_clear(int);
+extern "C" void   engine_entity_trail_preset(int, int);
 extern "C" int    engine_shadow_get(int);
 extern "C" void   engine_shadow_set(int, int);
 extern "C" int    engine_season();
@@ -1624,6 +1630,47 @@ fn ent_light_shadow(slot: int): int { let r: int = 0; inline_cpp! { r = engine_e
 fn ent_set_light_shadow(slot: int, v: int) { inline_cpp! { engine_entity_set_light_shadow(slot, 0, v); } }
 fn ent_light_softness(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_light_shadow(slot, 1); } return r; }
 fn ent_set_light_softness(slot: int, v: int) { inline_cpp! { engine_entity_set_light_shadow(slot, 1, v); } }
+/* A Trail 3D (Filament): a ribbon or tube left behind as the object moves
+   (parent it to something that moves), or a straight beam. Its color at
+   the head is the entity color.
+   which: 0 shape (0 ribbon facing the camera, 1 flat ribbon across the
+   object's up axis, 2 round tube), 1 beam (0/1), 2 life ms (50..10000),
+   3 width px (1..512), 4 end width % of the head (0..400), 5..8 end color
+   r, g, b, a, 9 glow (0..400), 10 lit by the scene (0/1), 11 min speed px/s
+   (0..4000; slower lays no new trail), 12 soft edges (0..100), 13 beam
+   length px (8..20000) when the beam has no target. */
+fn ent_trail(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_trail(slot, which); } return r; }
+fn ent_set_trail(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_trail(slot, which, v); } }
+fn ent_trail_shape(slot: int): int { return ent_trail(slot, 0); }
+fn ent_set_trail_shape(slot: int, v: int) { ent_set_trail(slot, 0, v); }
+fn ent_trail_beam(slot: int): int { return ent_trail(slot, 1); }
+fn ent_set_trail_beam(slot: int, on: int) { ent_set_trail(slot, 1, on); }
+fn ent_trail_life(slot: int): int { return ent_trail(slot, 2); }
+fn ent_set_trail_life(slot: int, ms: int) { ent_set_trail(slot, 2, ms); }
+fn ent_trail_width(slot: int): int { return ent_trail(slot, 3); }
+fn ent_set_trail_width(slot: int, px: int) { ent_set_trail(slot, 3, px); }
+fn ent_trail_end_width(slot: int): int { return ent_trail(slot, 4); }
+fn ent_set_trail_end_width(slot: int, pct: int) { ent_set_trail(slot, 4, pct); }
+fn ent_set_trail_end_color(slot: int, r: int, g: int, b: int, a: int) {
+    ent_set_trail(slot, 5, r); ent_set_trail(slot, 6, g); ent_set_trail(slot, 7, b); ent_set_trail(slot, 8, a);
+}
+fn ent_trail_glow(slot: int): int { return ent_trail(slot, 9); }
+fn ent_set_trail_glow(slot: int, v: int) { ent_set_trail(slot, 9, v); }
+fn ent_trail_lit(slot: int): int { return ent_trail(slot, 10); }
+fn ent_set_trail_lit(slot: int, on: int) { ent_set_trail(slot, 10, on); }
+fn ent_trail_min_speed(slot: int): int { return ent_trail(slot, 11); }
+fn ent_set_trail_min_speed(slot: int, px_per_s: int) { ent_set_trail(slot, 11, px_per_s); }
+fn ent_trail_soft(slot: int): int { return ent_trail(slot, 12); }
+fn ent_set_trail_soft(slot: int, v: int) { ent_set_trail(slot, 12, v); }
+fn ent_trail_length(slot: int): int { return ent_trail(slot, 13); }
+fn ent_set_trail_length(slot: int, px: int) { ent_set_trail(slot, 13, px); }
+/* The beam ends at the entity with this name ("" = along the object's +X). */
+fn ent_trail_target(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_trail_target(slot); } return s; }
+fn ent_set_trail_target(slot: int, name: string) { inline_cpp! { engine_entity_set_trail_target(slot, name.c_str()); } }
+/* Wipe the trail laid so far (after a teleport, say). */
+fn ent_trail_clear(slot: int) { inline_cpp! { engine_entity_trail_clear(slot); } }
+/* 0 sword slash, 1 rocket smoke, 2 laser, 3 magic, 4 tire marks. Sets the color too. */
+fn ent_trail_preset(slot: int, preset: int) { inline_cpp! { engine_entity_trail_preset(slot, preset); } }
 
 /* Grass and rocks on the top of a cube or cylinder (Filament). All 0..100. */
 fn ent_scatter_get(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_scatter(slot, which); } return r; }

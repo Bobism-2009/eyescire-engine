@@ -348,6 +348,13 @@ let glow_v: int = 255;
 let glow_drag: int = 0;   /* 1 = saturation/value, 2 = hue */
 let glow_slot: int = -1;
 let glow_undo: int = 0;   /* 1 once this drag saved an undo step */
+/* Trail 3D end color picker, like the glow picker */
+let trail_h: int = 0;
+let trail_s: int = 0;
+let trail_v: int = 255;
+let trail_drag: int = 0;   /* 1 = saturation/value, 2 = hue */
+let trail_slot: int = -1;
+let trail_undo: int = 0;
 
 let edit_target: string = "";
 let edit_buf: string = "";
@@ -5308,6 +5315,176 @@ fn insp_light_shadow(s: int, lk: string, x: int, yy: int, w: int): int {
     return yy + 18;
 }
 
+/* Trail 3D: a row of two or three choice buttons (l2 "" = two). */
+fn insp_trail_choice(s: int, which: int, label: string, l0: string, l1: string, l2: string, x: int, yy: int, w: int) {
+    let n: int = 3;
+    if (l2 == "") n = 2;
+    let cur: int = ent_trail(s, which);
+    draw_text(x, th_text_y(yy, 24), label, col_text_main());
+    let bw: int = (w - 92 - 8 * (n - 1)) / n;
+    let i: int = 0;
+    while (i < n) {
+        let kind: string = "secondary";
+        if (cur == i) kind = "primary";
+        let lab: string = l0;
+        if (i == 1) lab = l1;
+        if (i == 2) lab = l2;
+        if (ui_button_kind(rect(x + 92 + i * (bw + 8), yy, bw, 24), lab, kind) == 1 && cur != i) {
+            undo_save_modify(s);
+            ent_set_trail(s, which, i);
+        }
+        i = i + 1;
+    }
+}
+
+/* Trail 3D: one setting as a slider (undo when a drag starts). */
+fn insp_trail_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int,
+                  lo: int, hi: int, def: int, unit: string): int {
+    let v: int = ent_trail(s, which);
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = insp_plain_row(id, label, x, yy, w, v, lo, hi, def, unit);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_set_trail(s, which, nv);
+    }
+    return yy + 34;
+}
+
+fn trail_write_rgb(slot: int, r: int, gv: int, b: int) {
+    if (r == ent_trail(slot, 5) && gv == ent_trail(slot, 6) && b == ent_trail(slot, 7)) return;
+    if (trail_undo == 0) {
+        undo_save_modify(slot);
+        trail_undo = 1;
+    }
+    ent_set_trail(slot, 5, r);
+    ent_set_trail(slot, 6, gv);
+    ent_set_trail(slot, 7, b);
+}
+
+/* Inspector > Trail: presets, trail or beam, shape, size, glow, end color. */
+fn insp_trail(s: int, x: int, yy: int, w: int): int {
+    chrome_field_label(x, yy, "Presets");
+    yy = yy + 16;
+    let plabels = ["Sword slash", "Rocket smoke", "Laser", "Magic", "Tire marks"];
+    let pw: int = (w - 16) / 3;
+    let pi: int = 0;
+    while (pi < 5) {
+        let px: int = x + (pi % 3) * (pw + 8);
+        let py: int = yy + (pi / 3) * 30;
+        if (ui_button_kind(rect(px, py, pw, 24), plabels[pi], "secondary") == 1) {
+            undo_save_modify(s);
+            ent_trail_preset(s, pi);
+            ent_trail_clear(s);
+            trail_slot = -1;
+        }
+        pi = pi + 1;
+    }
+    yy = yy + 64;
+    insp_trail_choice(s, 1, "Type", "Trail", "Beam", "", x, yy, w);
+    yy = yy + 34;
+    insp_trail_choice(s, 0, "Shape", "Ribbon", "Flat", "Tube", x, yy, w);
+    yy = yy + 34;
+    let beam: int = ent_trail_beam(s);
+    yy = insp_trail_row(s, 3, "trail_w", "Width", x, yy, w, 1, 128, 12, " px");
+    yy = insp_trail_row(s, 4, "trail_taper", "End width", x, yy, w, 0, 400, 0, "%");
+    if (beam == 0) {
+        yy = insp_trail_row(s, 2, "trail_life", "Life", x, yy, w, 50, 5000, 500, " ms");
+        yy = insp_trail_row(s, 11, "trail_speed", "Min speed", x, yy, w, 0, 1000, 0, " px/s");
+    } else {
+        yy = insp_trail_row(s, 13, "trail_len", "Length", x, yy, w, 8, 2000, 320, " px");
+        chrome_field_label(x, yy, "Target (object name, empty = along +X)");
+        let tr: Rect = rect(x, yy + 16, w, 24);
+        let cur: string = ent_trail_target(s);
+        let nt: string = ui_field("trail_target", tr, cur);
+        if (nt != cur) {
+            undo_save_modify(s);
+            ent_set_trail_target(s, nt);
+        }
+        yy = yy + 48;
+    }
+    yy = insp_trail_row(s, 9, "trail_glow", "Glow", x, yy, w, 0, 400, 100, "%");
+    if (ent_trail_shape(s) != 2) yy = insp_trail_row(s, 12, "trail_soft", "Soft edges", x, yy, w, 0, 100, 50, "%");
+    insp_trail_choice(s, 10, "Lit by scene", "Off", "On", "", x, yy, w);
+    yy = yy + 34;
+
+    /* End color: saturation/value box and hue bar, then opacity. */
+    chrome_field_label(x, yy, "End color");
+    yy = yy + 16;
+    let rr: int = ent_trail(s, 5);
+    let gg: int = ent_trail(s, 6);
+    let bb: int = ent_trail(s, 7);
+    if (trail_slot != s) {
+        trail_drag = 0;
+        trail_undo = 0;
+        trail_slot = s;
+    }
+    if (trail_drag == 0) {
+        let sat: int = eng_rgb_sat(rr, gg, bb);
+        if (sat > 0) trail_h = eng_rgb_hue(rr, gg, bb);
+        trail_s = sat;
+        trail_v = eng_rgb_val(rr, gg, bb);
+    }
+    let hue_w: int = 16;
+    let gap: int = 8;
+    let sv_w: int = w - hue_w - gap;
+    if (sv_w < 8) sv_w = 8;
+    let sv_h: int = 72;
+    let svx: int = x;
+    let svy: int = yy;
+    let hx: int = x + sv_w + gap;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (trail_drag == 0 && glow_drag == 0 && pick_drag == 0 && mouse_pressed(MOUSE_LEFT)) {
+        if (point_in_rect(mx, my, rect(svx, svy, sv_w, sv_h))) trail_drag = 1;
+        else if (point_in_rect(mx, my, rect(hx, svy, hue_w, sv_h))) trail_drag = 2;
+    }
+    if (trail_drag == 1 && mouse_down(MOUSE_LEFT)) {
+        let px: int = mx - svx;
+        let py: int = my - svy;
+        if (px < 0) px = 0;
+        if (py < 0) py = 0;
+        if (px > sv_w - 1) px = sv_w - 1;
+        if (py > sv_h - 1) py = sv_h - 1;
+        trail_s = px * 255 / (sv_w - 1);
+        trail_v = 255 - py * 255 / (sv_h - 1);
+        trail_write_rgb(s, eng_hsv_r(trail_h, trail_s, trail_v), eng_hsv_g(trail_h, trail_s, trail_v), eng_hsv_b(trail_h, trail_s, trail_v));
+    } else if (trail_drag == 2 && mouse_down(MOUSE_LEFT)) {
+        let py: int = my - svy;
+        if (py < 0) py = 0;
+        if (py > sv_h - 1) py = sv_h - 1;
+        trail_h = py * 359 / (sv_h - 1);
+        trail_write_rgb(s, eng_hsv_r(trail_h, trail_s, trail_v), eng_hsv_g(trail_h, trail_s, trail_v), eng_hsv_b(trail_h, trail_s, trail_v));
+    }
+    eng_picker_sv(svx, svy, sv_w, sv_h, trail_h);
+    eng_picker_hue(hx, svy, hue_w, sv_h);
+    eng_outline_rect(svx - 1, svy - 1, sv_w + 2, sv_h + 2, 1, 70, 74, 82);
+    eng_outline_rect(hx - 1, svy - 1, hue_w + 2, sv_h + 2, 1, 70, 74, 82);
+    let cx: int = svx + trail_s * (sv_w - 1) / 255;
+    let cy: int = svy + (255 - trail_v) * (sv_h - 1) / 255;
+    eng_outline_rect(cx - 6, cy - 6, 13, 13, 2, 0, 0, 0);
+    eng_outline_rect(cx - 4, cy - 4, 9, 9, 1, 255, 255, 255);
+    let mark: int = svy + trail_h * (sv_h - 1) / 359;
+    eng_fill_rect(hx - 2, mark - 1, hue_w + 4, 3, 255, 255, 255);
+    eng_outline_rect(hx - 3, mark - 2, hue_w + 6, 5, 1, 0, 0, 0);
+    yy = svy + sv_h + gap;
+    let ea: int = ent_trail(s, 8) * 100 / 255;
+    let held_before: int = ui_hslider_held("trail_ea");
+    let na: int = insp_plain_row("trail_ea", "End opacity", x, yy, w, ea, 0, 100, 0, "%");
+    if (na != ea) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_set_trail(s, 8, na * 255 / 100);
+    }
+    yy = yy + 34;
+    th_font(11);
+    draw_text(x, yy - 4, "Color is the head color. Put it under", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "a moving object; Glow adds light and", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "feeds bloom. Filament only.", col_text_dim());
+    th_font(14);
+    return yy + 16;
+}
+
 /* Fog Volume: density and edge softness; the entity color tints the fog. */
 fn insp_fog_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int, def: int): int {
     draw_text(x, th_text_y(yy, 28), label, col_text_main());
@@ -8253,6 +8430,14 @@ fn inspector_draw_one(s: int) {
         }
     }
 
+    if (ent_kind(s) == "trail3d") {
+        yy = insp_module(x, yy, w, "trail", "Trail");
+        if (insp_mod_open == 1) {
+            yy = insp_trail(s, x, yy, w);
+            yy = yy + 8;
+        }
+    }
+
     if (ent_kind(s) == "fog_volume") {
         yy = insp_module(x, yy, w, "fogv", "Fog");
         if (insp_mod_open == 1) {
@@ -8818,6 +9003,8 @@ fn inspector_draw() {
         pick_undo = 0;
         glow_drag = 0;
         glow_undo = 0;
+        trail_drag = 0;
+        trail_undo = 0;
     }
     let r: Rect = right_rect();
     chrome_panel(r);
@@ -11324,6 +11511,7 @@ fn ent_is_mesh3d(slot: int): int {
     if (ent_is_empty(slot) == 1) return 0;
     if (ent_kind(slot) == "light_probe_volume") return 0;
     if (ent_kind(slot) == "fog_volume") return 0;
+    if (ent_kind(slot) == "trail3d") return 0;
     if (ent_is_ui(slot) == 1) return 0;
     if (ent_is_camera_ent(slot) == 1) return 0;
     if (ent_is_light(slot) == 1) return 0;
@@ -11507,7 +11695,7 @@ fn view3d_draw_meshes(show_cameras: int) {
         /* the probe's chrome ball is an editor marker, gone in Play */
         if (ent_kind(i) == "reflection_probe" && ent_shown(i) == 1 && viewport_mode != "play") r3d_entity(i);
         /* a light probe volume's box and probes, also only while editing */
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume") && ent_shown(i) == 1 && viewport_mode != "play") r3d_gi_marker(i);
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d") && ent_shown(i) == 1 && viewport_mode != "play") r3d_gi_marker(i);
         i = ent_iter_next(i + 1);
     }
     if (show_cameras == 0) return;
@@ -11707,7 +11895,7 @@ fn view3d_gi_at(mx: int, my: int): int {
     if (viewport_mode == "play") return -1;
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume") && ent_shown(i) == 1) {
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d") && ent_shown(i) == 1) {
             if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
                 let gpx: int = r3d_px();
                 let gpy: int = r3d_py();
@@ -11725,12 +11913,13 @@ fn view3d_draw_gi_icons() {
     eng_set_clip(v.x, v.y, v.w, v.h);
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume") && ent_shown(i) == 1) {
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d") && ent_shown(i) == 1) {
             if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
                 let px: int = r3d_px();
                 let py: int = r3d_py();
                 let c: Color = rgb(255, 196, 120);
                 if (ent_kind(i) == "fog_volume") c = rgb(190, 205, 225);
+                if (ent_kind(i) == "trail3d") c = rgb(150, 210, 255);
                 if (ent_selected(i) == 1) c = col_accent();
                 eng_line(px - 7, py, px, py - 7, c.r, c.g, c.b);
                 eng_line(px, py - 7, px + 7, py, c.r, c.g, c.b);
@@ -14166,7 +14355,7 @@ fn cm_draw_3d_submenu(): int {
 
     let dw: int = 180;
     let item_h: int = 22;
-    let dh: int = 6 + item_h * 19 + 26 * 3 + 6;
+    let dh: int = 6 + item_h * 20 + 26 * 3 + 6;
 
     let rx: int = context_sub2_x;
     let ry: int = context_sub2_y;
@@ -14181,7 +14370,7 @@ fn cm_draw_3d_submenu(): int {
     chrome_popup(rect(rx, ry, dw, dh));
 
     /* reflections: the third group, under the lights */
-    let fy: int = ry + 4 + item_h * 11 + 26;
+    let fy: int = ry + 4 + item_h * 12 + 26;
     chrome_hsep(rx + 8, fy + 5, dw - 16);
     th_caption(rx + 12, fy + 11, "PROBES & WATER");
     let fhover: int = 0;
@@ -14238,7 +14427,7 @@ fn cm_draw_3d_submenu(): int {
     }
 
     /* nature: the fourth group, grown by the engine */
-    let ny: int = ry + 4 + item_h * 16 + 26 * 2;
+    let ny: int = ry + 4 + item_h * 17 + 26 * 2;
     chrome_hsep(rx + 8, ny + 5, dw - 16);
     th_caption(rx + 12, ny + 11, "NATURE");
     if (point_in_rect(mx, my, rect(rx, ny, dw, 26))) fhover = 1;
@@ -14263,7 +14452,7 @@ fn cm_draw_3d_submenu(): int {
     /* lights: the second group, under the shapes */
     let lkinds  = ["light_directional", "light_point", "light_spot", "light_ambient"];
     let llabels = ["Directional Light", "Point Light", "Spot Light", "Ambient Light"];
-    let ly: int = ry + 4 + item_h * 7;
+    let ly: int = ry + 4 + item_h * 8;
     chrome_hsep(rx + 8, ly + 5, dw - 16);
     th_caption(rx + 12, ly + 11, "LIGHT");
     ly = ly + 26;
@@ -14282,7 +14471,7 @@ fn cm_draw_3d_submenu(): int {
         ly = ly + item_h;
         li = li + 1;
     }
-    if (point_in_rect(mx, my, rect(rx, ry + 4 + item_h * 7, dw, 26))) lhover = 1;
+    if (point_in_rect(mx, my, rect(rx, ry + 4 + item_h * 8, dw, 26))) lhover = 1;
 
     let kinds  = ["cube", "sphere", "cylinder", "capsule", "model"];
     let labels = ["Cube", "Sphere", "Cylinder", "Capsule", "Model (.obj)..."];
@@ -14309,6 +14498,21 @@ fn cm_draw_3d_submenu(): int {
         let cy: int = cm_spawn_y();
         context_menu_close();
         cm_finish_create(spawn_emitter_at(cx, cy));
+        return 1;
+    }
+    yy = yy + item_h;
+    let trow: Rect = rect(rx + 2, yy, dw - 4, item_h);
+    if (point_in_rect(mx, my, trow)) any_hover = 1;
+    if (menu_item(trow.x, trow.y, trow.w, "Trail 3D", "") == 1) {
+        let cx: int = cm_spawn_x();
+        let cy: int = cm_spawn_y();
+        /* closing the menu forgets what was right-clicked; a trail goes
+           under it so it follows it */
+        let tgt: int = context_menu_target;
+        context_menu_close();
+        let ts: int = spawn_trail_at(cx, cy, tgt);
+        if (ts >= 0 && tgt >= 0) ent_set_parent(ts, tgt);
+        cm_finish_create(ts);
         return 1;
     }
     yy = yy + item_h;
@@ -14669,6 +14873,12 @@ fn context_menu_draw() {
                     ent_set_light_tilt(ns, ent_light_tilt(s));
                     ent_set_light_shadow(ns, ent_light_shadow(s));
                     ent_set_light_softness(ns, ent_light_softness(s));
+                    let tw_i: int = 0;
+                    while (tw_i < 14) {
+                        ent_set_trail(ns, tw_i, ent_trail(s, tw_i));
+                        tw_i = tw_i + 1;
+                    }
+                    ent_set_trail_target(ns, ent_trail_target(s));
                     ent_set_visible(ns, ent_visible(s));
                     ent_set_alpha(ns, ent_a(s));
                     ent_set_body(ns, ent_has_body(s));
@@ -16109,6 +16319,29 @@ fn spawn_fog_volume_at(x_screen: int, y_screen: int): int {
     let sz: int = spawn_wz - ew / 2;
     if (view3d_active() == 1) ent_set_z(s, sz);
     if (scene_render3d() == 0) eng_log("[3d] tip: fog volumes only show in 3D scenes (Inspector, nothing selected: Rendering 3D)");
+    return s;
+}
+
+/* A Trail 3D: a small marker; on an object (right-clicked), at its center
+   so it follows it. It lays its trail as it moves. */
+fn spawn_trail_at(x_screen: int, y_screen: int, t: int): int {
+    spawn_locate(x_screen, y_screen);
+    let sz: int = 16;
+    let wx: int = spawn_wx - sz / 2;
+    let wy: int = spawn_wy - sz / 2;
+    let wz: int = spawn_wz - sz / 2;
+    if (t >= 0) {
+        wx = ent_x(t) + ent_w(t) / 2 - sz / 2;
+        wy = ent_y(t) + ent_h(t) / 2 - sz / 2;
+        let td: int = ent_depth(t);
+        if (td <= 0) td = ent_w(t);
+        wz = ent_z(t) + td / 2 - sz / 2;
+    }
+    let s: int = ent_create("trail3d", "Trail 3D", wx, wy, sz, sz, 120, 200, 255);
+    if (s < 0) return s;
+    ent_set_depth(s, sz);
+    if (view3d_active() == 1 || t >= 0) ent_set_z(s, wz);
+    if (scene_render3d() == 0) eng_log("[3d] tip: trails only show in 3D scenes with Filament");
     return s;
 }
 
@@ -19143,6 +19376,12 @@ fn edit_hotkeys() {
                     ent_set_light_tilt(ns, ent_light_tilt(s));
                     ent_set_light_shadow(ns, ent_light_shadow(s));
                     ent_set_light_softness(ns, ent_light_softness(s));
+                    let tw_i: int = 0;
+                    while (tw_i < 14) {
+                        ent_set_trail(ns, tw_i, ent_trail(s, tw_i));
+                        tw_i = tw_i + 1;
+                    }
+                    ent_set_trail_target(ns, ent_trail_target(s));
                     ent_set_visible(ns, ent_visible(s));
                     ent_set_alpha(ns, ent_a(s));
                     ent_set_body(ns, ent_has_body(s));

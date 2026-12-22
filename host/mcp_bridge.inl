@@ -418,6 +418,16 @@ static std::string entity_to_json(int s, bool full = false) {
         std::snprintf(buf, sizeof(buf), ",\"fog_density\":%d,\"fog_edge\":%d", e.fogDensity, e.fogEdge);
         o += buf;
     }
+    if (full || e.kind == "trail3d") {
+        std::snprintf(buf, sizeof(buf),
+            ",\"trail_shape\":%d,\"trail_beam\":%d,\"trail_life\":%d,\"trail_width\":%d,\"trail_end_width\":%d,"
+            "\"trail_end_r\":%d,\"trail_end_g\":%d,\"trail_end_b\":%d,\"trail_end_a\":%d,\"trail_glow\":%d,"
+            "\"trail_lit\":%d,\"trail_min_speed\":%d,\"trail_soft\":%d,\"trail_length\":%d",
+            e.trailShape, e.trailBeam, e.trailLife, e.trailWidth, e.trailTaper, e.trailEndR, e.trailEndG,
+            e.trailEndB, e.trailEndA, e.trailGlow, e.trailLit, e.trailMinSpeed, e.trailSoft, e.trailLength);
+        o += buf;
+        o += ",\"trail_target\":" + jesc(e.trailTarget);
+    }
     if (full || e.kind == "light_directional" || e.kind == "light_point" || e.kind == "light_spot") {
         std::snprintf(buf, sizeof(buf), ",\"light_shadow\":%d,\"light_soft\":%d", e.lightShadow, e.lightSoft);
         o += buf;
@@ -561,6 +571,27 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "fog_edge", iv))       engine_entity_set_fog(s, 1, iv);
     if (jget_int(req, "light_shadow", iv))   engine_entity_set_light_shadow(s, 0, iv);
     if (jget_int(req, "light_soft", iv))     engine_entity_set_light_shadow(s, 1, iv);
+    /* Trail 3D: a preset first (it sets the color too, so a color sent
+       with it is put back), then single settings on top */
+    if (jget_int(req, "trail_preset", iv)) {
+        engine_entity_trail_preset(s, iv);
+        if (jget_int(req, "r", iv)) g.entities[s].r = std::clamp(iv, 0, 255);
+        if (jget_int(req, "g", iv)) g.entities[s].g = std::clamp(iv, 0, 255);
+        if (jget_int(req, "b", iv)) g.entities[s].b = std::clamp(iv, 0, 255);
+        if (jget_int(req, "a", iv)) g.entities[s].a = std::clamp(iv, 0, 255);
+        engine_entity_trail_clear(s);
+    }
+    {
+        static const char* kTrailKeys[] = {
+            "trail_shape", "trail_beam", "trail_life", "trail_width", "trail_end_width",
+            "trail_end_r", "trail_end_g", "trail_end_b", "trail_end_a", "trail_glow",
+            "trail_lit", "trail_min_speed", "trail_soft", "trail_length"
+        };
+        for (int t = 0; t < 14; ++t)
+            if (jget_int(req, kTrailKeys[t], iv)) engine_entity_set_trail(s, t, iv);
+        if (jget_str(req, "trail_target", sv)) engine_entity_set_trail_target(s, sv.c_str());
+        if (jget_int(req, "trail_clear", iv) && iv) engine_entity_trail_clear(s);
+    }
     if (jget_int(req, "gi_strength", iv))    engine_entity_set_gi(s, 0, iv);
     if (jget_int(req, "gi_live", iv))        engine_entity_set_gi(s, 1, iv);
     if (jget_int(req, "gi_detail", iv))      engine_entity_set_gi(s, 2, iv);

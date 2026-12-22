@@ -378,6 +378,7 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         b.parameter("contact", backend::UniformType::FLOAT4);
     }
     if (uv) b.require(VertexAttribute::UV0);
+    if (std::strstr(code, "getColor()")) b.require(VertexAttribute::COLOR);
     /* Custom material.normal needs a tangent frame or bumps look painted-on. */
     if (uv && shading == Shading::LIT && sampler)
         b.require(VertexAttribute::TANGENTS);
@@ -1488,6 +1489,7 @@ void refl_shutdown() {
 #include "filament_trees.inl"
 #include "filament_gi.inl"
 #include "filament_vfog.inl"
+#include "filament_trail.inl"
 
 } // namespace
 
@@ -1685,6 +1687,7 @@ extern "C" void fb_shutdown(void) {
         scatter_shutdown();
         tree_shutdown();
         fog_shutdown();
+        trail_shutdown();
         gi_shutdown();
         for (auto& kv : A->models) destroy_mesh(kv.second);
         A->models.clear();
@@ -1997,6 +2000,11 @@ extern "C" void fb_vfog(const float* p, int n) {
 }
 
 /* A fog volume for this frame: xform maps the -1..1 box to world. */
+extern "C" void fb_trail(const float* pos, const float* nrm, const float* rgba, int count,
+                         int lit, float glow, float additive) {
+    trail_submit(pos, nrm, rgba, count, lit, glow, additive);
+}
+
 extern "C" void fb_fog_volume(const float xform[16], float r, float g, float b, float density, float edge) {
     if (!A || !xform || g_fog.volCount >= kFogMaxVol || density <= 0.f) return;
     mat4f m;

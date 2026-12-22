@@ -393,6 +393,35 @@ struct Entity {
        gets away from the object (100 = natural). Scene fields 128..129. */
     int         lightShadow    = -1;
     int         lightSoft      = 100;
+    /* Trail 3D (kind "trail3d", Filament): a ribbon or tube left behind as
+       the object moves (put it under a moving parent), or a straight beam.
+       The entity color is the color at the head, trailEnd* at the tail.
+       trailShape 0 ribbon facing the camera, 1 flat ribbon across the
+       object's up axis, 2 round tube. trailBeam 1 draws a beam from the
+       object to the entity named trailTarget, or trailLength px along the
+       object's +X when there is none. trailLife ms how long a point stays,
+       trailWidth px at the head, trailTaper end width as % of that (0..400),
+       trailGlow 0..400 brightness that feeds bloom and adds onto what is
+       behind, trailLit 1 lit by the scene, trailMinSpeed px/s below which
+       no new trail is laid, trailSoft 0..100 how softly ribbon edges fade.
+       Scene fields 130..144. trailReset is runtime: a bump clears the
+       trail. */
+    int         trailShape     = 0;
+    int         trailBeam      = 0;
+    int         trailLife      = 500;
+    int         trailWidth     = 12;
+    int         trailTaper     = 0;
+    int         trailEndR      = 255;
+    int         trailEndG      = 255;
+    int         trailEndB      = 255;
+    int         trailEndA      = 0;
+    int         trailGlow      = 100;
+    int         trailLit       = 0;
+    int         trailMinSpeed  = 0;
+    int         trailSoft      = 50;
+    int         trailLength    = 320;
+    std::string trailTarget;
+    int         trailReset     = 0;
     bool        visible    = true;  /* drawn when this and every parent are visible */
     /* Button colors. custom 0 = derived from the base color (darker on hover
        and press, lighter when toggled on). */
@@ -3651,6 +3680,22 @@ extern "C" void engine_anim_pose_begin() {
         e.a = a;
         e.poseOn = 1;
     }
+    /* A Trail 3D rides along with the motion of the objects above it, so a
+       trail under an animated object lays its path. */
+    for (Entity& e : g.entities) {
+        if (!e.active || e.poseOn || e.kind != "trail3d") continue;
+        int dx = 0, dy = 0;
+        for (int p = e.parentSlot, guard = 0; p >= 0 && active_slot(p) && guard < 64;
+             p = g.entities[p].parentSlot, ++guard) {
+            const Entity& pe = g.entities[p];
+            if (pe.poseOn) { dx += pe.x - pe.poseX; dy += pe.y - pe.poseY; }
+        }
+        if (!dx && !dy) continue;
+        e.poseX = e.x; e.poseY = e.y; e.poseW = e.w; e.poseH = e.h;
+        e.poseRot = e.rotDeg; e.poseA = e.a;
+        e.x += dx; e.y += dy;
+        e.poseOn = 1;
+    }
 }
 extern "C" void engine_anim_pose_end() {
     for (Entity& e : g.entities) {
@@ -4667,6 +4712,75 @@ extern "C" void engine_entity_set_light_shadow(int s, int which, int v) {
     if (!active_slot(s)) return;
     if (which == 0) g.entities[s].lightShadow = std::clamp(v, -1, 1);
     else if (which == 1) g.entities[s].lightSoft = std::clamp(v, 0, 400);
+}
+
+/* Trail 3D settings. which: 0 shape (0 ribbon, 1 flat, 2 tube), 1 beam
+   (0/1), 2 life ms (50..10000), 3 width px (1..512), 4 end width %
+   (0..400), 5..8 end color r, g, b, a (0..255), 9 glow (0..400), 10 lit
+   (0/1), 11 min speed px/s (0..4000), 12 soft edges (0..100), 13 beam
+   length px (8..20000). End width can grow past the head (smoke). */
+static int* trail_field(int s, int which, int* lo, int* hi) {
+    if (!active_slot(s)) return nullptr;
+    Entity& e = g.entities[s];
+    struct F { int Entity::*m; int lo, hi; };
+    static const F k[] = {
+        { &Entity::trailShape, 0, 2 },   { &Entity::trailBeam, 0, 1 },
+        { &Entity::trailLife, 50, 10000 }, { &Entity::trailWidth, 1, 512 },
+        { &Entity::trailTaper, 0, 400 }, { &Entity::trailEndR, 0, 255 },
+        { &Entity::trailEndG, 0, 255 },  { &Entity::trailEndB, 0, 255 },
+        { &Entity::trailEndA, 0, 255 },  { &Entity::trailGlow, 0, 400 },
+        { &Entity::trailLit, 0, 1 },     { &Entity::trailMinSpeed, 0, 4000 },
+        { &Entity::trailSoft, 0, 100 },  { &Entity::trailLength, 8, 20000 },
+    };
+    if (which < 0 || which >= (int)(sizeof(k) / sizeof(k[0]))) return nullptr;
+    if (lo) *lo = k[which].lo;
+    if (hi) *hi = k[which].hi;
+    return &(e.*(k[which].m));
+}
+extern "C" int engine_entity_trail(int s, int which) {
+    int* f = trail_field(s, which, nullptr, nullptr);
+    return f ? *f : 0;
+}
+extern "C" void engine_entity_set_trail(int s, int which, int v) {
+    int lo = 0, hi = 0;
+    int* f = trail_field(s, which, &lo, &hi);
+    if (f) *f = std::clamp(v, lo, hi);
+}
+extern "C" const char* engine_entity_trail_target(int s) {
+    if (!active_slot(s)) return "";
+    return g.entities[s].trailTarget.c_str();
+}
+extern "C" void engine_entity_set_trail_target(int s, const char* name) {
+    if (!active_slot(s)) return;
+    g.entities[s].trailTarget = name ? name : "";
+}
+/* Ready-made looks: 0 sword slash, 1 rocket smoke, 2 laser, 3 magic,
+   4 tire marks. Sets the head color too. */
+extern "C" void engine_entity_trail_preset(int s, int preset) {
+    if (!active_slot(s)) return;
+    Entity& e = g.entities[s];
+    /* shape beam life width taper  head rgba  end rgba  glow lit speed soft length */
+    struct P { int v[18]; };
+    static const P k[] = {
+        { { 0, 0, 250, 28, 0,    235, 245, 255, 220,  120, 170, 255, 0,  120, 0, 160, 70, 320 } },
+        { { 0, 0, 2500, 16, 400, 250, 205, 150, 210,  125, 125, 130, 0,  0, 1, 0, 100, 320 } },
+        { { 0, 1, 500, 6, 100,   255, 60, 60, 255,    255, 60, 60, 255,  300, 0, 0, 80, 640 } },
+        { { 0, 0, 900, 14, 0,    190, 120, 255, 255,  80, 200, 255, 0,   200, 0, 0, 60, 320 } },
+        { { 1, 0, 8000, 10, 100, 25, 25, 28, 200,     25, 25, 28, 0,     0, 1, 64, 30, 320 } },
+    };
+    if (preset < 0 || preset >= (int)(sizeof(k) / sizeof(k[0]))) return;
+    const int* v = k[preset].v;
+    e.trailShape = v[0]; e.trailBeam = v[1]; e.trailLife = v[2]; e.trailWidth = v[3];
+    e.trailTaper = v[4];
+    e.r = v[5]; e.g = v[6]; e.b = v[7]; e.a = v[8];
+    e.trailEndR = v[9]; e.trailEndG = v[10]; e.trailEndB = v[11]; e.trailEndA = v[12];
+    e.trailGlow = v[13]; e.trailLit = v[14]; e.trailMinSpeed = v[15]; e.trailSoft = v[16];
+    e.trailLength = v[17];
+}
+
+/* Wipe what the trail has laid so far, e.g. after a teleport. */
+extern "C" void engine_entity_trail_clear(int s) {
+    if (active_slot(s)) ++g.entities[s].trailReset;
 }
 
 /* Fog Volume settings: 0 density (0..100), 1 edge softness (0..100). */
@@ -7323,7 +7437,11 @@ extern "C" int engine_scene_save(const char* path) {
           << e.forestTrees << "|" << e.forestBushes << "|" << e.forestSize << "|" << e.forestKind << "|"
           << scatter_mask_encode(e.forestMask) << "|"
           << e.fogDensity << "|" << e.fogEdge << "|"
-          << e.lightShadow << "|" << e.lightSoft << "\n";
+          << e.lightShadow << "|" << e.lightSoft << "|"
+          << e.trailShape << "|" << e.trailBeam << "|" << e.trailLife << "|" << e.trailWidth << "|"
+          << e.trailTaper << "|" << e.trailEndR << "|" << e.trailEndG << "|" << e.trailEndB << "|"
+          << e.trailEndA << "|" << e.trailGlow << "|" << e.trailLit << "|" << e.trailMinSpeed << "|"
+          << e.trailSoft << "|" << e.trailLength << "|" << pipe_esc(e.trailTarget) << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -7657,6 +7775,12 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(127, e.fogEdge, 0, 100);
                     ival(128, e.lightShadow, -1, 1);
                     ival(129, e.lightSoft, 0, 400);
+                    for (int t = 0; t < 14; ++t) {
+                        int lo = 0, hi = 0;
+                        int* f = trail_field(si, t, &lo, &hi);
+                        if (f) ival(130 + t, *f, lo, hi);
+                    }
+                    if (parts.size() >= 145) e.trailTarget = parts[144];
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then

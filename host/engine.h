@@ -975,6 +975,23 @@ EYESCIRE_API void engine_entity_set_fog(int slot, int which, int v);
    kept for the few shadowed lamps nearest the camera. */
 EYESCIRE_API int  engine_entity_light_shadow(int slot, int which);
 EYESCIRE_API void engine_entity_set_light_shadow(int slot, int which, int v);
+/* Trail 3D (kind "trail3d", Filament): a ribbon or tube left behind as the
+   object moves (parent it to a moving object), or a straight beam. The
+   entity color is the head color. which = 0 shape (0 ribbon facing the
+   camera, 1 flat across the object's up axis, 2 tube), 1 beam (0/1), 2 life
+   ms (50..10000), 3 width px (1..512), 4 end width % (0..400), 5..8 end color
+   r, g, b, a, 9 glow (0..400), 10 lit by the scene (0/1), 11 min speed px/s
+   (0..4000; slower lays no trail), 12 soft edges (0..100), 13 beam length px
+   (8..20000) when there is no target. The beam goes to the entity named by
+   the target, else along the object's +X. clear wipes the trail. preset:
+   0 sword slash, 1 rocket smoke, 2 laser, 3 magic, 4 tire marks (sets the
+   color too). */
+EYESCIRE_API int  engine_entity_trail(int slot, int which);
+EYESCIRE_API void engine_entity_set_trail(int slot, int which, int v);
+EYESCIRE_API const char* engine_entity_trail_target(int slot);
+EYESCIRE_API void engine_entity_set_trail_target(int slot, const char* name);
+EYESCIRE_API void engine_entity_trail_clear(int slot);
+EYESCIRE_API void engine_entity_trail_preset(int slot, int preset);
 /* Scene shadows (Filament): which = 0 softness (0..400, 100 = natural),
    1 distance in meters (10..2000; shadows fade out before it), 2 contact
    shadows (0/1), 3 contact reach in cm (5..300). Saved with the scene. */
