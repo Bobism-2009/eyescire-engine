@@ -925,8 +925,31 @@ static float fil_peak(float r, float g, float b) {
     return m < 1e-4f ? 1e-4f : m;
 }
 
+/* Scene shadow settings (Settings > Scene > Shadows) and the quality pref. */
+static void fil_shadows() {
+    if (!p_fb_shadows) return;
+    const int* v = g_env.shad;
+    float p[5] = { (float)g_shadowQuality, v[0] / 100.f, (float)v[1], (float)v[2], v[3] / 100.f };
+    p_fb_shadows(p, 5);
+}
+
 static void fil_lights() {
     if (!p_fb_sun || !p_fb_ambient) return;
+    /* Lamp shadows cost a map each (six for a point light), so only the
+       shadowed lamps nearest the camera keep them. */
+    const int lampMax = g_shadowQuality >= 2 ? 6 : (g_shadowQuality == 1 ? 3 : 1);
+    std::vector<std::pair<float, int>> shadowed;
+    for (int i = 0; i < (int)g_lights.size(); ++i) {
+        const Light& l = g_lights[i];
+        if ((l.type == 1 || l.type == 2) && l.shadow) {
+            V3 gap = l.pos - C.eye;
+            float d = std::sqrt(dot(gap, gap)) - l.range * 0.5f;
+            shadowed.push_back({ d, i });
+        }
+    }
+    std::sort(shadowed.begin(), shadowed.end());
+    std::vector<char> lampCast(g_lights.size(), 0);
+    for (int k = 0; k < (int)shadowed.size() && k < lampMax; ++k) lampCast[shadowed[k].second] = 1;
     int anyAmb = 0;
     float ar = 0.42f, ag = 0.42f, ab = 0.44f;
     int sun = 0;
@@ -937,8 +960,11 @@ static void fil_lights() {
         }
     }
     p_fb_ambient(ar, ag, ab);
-    for (const Light& l : g_lights) {
+    for (int li = 0; li < (int)g_lights.size(); ++li) {
+        const Light& l = g_lights[li];
         float m = fil_peak(l.r, l.g, l.b);
+        if (p_fb_light_shadow && l.type != 3)
+            p_fb_light_shadow(l.type == 0 ? (l.shadow ? -1 : 0) : (lampCast[li] ? 1 : 0), l.soft > 0.f ? l.soft : 0.f);
         float cr = l.r / m, cg = l.g / m, cb = l.b / m;
         if (l.type == 0) {
             p_fb_sun(l.dir.x, l.dir.y, l.dir.z, cr, cg, cb, m * 32000.0f, sun == 0 && g_shadows);
@@ -1120,6 +1146,7 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
                C.up.x, C.up.y, C.up.z, (float)fov, aspect, w, h, br, bg, bb,
                g_aa, g_shadows, g_fog, g_fogR, g_fogG, g_fogB, dist);
     fil_post();
+    fil_shadows();
     fil_probe();
     fil_gi();
     fil_wind();

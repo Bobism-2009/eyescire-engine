@@ -32,6 +32,15 @@ FB_API void fb_begin(float ex, float ey, float ez,
 
 /* dir is the direction the light travels. color is linear 0..1. */
 FB_API void fb_sun(float dx, float dy, float dz, float r, float g, float b, float lux, int shadows);
+/* Shadows for the next fb_sun / fb_point / fb_spot: cast -1 default (the
+   sun's shadows flag; lamps none), 0 off, 1 on; soft scales the edge blur
+   (1 = natural). */
+FB_API void fb_light_shadow(int cast, float soft);
+/* Scene shadows, once a frame before the lights: v[0] quality (0 low: hard
+   PCF, 1 medium, 2 high: PCSS soft edges that widen away from the object),
+   v[1] softness (1 = natural), v[2] distance in meters (shadows fade out
+   before it), v[3] contact shadows 0/1, v[4] contact reach in meters. */
+FB_API void fb_shadows(const float* v, int n);
 FB_API void fb_point(float x, float y, float z, float r, float g, float b, float candela, float radius);
 FB_API void fb_spot(float x, float y, float z, float dx, float dy, float dz,
                     float r, float g, float b, float candela, float radius,

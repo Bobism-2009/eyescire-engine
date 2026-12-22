@@ -418,6 +418,10 @@ extern "C" int    engine_vfog(int);
 extern "C" void   engine_set_vfog(int, int);
 extern "C" int    engine_entity_fog(int, int);
 extern "C" void   engine_entity_set_fog(int, int, int);
+extern "C" int    engine_entity_light_shadow(int, int);
+extern "C" void   engine_entity_set_light_shadow(int, int, int);
+extern "C" int    engine_shadow_get(int);
+extern "C" void   engine_shadow_set(int, int);
 extern "C" int    engine_season();
 extern "C" void   engine_set_season(int);
 extern "C" int    engine_init_headless(int, int);
@@ -1602,6 +1606,24 @@ fn ent_fog_density(slot: int): int { let r: int = 0; inline_cpp! { r = engine_en
 fn ent_set_fog_density(slot: int, v: int) { inline_cpp! { engine_entity_set_fog(slot, 0, v); } }
 fn ent_fog_edge(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_fog(slot, 1); } return r; }
 fn ent_set_fog_edge(slot: int, v: int) { inline_cpp! { engine_entity_set_fog(slot, 1, v); } }
+/* Scene shadows (Filament), saved with the scene. Softness 0..400 %
+   (100 = natural; soft edges need shadow quality Medium or High), distance
+   10..2000 meters (shadows fade out before it), contact shadows 0/1 and
+   their reach 5..300 cm. */
+fn shadow_softness(): int { let r: int = 0; inline_cpp! { r = engine_shadow_get(0); } return r; }
+fn set_shadow_softness(v: int) { inline_cpp! { engine_shadow_set(0, v); } }
+fn shadow_distance(): int { let r: int = 0; inline_cpp! { r = engine_shadow_get(1); } return r; }
+fn set_shadow_distance(m: int) { inline_cpp! { engine_shadow_set(1, m); } }
+fn contact_shadows(): int { let r: int = 0; inline_cpp! { r = engine_shadow_get(2); } return r; }
+fn set_contact_shadows(on: int) { inline_cpp! { engine_shadow_set(2, on); } }
+fn contact_shadow_reach(): int { let r: int = 0; inline_cpp! { r = engine_shadow_get(3); } return r; }
+fn set_contact_shadow_reach(cm: int) { inline_cpp! { engine_shadow_set(3, cm); } }
+/* A light's shadows: cast -1 auto (the sun casts, lamps do not), 0 off,
+   1 on; softness 0..400 (100 = natural). */
+fn ent_light_shadow(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_light_shadow(slot, 0); } return r; }
+fn ent_set_light_shadow(slot: int, v: int) { inline_cpp! { engine_entity_set_light_shadow(slot, 0, v); } }
+fn ent_light_softness(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_light_shadow(slot, 1); } return r; }
+fn ent_set_light_softness(slot: int, v: int) { inline_cpp! { engine_entity_set_light_shadow(slot, 1, v); } }
 
 /* Grass and rocks on the top of a cube or cylinder (Filament). All 0..100. */
 fn ent_scatter_get(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_scatter(slot, which); } return r; }

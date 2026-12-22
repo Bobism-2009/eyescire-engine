@@ -81,6 +81,8 @@ struct Light {
     float r, g, b;           /* color * intensity */
     float range;             /* world units */
     float cone;              /* full cone angle, degrees */
+    int   shadow;            /* Filament: 1 casts shadows (the sun by default; lamps when asked) */
+    float soft;              /* Filament: edge softness, 1 = natural */
 };
 
 static int light_type(const std::string& k) {
@@ -1360,6 +1362,8 @@ static void collect_lights() {
         l.b = e.b * k;
         l.range = std::max(1, e.lightRange) * kUnit;
         l.cone = (float)e.lightAngle;
+        l.shadow = e.lightShadow < 0 ? (type == 0 ? 1 : 0) : e.lightShadow;
+        l.soft = e.lightSoft / 100.0f;
         g_lights.push_back(l);
         if (type == 0 && !sun) { sun = true; g_light = l.dir * -1.0f; }
     }
@@ -1377,6 +1381,8 @@ static void add_default_lights() {
     sun.r = 255.0f * k;
     sun.g = 244.0f * k;
     sun.b = 214.0f * k;
+    sun.shadow = 1;
+    sun.soft = 1.0f;
     g_lights.push_back(sun);
     g_light = kDefaultLight;
 
@@ -1392,6 +1398,7 @@ static void add_default_lights() {
     lamp.b = 90.0f * ki;
     lamp.range = dist * 1.1f;
     lamp.dir = v3(0, -1, 0);
+    lamp.soft = 1.0f;
     g_lights.push_back(lamp);
 }
 

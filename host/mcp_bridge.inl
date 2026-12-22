@@ -418,6 +418,10 @@ static std::string entity_to_json(int s, bool full = false) {
         std::snprintf(buf, sizeof(buf), ",\"fog_density\":%d,\"fog_edge\":%d", e.fogDensity, e.fogEdge);
         o += buf;
     }
+    if (full || e.kind == "light_directional" || e.kind == "light_point" || e.kind == "light_spot") {
+        std::snprintf(buf, sizeof(buf), ",\"light_shadow\":%d,\"light_soft\":%d", e.lightShadow, e.lightSoft);
+        o += buf;
+    }
     if (full || e.kind == "light_probe_volume") {
         std::snprintf(buf, sizeof(buf), ",\"gi_strength\":%d,\"gi_live\":%d,\"gi_detail\":%d,\"gi_show\":%d,\"gi_progress\":%d",
                       e.giStrength, e.giLive, e.giDetail, e.giShow, r3d::fil_gi_progress(e.id));
@@ -555,6 +559,8 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "tree_leaves", iv))    engine_entity_set_tree(s, 2, iv);
     if (jget_int(req, "fog_density", iv))    engine_entity_set_fog(s, 0, iv);
     if (jget_int(req, "fog_edge", iv))       engine_entity_set_fog(s, 1, iv);
+    if (jget_int(req, "light_shadow", iv))   engine_entity_set_light_shadow(s, 0, iv);
+    if (jget_int(req, "light_soft", iv))     engine_entity_set_light_shadow(s, 1, iv);
     if (jget_int(req, "gi_strength", iv))    engine_entity_set_gi(s, 0, iv);
     if (jget_int(req, "gi_live", iv))        engine_entity_set_gi(s, 1, iv);
     if (jget_int(req, "gi_detail", iv))      engine_entity_set_gi(s, 2, iv);
@@ -1216,6 +1222,8 @@ static std::string handle_request(const std::string& req) {
                                      "vfog_r", "vfog_g", "vfog_b", "vfog_light", "vfog_beams",
                                      "vfog_patchy", "vfog_reach" };
         for (int i = 0; i < 12; ++i) o += ",\"" + std::string(kVf[i]) + "\":" + std::to_string(engine_vfog(i));
+        static const char* kSh[] = { "shadow_soft", "shadow_dist", "shadow_contact", "shadow_contact_reach" };
+        for (int i = 0; i < 4; ++i) o += ",\"" + std::string(kSh[i]) + "\":" + std::to_string(engine_shadow_get(i));
         o += ",\"r3d_backend\":" + jesc(engine_r3d_backend_name());
         o += ",\"sky_faces\":[";
         for (int f = 0; f < 6; ++f) {
@@ -1258,6 +1266,8 @@ static std::string handle_request(const std::string& req) {
                                          "vfog_r", "vfog_g", "vfog_b", "vfog_light", "vfog_beams",
                                          "vfog_patchy", "vfog_reach" };
             for (int i = 0; i < 12; ++i) if (jget_int(req, kVf[i], iv)) engine_set_vfog(i, iv);
+            static const char* kSh[] = { "shadow_soft", "shadow_dist", "shadow_contact", "shadow_contact_reach" };
+            for (int i = 0; i < 4; ++i) if (jget_int(req, kSh[i], iv)) engine_shadow_set(i, iv);
         }
         return handle_request("{\"cmd\":\"get_scene_settings\"}");
     }

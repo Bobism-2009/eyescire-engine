@@ -363,6 +363,25 @@ the Inspector.
     `ent_set_fog_edge` (and the matching getters). MCP: the `vfog_*` scene
     settings, the `fog_density` and `fog_edge` fields of `update_entity`, and
     `fog_quality` in the project settings.
+- **Shadows** (Filament only). Sun shadows have soft edges: sharp where an
+  object meets the ground, softer as the shadow stretches away from it.
+  - Inspector (nothing selected) > Shadows: **Softness** (100% is natural),
+    **Distance** (how far from the camera shadows reach, in meters; they fade
+    out before it), **Contact** shadows (small shadows where things touch,
+    like a ball on the floor or a box on a table) and their **Contact reach**.
+    Contact shadows show on regular objects, not on grass or trees.
+  - Inspector > Light > **Shadows**: Auto (the first sun casts shadows, lamps
+    do not), Off or On, and the light's own **Softness**. Point and spot
+    lights can cast shadows too; only the shadowed lamps nearest the camera
+    keep them.
+  - Project Settings > Shadow Quality: Low (hard edges, 1 lamp shadow),
+    Medium (soft edges, 3 lamps) or High (sharper up close, 6 lamps). Medium
+    costs a few fps.
+  - Scripts: `set_shadow_softness`, `set_shadow_distance`,
+    `set_contact_shadows`, `set_contact_shadow_reach`, `ent_set_light_shadow`,
+    `ent_set_light_softness` (and the matching getters). MCP: the `shadow_*`
+    scene settings, the `light_shadow` and `light_soft` fields of
+    `update_entity`, and `shadow_quality` in the project settings.
 
 ## Scripting
 

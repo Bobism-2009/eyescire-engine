@@ -388,6 +388,11 @@ struct Entity {
     int         lightRange     = 400;   /* px, point and spot */
     int         lightAngle     = 45;    /* spot cone, degrees */
     int         lightTilt      = 0;     /* degrees into the screen */
+    /* Shadows from this light (Filament). lightShadow -1 auto (the sun casts,
+       lamps do not), 0 off, 1 on. lightSoft 0..400 scales how soft the edge
+       gets away from the object (100 = natural). Scene fields 128..129. */
+    int         lightShadow    = -1;
+    int         lightSoft      = 100;
     bool        visible    = true;  /* drawn when this and every parent are visible */
     /* Button colors. custom 0 = derived from the base color (darker on hover
        and press, lighter when toggled on). */
@@ -1705,6 +1710,7 @@ static int g_fog = 0;         /* 1: far objects fade into g_fogR/G/B */
 static int g_fogR = 168, g_fogG = 186, g_fogB = 206;
 static int g_fogDist = 4800;  /* scene pixels until an object is fully the fog color */
 static int g_fogQuality = 1;  /* volumetric fog: 0 low, 1 medium, 2 high */
+static int g_shadowQuality = 1; /* Filament shadows: 0 low (hard edge), 1 medium, 2 high */
 static int g_glPresented = 0;
 
 extern "C" int engine_vsync() { return g_vsync ? 1 : 0; }
@@ -4652,6 +4658,17 @@ extern "C" void engine_entity_set_gi(int s, int which, int v) {
     else *f = v ? 1 : 0;
 }
 
+/* Light shadow settings: 0 cast (-1 auto, 0 off, 1 on), 1 softness (0..400). */
+extern "C" int engine_entity_light_shadow(int s, int which) {
+    if (!active_slot(s)) return 0;
+    return which == 0 ? g.entities[s].lightShadow : (which == 1 ? g.entities[s].lightSoft : 0);
+}
+extern "C" void engine_entity_set_light_shadow(int s, int which, int v) {
+    if (!active_slot(s)) return;
+    if (which == 0) g.entities[s].lightShadow = std::clamp(v, -1, 1);
+    else if (which == 1) g.entities[s].lightSoft = std::clamp(v, 0, 400);
+}
+
 /* Fog Volume settings: 0 density (0..100), 1 edge softness (0..100). */
 extern "C" int engine_entity_fog(int s, int which) {
     if (!active_slot(s)) return 0;
@@ -7305,7 +7322,8 @@ extern "C" int engine_scene_save(const char* path) {
           << e.treeSpecies << "|" << e.treeLook << "|" << e.treeLeaves << "|"
           << e.forestTrees << "|" << e.forestBushes << "|" << e.forestSize << "|" << e.forestKind << "|"
           << scatter_mask_encode(e.forestMask) << "|"
-          << e.fogDensity << "|" << e.fogEdge << "\n";
+          << e.fogDensity << "|" << e.fogEdge << "|"
+          << e.lightShadow << "|" << e.lightSoft << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -7637,6 +7655,8 @@ extern "C" int engine_scene_load(const char* path) {
                     if (parts.size() >= 126) e.forestMask = scatter_mask_decode(parts[125]);
                     ival(126, e.fogDensity, 0, 100);
                     ival(127, e.fogEdge, 0, 100);
+                    ival(128, e.lightShadow, -1, 1);
+                    ival(129, e.lightSoft, 0, 400);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -9327,14 +9347,14 @@ static const char* kPrefKey[] = {
     "pp_bloom", "pp_bloom_str", "pp_ao", "pp_ao_radius", "pp_ao_str",
     "pp_grade", "pp_tone", "pp_exposure", "pp_contrast", "pp_saturation", "pp_vignette",
     "refl_sky", "refl_ssr", "refl_ssr_dist",
-    "fog_quality"
+    "fog_quality", "shadow_quality"
 };
 static const int kPrefDef[] = { 32, 1, 0, 1, 33, 1, 100, 100, 1280, 720, 0, 1, 1, 1, 1, 0, 1, 1, 0, 168, 186, 206, 4800, 0,
                                 0,
                                 0, 10, 0, 50, 100,
                                 0, 0, 0, 100, 100, 0,
                                 0, 0, 10,
-                                1 };
+                                1, 1 };
 static const int kPrefCount = (int)(sizeof(kPrefKey) / sizeof(kPrefKey[0]));
 static_assert(sizeof(kPrefKey) / sizeof(kPrefKey[0]) == sizeof(kPrefDef) / sizeof(kPrefDef[0]),
               "every pref key needs a default");
@@ -9364,7 +9384,7 @@ static int pref_clamp_key(const std::string& key, int v) {
             { "aa_mode", 0, 2 }, { "pp_bloom_str", 0, 100 }, { "pp_ao_radius", 5, 500 },
             { "pp_ao_str", 0, 300 }, { "pp_tone", 0, 5 }, { "pp_exposure", -30, 30 },
             { "pp_contrast", 0, 200 }, { "pp_saturation", 0, 200 }, { "pp_vignette", 0, 100 },
-            { "refl_ssr_dist", 1, 50 }, { "fog_quality", 0, 2 },
+            { "refl_ssr_dist", 1, 50 }, { "fog_quality", 0, 2 }, { "shadow_quality", 0, 2 },
         };
         for (const Range& r : kRanges) {
             if (key == r.key) return v < r.lo ? r.lo : (v > r.hi ? r.hi : v);
@@ -9433,6 +9453,7 @@ static void pref_apply_key(const std::string& key, int v) {
     else if (key == "fog_b") g_fogB = v;
     else if (key == "fog_dist") g_fogDist = v;
     else if (key == "fog_quality") g_fogQuality = v;
+    else if (key == "shadow_quality") g_shadowQuality = v;
     else if (key == "aa_mode") g_aaMode = v;
     else if (key == "pp_bloom") g_ppBloom = v;
     else if (key == "pp_bloom_str") g_ppBloomStr = v;
@@ -9513,7 +9534,7 @@ static const char* kGamePrefKey[] = {
     "pp_bloom", "pp_bloom_str", "pp_ao", "pp_ao_radius", "pp_ao_str",
     "pp_grade", "pp_tone", "pp_exposure", "pp_contrast", "pp_saturation", "pp_vignette",
     "refl_sky", "refl_ssr", "refl_ssr_dist",
-    "fog_quality"
+    "fog_quality", "shadow_quality"
 };
 static const int kGamePrefCount = (int)(sizeof(kGamePrefKey) / sizeof(kGamePrefKey[0]));
 
@@ -9651,6 +9672,7 @@ extern "C" void engine_project_close() {
     g_fogB = 206;
     g_fogDist = 4800;
     g_fogQuality = 1;
+    g_shadowQuality = 1;
     pp_reset();
     splash_reset();
 }

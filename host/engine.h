@@ -970,6 +970,16 @@ EYESCIRE_API void engine_entity_set_tree(int slot, int which, int v);
    1 edge softness (0..100). Its color is the entity's color. */
 EYESCIRE_API int  engine_entity_fog(int slot, int which);
 EYESCIRE_API void engine_entity_set_fog(int slot, int which, int v);
+/* Light shadows (Filament): which = 0 cast (-1 auto: the sun casts, lamps do
+   not; 0 off; 1 on), 1 softness (0..400, 100 = natural). Lamp shadows are
+   kept for the few shadowed lamps nearest the camera. */
+EYESCIRE_API int  engine_entity_light_shadow(int slot, int which);
+EYESCIRE_API void engine_entity_set_light_shadow(int slot, int which, int v);
+/* Scene shadows (Filament): which = 0 softness (0..400, 100 = natural),
+   1 distance in meters (10..2000; shadows fade out before it), 2 contact
+   shadows (0/1), 3 contact reach in cm (5..300). Saved with the scene. */
+EYESCIRE_API int  engine_shadow_get(int which);
+EYESCIRE_API void engine_shadow_set(int which, int v);
 /* Editor brush: 1 when pixel (x, y) is over the slot's top face; the hit is
    in engine_r3d_hx / hy / hz. paint adds (add 1) or removes (add 0) grass
    (layer 0), rocks (1), trees (3) or bushes (4) in a soft circle; radius in world units,

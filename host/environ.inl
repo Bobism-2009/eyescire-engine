@@ -10,6 +10,12 @@ constexpr int kVfogCount = 12;
 static const int kVfogDef[kVfogCount] = { 0, 10, 20, 25, 0, 205, 212, 222, 100, 50, 40, 200 };
 static const int kVfogLo[kVfogCount] = { 0, 0, 0, 0, -100, 0, 0, 0, 0, 0, 0, 20 };
 static const int kVfogHi[kVfogCount] = { 1, 100, 100, 100, 100, 255, 255, 255, 300, 100, 100, 1000 };
+/* Scene shadows (Filament); see engine_shadow_set. 0 softness (100 = natural),
+   1 distance in meters, 2 contact shadows on, 3 contact reach in cm. */
+constexpr int kShadCount = 4;
+static const int kShadDef[kShadCount] = { 100, 150, 1, 40 };
+static const int kShadLo[kShadCount] = { 0, 10, 0, 20 };
+static const int kShadHi[kShadCount] = { 400, 2000, 1, 300 };
 
 struct EnvState {
     int dayCycle = 0;
@@ -36,6 +42,7 @@ struct EnvState {
     int season = 30;
     /* Volumetric fog and light beams (Filament); see engine_vfog. */
     int vfog[kVfogCount] = { 0, 10, 20, 25, 0, 205, 212, 222, 100, 50, 40, 200 };
+    int shad[kShadCount] = { 100, 150, 1, 40 };
 };
 
 static EnvState g_env;
@@ -341,6 +348,7 @@ static void env_reset() {
     g_env.windDir = 45;
     g_env.season = 30;
     for (int i = 0; i < kVfogCount; ++i) g_env.vfog[i] = kVfogDef[i];
+    for (int i = 0; i < kShadCount; ++i) g_env.shad[i] = kShadDef[i];
     /* Keep procedural image ids; they live in g.images until cache clear. */
 }
 
@@ -404,6 +412,11 @@ extern "C" void engine_set_vfog(int which, int v) {
     if (which < 0 || which >= kVfogCount) return;
     g_env.vfog[which] = v < kVfogLo[which] ? kVfogLo[which] : (v > kVfogHi[which] ? kVfogHi[which] : v);
 }
+extern "C" int engine_shadow_get(int which) { return which >= 0 && which < kShadCount ? g_env.shad[which] : 0; }
+extern "C" void engine_shadow_set(int which, int v) {
+    if (which < 0 || which >= kShadCount) return;
+    g_env.shad[which] = v < kShadLo[which] ? kShadLo[which] : (v > kShadHi[which] ? kShadHi[which] : v);
+}
 extern "C" int engine_season() { return g_env.season; }
 extern "C" void engine_set_season(int v) { g_env.season = ((v % 100) + 100) % 100; }
 
@@ -426,6 +439,13 @@ static void env_save_header(std::ostream& f) {
     if (vf) {
         f << "VFOG";
         for (int i = 0; i < kVfogCount; ++i) f << " " << g_env.vfog[i];
+        f << "\n";
+    }
+    bool sh = false;
+    for (int i = 0; i < kShadCount; ++i) sh = sh || g_env.shad[i] != kShadDef[i];
+    if (sh) {
+        f << "SHADOWS";
+        for (int i = 0; i < kShadCount; ++i) f << " " << g_env.shad[i];
         f << "\n";
     }
 }
@@ -461,6 +481,15 @@ static int env_try_load_line(const std::string& line) {
             int v = kVfogDef[i];
             if (!(ls >> v)) break;
             engine_set_vfog(i, v);
+        }
+        return 1;
+    }
+    if (line.rfind("SHADOWS ", 0) == 0) {
+        std::istringstream ls(line.substr(8));
+        for (int i = 0; i < kShadCount; ++i) {
+            int v = kShadDef[i];
+            if (!(ls >> v)) break;
+            engine_shadow_set(i, v);
         }
         return 1;
     }

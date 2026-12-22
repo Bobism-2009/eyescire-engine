@@ -105,8 +105,15 @@ const char* kFogFragment =
        for contact shadows), so the last slice before a wall only covers
        the air up to it. Without this every slice ends in a hard step where
        it meets the wall, which shows as stripes along walls seen edge-on. */
+    /* Depth-only variants (with soft shadows Filament builds some for
+       transparent materials too) have no depth-pass sampler; nothing there
+       uses the fog anyway. */
+    "\n#if defined(VARIANT_DEPTH)\n"
+    "  highp float zb = 1.0;"
+    "\n#else\n"
     "  highp vec2 suv = gl_FragCoord.xy * frameUniforms.resolution.zw;"
     "  highp float zb = textureLod(sampler0_structure, uvToRenderTargetUV(suv), 0.0).r;"
+    "\n#endif\n"
     "  if (zb < 0.99999) {"
     "    highp mat4 pm = getViewFromClipMatrix();"
     "    highp float sz = -(zb * pm[2].z + pm[3].z) / max(zb * pm[2].w + pm[3].w, 1.0 / 16777216.0);"
@@ -187,6 +194,7 @@ Material* make_fog_mat() {
         .depthCulling(true)
         .vertexDomain(VertexDomain::OBJECT)
         .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .shadowFarAttenuation(true)   /* shadows fade out before the shadow distance */
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
         .optimization(filamat::MaterialBuilder::Optimization::NONE)
         .require(VertexAttribute::TANGENTS)
@@ -254,6 +262,8 @@ void fog_shutdown() {
 }
 
 /* Adds this frame's fog to the scene (main view only: layer 8). */
+bool g_depthWanted = false;   /* depth_helper_emit: someone reads the depth pass this frame */
+
 void fog_emit() {
     if (!g_fog.on || !fog_ready()) return;
     const float* p = g_fog.p;
@@ -319,14 +329,28 @@ void fog_emit() {
     A->scene->addEntity(e);
     track_entity(e);
     A->mats.push_back(mi);
-    /* Filament only hands materials its depth pass when a visible light
-       uses contact shadows. This one sits just in front of the camera but
-       is on light channel 7, which no object listens to, so it lights
-       nothing and costs nothing. */
+    g_depthWanted = true;
+}
+
+MaterialInstance* unlit_mi(int r, int g, int b, int a, int front);
+
+/* Filament only hands materials its depth pass when a visible light uses
+   contact shadows and a visible renderable asks for them. The fog and the
+   lit materials' contact shadows read it. This light and a tiny clear box
+   sit just in front of the camera on light channel 7, which nothing else
+   uses, so they light and show nothing. Only that box asks for contact
+   shadows: Filament can hand a light's contact flag to a shadowed lamp, and
+   its own march speckles anything that asks. */
+void depth_helper_emit() {
+    if (!g_depthWanted) return;
+    g_depthWanted = false;
+    auto& em = utils::EntityManager::get();
     utils::Entity le = em.create();
     LightManager::ShadowOptions so;
     so.screenSpaceContactShadows = true;
+    float3 c = (float3)A->camera->getPosition();
     float3 fwd = (float3)A->camera->getForwardVector();
+    float nearD = std::max(A->camNear * 4.f, 0.25f);
     LightManager::Builder(LightManager::Type::POINT)
         .color(LinearColor{ 1, 1, 1 })
         .intensity(1e-4f)
@@ -339,5 +363,25 @@ void fog_emit() {
         .build(*A->engine, le);
     A->scene->addEntity(le);
     track_entity(le);
+    if (!A->unit[1].vb) return;
+    float3 bc = c + fwd * (nearD * 3.f);
+    mat4f xf = mat4f::translation(bc) * mat4f::scaling(float3{ 0.001f, 0.001f, 0.001f });
+    MaterialInstance* mi = unlit_mi(0, 0, 0, 0, 0);
+    utils::Entity be = em.create();
+    A->engine->getTransformManager().create(be, {}, xf);
+    RenderableManager::Builder(1)
+        .boundingBox({ { -1, -1, -1 }, { 1, 1, 1 } })
+        .material(0, mi)
+        .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, A->unit[1].vb, A->unit[1].ib, 0, A->unit[1].count)
+        .culling(false)
+        .castShadows(false)
+        .receiveShadows(false)
+        .lightChannel(0, false)
+        .lightChannel(7, true)
+        .screenSpaceContactShadows(true)
+        .build(*A->engine, be);
+    A->scene->addEntity(be);
+    track_entity(be);
+    A->mats.push_back(mi);
 }
 

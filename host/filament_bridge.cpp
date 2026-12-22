@@ -225,6 +225,15 @@ struct App {
     FogOptions fog;
 
     int shadows = 1;
+    /* fb_shadows: quality 0 low (hard PCF) / 1 medium / 2 high (soft PCSS),
+       softness (1 = natural), distance in meters, contact shadows, reach (m). */
+    int shQuality = 1;
+    float shSoft = 1.f, shDist = 150.f, shReach = 0.3f;
+    int shContact = 1;
+    /* fb_light_shadow: settings for the next fb_sun / fb_point / fb_spot */
+    int nextCast = -1;
+    float nextSoft = 1.f;
+    float4 contactParam{ 0, 0, 0, 0 };   /* kContactShader's materialParams.contact */
     int aa = 1;
     float camNear = 0.05f;
     float camFar = 4000.f;
@@ -247,6 +256,86 @@ void note(const char* s) {
     OutputDebugStringA("\n");
 }
 
+/* Contact shadows for the sun, in the lit materials. Filament's own
+   screen-space contact shadows start the march on the surface itself, so a
+   floor seen at a low angle finds itself in the depth pass and speckles.
+   This march starts a little off the surface, compares depths in meters,
+   and only counts a hit that is in front of the ray by more than a bias and
+   less than a thickness. The result scales the sun's shadow visibility
+   through Filament's custom surface shading hook; the rest is Filament's
+   standard model (diffuse and GGX specular). materialParams.contact:
+   x strength (0 off), y reach in meters, z steps, w fade-out distance. */
+static const char* kContactShader = R"GLSL(
+float distribution(float roughness, float NoH, const vec3 h);
+float visibility(float roughness, float NoV, float NoL);
+vec3 fresnel(const vec3 f0, float LoH);
+float diffuse(float roughness, float NoV, float NoL, float LoH);
+
+float esContactShadow() {
+    vec4 cp = materialParams.contact;
+    if (cp.x <= 0.0) return 1.0;
+    highp vec3 wp = getWorldPosition();
+    float camD = distance(wp, getWorldCameraPosition());
+    float fade = 1.0 - smoothstep(cp.w * 0.6, cp.w, camD);
+    if (fade <= 0.0) return 1.0;
+    highp vec3 L = frameUniforms.lightDirection;
+    highp vec3 n = shading_normal;
+    float reach = cp.y;
+    int steps = int(cp.z);
+    highp mat4 cw = getClipFromWorldMatrix();
+    highp mat4 vw = getViewFromWorldMatrix();
+    highp mat4 pm = getViewFromClipMatrix();
+    highp vec3 p0 = wp + n * (0.004 + camD * 0.0015) + L * (0.002 + camD * 0.001);
+    float dither = interleavedGradientNoise(gl_FragCoord.xy);
+    float occ = 0.0;
+    for (int i = 0; i < 32; i++) {
+        if (i >= steps) break;
+        float t = (float(i) + dither) / float(steps);
+        t *= t;
+        highp vec3 p = p0 + L * (reach * t);
+        highp vec4 c = cw * vec4(p, 1.0);
+        if (c.w <= 0.0) break;
+        highp vec2 uv = c.xy / c.w * 0.5 + 0.5;
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
+#if defined(VARIANT_DEPTH)
+        highp float zb = 1.0;   /* depth-only variants have no depth-pass sampler */
+#else
+        highp float zb = textureLod(sampler0_structure, uvToRenderTargetUV(uv), 0.0).r;
+#endif
+        if (zb >= 0.99999) return 1.0;
+        if (zb <= 0.0) continue;
+        highp float sz = -(zb * pm[2].z + pm[3].z) / max(zb * pm[2].w + pm[3].w, 1.0 / 16777216.0);
+        highp float rz = -(vw * vec4(p, 1.0)).z;
+        float diff = rz - sz;
+        float bias = 0.01 + rz * 0.004;
+        float thick = max(0.25, reach * 1.5) + rz * 0.01;
+        if (diff > bias && diff < thick) { occ = 1.0 - t * 0.6; break; }
+    }
+    return 1.0 - occ * fade * min(cp.x, 1.0);
+}
+
+/* Filament lights the sun first, then lamps. Only that first call may be
+   the sun: a lamp whose light happens to arrive from the sun's direction
+   would otherwise pick up the sun's contact shadow. */
+bool esFirstLight = true;
+
+vec3 surfaceShading(const MaterialInputs materialInputs, const ShadingData sd, const LightData light) {
+    bool first = esFirstLight;
+    esFirstLight = false;
+    vec3 h = normalize(shading_view + light.l);
+    float NoV = shading_NoV;
+    float NoL = saturate(light.NdotL);
+    float NoH = saturate(dot(shading_normal, h));
+    float LoH = saturate(dot(light.l, h));
+    vec3 Fr = (distribution(sd.roughness, NoH, h) * visibility(sd.roughness, NoV, NoL)) * fresnel(sd.f0, LoH);
+    vec3 Fd = sd.diffuseColor * diffuse(sd.roughness, NoV, NoL, LoH);
+    float vis = light.visibility;
+    if (first && vis > 0.0 && NoL > 0.0 && dot(light.l, frameUniforms.lightDirection) > 0.999)
+        vis *= esContactShadow();
+    return (Fd + Fr) * light.colorIntensity.rgb * (light.colorIntensity.w * light.attenuation * NoL * vis);
+}
+)GLSL";
+
 Material* make_mat(const char* name, Shading shading, BlendingMode blend,
                    bool depthWrite, bool depthCull, VertexDomain domain,
                    bool uv, bool sampler, const char* code,
@@ -262,6 +351,7 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         .depthCulling(depthCull)
         .vertexDomain(domain)
         .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .shadowFarAttenuation(true)   /* shadows fade out before the shadow distance */
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
         .optimization(filamat::MaterialBuilder::Optimization::NONE)
         .material(code);
@@ -282,6 +372,10 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         b.parameter("giVol", 80, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
         b.parameter("giCount", backend::UniformType::FLOAT);
         b.specularAmbientOcclusion(filamat::MaterialBuilder::SpecularAmbientOcclusion::SIMPLE);
+    }
+    if (shading == Shading::LIT && std::strstr(code, "esContactShadow")) {
+        b.customSurfaceShading(true);
+        b.parameter("contact", backend::UniformType::FLOAT4);
     }
     if (uv) b.require(VertexAttribute::UV0);
     /* Custom material.normal needs a tangent frame or bumps look painted-on. */
@@ -402,6 +496,7 @@ Material* make_water_mat() {
         .depthCulling(true)
         .vertexDomain(VertexDomain::OBJECT)
         .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .shadowFarAttenuation(true)   /* shadows fade out before the shadow distance */
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
         .optimization(filamat::MaterialBuilder::Optimization::NONE)
         .variable(filamat::MaterialBuilder::Variable::CUSTOM0, "wavePos")
@@ -652,6 +747,7 @@ MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
         mi->setParameter("emissiveMap", em ? em : A->white, A->samp);
     }
     gi_bind(mi);
+    mi->setParameter("contact", A->contactParam);
     return mi;
 }
 
@@ -1451,7 +1547,7 @@ extern "C" int fb_init(void* hwnd) {
         clear.clearColor = { 0, 0, 0, 1 };
         A->renderer->setClearOptions(clear);
 
-        const std::string litStr = std::string(kGiShader) +
+        const std::string litStr = std::string(kGiShader) + kContactShader +
             "void material(inout MaterialInputs material) {"
             "  prepareMaterial(material);"
             "  material.baseColor = materialParams.baseColor;"
@@ -1467,7 +1563,7 @@ extern "C" int fb_init(void* hwnd) {
            shading normal with the mesh tangent frame. A missing map is a
            white or flat texture, so the factors still apply. Height is not a
            material input; the mesh vertices are already displaced. */
-        const std::string texStr = std::string(kGiShader) +
+        const std::string texStr = std::string(kGiShader) + kContactShader +
             "void material(inout MaterialInputs material) {"
             "  vec2 uv = getUV0() * max(materialParams.tile, 0.25);"
             "  vec3 n = texture(materialParams_normalMap, uv).xyz * 2.0 - 1.0;"
@@ -1756,6 +1852,9 @@ extern "C" void fb_post(const float* v, int n) {
     ao.radius = clampf(p[FB_POST_AO_RADIUS], 0.05f, 10.f);
     ao.intensity = clampf(p[FB_POST_AO_INTENSITY], 0.f, 3.f);
     ao.quality = QualityLevel::MEDIUM;
+    /* The depth copy behind AO is also what contact shadows march through;
+       at half size its stair-steps read as speckled self-shadow on floors. */
+    ao.resolution = 1.0f;
     A->view->setAmbientOcclusionOptions(ao);
 
     /* Strength pulls the dark edge in from the corners. Full strength is
@@ -2069,27 +2168,52 @@ extern "C" void fb_sun(float dx, float dy, float dz, float r, float g, float b, 
     }
     auto& em = utils::EntityManager::get();
     utils::Entity e = em.create();
+    float soft = A->nextSoft;
+    int want = A->nextCast;
+    A->nextCast = -1;
+    A->nextSoft = 1.f;
     LightManager::ShadowOptions so;
-    so.mapSize = 2048;
-    /* One map over the whole 4000-unit view leaves close shadows as big
-       stair-steps. Four cascades each get that map; the first only covers
-       the nearest few units, where the camera actually is. */
-    so.shadowCascades = 4;
+    /* Shadows reach shDist meters and fade out over the last tenth (the
+       materials are built with shadowFarAttenuation). Cascades split that
+       reach; the first covers only the nearest few meters, where the camera
+       is, so close shadows stay sharp. */
+    const int q = A->shQuality;
+    /* Soft shadows keep four 16-bit moments per texel plus mips, so a 4096
+       map set runs to most of a gigabyte; High tightens the cascades instead. */
+    so.mapSize = q >= 1 ? 2048 : 1024;
+    so.shadowCascades = q == 0 ? 3 : 4;
+    float far = std::clamp(A->shDist, 10.f, A->camFar);
+    so.shadowFar = far;
     float zn = A->camNear;
-    float span = A->camFar - zn;
-    if (span < 1.f) span = 1.f;
-    float cuts[3] = { 8.f, 28.f, 90.f };
+    float span = std::max(far - zn, 1.f);
+    const float split4[3] = { q >= 2 ? 0.02f : 0.035f, q >= 2 ? 0.08f : 0.13f, q >= 2 ? 0.3f : 0.4f };
+    const float split3[2] = { 0.07f, 0.3f };
     float prev = 0.001f;
-    for (int i = 0; i < 3; ++i) {
-        float t = (cuts[i] - zn) / span;
+    for (int i = 0; i < so.shadowCascades - 1; ++i) {
+        float c = so.shadowCascades == 4 ? split4[i] : split3[i];
+        /* the first cascade never shrinks below 3 m (2 m on High) or grows past 12 m */
+        float m = far * c;
+        if (i == 0) m = std::clamp(m, q >= 2 ? 2.f : 3.f, 12.f);
+        float t = (m - zn) / span;
         if (t < prev + 0.001f) t = prev + 0.001f;
         if (t > 0.9f) t = 0.9f;
         so.cascadeSplitPositions[i] = t;
         prev = t;
     }
     so.shadowNearHint = 1.0f;
-    so.shadowFarHint = 90.0f;
-    bool cast = shadows && A->shadows;
+    so.shadowFarHint = std::min(far, 90.f);
+    /* snap the maps to whole texels, so edges do not crawl as the camera moves */
+    so.stable = q >= 1;
+    /* contact shadows are kContactShader's, not Filament's */
+    so.screenSpaceContactShadows = false;
+    /* Soft edges: the blur grows by this much per meter between the object
+       and where its shadow lands. The real sun (half a degree) gives 1 cm a
+       meter, which reads as hard-edged in a game; sky light softens real
+       shadows further, so 1 = 4 cm a meter. */
+    so.shadowBulbRadius = 0.04f * std::max(soft, 0.01f);
+    so.maxPenumbraRatio = 25.f;
+    so.normalBias = 1.5f;
+    bool cast = shadows && A->shadows && want != 0;
     LightManager::Builder(cast ? LightManager::Type::SUN : LightManager::Type::DIRECTIONAL)
         .color(LinearColor{ r, g, b })
         .intensity(lux > 1.f ? lux : 1.f)
@@ -2121,9 +2245,58 @@ extern "C" void fb_sun(float dx, float dy, float dz, float r, float g, float b, 
     }
 }
 
+/* Shadow options for a point or spot light, from fb_light_shadow; clears it. */
+static bool g_lampCast = false;
+static LightManager::ShadowOptions lamp_shadow_options() {
+    LightManager::ShadowOptions so;
+    float soft = A->nextSoft;
+    g_lampCast = A->nextCast == 1 && A->shadows;
+    A->nextCast = -1;
+    A->nextSoft = 1.f;
+    so.mapSize = A->shQuality == 0 ? 512 : 1024;
+    so.shadowNearHint = 0.05f;
+    /* a bulb a few centimeters across, scaled by softness */
+    so.shadowBulbRadius = 0.05f * std::max(soft, 0.01f);
+    so.maxPenumbraRatio = 4.f;
+    so.normalBias = 1.5f;
+    return so;
+}
+
+extern "C" void fb_light_shadow(int cast, float soft) {
+    if (!A) return;
+    A->nextCast = cast;
+    A->nextSoft = std::clamp(soft, 0.f, 8.f);
+}
+
+extern "C" void fb_shadows(const float* v, int n) {
+    if (!A || !A->engine || !A->view) return;
+    float p[5] = { 1.f, 1.f, 150.f, 1.f, 0.3f };
+    if (v) for (int i = 0; i < n && i < 5; ++i) p[i] = v[i];
+    A->shQuality = std::clamp((int)std::lround(p[0]), 0, 2);
+    A->shSoft = std::clamp(p[1], 0.f, 8.f);
+    A->shDist = std::clamp(p[2], 10.f, 4000.f);
+    A->shContact = p[3] > 0.5f ? 1 : 0;
+    A->shReach = std::clamp(p[4], 0.02f, 5.f);
+    /* contact shadows fade out by 40 m, or the shadow distance if nearer */
+    A->contactParam = A->shContact && A->shadows
+        ? float4{ 1.f, A->shReach, A->shQuality >= 2 ? 20.f : (A->shQuality == 1 ? 12.f : 8.f), std::min(40.f, A->shDist) }
+        : float4{ 0, 0, 0, 0 };
+    /* Low keeps the hard-edged PCF maps. Medium and High use PCSS: sharp
+       where an object meets the ground, softer as the shadow stretches away. */
+    bool soft = A->shQuality >= 1 && A->shSoft > 0.01f;
+    A->view->setShadowType(soft ? ShadowType::PCSS : ShadowType::PCF);
+    if (soft) {
+        SoftShadowOptions sso;
+        sso.penumbraScale = A->shSoft;
+        A->view->setSoftShadowOptions(sso);
+    }
+}
+
 extern "C" void fb_point(float x, float y, float z, float r, float g, float b, float candela, float radius) {
     if (!A || !A->engine) return;
     if (radius < 0.05f) radius = 0.05f;
+    LightManager::ShadowOptions lso = lamp_shadow_options();
+    bool lamp_cast = g_lampCast;
     auto& em = utils::EntityManager::get();
     utils::Entity e = em.create();
     LightManager::Builder(LightManager::Type::POINT)
@@ -2131,7 +2304,8 @@ extern "C" void fb_point(float x, float y, float z, float r, float g, float b, f
         .intensityCandela(candela > 1.f ? candela : 1.f)
         .position(float3{ x, y, z })
         .falloff(radius)
-        .castShadows(false)
+        .castShadows(lamp_cast)
+        .shadowOptions(lso)
         .build(*A->engine, e);
     A->scene->addEntity(e);
     if (A->giActive && A->giScene) A->giScene->addEntity(e);
@@ -2146,6 +2320,8 @@ extern "C" void fb_spot(float x, float y, float z, float dx, float dy, float dz,
     if (!A || !A->engine) return;
     if (radius < 0.05f) radius = 0.05f;
     if (outer_rad < inner_rad) outer_rad = inner_rad;
+    LightManager::ShadowOptions lso = lamp_shadow_options();
+    bool lamp_cast = g_lampCast;
     auto& em = utils::EntityManager::get();
     utils::Entity e = em.create();
     LightManager::Builder(LightManager::Type::SPOT)
@@ -2155,7 +2331,8 @@ extern "C" void fb_spot(float x, float y, float z, float dx, float dy, float dz,
         .direction(norm3(dx, dy, dz))
         .falloff(radius)
         .spotLightCone(inner_rad, outer_rad)
-        .castShadows(false)
+        .castShadows(lamp_cast)
+        .shadowOptions(lso)
         .build(*A->engine, e);
     A->scene->addEntity(e);
     if (A->giActive && A->giScene) A->giScene->addEntity(e);
@@ -2571,6 +2748,8 @@ extern "C" int fb_draw(int capture) {
     gi_collect();
     gi_draw_probes();
     fog_emit();
+    if (A->shContact && A->shadows) g_depthWanted = true;
+    depth_helper_emit();
     flush_lines();
     draw_overlay();
     mirror_prepare();

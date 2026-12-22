@@ -162,6 +162,7 @@ Material* make_grass_mat() {
         .vertexDomain(VertexDomain::OBJECT)
         .instanced(true)
         .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .shadowFarAttenuation(true)   /* shadows fade out before the shadow distance */
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
         .optimization(filamat::MaterialBuilder::Optimization::NONE)
         .require(VertexAttribute::TANGENTS)
@@ -232,6 +233,7 @@ Material* make_rock_mat() {
         .vertexDomain(VertexDomain::OBJECT)
         .instanced(true)
         .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .shadowFarAttenuation(true)   /* shadows fade out before the shadow distance */
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
         .optimization(filamat::MaterialBuilder::Optimization::NONE)
         .require(VertexAttribute::TANGENTS)
