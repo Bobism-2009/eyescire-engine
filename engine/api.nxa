@@ -414,6 +414,10 @@ extern "C" int    engine_scatter_paint(int, int, int, int, int, double, int);
 extern "C" int    engine_entity_forest_painted(int);
 extern "C" int    engine_entity_tree(int, int);
 extern "C" void   engine_entity_set_tree(int, int, int);
+extern "C" int    engine_vfog(int);
+extern "C" void   engine_set_vfog(int, int);
+extern "C" int    engine_entity_fog(int, int);
+extern "C" void   engine_entity_set_fog(int, int, int);
 extern "C" int    engine_season();
 extern "C" void   engine_set_season(int);
 extern "C" int    engine_init_headless(int, int);
@@ -1568,6 +1572,36 @@ fn set_wind_dir(deg: int) { inline_cpp! { engine_set_wind_dir(deg); } }
 /* Season for trees (Filament): 0..100 round the year, 0 spring, 25 summer, 50 autumn, 75 winter. */
 fn season(): int { let r: int = 30; inline_cpp! { r = engine_season(); } return r; }
 fn set_season(v: int) { inline_cpp! { engine_set_season(v); } }
+/* Volumetric fog and light beams (Filament), saved with the scene. Haze,
+   ground fog, height, beams and patchiness are 0..100; light is 0..300 %;
+   floor is -100..100 units from the top of the biggest ground object;
+   reach is 20..1000 units; color is 0..255 each. */
+fn fog_get(which: int): int { let r: int = 0; inline_cpp! { r = engine_vfog(which); } return r; }
+fn fog_set(which: int, v: int) { inline_cpp! { engine_set_vfog(which, v); } }
+fn fog_volumetric(): int { return fog_get(0); }
+fn set_fog_volumetric(on: int) { fog_set(0, on); }
+fn fog_haze(): int { return fog_get(1); }
+fn set_fog_haze(v: int) { fog_set(1, v); }
+fn fog_ground(): int { return fog_get(2); }
+fn set_fog_ground(v: int) { fog_set(2, v); }
+fn fog_height(): int { return fog_get(3); }
+fn set_fog_height(v: int) { fog_set(3, v); }
+fn fog_floor(): int { return fog_get(4); }
+fn set_fog_floor(v: int) { fog_set(4, v); }
+fn set_fog_color(r: int, g: int, b: int) { fog_set(5, r); fog_set(6, g); fog_set(7, b); }
+fn fog_light(): int { return fog_get(8); }
+fn set_fog_light(v: int) { fog_set(8, v); }
+fn fog_beams(): int { return fog_get(9); }
+fn set_fog_beams(v: int) { fog_set(9, v); }
+fn fog_patchy(): int { return fog_get(10); }
+fn set_fog_patchy(v: int) { fog_set(10, v); }
+fn fog_reach(): int { return fog_get(11); }
+fn set_fog_reach(v: int) { fog_set(11, v); }
+/* A Fog Volume entity: density and edge softness 0..100; its color is the entity color. */
+fn ent_fog_density(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_fog(slot, 0); } return r; }
+fn ent_set_fog_density(slot: int, v: int) { inline_cpp! { engine_entity_set_fog(slot, 0, v); } }
+fn ent_fog_edge(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_fog(slot, 1); } return r; }
+fn ent_set_fog_edge(slot: int, v: int) { inline_cpp! { engine_entity_set_fog(slot, 1, v); } }
 
 /* Grass and rocks on the top of a cube or cylinder (Filament). All 0..100. */
 fn ent_scatter_get(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_scatter(slot, which); } return r; }

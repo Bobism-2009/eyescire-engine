@@ -966,6 +966,10 @@ EYESCIRE_API int  engine_entity_forest_painted(int slot);
    (0..3), 2 leaves (0..100). */
 EYESCIRE_API int  engine_entity_tree(int slot, int which);
 EYESCIRE_API void engine_entity_set_tree(int slot, int which, int v);
+/* Fog Volume (kind "fog_volume", Filament): which = 0 density (0..100),
+   1 edge softness (0..100). Its color is the entity's color. */
+EYESCIRE_API int  engine_entity_fog(int slot, int which);
+EYESCIRE_API void engine_entity_set_fog(int slot, int which, int v);
 /* Editor brush: 1 when pixel (x, y) is over the slot's top face; the hit is
    in engine_r3d_hx / hy / hz. paint adds (add 1) or removes (add 0) grass
    (layer 0), rocks (1), trees (3) or bushes (4) in a soft circle; radius in world units,
@@ -1042,6 +1046,13 @@ EYESCIRE_API void  engine_set_wind_dir(int deg);
    50 autumn, 75 winter. Saved with the scene. */
 EYESCIRE_API int   engine_season();
 EYESCIRE_API void  engine_set_season(int v);
+/* Volumetric fog and light beams (Filament), saved with the scene. which:
+   0 on (0/1), 1 haze (0..100), 2 ground fog (0..100), 3 ground fog height
+   (0..100), 4 floor offset (-100..100 units from the top of the biggest
+   ground object), 5..7 color (0..255), 8 light it scatters (0..300 %),
+   9 sun beams (0..100), 10 patchiness (0..100), 11 reach (20..1000 units). */
+EYESCIRE_API int   engine_vfog(int which);
+EYESCIRE_API void  engine_set_vfog(int which, int v);
 
 EYESCIRE_API void  engine_env_set_focus(float sx, float sy, float sz);
 EYESCIRE_API int  engine_init_headless(int w, int h); /* no window; see engine.cpp */

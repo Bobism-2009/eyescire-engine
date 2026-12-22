@@ -190,6 +190,19 @@ FB_API void fb_forest(int id, const float xform[16], const float* inst, int n, i
    snow 0..1 settles on what faces up. */
 FB_API void fb_season(float season, float snow);
 
+/* Volumetric fog and light beams for this frame (call after fb_begin; not
+   calling it leaves the fog off). p (14 floats, world units):
+     0 haze density everywhere, 1 fog floor height (world y), 2 ground fog
+     density at the floor, 3 how fast ground fog thins with height (units),
+     4..6 color (linear 0..1), 7 how much light it scatters (1 = normal),
+     8 sun beams (forward glow towards the sun, 0..1), 9 patchiness (0..1),
+     10 sky light in the fog (1 = normal), 11 haze added by weather,
+     12 reach (units from the camera), 13 quality 0 low, 1 medium, 2 high. */
+FB_API void fb_vfog(const float* p, int n);
+/* A box of fog for this frame (up to 8): xform maps the -1..1 box to world;
+   color linear 0..1; density per unit; edge 0..0.5 how soft its sides are. */
+FB_API void fb_fog_volume(const float xform[16], float r, float g, float b, float density, float edge);
+
 /* Bounce light (Light Probe Volumes): once a frame fb_gi_begin2(scene serial,
    bake serial), then fb_gi_volume2 per volume (xform maps -1..1 to world;
    p = strength, live, detail 1..3, unused; key = what is in the volume, a new

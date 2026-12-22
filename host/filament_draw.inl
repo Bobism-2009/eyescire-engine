@@ -431,7 +431,7 @@ static void fil_gi_marker(const Entity& e) {
             V3 p = corner(i), q = corner(i | bit);
             p_fb_line(p.x, p.y, p.z, q.x, q.y, q.z, r, g, b, e.selected ? 255 : 170, 0);
         }
-    if (e.giShow && e.selected && p_fb_gi_show) p_fb_gi_show(e.id);   /* probes only for the one being edited */
+    if (e.kind == "light_probe_volume" && e.giShow && e.selected && p_fb_gi_show) p_fb_gi_show(e.id);   /* probes only for the one being edited */
 }
 
 /* Scene-px boxes of this frame's light probe volumes, a wall's thickness
@@ -635,7 +635,7 @@ static void fil_gi_save(std::vector<std::pair<int, GiSavedBake>>& out) {
 
 static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, int ob) {
     if (!p_fb_prim || !p_fb_model || !p_fb_tris) return;
-    if (e.kind == "light_probe_volume") return;   /* nothing to see; the editor draws a marker */
+    if (e.kind == "light_probe_volume" || e.kind == "fog_volume") return;   /* the editor draws a marker */
     if (e.kind == "tree") { if (!outline) fil_tree(e); return; }
     float shape[16];
     int kind = 1;
@@ -1012,6 +1012,67 @@ static void fil_probe() {
 /* Wind for the grass, and the things standing in it: the nearest moving
    objects (physics bodies that are not static, or objects with a script),
    up to eight. */
+/* Volumetric fog: the scene's settings and every Fog Volume, once a frame.
+   Rain and snow thicken it, and with the day cycle on, mornings are misty. */
+static float g_filFogFloor = 0.f;
+static int g_filFogFloorAge = 1000;
+
+static float fog_lin(int c) { float v = c / 255.f; return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+
+/* The fog floor: the top of the biggest ground-like object (the widest
+   cube or cylinder), looked up again every half second or so. */
+static float fil_fog_floor() {
+    if (++g_filFogFloorAge < 30) return g_filFogFloor;
+    g_filFogFloorAge = 0;
+    float best = -1.f, top = 0.f;
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        const Entity& e = g.entities[s];
+        if (!e.active || !entity_shown(s) || (e.kind != "cube" && e.kind != "cylinder")) continue;
+        float area = (float)e.w * (float)depth_of(e);
+        if (area > best) { best = area; top = -(float)e.y * kUnit; }
+    }
+    g_filFogFloor = best > 0.f ? top : 0.f;
+    return g_filFogFloor;
+}
+
+static void fil_vfog() {
+    if (!p_fb_vfog) return;
+    const int* v = g_env.vfog;
+    bool vols = false;
+    for (const Entity& e : g.entities) if (e.active && e.kind == "fog_volume") { vols = true; break; }
+    if (!v[0] && !vols) return;
+    float on = v[0] ? 1.f : 0.f;
+    float haze = on * std::pow(v[1] / 100.f, 2.f) * 0.08f;
+    float ground = on * std::pow(v[2] / 100.f, 2.f) * 0.3f;
+    float height = 0.5f + v[3] / 100.f * 20.f;
+    /* weather: rain and snow hang in the air */
+    float weather = 0.f;
+    if (g_env.weather == 1) weather = 0.012f * g_env.weatherIntensity / 100.f;
+    if (g_env.weather == 2) weather = 0.02f * g_env.weatherIntensity / 100.f;
+    /* a misty morning around sunrise when the day goes round */
+    if (g_env.dayCycle) {
+        float t = g_env.dayTime;
+        float mist = std::exp(-std::pow((t - 0.27f) / 0.05f, 2.f));
+        ground *= 1.f + 2.5f * mist;
+        haze += on * 0.01f * mist;
+    }
+    float p[14] = {
+        haze, fil_fog_floor() + (float)v[4], ground, height,
+        fog_lin(v[5]), fog_lin(v[6]), fog_lin(v[7]),
+        v[8] / 100.f, v[9] / 100.f, v[10] / 100.f, 1.f, weather,
+        (float)v[11], (float)g_fogQuality
+    };
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        const Entity& e = g.entities[s];
+        if (!e.active || e.kind != "fog_volume" || !entity_shown(s) || !p_fb_fog_volume) continue;
+        float xf[16];
+        if (!gi_frame(e, xf)) continue;
+        float d = std::pow(e.fogDensity / 100.f, 2.f) * 0.6f;
+        p_fb_fog_volume(xf, fog_lin(e.r), fog_lin(e.g), fog_lin(e.b), d, 0.01f + e.fogEdge / 100.f * 0.49f);
+    }
+    p_fb_vfog(p, 14);
+}
+
 static void fil_wind() {
     if (p_fb_wind) {
         float a = g_env.windDir * 0.017453293f;
@@ -1062,6 +1123,7 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     fil_probe();
     fil_gi();
     fil_wind();
+    fil_vfog();
     fil_sky_submit();
     fil_lights();
     return 1;

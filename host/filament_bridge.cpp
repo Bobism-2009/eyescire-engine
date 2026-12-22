@@ -1391,6 +1391,7 @@ void refl_shutdown() {
 #include "filament_scatter.inl"
 #include "filament_trees.inl"
 #include "filament_gi.inl"
+#include "filament_vfog.inl"
 
 } // namespace
 
@@ -1587,6 +1588,7 @@ extern "C" void fb_shutdown(void) {
         refl_shutdown();
         scatter_shutdown();
         tree_shutdown();
+        fog_shutdown();
         gi_shutdown();
         for (auto& kv : A->models) destroy_mesh(kv.second);
         A->models.clear();
@@ -1634,6 +1636,9 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     ++A->frameNo;
     scatter_gc();
     tree_gc();
+    g_fog.on = false;
+    g_fog.volCount = 0;
+    g_fog.lamps.clear();
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     /* Keep the child window's client size exact. A mismatch stretches the
@@ -1885,6 +1890,28 @@ extern "C" void fb_forest(int id, const float xform[16], const float* inst, int 
     tree_forest(id, xform, inst, n, rev);
 }
 
+/* Volumetric fog for this frame; see fb_vfog in filament_bridge.h. */
+extern "C" void fb_vfog(const float* p, int n) {
+    if (!A || !p || n < 14) return;
+    for (int i = 0; i < 16; ++i) g_fog.p[i] = i < n ? p[i] : 0.f;
+    g_fog.on = true;
+}
+
+/* A fog volume for this frame: xform maps the -1..1 box to world. */
+extern "C" void fb_fog_volume(const float xform[16], float r, float g, float b, float density, float edge) {
+    if (!A || !xform || g_fog.volCount >= kFogMaxVol || density <= 0.f) return;
+    mat4f m;
+    for (int c = 0; c < 4; ++c)
+        for (int r2 = 0; r2 < 4; ++r2) m[c][r2] = xform[c * 4 + r2];
+    mat4f inv = inverse(m);
+    int i = g_fog.volCount++;
+    /* world -> -0.5..0.5: half of world -> -1..1 */
+    for (int row = 0; row < 3; ++row)
+        g_fog.vol[i * 4 + row] = float4{ inv[0][row], inv[1][row], inv[2][row], inv[3][row] } * 0.5f;
+    g_fog.vol[i * 4 + 3] = float4{ r, g, b, density };
+    g_fog.edge[i] = std::clamp(edge, 0.001f, 0.5f);
+}
+
 extern "C" void fb_season(float season, float snow) {
     if (!A) return;
     g_tree.season = season - std::floor(season);
@@ -2069,6 +2096,7 @@ extern "C" void fb_sun(float dx, float dy, float dz, float r, float g, float b, 
         .direction(d)
         .castShadows(cast)
         .shadowOptions(so)
+        .lightChannel(1, true)   /* volumetric fog listens on channel 1 */
         .build(*A->engine, e);
     A->scene->addEntity(e);
     track_entity(e);
@@ -2108,6 +2136,8 @@ extern "C" void fb_point(float x, float y, float z, float r, float g, float b, f
     A->scene->addEntity(e);
     if (A->giActive && A->giScene) A->giScene->addEntity(e);
     track_entity(e);
+    float k = candela > 1.f ? candela : 1.f;
+    g_fog.lamps.push_back({ float3{ x, y, z }, float3{ 0, -1, 0 }, float3{ r * k, g * k, b * k }, radius, 1.f, -2.f });
 }
 
 extern "C" void fb_spot(float x, float y, float z, float dx, float dy, float dz,
@@ -2130,6 +2160,9 @@ extern "C" void fb_spot(float x, float y, float z, float dx, float dy, float dz,
     A->scene->addEntity(e);
     if (A->giActive && A->giScene) A->giScene->addEntity(e);
     track_entity(e);
+    float k = candela > 1.f ? candela : 1.f;
+    g_fog.lamps.push_back({ float3{ x, y, z }, norm3(dx, dy, dz), float3{ r * k, g * k, b * k }, radius,
+                            std::max(std::cos(inner_rad), std::cos(outer_rad) + 1e-3f), std::cos(outer_rad) });
 }
 
 extern "C" void fb_ambient(float r, float g, float b) {
@@ -2140,6 +2173,7 @@ extern "C" void fb_ambient(float r, float g, float b) {
        outside direct light; the y term makes it a sky above / ground below. */
     const float scale = 32000.0f / 3.14159265f;
     float3 base{ r, g, b };
+    g_fog.amb[0] = r; g_fog.amb[1] = g; g_fog.amb[2] = b;
     float3 sh[4] = { base, base * 0.35f, float3{ 0, 0, 0 }, float3{ 0, 0, 0 } };
     if (A->ibl) {
         A->scene->setIndirectLight(nullptr);
@@ -2536,6 +2570,7 @@ extern "C" int fb_draw(int capture) {
     if (!A || !A->renderer || !A->swap) return 0;
     gi_collect();
     gi_draw_probes();
+    fog_emit();
     flush_lines();
     draw_overlay();
     mirror_prepare();

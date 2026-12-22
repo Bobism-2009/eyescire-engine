@@ -1,6 +1,16 @@
 /* Day/night and rain/snow. Scene-level state driven from play (physics_step)
    and script APIs; the 3D view applies wetness/snow tint to meshes. */
 
+/* Volumetric fog settings, by index: 0 on, 1 haze (0..100), 2 ground fog
+   (0..100), 3 ground fog height (0..100), 4 fog floor offset (units, -100..
+   100, from the automatic floor: the top of the biggest ground object),
+   5..7 color, 8 light it scatters (0..300 %), 9 sun beams (0..100),
+   10 patchiness (0..100), 11 reach (20..1000 units). */
+constexpr int kVfogCount = 12;
+static const int kVfogDef[kVfogCount] = { 0, 10, 20, 25, 0, 205, 212, 222, 100, 50, 40, 200 };
+static const int kVfogLo[kVfogCount] = { 0, 0, 0, 0, -100, 0, 0, 0, 0, 0, 0, 20 };
+static const int kVfogHi[kVfogCount] = { 1, 100, 100, 100, 100, 255, 255, 255, 300, 100, 100, 1000 };
+
 struct EnvState {
     int dayCycle = 0;
     int dayPaused = 0;
@@ -24,6 +34,8 @@ struct EnvState {
     /* Season for trees (Filament): 0..100 round the year, 0 spring, 25
        summer, 50 autumn, 75 winter. */
     int season = 30;
+    /* Volumetric fog and light beams (Filament); see engine_vfog. */
+    int vfog[kVfogCount] = { 0, 10, 20, 25, 0, 205, 212, 222, 100, 50, 40, 200 };
 };
 
 static EnvState g_env;
@@ -328,6 +340,7 @@ static void env_reset() {
     g_env.windStrength = 30;
     g_env.windDir = 45;
     g_env.season = 30;
+    for (int i = 0; i < kVfogCount; ++i) g_env.vfog[i] = kVfogDef[i];
     /* Keep procedural image ids; they live in g.images until cache clear. */
 }
 
@@ -386,6 +399,11 @@ extern "C" int engine_wind_strength() { return g_env.windStrength; }
 extern "C" void engine_set_wind_strength(int v) { g_env.windStrength = v < 0 ? 0 : (v > 100 ? 100 : v); }
 extern "C" int engine_wind_dir() { return g_env.windDir; }
 extern "C" void engine_set_wind_dir(int deg) { g_env.windDir = ((deg % 360) + 360) % 360; }
+extern "C" int engine_vfog(int which) { return which >= 0 && which < kVfogCount ? g_env.vfog[which] : 0; }
+extern "C" void engine_set_vfog(int which, int v) {
+    if (which < 0 || which >= kVfogCount) return;
+    g_env.vfog[which] = v < kVfogLo[which] ? kVfogLo[which] : (v > kVfogHi[which] ? kVfogHi[which] : v);
+}
 extern "C" int engine_season() { return g_env.season; }
 extern "C" void engine_set_season(int v) { g_env.season = ((v % 100) + 100) % 100; }
 
@@ -403,6 +421,13 @@ static void env_save_header(std::ostream& f) {
         f << "WIND " << g_env.windStrength << " " << g_env.windDir << "\n";
     if (g_env.season != 30)
         f << "SEASON " << g_env.season << "\n";
+    bool vf = false;
+    for (int i = 0; i < kVfogCount; ++i) vf = vf || g_env.vfog[i] != kVfogDef[i];
+    if (vf) {
+        f << "VFOG";
+        for (int i = 0; i < kVfogCount; ++i) f << " " << g_env.vfog[i];
+        f << "\n";
+    }
 }
 
 static int env_try_load_line(const std::string& line) {
@@ -428,6 +453,15 @@ static int env_try_load_line(const std::string& line) {
         if (inten > 100) inten = 100;
         g_env.weather = mode;
         g_env.weatherIntensity = inten;
+        return 1;
+    }
+    if (line.rfind("VFOG ", 0) == 0) {
+        std::istringstream ls(line.substr(5));
+        for (int i = 0; i < kVfogCount; ++i) {
+            int v = kVfogDef[i];
+            if (!(ls >> v)) break;
+            engine_set_vfog(i, v);
+        }
         return 1;
     }
     if (line.rfind("SEASON ", 0) == 0) {

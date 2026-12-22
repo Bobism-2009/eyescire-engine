@@ -335,6 +335,34 @@ the Inspector.
     `ent_set_gi_live`, `ent_set_gi_detail`, `ent_set_gi_show` (and the matching
     getters). MCP: `eyescire_bake_light_probes`, the `gi_*` fields of
     `update_entity` and `gi_progress` on entities.
+- **Volumetric fog and light beams** (Filament only). Inspector (nothing
+  selected) > Volumetric Fog > On. Fog fills the air between the camera and
+  the scene: sunlight through windows, gaps and trees shows as beams, lamps
+  and spot lights (and the lights of glowing objects) get a halo, and ground
+  fog settles in low places.
+  - **Haze** (even fog everywhere), **Ground fog** and **Fog height** (fog
+    that thins with height above the floor), **Floor** (where ground fog
+    sits, in units from the top of the biggest ground object), **Light** (how
+    much light the fog scatters, 0-300%), **Sun beams** (how much brighter
+    looking towards the sun and lamps), **Patchy** (breaks the fog into
+    drifting patches that move with the wind), **Reach** (how far it goes)
+    and the fog's color.
+  - Indoors the fog takes its sky light from Light Probe Volumes, so a
+    closed room's fog stays dark apart from the light coming in.
+  - While it is on, rain and snow add haze, and with day and night on,
+    mornings are misty.
+  - **Fog Volume** (Create > 3D Object > Probes & Water): a box of fog with
+    soft edges, colored by the entity color. Inspector > Fog sets its
+    **Density** and **Soft edge**. It works whether or not the scene fog is
+    on. The editor draws its outline and a diamond to select it by.
+  - Project Settings > Volumetric Fog sets the quality (Low, Medium, High).
+    Medium costs a few fps.
+  - Scripts: `set_fog_volumetric`, `set_fog_haze`, `set_fog_ground`,
+    `set_fog_height`, `set_fog_floor`, `set_fog_color`, `set_fog_light`,
+    `set_fog_beams`, `set_fog_patchy`, `set_fog_reach`, `ent_set_fog_density`,
+    `ent_set_fog_edge` (and the matching getters). MCP: the `vfog_*` scene
+    settings, the `fog_density` and `fog_edge` fields of `update_entity`, and
+    `fog_quality` in the project settings.
 
 ## Scripting
 

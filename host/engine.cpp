@@ -314,6 +314,11 @@ struct Entity {
     int         forestSize   = 50;
     int         forestKind   = 0;
     std::vector<uint8_t> forestMask;
+    /* Fog Volume (kind "fog_volume", Filament): a box of fog with the
+       entity's color. fogDensity 0..100, fogEdge 0..100 how soft its sides
+       are. Scene fields 126..127. */
+    int         fogDensity   = 40;
+    int         fogEdge      = 30;
     /* Canvas font size for labels and UI captions. 0 means unset.
        The rectangle clips the words; it does not scale them. Scene field 78. */
     int         fontPx     = 0;
@@ -1699,6 +1704,7 @@ static int g_shadows = 1;     /* 1: directional light casts a soft-edged shadow 
 static int g_fog = 0;         /* 1: far objects fade into g_fogR/G/B */
 static int g_fogR = 168, g_fogG = 186, g_fogB = 206;
 static int g_fogDist = 4800;  /* scene pixels until an object is fully the fog color */
+static int g_fogQuality = 1;  /* volumetric fog: 0 low, 1 medium, 2 high */
 static int g_glPresented = 0;
 
 extern "C" int engine_vsync() { return g_vsync ? 1 : 0; }
@@ -4646,6 +4652,17 @@ extern "C" void engine_entity_set_gi(int s, int which, int v) {
     else *f = v ? 1 : 0;
 }
 
+/* Fog Volume settings: 0 density (0..100), 1 edge softness (0..100). */
+extern "C" int engine_entity_fog(int s, int which) {
+    if (!active_slot(s)) return 0;
+    return which == 0 ? g.entities[s].fogDensity : (which == 1 ? g.entities[s].fogEdge : 0);
+}
+extern "C" void engine_entity_set_fog(int s, int which, int v) {
+    if (!active_slot(s)) return;
+    if (which == 0) g.entities[s].fogDensity = std::clamp(v, 0, 100);
+    else if (which == 1) g.entities[s].fogEdge = std::clamp(v, 0, 100);
+}
+
 /* Tree settings: 0 species (0 oak, 1 pine, 2 birch, 3 bush, 4 fern),
    1 look (0..3), 2 leaves (0..100). */
 extern "C" int engine_entity_tree(int s, int which) {
@@ -7287,7 +7304,8 @@ extern "C" int engine_scene_save(const char* path) {
           << e.giStrength << "|" << e.giLive << "|" << e.giDetail << "|" << e.giShow << "|"
           << e.treeSpecies << "|" << e.treeLook << "|" << e.treeLeaves << "|"
           << e.forestTrees << "|" << e.forestBushes << "|" << e.forestSize << "|" << e.forestKind << "|"
-          << scatter_mask_encode(e.forestMask) << "\n";
+          << scatter_mask_encode(e.forestMask) << "|"
+          << e.fogDensity << "|" << e.fogEdge << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -7617,6 +7635,8 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(123, e.forestSize, 0, 100);
                     ival(124, e.forestKind, 0, 3);
                     if (parts.size() >= 126) e.forestMask = scatter_mask_decode(parts[125]);
+                    ival(126, e.fogDensity, 0, 100);
+                    ival(127, e.fogEdge, 0, 100);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -9306,13 +9326,15 @@ static const char* kPrefKey[] = {
     "aa_mode",
     "pp_bloom", "pp_bloom_str", "pp_ao", "pp_ao_radius", "pp_ao_str",
     "pp_grade", "pp_tone", "pp_exposure", "pp_contrast", "pp_saturation", "pp_vignette",
-    "refl_sky", "refl_ssr", "refl_ssr_dist"
+    "refl_sky", "refl_ssr", "refl_ssr_dist",
+    "fog_quality"
 };
 static const int kPrefDef[] = { 32, 1, 0, 1, 33, 1, 100, 100, 1280, 720, 0, 1, 1, 1, 1, 0, 1, 1, 0, 168, 186, 206, 4800, 0,
                                 0,
                                 0, 10, 0, 50, 100,
                                 0, 0, 0, 100, 100, 0,
-                                0, 0, 10 };
+                                0, 0, 10,
+                                1 };
 static const int kPrefCount = (int)(sizeof(kPrefKey) / sizeof(kPrefKey[0]));
 static_assert(sizeof(kPrefKey) / sizeof(kPrefKey[0]) == sizeof(kPrefDef) / sizeof(kPrefDef[0]),
               "every pref key needs a default");
@@ -9342,7 +9364,7 @@ static int pref_clamp_key(const std::string& key, int v) {
             { "aa_mode", 0, 2 }, { "pp_bloom_str", 0, 100 }, { "pp_ao_radius", 5, 500 },
             { "pp_ao_str", 0, 300 }, { "pp_tone", 0, 5 }, { "pp_exposure", -30, 30 },
             { "pp_contrast", 0, 200 }, { "pp_saturation", 0, 200 }, { "pp_vignette", 0, 100 },
-            { "refl_ssr_dist", 1, 50 },
+            { "refl_ssr_dist", 1, 50 }, { "fog_quality", 0, 2 },
         };
         for (const Range& r : kRanges) {
             if (key == r.key) return v < r.lo ? r.lo : (v > r.hi ? r.hi : v);
@@ -9410,6 +9432,7 @@ static void pref_apply_key(const std::string& key, int v) {
     else if (key == "fog_g") g_fogG = v;
     else if (key == "fog_b") g_fogB = v;
     else if (key == "fog_dist") g_fogDist = v;
+    else if (key == "fog_quality") g_fogQuality = v;
     else if (key == "aa_mode") g_aaMode = v;
     else if (key == "pp_bloom") g_ppBloom = v;
     else if (key == "pp_bloom_str") g_ppBloomStr = v;
@@ -9489,7 +9512,8 @@ static const char* kGamePrefKey[] = {
     "aa_mode",
     "pp_bloom", "pp_bloom_str", "pp_ao", "pp_ao_radius", "pp_ao_str",
     "pp_grade", "pp_tone", "pp_exposure", "pp_contrast", "pp_saturation", "pp_vignette",
-    "refl_sky", "refl_ssr", "refl_ssr_dist"
+    "refl_sky", "refl_ssr", "refl_ssr_dist",
+    "fog_quality"
 };
 static const int kGamePrefCount = (int)(sizeof(kGamePrefKey) / sizeof(kGamePrefKey[0]));
 
@@ -9626,6 +9650,7 @@ extern "C" void engine_project_close() {
     g_fogG = 186;
     g_fogB = 206;
     g_fogDist = 4800;
+    g_fogQuality = 1;
     pp_reset();
     splash_reset();
 }

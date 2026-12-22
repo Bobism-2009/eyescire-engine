@@ -47,6 +47,8 @@ static void (*p_fb_scatter)(int, const float*, const unsigned char*, int, int, i
 static void (*p_fb_tree)(int, const float*, const float*) = nullptr;            /* optional */
 static void (*p_fb_forest)(int, const float*, const float*, int, int) = nullptr; /* optional */
 static void (*p_fb_season)(float, float) = nullptr;                             /* optional */
+static void (*p_fb_vfog)(const float*, int) = nullptr;                          /* optional */
+static void (*p_fb_fog_volume)(const float*, float, float, float, float, float) = nullptr; /* optional */
 static void (*p_fb_layer)(int) = nullptr;                                      /* optional */
 static void (*p_fb_gi_begin2)(int, int) = nullptr;                             /* optional */
 static void (*p_fb_gi_volume2)(int, const float*, const float*, unsigned long long) = nullptr; /* optional */
@@ -113,6 +115,8 @@ static int fil_bind() {
     p_fb_tree = (decltype(p_fb_tree))sym("fb_tree");
     p_fb_forest = (decltype(p_fb_forest))sym("fb_forest");
     p_fb_season = (decltype(p_fb_season))sym("fb_season");
+    p_fb_vfog = (decltype(p_fb_vfog))sym("fb_vfog");
+    p_fb_fog_volume = (decltype(p_fb_fog_volume))sym("fb_fog_volume");
     p_fb_layer = (decltype(p_fb_layer))sym("fb_layer");
     p_fb_gi_begin2 = (decltype(p_fb_gi_begin2))sym("fb_gi_begin2");
     p_fb_gi_volume2 = (decltype(p_fb_gi_volume2))sym("fb_gi_volume2");

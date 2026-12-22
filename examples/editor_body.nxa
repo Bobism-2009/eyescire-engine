@@ -904,7 +904,8 @@ fn ui_field_draw(r: Rect, value: string, focused: int) {
     let x: int = r.x + 9;
     let max_w: int = r.w - 18;
     if (max_w < 8) max_w = 8;
-    eng_set_clip(r.x + 4, r.y + 2, r.w - 8, r.h - 4);
+    /* inside whatever clip the panel set (a scrolled inspector) */
+    eng_clip_push_rect(r.x + 4, r.y + 2, r.w - 8, r.h - 4);
     if (focused == 1 && edit_anchor != edit_caret) {
         let lo: int = edit_lo();
         let hi: int = edit_hi();
@@ -937,7 +938,7 @@ fn ui_field_draw(r: Rect, value: string, focused: int) {
             draw_fill_rect(rect(cx, cy, 1, ch), col_ui_text_value());
         }
     }
-    eng_clear_clip();
+    eng_clip_pop();
     th_font(14);
 }
 
@@ -3445,13 +3446,17 @@ let insp_buf_wx_i:    string = "";
 let env_buf_ready: int = 0;
 let wind_dirty: int = 0;
 let season_dirty: int = 0;
+let vfog_dirty: int = 0;
+let noent_scroll: int = 0;   /* scene panel (nothing selected) scroll, px */
 
 fn inspector_draw_no_selection() {
     let r: Rect = right_rect();
     chrome_header_bar(rect(r.x, r.y, r.w, 24), "Inspector");
     let x: int = r.x + 12;
     let w: int = r.w - 24;
-    let yy: int = r.y + 36;
+    eng_set_clip(r.x, r.y + 24, r.w, r.h - 24);
+    let top: int = r.y + 36 - noent_scroll;
+    let yy: int = top;
 
     eng_set_font_size(12);
     draw_text(x, yy, "No entity selected.", col_text_dim());
@@ -3646,11 +3651,92 @@ fn inspector_draw_no_selection() {
             season_dirty = 0;
             save_active_scene();
         }
+
+        yy = chrome_section(x, yy, w, "VOLUMETRIC FOG");
+        th_font(11);
+        draw_text(x, yy, "Fog in the air: sun beams, lamp glow, valley mist.", col_text_dim());
+        th_font(14);
+        yy = yy + 18;
+        let vfon: int = fog_volumetric();
+        let vk0: string = "secondary";
+        let vk1: string = "secondary";
+        if (vfon == 1) vk1 = "primary";
+        else vk0 = "primary";
+        let vhalf: int = (w - 8) / 2;
+        if (ui_button_kind(rect(x, yy, vhalf, 26), "Off", vk0) == 1) {
+            set_fog_volumetric(0);
+            save_active_scene();
+        }
+        if (ui_button_kind(rect(x + vhalf + 8, yy, vhalf, 26), "On", vk1) == 1) {
+            set_fog_volumetric(1);
+            save_active_scene();
+        }
+        yy = yy + 36;
+        if (fog_volumetric() == 1) {
+            /* setting index, slider id, label, lo, hi, default, unit */
+            let vfog_rows_i = [1, 2, 3, 4, 8, 9, 10, 11];
+            let vfog_rows_id = ["env_vf_haze", "env_vf_ground", "env_vf_height", "env_vf_floor", "env_vf_light", "env_vf_beams", "env_vf_patchy", "env_vf_reach"];
+            let vfog_rows_lb = ["Haze", "Ground fog", "Fog height", "Floor", "Light", "Sun beams", "Patchy", "Reach"];
+            let vfog_rows_lo = [0, 0, 0, -100, 0, 0, 0, 20];
+            let vfog_rows_hi = [100, 100, 100, 100, 300, 100, 100, 1000];
+            let vfog_rows_df = [10, 20, 25, 0, 100, 50, 40, 200];
+            let vfog_rows_un = ["%", "%", "%", " u", "%", "%", "%", " u"];
+            let vr: int = 0;
+            while (vr < 8) {
+                let vw: int = vfog_rows_i[vr];
+                let v0: int = fog_get(vw);
+                let v1: int = insp_plain_row(vfog_rows_id[vr], vfog_rows_lb[vr], x, yy, w, v0,
+                                             vfog_rows_lo[vr], vfog_rows_hi[vr], vfog_rows_df[vr], vfog_rows_un[vr]);
+                if (v1 != v0) { fog_set(vw, v1); vfog_dirty = 1; }
+                yy = yy + 34;
+                vr = vr + 1;
+            }
+            let vc: int = 0;
+            let vclab = ["Red", "Green", "Blue"];
+            let vcid = ["env_vf_r", "env_vf_g", "env_vf_b"];
+            let vcdf = [205, 212, 222];
+            while (vc < 3) {
+                let c0: int = fog_get(5 + vc);
+                let c1: int = insp_plain_row(vcid[vc], vclab[vc], x, yy, w, c0, 0, 255, vcdf[vc], "");
+                if (c1 != c0) { fog_set(5 + vc, c1); vfog_dirty = 1; }
+                yy = yy + 34;
+                vc = vc + 1;
+            }
+            th_font(11);
+            draw_text(x, yy - 4, "Floor: where ground fog sits, from the top", col_text_dim());
+            yy = yy + 16;
+            draw_text(x, yy - 4, "of the biggest ground. Quality: Project Settings.", col_text_dim());
+            th_font(14);
+            yy = yy + 22;
+            let vheld: int = 0;
+            let vh: int = 0;
+            while (vh < 8) {
+                if (ui_hslider_held(vfog_rows_id[vh]) == 1) vheld = 1;
+                vh = vh + 1;
+            }
+            if (ui_hslider_held("env_vf_r") == 1 || ui_hslider_held("env_vf_g") == 1 || ui_hslider_held("env_vf_b") == 1) vheld = 1;
+            if (vfog_dirty == 1 && vheld == 0) {
+                vfog_dirty = 0;
+                save_active_scene();
+            }
+        }
     }
 
     eng_set_font_size(11);
     draw_text(x, yy, "Select an entity to add a Rigidbody.", col_text_dim());
     eng_set_font_size(14);
+    yy = yy + 24;
+    eng_clear_clip();
+
+    /* the panel is taller than the window: wheel scrolls it */
+    let max_scroll: int = yy - top - (r.h - 36);
+    if (max_scroll < 0) max_scroll = 0;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), r)) {
+        let wheel: int = eng_mouse_wheel();
+        if (wheel != 0) noent_scroll = noent_scroll - wheel * 28;
+    }
+    if (noent_scroll > max_scroll) noent_scroll = max_scroll;
+    if (noent_scroll < 0) noent_scroll = 0;
 }
 
 let last_inspector_slot: int = -1;
@@ -5126,6 +5212,40 @@ fn insp_gi(s: int, x: int, yy: int, w: int): int {
     draw_text(x, yy - 4, "Baked: re-bakes by itself when you change", col_text_dim());
     yy = yy + 16;
     draw_text(x, yy - 4, "the room. Live: follows moving lights.", col_text_dim());
+    th_font(14);
+    return yy + 16;
+}
+
+/* Fog Volume: density and edge softness; the entity color tints the fog. */
+fn insp_fog_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int, def: int): int {
+    draw_text(x, th_text_y(yy, 28), label, col_text_main());
+    let tx: int = x + 92;
+    let tw: int = w - 92 - 64;
+    if (tw < 40) tw = 40;
+    let v: int = 0;
+    if (which == 0) v = ent_fog_density(s);
+    if (which == 1) v = ent_fog_edge(s);
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = ui_hslider(id, tx, yy, tw, v, 0, 100, def, 1);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        if (which == 0) ent_set_fog_density(s, nv);
+        if (which == 1) ent_set_fog_edge(s, nv);
+        v = nv;
+    }
+    draw_text_right(x + w - 60, yy, 60, 28, "" + v + "%", col_text_dim());
+    return yy + 34;
+}
+
+fn insp_fog_volume(s: int, x: int, yy: int, w: int): int {
+    yy = insp_fog_row(s, 0, "fogv_dens", "Density", x, yy, w, 40);
+    yy = insp_fog_row(s, 1, "fogv_edge", "Soft edge", x, yy, w, 30);
+    th_font(11);
+    draw_text(x, yy - 4, "Fills its box with fog that sunlight,", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "lamps and glowing things light up.", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 4, "Color tints the fog. Filament only.", col_text_dim());
     th_font(14);
     return yy + 16;
 }
@@ -8036,6 +8156,14 @@ fn inspector_draw_one(s: int) {
         yy = insp_module(x, yy, w, "water", "Water");
         if (insp_mod_open == 1) {
             yy = insp_water(s, x, yy, w);
+            yy = yy + 8;
+        }
+    }
+
+    if (ent_kind(s) == "fog_volume") {
+        yy = insp_module(x, yy, w, "fogv", "Fog");
+        if (insp_mod_open == 1) {
+            yy = insp_fog_volume(s, x, yy, w);
             yy = yy + 8;
         }
     }
@@ -11102,6 +11230,7 @@ fn view3d_active(): int {
 fn ent_is_mesh3d(slot: int): int {
     if (ent_is_empty(slot) == 1) return 0;
     if (ent_kind(slot) == "light_probe_volume") return 0;
+    if (ent_kind(slot) == "fog_volume") return 0;
     if (ent_is_ui(slot) == 1) return 0;
     if (ent_is_camera_ent(slot) == 1) return 0;
     if (ent_is_light(slot) == 1) return 0;
@@ -11285,7 +11414,7 @@ fn view3d_draw_meshes(show_cameras: int) {
         /* the probe's chrome ball is an editor marker, gone in Play */
         if (ent_kind(i) == "reflection_probe" && ent_shown(i) == 1 && viewport_mode != "play") r3d_entity(i);
         /* a light probe volume's box and probes, also only while editing */
-        if (ent_kind(i) == "light_probe_volume" && ent_shown(i) == 1 && viewport_mode != "play") r3d_gi_marker(i);
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume") && ent_shown(i) == 1 && viewport_mode != "play") r3d_gi_marker(i);
         i = ent_iter_next(i + 1);
     }
     if (show_cameras == 0) return;
@@ -11479,13 +11608,13 @@ fn view3d_camera_at(mx: int, my: int): int {
     return -1;
 }
 
-/* A light probe volume is picked by the diamond at its center, so clicks
-   inside its box still reach the room. */
+/* A light probe volume or fog volume is picked by the diamond at its
+   center, so clicks inside its box still reach the room. */
 fn view3d_gi_at(mx: int, my: int): int {
     if (viewport_mode == "play") return -1;
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if (ent_kind(i) == "light_probe_volume" && ent_shown(i) == 1) {
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume") && ent_shown(i) == 1) {
             if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
                 let gpx: int = r3d_px();
                 let gpy: int = r3d_py();
@@ -11503,11 +11632,12 @@ fn view3d_draw_gi_icons() {
     eng_set_clip(v.x, v.y, v.w, v.h);
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if (ent_kind(i) == "light_probe_volume" && ent_shown(i) == 1) {
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume") && ent_shown(i) == 1) {
             if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
                 let px: int = r3d_px();
                 let py: int = r3d_py();
                 let c: Color = rgb(255, 196, 120);
+                if (ent_kind(i) == "fog_volume") c = rgb(190, 205, 225);
                 if (ent_selected(i) == 1) c = col_accent();
                 eng_line(px - 7, py, px, py - 7, c.r, c.g, c.b);
                 eng_line(px, py - 7, px + 7, py, c.r, c.g, c.b);
@@ -13943,7 +14073,7 @@ fn cm_draw_3d_submenu(): int {
 
     let dw: int = 180;
     let item_h: int = 22;
-    let dh: int = 6 + item_h * 18 + 26 * 3 + 6;
+    let dh: int = 6 + item_h * 19 + 26 * 3 + 6;
 
     let rx: int = context_sub2_x;
     let ry: int = context_sub2_y;
@@ -13994,6 +14124,16 @@ fn cm_draw_3d_submenu(): int {
         return 1;
     }
     fy = fy + item_h;
+    let fvrow: Rect = rect(rx + 2, fy, dw - 4, item_h);
+    if (point_in_rect(mx, my, fvrow)) fhover = 1;
+    if (menu_item(fvrow.x, fvrow.y, fvrow.w, "Fog Volume", "") == 1) {
+        let fcx: int = cm_spawn_x();
+        let fcy: int = cm_spawn_y();
+        context_menu_close();
+        cm_finish_create(spawn_fog_volume_at(fcx, fcy));
+        return 1;
+    }
+    fy = fy + item_h;
     let wrow: Rect = rect(rx + 2, fy, dw - 4, item_h);
     if (point_in_rect(mx, my, wrow)) fhover = 1;
     if (menu_item(wrow.x, wrow.y, wrow.w, "Water", "") == 1) {
@@ -14005,7 +14145,7 @@ fn cm_draw_3d_submenu(): int {
     }
 
     /* nature: the fourth group, grown by the engine */
-    let ny: int = ry + 4 + item_h * 15 + 26 * 2;
+    let ny: int = ry + 4 + item_h * 16 + 26 * 2;
     chrome_hsep(rx + 8, ny + 5, dw - 16);
     th_caption(rx + 12, ny + 11, "NATURE");
     if (point_in_rect(mx, my, rect(rx, ny, dw, 26))) fhover = 1;
@@ -15857,6 +15997,23 @@ fn spawn_gi_volume_at(x_screen: int, y_screen: int): int {
     let sz: int = spawn_wz - 320;
     if (view3d_active() == 1) ent_set_z(s, sz);
     if (scene_render3d() == 0) eng_log("[3d] tip: light probe volumes only work in 3D scenes (Inspector, nothing selected: Rendering 3D)");
+    return s;
+}
+
+/* A box of fog (12 x 4 x 12 units) resting on the spawn point. Its color
+   tints the fog; it shows whether or not the scene's volumetric fog is on. */
+fn spawn_fog_volume_at(x_screen: int, y_screen: int): int {
+    spawn_locate(x_screen, y_screen);
+    let ew: int = 384;
+    let eh: int = 128;
+    let wx: int = spawn_wx - ew / 2;
+    let wy: int = spawn_wy - eh;
+    let s: int = ent_create("fog_volume", "Fog Volume", wx, wy, ew, eh, 205, 212, 222);
+    if (s < 0) return s;
+    ent_set_depth(s, ew);
+    let sz: int = spawn_wz - ew / 2;
+    if (view3d_active() == 1) ent_set_z(s, sz);
+    if (scene_render3d() == 0) eng_log("[3d] tip: fog volumes only show in 3D scenes (Inspector, nothing selected: Rendering 3D)");
     return s;
 }
 
@@ -20069,6 +20226,19 @@ fn settings_page_graphics(x: int, y: int, w: int) {
         y = y + 14;
     } else {
         y = settings_refl_section(x, y, w);
+    }
+    y = chrome_section(x, y, w, "VOLUMETRIC FOG");
+    if (pref_int("filament", 1) == 0) {
+        y = settings_hint(x, y, w, "Volumetric fog needs Filament. Turn it on above.");
+        y = y + 14;
+    } else {
+        let fq3: int = (w - 16) / 3;
+        settings_choice(rect(x, y, fq3, 28), "Low", "fog_quality", 0, 1);
+        settings_choice(rect(x + fq3 + 8, y, fq3, 28), "Medium", "fog_quality", 1, 1);
+        settings_choice(rect(x + (fq3 + 8) * 2, y, fq3, 28), "High", "fog_quality", 2, 1);
+        y = y + 36;
+        y = settings_hint(x, y, w, "How finely fog is sliced. Turn it on per scene: Inspector, nothing selected.");
+        y = y + 14;
     }
     }
     y = chrome_section(x, y, w, "PLAY WINDOW");
