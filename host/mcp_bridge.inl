@@ -472,10 +472,10 @@ static std::string entity_to_json(int s, bool full = false) {
             ",\"water_deep_r\":%d,\"water_deep_g\":%d,\"water_deep_b\":%d,\"water_visibility\":%d"
             ",\"water_caustics\":%d,\"water_bend\":%d,\"water_foam\":%d,\"water_foam_width\":%d,\"water_wet_shore\":%d"
             ",\"water_ocean\":%d,\"water_wind\":%d,\"water_wave_size\":%d"
-            ",\"water_splashes\":%d,\"water_ripples\":%d",
+            ",\"water_splashes\":%d,\"water_ripples\":%d,\"water_clear\":%d",
             e.waterClarity, e.waterWave, e.waterSpeed, e.waterFlowDir, e.waterFlow,
             e.waterDeepR, e.waterDeepG, e.waterDeepB, e.waterVis, e.waterCaustic, e.waterBend,
-            e.waterFoam, e.waterFoamW, e.waterWet, e.waterOcean, e.waterWind, e.waterSize, e.waterSplash, e.waterRipple);
+            e.waterFoam, e.waterFoamW, e.waterWet, e.waterOcean, e.waterWind, e.waterSize, e.waterSplash, e.waterRipple, e.waterClearOn);
         o += buf;
     }
 
@@ -632,6 +632,7 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "water_wave_size", iv)) engine_entity_set_water(s, 16, iv);
     if (jget_int(req, "water_splashes", iv)) engine_entity_set_water(s, 17, iv);
     if (jget_int(req, "water_ripples", iv))  engine_entity_set_water(s, 18, iv);
+    if (jget_int(req, "water_clear", iv))    engine_entity_set_water(s, 19, iv);
     /* "x,z,strength;..." in scene px: splashes on whatever water is there */
     if (jget_str(req, "water_splash_at", sv) && !sv.empty()) {
         size_t p0 = 0;
@@ -1509,6 +1510,18 @@ static std::string handle_request(const std::string& req) {
         g_edit = next;
         return kDeferred;
     }
+
+    if (cmd == "bp_attach") {
+        std::string bpath, script, err;
+        if (!jget_str(req, "path", bpath)) jget_str(req, "blueprint", bpath);
+        if (!bp_script_rel(bpath, script, err)) return "{\"ok\":false,\"error\":" + jesc(err) + "}";
+        int s = resolve_slot(req);
+        if (s < 0) return "{\"ok\":false,\"error\":\"entity not found (give id or name)\"}";
+        engine_undo_save_modify(s);
+        engine_entity_set_script(s, script.c_str());
+        return "{\"ok\":true,\"entity\":" + entity_to_json(s, false) + ",\"script\":" + jesc(script) + "}";
+    }
+    if (cmd.compare(0, 3, "bp_") == 0) return bp_mcp(cmd, req);
 
     return "{\"ok\":false,\"error\":\"unknown cmd: " + cmd + "\"}";
 }

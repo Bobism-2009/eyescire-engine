@@ -44,6 +44,7 @@ host/                       native engine (C++17)
   filament_draw.inl, filament_load.inl
   physics_jolt.inl          Jolt Physics for 3D scenes
   blueprint.inl             blueprint graph -> Nexa code generator
+  blueprint_tools.inl       blueprint undo, clipboard, problem checks, MCP calls
   content_crypt.inl         export encryption (see "Content protection")
   mcp_bridge.inl            localhost JSON bridge for AI agents
   sfx.inl, sky.inl, environ.inl, particles.inl
@@ -298,7 +299,10 @@ the Inspector.
   scripts use `ent_set_water_visibility`, `ent_set_water_caustics`,
   `ent_set_water_bend` and `ent_set_water_deep_color`, and MCP the
   `water_visibility`, `water_caustics`, `water_bend` and `water_deep_r/g/b`
-  fields. **Foam** gathers along shores and round anything standing in the
+  fields. **Clear water** (a switch at the top of Inspector > Water) draws it
+  as clear as it goes without touching those sliders, so turning it off
+  brings their look back; scripts use `ent_set_water_clear` /
+  `ent_water_clear`, MCP the `water_clear` field. **Foam** gathers along shores and round anything standing in the
   water, whitens the crests of choppy waves and trails downstream behind
   rocks and posts when the water flows; **Foam width** sets how far from the
   shore it reaches, and **Wet shore** darkens and glosses the ground and
@@ -636,6 +640,29 @@ fn script_update() {
   using it.
 - **Blueprints** are node graphs saved in their own format and translated
   into Nexa when the game runs or is built.
+  - **Nodes:** events (Key pressed/released/held, Every N seconds,
+    Collision start/end), flow (For Loop, Delay, Do Once, Flip Flop), math
+    and logic (Random, Compare, And/Or/Xor, Not, Abs/Sqrt/Round/Sin/...,
+    Min/Max/Power/Modulo/Atan2, Clamp, Lerp), text (Join, Number To Text),
+    objects (Find by name, Distance, position/rotation/size, Self), plus
+    comment boxes and reroute points.
+  - **Editing:** Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y), Ctrl+C / X / V, Ctrl+D,
+    Ctrl+A, Delete. Drag on empty space to box-select; Ctrl-click adds or
+    removes a node. C wraps the selection in a comment, which carries its
+    nodes when dragged by its title. Double-click a wire to add a reroute.
+    Ctrl+F finds a node by name; the minimap jumps the view.
+  - **Problems:** nodes that never run, unused results, missing functions or
+    values and loops get a badge; the chip next to the title jumps to the
+    first one.
+  - **Debugging:** during Play, nodes and wires that run light up and value
+    pins show their current numbers.
+  - **MCP:** `eyescire_bp_list`, `bp_node_types`, `bp_create`, `bp_delete`,
+    `bp_get` / `bp_set` (whole graph as JSON), `bp_add_node`, `bp_set_node`,
+    `bp_remove_node`, `bp_connect`, `bp_disconnect`, `bp_set_variable`,
+    `bp_remove_variable`, `bp_set_function`, `bp_remove_function`,
+    `bp_validate`, `bp_build` (translate and compile without Play) and
+    `bp_attach`. Edits to the blueprint open in the editor show at once and
+    can be undone there.
 
 ## Extensions
 

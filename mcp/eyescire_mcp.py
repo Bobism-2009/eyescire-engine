@@ -138,6 +138,7 @@ _ENTITY_EXTRA_PROPS: Dict[str, Any] = {
     "water_ocean": {"type": "integer", "description": "Water only: 1 = ocean waves (sharp peaked sea swells that fade into the distance and calm in the shallows), 0 = gentle pond swells"},
     "water_wind": {"type": "integer", "description": "Water only, ocean waves: the direction they travel, degrees 0..359 (same way round as water_flow_dir)"},
     "water_splashes": {"type": "integer", "description": "Water only: 0..100, spray and foam where things hit the water (0 = none)"},
+    "water_clear": {"type": "integer", "description": "Water only: 1 = Clear water, drawn as clear as it goes (full clarity, 100 m visibility, light deep color) without changing the other water settings; 0 = use them again"},
     "water_ripples": {"type": "integer", "description": "Water only: 0..100, rings from hits, wakes behind moving or bobbing things, and rain rings when the scene weather is rain (0 = none)"},
     "water_splash_at": {"type": "string", "description": "Make splashes now (in Play, the spray needs 3D): 'x,z,strength;...' in scene px, strength 0..100; lands on whatever water is at x, z (any entity name works)"},
     "water_wave_size": {"type": "integer", "description": "Water only, ocean waves: how long the swells are, 0..100 = about 4 m to 120 m between crests (water_waves sets how high)"},
@@ -772,6 +773,220 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {"path": {"type": "string", "description": "Optional output PNG path"}},
         },
     },
+    # ---- Blueprints (visual scripts, scripts/<name>.ebp) ----
+    {
+        "name": "eyescire_bp_list",
+        "description": "List the project's blueprints (visual scripts): path, the script each one builds, whether it is open in the editor, and node/function/value counts.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_bp_node_types",
+        "description": "Describe every blueprint node type: its type name, category, what it does, which fields it reads (op/a/b/text/name and named choices such as compare or operation), and its pins (id, in/out, exec/bool/float/text/entity, name). Read this before building a graph.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_bp_create",
+        "description": "Create a new blueprint in scripts/ with Init and Update nodes. It does not open it in the editor. Fill it with eyescire_bp_set or the small edit tools.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "Blueprint name, optionally in a subfolder (e.g. \"player\" or \"enemies/bat\")"}},
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "eyescire_bp_delete",
+        "description": "Delete a blueprint and the script generated from it. Refused while it is open in the editor. Needs confirm: true.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Blueprint, e.g. \"player\" or \"scripts/player.ebp\""},
+                "confirm": {"type": "boolean"},
+            },
+            "required": ["path", "confirm"],
+        },
+    },
+    {
+        "name": "eyescire_bp_get",
+        "description": "Read a whole blueprint as JSON: the event graph, each function (name, args, nodes, links) and the values (variables). Nodes carry id, type, x, y, fields, typed input defaults and pins; links are {from, from_pin, to, to_pin} by node id and pin name. Node ids are positions in their graph's node list.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Blueprint, e.g. \"player\" or \"scripts/player.ebp\""},
+                "compact": {"type": "boolean", "description": "Leave out each node's pin list"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "eyescire_bp_set",
+        "description": "Replace a blueprint with a whole graph in one call. Give any of event {nodes, links}, functions [{name, args:[names], nodes, links}] and variables [{name, type: float|bool|text, value}]; parts left out are kept. A node is {id, type, x?, y?, ...fields}; nodes without x/y are laid out for you. Fields: op, a, b, text, name, title (comment), key / negative_key (key name), compare / operation / button / carries (named choices), function (call), variable (get/set value), decimals, seconds, and defaults {input_pin_name: value} for unwired inputs. Links: {from: id, from_pin: name, to: id, to_pin: name}; unnamed exec inputs are \"exec\", and a pin may be left out when the node has one exec pin that way. Init/Update/function entry are reused, not duplicated. If the blueprint is open in the editor the change shows at once and can be undone there.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "event": {"type": "object", "description": "{nodes: [...], links: [...]}"},
+                "functions": {"type": "array", "items": {"type": "object"}},
+                "variables": {"type": "array", "items": {"type": "object"}},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "eyescire_bp_add_node",
+        "description": "Add one node to a blueprint graph and return it with its id and pins. Same node fields as eyescire_bp_set. graph: \"event\" (default) or a function name.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "graph": {"type": "string", "description": "\"event\" or a function name"},
+                "type": {"type": "string", "description": "Node type, e.g. key_event, for_loop, log, compare (see eyescire_bp_node_types)"},
+                "x": {"type": "integer"},
+                "y": {"type": "integer"},
+                "node": {"type": "object", "description": "Optional: all node fields as one object instead of top-level fields"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "eyescire_bp_set_node",
+        "description": "Change fields of one node (position, op, text, key, compare, function, variable, defaults {pin: value}...).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "graph": {"type": "string"},
+                "id": {"type": "integer"},
+                "fields": {"type": "object", "description": "Fields to set, as in eyescire_bp_set"},
+            },
+            "required": ["path", "id"],
+        },
+    },
+    {
+        "name": "eyescire_bp_remove_node",
+        "description": "Remove a node and its wires. Ids of later nodes move down by one. Init, Update and function entry nodes stay.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "graph": {"type": "string"}, "id": {"type": "integer"}},
+            "required": ["path", "id"],
+        },
+    },
+    {
+        "name": "eyescire_bp_connect",
+        "description": "Wire an output pin to an input pin. Pins by name or id; an exec pin can be left out when the node has only one that way. An input takes one wire and an exec output leads to one place, so an old wire there is replaced.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "graph": {"type": "string"},
+                "from": {"type": "integer"},
+                "from_pin": {"type": ["string", "integer"]},
+                "to": {"type": "integer"},
+                "to_pin": {"type": ["string", "integer"]},
+            },
+            "required": ["path", "from", "to"],
+        },
+    },
+    {
+        "name": "eyescire_bp_disconnect",
+        "description": "Remove wires: every wire on one pin (node + pin), or the wire between from/from_pin and to/to_pin.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "graph": {"type": "string"},
+                "node": {"type": "integer"},
+                "pin": {"type": ["string", "integer"]},
+                "from": {"type": "integer"},
+                "from_pin": {"type": ["string", "integer"]},
+                "to": {"type": "integer"},
+                "to_pin": {"type": ["string", "integer"]},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "eyescire_bp_set_variable",
+        "description": "Create or change a blueprint value (variable): type float, bool or text, its starting value, or a new name (rename). Each entity running the blueprint keeps its own copy.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "name": {"type": "string"},
+                "type": {"type": "string", "enum": ["float", "bool", "text"]},
+                "value": {},
+                "rename": {"type": "string"},
+            },
+            "required": ["path", "name"],
+        },
+    },
+    {
+        "name": "eyescire_bp_remove_variable",
+        "description": "Remove a blueprint value and every node that reads or writes it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "name": {"type": "string"}},
+            "required": ["path", "name"],
+        },
+    },
+    {
+        "name": "eyescire_bp_set_function",
+        "description": "Create or change a blueprint function: up to 4 float arguments (args: names), a new name (rename), and optionally its whole graph (nodes, links, as in eyescire_bp_set). A function returns a float through a return node.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "name": {"type": "string"},
+                "args": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
+                "rename": {"type": "string"},
+                "nodes": {"type": "array", "items": {"type": "object"}},
+                "links": {"type": "array", "items": {"type": "object"}},
+            },
+            "required": ["path", "name"],
+        },
+    },
+    {
+        "name": "eyescire_bp_remove_function",
+        "description": "Remove a blueprint function and every call to it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "name": {"type": "string"}},
+            "required": ["path", "name"],
+        },
+    },
+    {
+        "name": "eyescire_bp_validate",
+        "description": "Check a blueprint without playing: missing functions or values, nodes that never run, Delay or events inside functions, wire loops, unused results. Returns issues per graph and node with level error or warning.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "eyescire_bp_build",
+        "description": "Translate a blueprint to its Nexa script (scripts/<name>.nxa) and compile it with NexaC, without Play. Returns the blueprint's own issues plus compile errors.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "check": {"type": "boolean", "default": True, "description": "Compile the script after writing it"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "eyescire_bp_attach",
+        "description": "Give an entity a blueprint as its script (sets its script to the blueprint's .nxa). Undoable in the editor.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Blueprint"},
+                "id": {"type": "integer", "description": "Entity id"},
+                "name": {"type": "string", "description": "Entity name (if no id)"},
+            },
+            "required": ["path"],
+        },
+    },
 ]
 
 
@@ -1004,6 +1219,19 @@ def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 break
             f_cur = int(st.get("frame", f_cur))
         return {"content": [{"type": "text", "text": json.dumps({"ok": True, "start_frame": f0, "end_frame": f_cur, "elapsed_frames": f_cur - f0})}]}
+
+    if name == "eyescire_bp_delete" and args.get("confirm") is not True:
+        return _tool_error("deleting a blueprint removes its file; pass confirm: true to continue")
+
+    if name == "eyescire_bp_build":
+        res = engine_rpc({"cmd": "bp_build", "path": args.get("path") or args.get("blueprint", "")}, timeout=15.0)
+        if res.get("ok") and args.get("check", True) and res.get("script_path"):
+            comp = check_script_file(pathlib.Path(res["script_path"]))
+            res["compile"] = comp
+            res["compiled"] = comp.get("ok", False)
+            if not comp.get("ok", False) and not comp.get("skipped"):
+                res["ok"] = False
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2)}], "isError": not res.get("ok", False)}
 
     if name == "eyescire_capture_screenshot":
         payload = {"cmd": "capture_screenshot"}

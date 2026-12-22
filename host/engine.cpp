@@ -337,6 +337,10 @@ struct Entity {
        (rings from hits, wakes and rain), 0..100 each. Scene fields 177..178. */
     int         waterSplash  = 60;
     int         waterRipple  = 60;
+    /* Clear water (0/1): while on, the water draws as clear as it goes
+       (full clarity, 100 m visibility, a light deep color) without changing
+       the sliders, so turning it off brings their look back. Scene field 191. */
+    int         waterClearOn = 0;
     /* Scatter (Filament): grass and rocks on the top of a cube or cylinder.
        0..100 each. scatterMask is kScatterMask^2 pairs (grass, rock) 0..255,
        rows along +z (into the scene); empty means everywhere. scatterRev
@@ -5125,7 +5129,7 @@ extern "C" void engine_entity_scatter_fill(int s, int layer, int value) {
    direction (degrees), 4 flow speed, 5..7 deep color, 8 visibility (m),
    9 caustics, 10 bend, 11 foam, 12 foam width, 13 wet shore (0/1),
    14 ocean (0/1), 15 wind direction (degrees), 16 wave size, 17 splashes,
-   18 ripples. */
+   18 ripples, 19 clear water (0/1). */
 static int* water_field(int s, int which) {
     if (!active_slot(s)) return nullptr;
     Entity& e = g.entities[s];
@@ -5149,6 +5153,7 @@ static int* water_field(int s, int which) {
     case 16: return &e.waterSize;
     case 17: return &e.waterSplash;
     case 18: return &e.waterRipple;
+    case 19: return &e.waterClearOn;
     default: return nullptr;
     }
 }
@@ -5162,7 +5167,7 @@ extern "C" void engine_entity_set_water(int s, int which, int v) {
     if (which == 3 || which == 15) *f = ((v % 360) + 360) % 360;
     else if (which >= 5 && which <= 7) *f = std::clamp(v, 0, 255);
     else if (which == 8) *f = std::clamp(v, 1, 100);
-    else if (which == 13 || which == 14) *f = v ? 1 : 0;
+    else if (which == 13 || which == 14 || which == 19) *f = v ? 1 : 0;
     else *f = std::clamp(v, 0, 100);
 }
 extern "C" int engine_entity_mat_rough(int s) {
@@ -7764,7 +7769,8 @@ extern "C" int engine_scene_save(const char* path) {
           << e.waterSplash << "|" << e.waterRipple << "|"
           << e.matSurface << "|" << e.matDepth << "|" << e.matWear << "|" << e.matTint << "|"
           << e.glass << "|" << e.glassFrost << "|" << e.glassBend << "|" << e.glassTint << "|"
-          << e.glassBreak << "|" << e.glassStrength << "|" << e.glassShards << "|" << e.glassStay << "\n";
+          << e.glassBreak << "|" << e.glassStrength << "|" << e.glassShards << "|" << e.glassStay << "|"
+          << e.waterClearOn << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -8153,6 +8159,7 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(188, e.glassStrength, 0, 100);
                     ival(189, e.glassShards, 0, 100);
                     ival(190, e.glassStay, 2, 120);
+                    ival(191, e.waterClearOn, 0, 1);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -9089,6 +9096,10 @@ static void ext_tls_pop() {
 void engine_bp_share_push(int handle);
 void engine_bp_share_pop();
 
+/* The script DLL running right now, so blueprint values an object has not set
+   yet can fall back to what that script's Init stored in the shared copy. */
+static int g_bpRunHandle = 0;
+
 extern "C" int engine_dll_call(int handle, const char* sym) {
     auto it = g.dlls.find(handle);
     if (it == g.dlls.end() || !sym) return 0;
@@ -9098,9 +9109,12 @@ extern "C" int engine_dll_call(int handle, const char* sym) {
     /* Init runs once with no object, so its Set Value has to land in the shared copy. */
     int init = std::strcmp(sym, "script_init") == 0;
     if (init) engine_bp_share_push(handle);
+    int prevRun = g_bpRunHandle;
+    g_bpRunHandle = handle;
     ext_tls_push(handle);
     fn();
     ext_tls_pop();
+    g_bpRunHandle = prevRun;
     if (init) engine_bp_share_pop();
     return 1;
 }
@@ -14192,6 +14206,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 }
 
 #include "blueprint.inl"
+#include "blueprint_tools.inl"
 #include "sfx.inl"
 #include "sky.inl"
 #include "particles.inl"

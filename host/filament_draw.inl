@@ -903,11 +903,14 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
             }
             wx[3] = wx[7] = wx[11] = 0.f;
             wx[15] = 1.f;
-            p_fb_water(wx, r, g, b, e.waterClarity / 100.f, e.waterWave / 100.f,
+            /* Clear water overrides clarity, visibility and deep color. */
+            const bool clearOn = e.waterClearOn != 0;
+            p_fb_water(wx, r, g, b, clearOn ? 1.f : e.waterClarity / 100.f, e.waterWave / 100.f,
                        e.waterSpeed / 100.f, (float)e.waterFlowDir, e.waterFlow / 100.f);
             if (p_fb_water_look) {
-                float look[10] = { (float)e.waterDeepR, (float)e.waterDeepG, (float)e.waterDeepB,
-                                   (float)e.waterVis, e.waterCaustic / 100.f, e.waterBend / 100.f, c1,
+                float look[10] = { clearOn ? 120.f : (float)e.waterDeepR, clearOn ? 190.f : (float)e.waterDeepG,
+                                   clearOn ? 200.f : (float)e.waterDeepB,
+                                   clearOn ? 100.f : (float)e.waterVis, e.waterCaustic / 100.f, e.waterBend / 100.f, c1,
                                    e.waterFoam / 100.f, e.waterFoamW / 50.f, (float)e.waterWet };
                 p_fb_water_look(look, 10);
             }

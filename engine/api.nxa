@@ -847,6 +847,34 @@ extern "C" void        engine_bp_var_set_text(int, const char*);
 extern "C" void        engine_bp_var_set_bool(int, int);
 extern "C" int         engine_bp_add_get(int, int, int);
 extern "C" int         engine_bp_add_set(int, int, int);
+extern "C" void        engine_bp_debug(int);
+extern "C" int         engine_bp_hot(int);
+extern "C" const char* engine_bp_pin_value(int, int);
+extern "C" int         engine_bp_commit();
+extern "C" int         engine_bp_undo();
+extern "C" int         engine_bp_redo();
+extern "C" int         engine_bp_can_undo();
+extern "C" int         engine_bp_can_redo();
+extern "C" void        engine_bp_sel_clear();
+extern "C" void        engine_bp_sel_set(int, int);
+extern "C" int         engine_bp_sel_get(int);
+extern "C" int         engine_bp_sel_count();
+extern "C" int         engine_bp_sel_first();
+extern "C" void        engine_bp_sel_grab();
+extern "C" void        engine_bp_sel_drag(int, int);
+extern "C" int         engine_bp_sel_delete();
+extern "C" int         engine_bp_copy();
+extern "C" int         engine_bp_clip_count();
+extern "C" int         engine_bp_paste(int, int);
+extern "C" int         engine_bp_duplicate();
+extern "C" int         engine_bp_split_link(int, int, int);
+extern "C" int         engine_bp_wrap_comment(int, int, int, int);
+extern "C" int         engine_bp_issue_level(int);
+extern "C" const char* engine_bp_issue_text(int);
+extern "C" int         engine_bp_issue_count(int);
+extern "C" int         engine_bp_pin_has_default(int, int);
+extern "C" const char* engine_bp_node_default(int, int);
+extern "C" int         engine_bp_node_set_default(int, int, const char*);
 extern "C" int         engine_project_prefab_count();
 extern "C" const char* engine_project_prefab_name(int);
 extern "C" const char* engine_project_prefab_path(int);
@@ -1593,6 +1621,9 @@ fn ent_set_water_wet_shore(slot: int, on: int) { ent_water_set(slot, 13, on); }
    way they travel (degrees), size how long they are (0..100 = 4 m..120 m). */
 fn ent_water_ocean(slot: int): int { return ent_water_get(slot, 14); }
 fn ent_set_water_ocean(slot: int, on: int) { ent_water_set(slot, 14, on); }
+/* Clear water: 1 draws it as clear as it goes without changing the sliders. */
+fn ent_water_clear(slot: int): int { return ent_water_get(slot, 19); }
+fn ent_set_water_clear(slot: int, on: int) { ent_water_set(slot, 19, on); }
 fn ent_water_wind(slot: int): int { return ent_water_get(slot, 15); }
 fn ent_set_water_wind(slot: int, deg: int) { ent_water_set(slot, 15, deg); }
 fn ent_water_wave_size(slot: int): int { return ent_water_get(slot, 16); }
@@ -3099,6 +3130,51 @@ fn bp_add_set(var_index: int, x: int, y: int): int {
     inline_cpp! { r = engine_bp_add_set(var_index, x, y); }
     return r;
 }
+fn bp_debug(on: int) { inline_cpp! { engine_bp_debug(on); } }
+fn bp_hot(i: int): int { let r: int = -1; inline_cpp! { r = engine_bp_hot(i); } return r; }
+fn bp_pin_value(i: int, pin: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_pin_value(i, pin); }
+    return s;
+}
+fn bp_commit(): int { let r: int = 0; inline_cpp! { r = engine_bp_commit(); } return r; }
+fn bp_undo(): int { let r: int = 0; inline_cpp! { r = engine_bp_undo(); } return r; }
+fn bp_redo(): int { let r: int = 0; inline_cpp! { r = engine_bp_redo(); } return r; }
+fn bp_can_undo(): int { let r: int = 0; inline_cpp! { r = engine_bp_can_undo(); } return r; }
+fn bp_can_redo(): int { let r: int = 0; inline_cpp! { r = engine_bp_can_redo(); } return r; }
+fn bp_sel_clear() { inline_cpp! { engine_bp_sel_clear(); } }
+fn bp_sel_set(i: int, on: int) { inline_cpp! { engine_bp_sel_set(i, on); } }
+fn bp_sel_get(i: int): int { let r: int = 0; inline_cpp! { r = engine_bp_sel_get(i); } return r; }
+fn bp_sel_count(): int { let r: int = 0; inline_cpp! { r = engine_bp_sel_count(); } return r; }
+fn bp_sel_first(): int { let r: int = -1; inline_cpp! { r = engine_bp_sel_first(); } return r; }
+fn bp_sel_grab() { inline_cpp! { engine_bp_sel_grab(); } }
+fn bp_sel_drag(dx: int, dy: int) { inline_cpp! { engine_bp_sel_drag(dx, dy); } }
+fn bp_sel_delete(): int { let r: int = 0; inline_cpp! { r = engine_bp_sel_delete(); } return r; }
+fn bp_copy(): int { let r: int = 0; inline_cpp! { r = engine_bp_copy(); } return r; }
+fn bp_clip_count(): int { let r: int = 0; inline_cpp! { r = engine_bp_clip_count(); } return r; }
+fn bp_paste(x: int, y: int): int { let r: int = 0; inline_cpp! { r = engine_bp_paste(x, y); } return r; }
+fn bp_duplicate(): int { let r: int = 0; inline_cpp! { r = engine_bp_duplicate(); } return r; }
+fn bp_split_link(link: int, x: int, y: int): int { let r: int = -1; inline_cpp! { r = engine_bp_split_link(link, x, y); } return r; }
+fn bp_wrap_comment(x: int, y: int, w: int, h: int): int { let r: int = -1; inline_cpp! { r = engine_bp_wrap_comment(x, y, w, h); } return r; }
+fn bp_issue_level(i: int): int { let r: int = 0; inline_cpp! { r = engine_bp_issue_level(i); } return r; }
+fn bp_issue_text(i: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_issue_text(i); }
+    return s;
+}
+fn bp_issue_count(level: int): int { let r: int = 0; inline_cpp! { r = engine_bp_issue_count(level); } return r; }
+fn bp_pin_has_default(i: int, pin: int): int { let r: int = 0; inline_cpp! { r = engine_bp_pin_has_default(i, pin); } return r; }
+fn bp_node_default(i: int, pin: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_node_default(i, pin); }
+    return s;
+}
+fn bp_node_set_default(i: int, pin: int, v: string): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_bp_node_set_default(i, pin, v.c_str()); }
+    return r;
+}
+fn bp_node_set_ab(i: int, a: float, b: float) { inline_cpp! { engine_bp_node_set_ab(i, a, b); } }
 
 fn proj_prefab_count(): int { let r: int = 0; inline_cpp! { r = engine_project_prefab_count(); } return r; }
 fn proj_rescan_prefabs() { inline_cpp! { engine_project_rescan_prefabs(); } }

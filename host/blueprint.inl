@@ -18,6 +18,15 @@
 //   37 Apply Force  38 Apply Impulse  39 Set Visible
 //   40 Set Color  41 Set Size  42 Set Text  43 Load Scene
 //   44 Tween Pose  45 Tween Fade
+//   46 Comment  47 Reroute  48 Key Event  49 Every  50 Collision
+//   51 For Loop  52 Delay  53 Do Once  54 Flip Flop  55 Random
+//   56 Compare  57 And/Or  58 Not  59 Math Fn  60 Math Fn2  61 Clamp
+//   62 Lerp  63 Join Text  64 Number To Text  65 Find Entity
+//   66 Distance  67 Entity Position  68 Set Entity Position
+//   69 Get Rotation  70 Set Rotation  71 Get Size  72 Self
+// Kinds from 48 on keep the default of each unwired input in text, one line
+// per non-exec input in pin order. A Comment keeps its title in text and its
+// size in a/b. A Reroute's pins take the type stored in op.
 // If stores the comparison in op: 0 equal, 1 not equal, 2 greater,
 // 3 less, 4 at least, 5 at most. Pins are exec in, value, is, true, false.
 // Custom functions, then custom values, are stored after the version-1
@@ -74,8 +83,39 @@ enum BpKind {
     BP_SETTEXT = 42,
     BP_SCENE = 43,
     BP_TWEEN = 44,
-    BP_FADE = 45
+    BP_FADE = 45,
+    BP_COMMENT = 46,
+    BP_REROUTE = 47,
+    BP_KEYEVENT = 48,
+    BP_EVERY = 49,
+    BP_COLLIDE = 50,
+    BP_FOR = 51,
+    BP_DELAY = 52,
+    BP_ONCE = 53,
+    BP_FLIPFLOP = 54,
+    BP_RANDOM = 55,
+    BP_COMPARE = 56,
+    BP_LOGIC = 57,
+    BP_NOT = 58,
+    BP_FUNC1 = 59,
+    BP_FUNC2 = 60,
+    BP_CLAMP = 61,
+    BP_LERP = 62,
+    BP_JOIN = 63,
+    BP_TOTEXT = 64,
+    BP_FIND = 65,
+    BP_DISTANCE = 66,
+    BP_ENTPOS = 67,
+    BP_SETENTPOS = 68,
+    BP_GETROT = 69,
+    BP_SETROT = 70,
+    BP_GETSIZE = 71,
+    BP_SELF = 72,
+    BP_LAST = 72
 };
+
+/* Kinds that keep their unwired input defaults as lines of text. */
+inline bool bp_line_defaults(int kind) { return kind >= BP_KEYEVENT && kind <= BP_LAST; }
 
 enum BpType { BP_EXEC = 0, BP_BOOL = 1, BP_FLOAT = 2, BP_STRING = 3, BP_ENTITY = 4 };
 
@@ -94,6 +134,10 @@ struct BpNode {
     float b = 0.f;
     std::string text;
     std::string name;
+    /* editor-only, never saved */
+    bool sel = false;
+    int gx = 0;
+    int gy = 0;
 };
 
 struct BpLink {
@@ -367,7 +411,158 @@ PinSet pins_for(int kind) {
         { 0, BP_FLOAT, "sec" },
         { 1, BP_EXEC, "then" }
     };
+    static const PinDef keyev[] = {
+        { 1, BP_EXEC, "pressed" },
+        { 1, BP_EXEC, "released" },
+        { 1, BP_EXEC, "held" }
+    };
+    static const PinDef every[] = { { 1, BP_EXEC, "tick" } };
+    static const PinDef collide[] = {
+        { 1, BP_EXEC, "start" },
+        { 1, BP_EXEC, "end" },
+        { 1, BP_ENTITY, "other" }
+    };
+    static const PinDef forl[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_FLOAT, "first" },
+        { 0, BP_FLOAT, "last" },
+        { 1, BP_EXEC, "body" },
+        { 1, BP_FLOAT, "index" },
+        { 1, BP_EXEC, "done" }
+    };
+    static const PinDef delay[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_FLOAT, "sec" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef once[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_EXEC, "reset" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef flip[] = {
+        { 0, BP_EXEC, "" },
+        { 1, BP_EXEC, "a" },
+        { 1, BP_EXEC, "b" },
+        { 1, BP_BOOL, "is a" }
+    };
+    static const PinDef rnd[] = {
+        { 0, BP_FLOAT, "min" },
+        { 0, BP_FLOAT, "max" },
+        { 1, BP_FLOAT, "value" }
+    };
+    static const PinDef cmp[] = {
+        { 0, BP_FLOAT, "a" },
+        { 0, BP_FLOAT, "b" },
+        { 1, BP_BOOL, "result" }
+    };
+    static const PinDef logic[] = {
+        { 0, BP_BOOL, "a" },
+        { 0, BP_BOOL, "b" },
+        { 1, BP_BOOL, "result" }
+    };
+    static const PinDef notp[] = {
+        { 0, BP_BOOL, "in" },
+        { 1, BP_BOOL, "result" }
+    };
+    static const PinDef fn1[] = {
+        { 0, BP_FLOAT, "x" },
+        { 1, BP_FLOAT, "result" }
+    };
+    static const PinDef fn2[] = {
+        { 0, BP_FLOAT, "a" },
+        { 0, BP_FLOAT, "b" },
+        { 1, BP_FLOAT, "result" }
+    };
+    static const PinDef clampp[] = {
+        { 0, BP_FLOAT, "value" },
+        { 0, BP_FLOAT, "min" },
+        { 0, BP_FLOAT, "max" },
+        { 1, BP_FLOAT, "result" }
+    };
+    static const PinDef lerpp[] = {
+        { 0, BP_FLOAT, "a" },
+        { 0, BP_FLOAT, "b" },
+        { 0, BP_FLOAT, "t" },
+        { 1, BP_FLOAT, "result" }
+    };
+    static const PinDef join[] = {
+        { 0, BP_STRING, "a" },
+        { 0, BP_STRING, "b" },
+        { 1, BP_STRING, "text" }
+    };
+    static const PinDef totext[] = {
+        { 0, BP_FLOAT, "value" },
+        { 1, BP_STRING, "text" }
+    };
+    static const PinDef find[] = {
+        { 0, BP_STRING, "name" },
+        { 1, BP_ENTITY, "entity" },
+        { 1, BP_BOOL, "found" }
+    };
+    static const PinDef dist[] = {
+        { 0, BP_ENTITY, "a" },
+        { 0, BP_ENTITY, "b" },
+        { 1, BP_FLOAT, "distance" }
+    };
+    static const PinDef entpos[] = {
+        { 0, BP_ENTITY, "entity" },
+        { 1, BP_FLOAT, "x" },
+        { 1, BP_FLOAT, "y" },
+        { 1, BP_FLOAT, "z" }
+    };
+    static const PinDef setentpos[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "entity" },
+        { 0, BP_FLOAT, "x" },
+        { 0, BP_FLOAT, "y" },
+        { 0, BP_FLOAT, "z" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef getrot[] = {
+        { 0, BP_ENTITY, "entity" },
+        { 1, BP_FLOAT, "rot" },
+        { 1, BP_FLOAT, "yaw" },
+        { 1, BP_FLOAT, "pitch" }
+    };
+    static const PinDef setrot[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "entity" },
+        { 0, BP_FLOAT, "rot" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef getsize[] = {
+        { 0, BP_ENTITY, "entity" },
+        { 1, BP_FLOAT, "w" },
+        { 1, BP_FLOAT, "h" }
+    };
+    static const PinDef self[] = { { 1, BP_ENTITY, "entity" } };
     switch (kind) {
+    case BP_KEYEVENT:   return { keyev, 3 };
+    case BP_EVERY:      return { every, 1 };
+    case BP_COLLIDE:    return { collide, 3 };
+    case BP_FOR:        return { forl, 6 };
+    case BP_DELAY:      return { delay, 3 };
+    case BP_ONCE:       return { once, 3 };
+    case BP_FLIPFLOP:   return { flip, 4 };
+    case BP_RANDOM:     return { rnd, 3 };
+    case BP_COMPARE:    return { cmp, 3 };
+    case BP_LOGIC:      return { logic, 3 };
+    case BP_NOT:        return { notp, 2 };
+    case BP_FUNC1:      return { fn1, 2 };
+    case BP_FUNC2:      return { fn2, 3 };
+    case BP_CLAMP:      return { clampp, 4 };
+    case BP_LERP:       return { lerpp, 4 };
+    case BP_JOIN:       return { join, 3 };
+    case BP_TOTEXT:     return { totext, 2 };
+    case BP_FIND:       return { find, 3 };
+    case BP_DISTANCE:   return { dist, 3 };
+    case BP_ENTPOS:     return { entpos, 4 };
+    case BP_SETENTPOS:  return { setentpos, 6 };
+    case BP_GETROT:     return { getrot, 4 };
+    case BP_SETROT:     return { setrot, 4 };
+    case BP_GETSIZE:    return { getsize, 3 };
+    case BP_SELF:       return { self, 1 };
     case BP_INIT:       return { init, 1 };
     case BP_UPDATE:     return { update, 1 };
     case BP_BRANCH:     return { branch, 4 };
@@ -458,6 +653,33 @@ const char* kind_name_of(int kind) {
     case BP_SCENE:      return "Load Scene";
     case BP_TWEEN:      return "Tween Pose";
     case BP_FADE:       return "Tween Fade";
+    case BP_COMMENT:    return "Comment";
+    case BP_REROUTE:    return "Reroute";
+    case BP_KEYEVENT:   return "Key Event";
+    case BP_EVERY:      return "Every";
+    case BP_COLLIDE:    return "On Collision";
+    case BP_FOR:        return "For Loop";
+    case BP_DELAY:      return "Delay";
+    case BP_ONCE:       return "Do Once";
+    case BP_FLIPFLOP:   return "Flip Flop";
+    case BP_RANDOM:     return "Random";
+    case BP_COMPARE:    return "Compare";
+    case BP_LOGIC:      return "And / Or";
+    case BP_NOT:        return "Not";
+    case BP_FUNC1:      return "Math Function";
+    case BP_FUNC2:      return "Min / Max / Power";
+    case BP_CLAMP:      return "Clamp";
+    case BP_LERP:       return "Lerp";
+    case BP_JOIN:       return "Join Text";
+    case BP_TOTEXT:     return "Number To Text";
+    case BP_FIND:       return "Find Entity";
+    case BP_DISTANCE:   return "Distance";
+    case BP_ENTPOS:     return "Entity Position";
+    case BP_SETENTPOS:  return "Set Entity Position";
+    case BP_GETROT:     return "Get Rotation";
+    case BP_SETROT:     return "Set Rotation";
+    case BP_GETSIZE:    return "Get Size";
+    case BP_SELF:       return "Self";
     default:            return "";
     }
 }
@@ -489,6 +711,14 @@ const char* vtype_pin_name(int t) {
 const PinDef* pin_def(int kind, int pin);
 
 PinInfo pin_info(const BpNode& n, int pin) {
+    if (n.kind == BP_REROUTE) {
+        int t = n.op;
+        if (t < BP_EXEC || t > BP_ENTITY) t = BP_FLOAT;
+        if (pin == 0) return { true, 0, t, "" };
+        if (pin == 1) return { true, 1, t, "" };
+        return {};
+    }
+    if (n.kind == BP_COMMENT) return {};
     if (n.kind == BP_ENTRY) {
         int argc = clamp_argc(n.op);
         if (pin == 0) return { true, 1, BP_EXEC, "then" };
@@ -537,6 +767,8 @@ PinInfo pin_info(const BpNode& n, int pin) {
 }
 
 int pin_count_of(const BpNode& n) {
+    if (n.kind == BP_REROUTE) return 2;
+    if (n.kind == BP_COMMENT) return 0;
     if (n.kind == BP_ENTRY) return 1 + clamp_argc(n.op);
     if (n.kind == BP_RETURN) return 2;
     if (n.kind == BP_CALL) return 3 + clamp_argc(n.op);
@@ -1162,12 +1394,19 @@ bool read_node(Rdr& r, BpNode& n) {
     n.text = r.str();
     n.name = r.str();
     if (!r.ok) return false;
-    if (n.kind < BP_INIT || n.kind > BP_FADE) return false;
+    if (n.kind < BP_INIT || n.kind > BP_LAST) return false;
     if (n.kind == BP_KEY && (n.op < 1 || n.op > 254)) n.op = 32;
     if (n.kind == BP_MATH && (n.op < 0 || n.op > 3)) n.op = 0;
     if (n.kind == BP_IF && (n.op < 0 || n.op > 5)) n.op = 0;
     if (n.kind == BP_ENTRY || n.kind == BP_CALL) n.op = clamp_argc(n.op);
     if (n.kind == BP_GETVAR || n.kind == BP_SETVAR) n.op = clamp_vtype(n.op);
+    if (n.kind == BP_REROUTE && (n.op < BP_EXEC || n.op > BP_ENTITY)) n.op = BP_FLOAT;
+    if ((n.kind == BP_KEYEVENT) && (n.op < 1 || n.op > 254)) n.op = 32;
+    if (n.kind == BP_COMPARE && (n.op < 0 || n.op > 5)) n.op = 0;
+    if (n.kind == BP_LOGIC && (n.op < 0 || n.op > 2)) n.op = 0;
+    if (n.kind == BP_FUNC1 && (n.op < 0 || n.op > 8)) n.op = 0;
+    if (n.kind == BP_FUNC2 && (n.op < 0 || n.op > 4)) n.op = 0;
+    if (n.kind == BP_TOTEXT && (n.op < 0 || n.op > 4)) n.op = 0;
     return true;
 }
 
@@ -1402,8 +1641,97 @@ std::string node_title_s(const BpNode& n) {
         if (n.op == 5) return "If at most";
         return "If equal";
     }
+    if (n.kind == BP_COMMENT) return n.text.empty() ? "Comment" : n.text;
+    if (n.kind == BP_KEYEVENT) return "Key " + key_label_s(n.op);
+    if (n.kind == BP_EVERY) {
+        float s = n.a > 0.01f ? n.a : 1.f;
+        std::string t = nxa_float(s);
+        if (t.size() > 2 && t.compare(t.size() - 2, 2, ".0") == 0) t.resize(t.size() - 2);
+        return "Every " + t + " s";
+    }
+    if (n.kind == BP_COLLIDE && !n.text.empty()) return "On Collision: " + n.text;
+    if (n.kind == BP_COMPARE) {
+        static const char* names[] = { "Equal", "Not Equal", "Greater", "Less", "At Least", "At Most" };
+        int c = n.op < 0 || n.op > 5 ? 0 : n.op;
+        return std::string("Compare: ") + names[c];
+    }
+    if (n.kind == BP_LOGIC) return n.op == 1 ? "Or" : n.op == 2 ? "Xor" : "And";
+    if (n.kind == BP_FUNC1) {
+        static const char* names[] = { "Abs", "Square Root", "Round", "Floor", "Ceil", "Sin", "Cos", "Tan", "Negate" };
+        int c = n.op < 0 || n.op > 8 ? 0 : n.op;
+        return names[c];
+    }
+    if (n.kind == BP_FUNC2) {
+        static const char* names[] = { "Min", "Max", "Power", "Modulo", "Atan2" };
+        int c = n.op < 0 || n.op > 4 ? 0 : n.op;
+        return names[c];
+    }
     return kind_name_of(n.kind);
 }
+
+/* Line i of a node's text ("" past the end). */
+std::string text_line(const std::string& t, int i) {
+    int cur = 0;
+    size_t start = 0;
+    while (true) {
+        size_t nl = t.find('\n', start);
+        if (cur == i) return t.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+        if (nl == std::string::npos) return "";
+        start = nl + 1;
+        ++cur;
+    }
+}
+
+/* Replace line i of t, padding with empty lines as needed. */
+std::string set_text_line(const std::string& t, int i, const std::string& v) {
+    std::vector<std::string> lines;
+    size_t start = 0;
+    while (true) {
+        size_t nl = t.find('\n', start);
+        lines.push_back(t.substr(start, nl == std::string::npos ? std::string::npos : nl - start));
+        if (nl == std::string::npos) break;
+        start = nl + 1;
+    }
+    if (t.empty()) lines.clear();
+    while ((int)lines.size() <= i) lines.push_back("");
+    std::string clean = v;
+    for (char& c : clean) if (c == '\n' || c == '\r') c = ' ';
+    lines[i] = clean;
+    std::string out;
+    for (size_t k = 0; k < lines.size(); ++k) {
+        if (k) out += '\n';
+        out += lines[k];
+    }
+    return out;
+}
+
+/* Which text line holds the default of an input pin (-1: none). */
+int default_line_of(const BpNode& n, int pin) {
+    if (!bp_line_defaults(n.kind)) return -1;
+    PinSet ps = pins_for(n.kind);
+    if (pin < 0 || pin >= ps.count) return -1;
+    if (ps.pins[pin].dir != 0 || ps.pins[pin].type == BP_EXEC || ps.pins[pin].type == BP_ENTITY) return -1;
+    int line = 0;
+    for (int i = 0; i < pin; ++i)
+        if (ps.pins[i].dir == 0 && ps.pins[i].type != BP_EXEC) ++line;
+    return line;
+}
+
+/* Generation context: trace hash and graph id of the code being written. */
+int g_genHash = 0;
+int g_genGid = 0;
+
+int trace_hash_of(const std::string& path) {
+    std::string p = norm_path(path);
+    unsigned h = 2166136261u;
+    for (unsigned char c : p) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    return (int)(h & 0x7fffffffu);
+}
+
+int state_key(int node) { return g_genGid * 1024 + node; }
 
 void indent_nxa(std::ostringstream& o, int n) {
     for (int i = 0; i < n; ++i) o << "    ";
@@ -1418,6 +1746,27 @@ std::string expr_in_raw(const BpDoc& d, int node, int pin, int depth) {
             return expr_out(d, L.from_node, L.from_pin, depth + 1);
     }
     const BpNode& n = d.nodes[node];
+    if (n.kind == BP_REROUTE) {
+        int t = n.op < BP_EXEC || n.op > BP_ENTITY ? BP_FLOAT : n.op;
+        if (t == BP_BOOL) return "false";
+        if (t == BP_STRING) return "\"\"";
+        if (t == BP_ENTITY) return "me";
+        return "0.0";
+    }
+    if (bp_line_defaults(n.kind)) {
+        PinInfo p = pin_info(n, pin);
+        if (!p.ok) return "0";
+        if (p.type == BP_ENTITY) return "me";
+        std::string line = text_line(n.text, default_line_of(n, pin));
+        if (p.type == BP_STRING) return nxa_str(line);
+        if (p.type == BP_BOOL) {
+            std::string l = trim_copy(line);
+            return (l == "1" || eq_i(l, "true") || eq_i(l, "yes")) ? "true" : "false";
+        }
+        float v = 0.f;
+        if (!parse_f(trim_copy(line).c_str(), &v)) v = 0.f;
+        return nxa_float(v);
+    }
     if (n.kind == BP_IF) {
         if (pin == 2) return nxa_float(n.b);
         if (pin == 1) return nxa_float(n.a);
@@ -1483,9 +1832,59 @@ std::string expr_in_raw(const BpDoc& d, int node, int pin, int depth) {
     return "0";
 }
 
-std::string expr_out(const BpDoc& d, int node, int pin, int depth) {
+std::string expr_new_kind(const BpDoc& d, int node, int pin, int depth) {
+    const BpNode& n = d.nodes[node];
+    auto in = [&](int p) { return expr_in_raw(d, node, p, depth + 1); };
+    std::string K = std::to_string(state_key(node));
+    switch (n.kind) {
+    case BP_REROUTE: return expr_in_raw(d, node, 0, depth + 1);
+    case BP_COLLIDE: return "bp_co" + std::to_string(node);
+    case BP_FOR: return "bp_i" + std::to_string(node);
+    case BP_FLIPFLOP: return "(bp_sget(" + K + ") != 0.0)";
+    case BP_RANDOM: return "bp_rand(" + in(0) + ", " + in(1) + ")";
+    case BP_COMPARE: {
+        static const char* ops[] = { "==", "!=", ">", "<", ">=", "<=" };
+        int c = n.op < 0 || n.op > 5 ? 0 : n.op;
+        return "((" + in(0) + ") " + ops[c] + " (" + in(1) + "))";
+    }
+    case BP_LOGIC: {
+        std::string a = in(0), b = in(1);
+        if (n.op == 1) return "((" + a + ") || (" + b + "))";
+        if (n.op == 2) return "(((" + a + ") || (" + b + ")) && (((" + a + ") && (" + b + ")) == false))";
+        return "((" + a + ") && (" + b + "))";
+    }
+    case BP_NOT: return "((" + in(0) + ") == false)";
+    case BP_FUNC1: return "bp_f1(" + std::to_string(n.op < 0 || n.op > 8 ? 0 : n.op) + ", " + in(0) + ")";
+    case BP_FUNC2: return "bp_f2(" + std::to_string(n.op < 0 || n.op > 4 ? 0 : n.op) + ", " + in(0) + ", " + in(1) + ")";
+    case BP_CLAMP: return "bp_f2(1, bp_f2(0, " + in(0) + ", " + in(2) + "), " + in(1) + ")";
+    case BP_LERP: {
+        std::string a = in(0);
+        return "(" + a + " + ((" + in(1) + ") - (" + a + ")) * (" + in(2) + "))";
+    }
+    case BP_JOIN: return "(" + in(0) + " + " + in(1) + ")";
+    case BP_TOTEXT: return "bp_fmt(" + in(0) + ", " + std::to_string(n.op < 0 || n.op > 4 ? 0 : n.op) + ")";
+    case BP_FIND:
+        if (pin == 2) return "(ent_find_by_name(" + in(0) + ") >= 0)";
+        return "ent_find_by_name(" + in(0) + ")";
+    case BP_DISTANCE: return "bp_dist(" + in(0) + ", " + in(1) + ")";
+    case BP_ENTPOS:
+        if (pin == 2) return "bp_ey(" + in(0) + ")";
+        if (pin == 3) return "bp_ez(" + in(0) + ")";
+        return "bp_ex(" + in(0) + ")";
+    case BP_GETROT:
+        if (pin == 2) return "bp_yaw(" + in(0) + ")";
+        if (pin == 3) return "bp_pitch(" + in(0) + ")";
+        return "bp_erot(" + in(0) + ")";
+    case BP_GETSIZE: return pin == 2 ? "bp_eh(" + in(0) + ")" : "bp_ew(" + in(0) + ")";
+    case BP_SELF: return "me";
+    default: return "0";
+    }
+}
+
+std::string expr_out_raw(const BpDoc& d, int node, int pin, int depth) {
     if (depth > 32 || node < 0 || node >= (int)d.nodes.size()) return "0";
     const BpNode& n = d.nodes[node];
+    if (n.kind == BP_REROUTE || bp_line_defaults(n.kind)) return expr_new_kind(d, node, pin, depth);
     if (n.kind == BP_GETVAR) {
         int vi = find_var_index(d, n.name);
         int ty = clamp_vtype(n.op);
@@ -1570,6 +1969,20 @@ std::string expr_out(const BpDoc& d, int node, int pin, int depth) {
     return "0";
 }
 
+/* Output expression, wrapped so Play can show the value on the pin. */
+std::string expr_out(const BpDoc& d, int node, int pin, int depth) {
+    std::string raw = expr_out_raw(d, node, pin, depth);
+    if (g_genHash == 0 || node < 0 || node >= (int)d.nodes.size()) return raw;
+    const BpNode& n = d.nodes[node];
+    if (n.kind == BP_REROUTE) return raw;
+    PinInfo p = pin_info(n, pin);
+    if (!p.ok || p.dir != 1) return raw;
+    std::string args = std::to_string(g_genHash) + ", " + std::to_string(state_key(node)) + ", " + std::to_string(pin) + ", ";
+    if (p.type == BP_FLOAT) return "bp_tvf(" + args + "(" + raw + "))";
+    if (p.type == BP_BOOL) return "bp_tvb(" + args + "(" + raw + "))";
+    return raw;
+}
+
 struct Emit {
     const BpDoc* d = nullptr;
     std::ostringstream* o = nullptr;
@@ -1601,7 +2014,13 @@ bool stack_has(const std::vector<int>& s, int n) {
 
 void emit_from(Emit& e, int node, int out_pin, int ind);
 
-void emit_node(Emit& e, int node, int ind) {
+void emit_trace(std::ostringstream& o, int node, int ind) {
+    if (g_genHash == 0) return;
+    indent_nxa(o, ind);
+    o << "bp_tr(" << g_genHash << ", " << state_key(node) << ");\n";
+}
+
+void emit_node(Emit& e, int node, int ind, int in_pin = 0) {
     if (!e.d || node < 0 || node >= (int)e.d->nodes.size()) return;
     if (stack_has(e.stack, node) || (int)e.stack.size() > 64) {
         indent_nxa(*e.o, ind);
@@ -1613,7 +2032,86 @@ void emit_node(Emit& e, int node, int ind) {
     e.stack.push_back(node);
     const BpNode& n = e.d->nodes[node];
     std::ostringstream& o = *e.o;
-    if (n.kind == BP_BRANCH) {
+    std::string K = std::to_string(state_key(node));
+    std::string N = std::to_string(node);
+    if (n.kind != BP_REROUTE) emit_trace(o, node, ind);
+    if (n.kind == BP_REROUTE) {
+        emit_from(e, node, 1, ind);
+    } else if (n.kind == BP_FOR) {
+        indent_nxa(o, ind);
+        o << "bp_i" << N << " = " << expr_in_raw(*e.d, node, 1, 0) << ";\n";
+        indent_nxa(o, ind);
+        o << "bp_fl" << N << " = " << expr_in_raw(*e.d, node, 2, 0) << ";\n";
+        indent_nxa(o, ind);
+        o << "bp_fg" << N << " = 0;\n";
+        indent_nxa(o, ind);
+        o << "while ((bp_i" << N << " <= bp_fl" << N << ") && (bp_fg" << N << " < 100000)) {\n";
+        emit_from(e, node, 3, ind + 1);
+        indent_nxa(o, ind + 1);
+        o << "bp_i" << N << " = bp_i" << N << " + 1.0;\n";
+        indent_nxa(o, ind + 1);
+        o << "bp_fg" << N << " = bp_fg" << N << " + 1;\n";
+        indent_nxa(o, ind);
+        o << "}\n";
+        emit_from(e, node, 5, ind);
+    } else if (n.kind == BP_DELAY) {
+        if (g_genGid != 0) {
+            /* No frames to wait on inside a function: run straight through. */
+            indent_nxa(o, ind);
+            o << "// Delay only waits in the event graph\n";
+            emit_from(e, node, 2, ind);
+        } else {
+            indent_nxa(o, ind);
+            o << "if (bp_sget(" << K << ") <= 0.0) { bp_sset(" << K << ", bp_now() + ("
+              << expr_in_raw(*e.d, node, 1, 0) << ") * 1000.0 + 0.5); }\n";
+        }
+    } else if (n.kind == BP_ONCE) {
+        indent_nxa(o, ind);
+        if (in_pin == 1) {
+            o << "bp_sset(" << K << ", 0.0);\n";
+        } else {
+            o << "if (bp_sget(" << K << ") == 0.0) {\n";
+            indent_nxa(o, ind + 1);
+            o << "bp_sset(" << K << ", 1.0);\n";
+            emit_from(e, node, 2, ind + 1);
+            indent_nxa(o, ind);
+            o << "}\n";
+        }
+    } else if (n.kind == BP_FLIPFLOP) {
+        indent_nxa(o, ind);
+        o << "if (bp_sget(" << K << ") == 0.0) {\n";
+        indent_nxa(o, ind + 1);
+        o << "bp_sset(" << K << ", 1.0);\n";
+        emit_from(e, node, 1, ind + 1);
+        indent_nxa(o, ind);
+        o << "} else {\n";
+        indent_nxa(o, ind + 1);
+        o << "bp_sset(" << K << ", 0.0);\n";
+        emit_from(e, node, 2, ind + 1);
+        indent_nxa(o, ind);
+        o << "}\n";
+    } else if (n.kind == BP_SETENTPOS) {
+        indent_nxa(o, ind);
+        o << "bp_t" << N << " = " << expr_in_raw(*e.d, node, 1, 0) << ";\n";
+        indent_nxa(o, ind);
+        o << "if (bp_t" << N << " >= 0) {\n";
+        indent_nxa(o, ind + 1);
+        o << "ent_set_x(bp_t" << N << ", (int)(" << expr_in_raw(*e.d, node, 2, 0) << "));\n";
+        indent_nxa(o, ind + 1);
+        o << "ent_set_y(bp_t" << N << ", (int)(" << expr_in_raw(*e.d, node, 3, 0) << "));\n";
+        indent_nxa(o, ind + 1);
+        o << "ent_set_z(bp_t" << N << ", (int)(" << expr_in_raw(*e.d, node, 4, 0) << "));\n";
+        indent_nxa(o, ind);
+        o << "}\n";
+        emit_from(e, node, 5, ind);
+    } else if (n.kind == BP_SETROT) {
+        indent_nxa(o, ind);
+        o << "bp_t" << N << " = " << expr_in_raw(*e.d, node, 1, 0) << ";\n";
+        indent_nxa(o, ind);
+        o << "if (bp_t" << N << " >= 0) { ent_set_rot(bp_t" << N << ", (int)("
+          << expr_in_raw(*e.d, node, 2, 0) << ")); }\n";
+        emit_from(e, node, 3, ind);
+    } else if (n.kind == BP_BRANCH) {
         indent_nxa(o, ind);
         o << "if (" << expr_in_raw(*e.d, node, 1, 0) << ") {\n";
         emit_from(e, node, 2, ind + 1);
@@ -1917,14 +2415,99 @@ void emit_from(Emit& e, int node, int out_pin, int ind) {
     if (!e.d) return;
     for (const BpLink& L : e.d->links) {
         if (L.from_node == node && L.from_pin == out_pin) {
-            emit_node(e, L.to_node, ind);
+            emit_node(e, L.to_node, ind, L.to_pin);
             return;
+        }
+    }
+}
+
+bool out_linked(const BpDoc& d, int node, int pin) {
+    for (const BpLink& L : d.links)
+        if (L.from_node == node && L.from_pin == pin) return true;
+    return false;
+}
+
+/* Key, timer and collision events, plus Delays whose time has come.
+   They only run in script_update of the event graph. */
+void emit_events(Emit& e, int ind) {
+    const BpDoc& d = *e.d;
+    std::ostringstream& o = *e.o;
+    for (int i = 0; i < (int)d.nodes.size(); ++i) {
+        const BpNode& n = d.nodes[i];
+        std::string K = std::to_string(state_key(i));
+        std::string N = std::to_string(i);
+        if (n.kind == BP_KEYEVENT) {
+            int vk = n.op < 1 || n.op > 254 ? 32 : n.op;
+            static const char* fns[] = { "key_pressed", "key_released", "key_down" };
+            for (int p = 0; p < 3; ++p) {
+                if (!out_linked(d, i, p)) continue;
+                indent_nxa(o, ind);
+                o << "if (" << fns[p] << "(" << vk << ")) {\n";
+                emit_trace(o, i, ind + 1);
+                emit_from(e, i, p, ind + 1);
+                indent_nxa(o, ind);
+                o << "}\n";
+            }
+            e.seen[i] = 1;
+        } else if (n.kind == BP_EVERY) {
+            if (!out_linked(d, i, 0)) continue;
+            float s = n.a > 0.01f ? n.a : 1.f;
+            indent_nxa(o, ind);
+            o << "if (bp_every(" << K << ", " << nxa_float(s) << ")) {\n";
+            emit_trace(o, i, ind + 1);
+            emit_from(e, i, 0, ind + 1);
+            indent_nxa(o, ind);
+            o << "}\n";
+            e.seen[i] = 1;
+        } else if (n.kind == BP_COLLIDE) {
+            indent_nxa(o, ind);
+            o << "bp_co" << N << " = ent_first_overlap(me, " << nxa_str(n.text) << ");\n";
+            indent_nxa(o, ind);
+            o << "bp_cp" << N << " = bp_sget(" << K << ");\n";
+            indent_nxa(o, ind);
+            o << "if ((bp_co" << N << " >= 0) && (bp_cp" << N << " == 0.0)) {\n";
+            indent_nxa(o, ind + 1);
+            o << "bp_sseti(" << K << ", bp_co" << N << " + 1);\n";
+            emit_trace(o, i, ind + 1);
+            emit_from(e, i, 0, ind + 1);
+            indent_nxa(o, ind);
+            o << "}\n";
+            indent_nxa(o, ind);
+            o << "if ((bp_co" << N << " < 0) && (bp_cp" << N << " != 0.0)) {\n";
+            indent_nxa(o, ind + 1);
+            o << "bp_co" << N << " = (int)(bp_cp" << N << ") - 1;\n";
+            indent_nxa(o, ind + 1);
+            o << "bp_sset(" << K << ", 0.0);\n";
+            emit_trace(o, i, ind + 1);
+            emit_from(e, i, 1, ind + 1);
+            indent_nxa(o, ind);
+            o << "}\n";
+            e.seen[i] = 1;
+        } else if (n.kind == BP_DELAY) {
+            indent_nxa(o, ind);
+            o << "if ((bp_sget(" << K << ") > 0.0) && (bp_now() >= bp_sget(" << K << "))) {\n";
+            indent_nxa(o, ind + 1);
+            o << "bp_sset(" << K << ", 0.0);\n";
+            emit_from(e, i, 2, ind + 1);
+            indent_nxa(o, ind);
+            o << "}\n";
         }
     }
 }
 
 void emit_locals(const BpDoc& d, std::ostringstream& o) {
     for (int i = 0; i < (int)d.nodes.size(); ++i) {
+        if (d.nodes[i].kind == BP_FOR) {
+            o << "    let bp_i" << i << ": float = 0.0;\n";
+            o << "    let bp_fl" << i << ": float = 0.0;\n";
+            o << "    let bp_fg" << i << ": int = 0;\n";
+        }
+        if (d.nodes[i].kind == BP_COLLIDE) {
+            o << "    let bp_co" << i << ": int = -1;\n";
+            o << "    let bp_cp" << i << ": float = 0.0;\n";
+        }
+        if (d.nodes[i].kind == BP_SETENTPOS || d.nodes[i].kind == BP_SETROT)
+            o << "    let bp_t" << i << ": int = -1;\n";
         if (d.nodes[i].kind == BP_SPAWN || d.nodes[i].kind == BP_SPAWN3)
             o << "    let bp_e" << i << ": int = -1;\n";
         if (d.nodes[i].kind == BP_HIT)
@@ -1947,12 +2530,17 @@ void emit_fn(const BpDoc& d, int event_kind, std::ostringstream& o, bool update,
     else o << "    let me: int = eng_self();\n";
     emit_locals(d, o);
     if (update && !as_ext) o << "    if (me < 0) return;\n";
+    g_genGid = 0;
     Emit e;
     e.d = &d;
     e.o = &o;
     e.seen.assign(d.nodes.size(), 0);
     int ev = find_kind(d, event_kind);
-    if (ev >= 0) emit_from(e, ev, 0, 1);
+    if (ev >= 0) {
+        emit_trace(o, ev, 1);
+        emit_from(e, ev, 0, 1);
+    }
+    if (update) emit_events(e, 1);
     /* A Log or Branch with nothing wired into its exec pin still runs every frame.
        Otherwise a key wired only into If never prints. */
     if (update) {
@@ -1973,6 +2561,7 @@ void emit_user(const BpDoc& full, int index, std::ostringstream& o) {
     walk.nodes = fn.g.nodes;
     walk.links = fn.g.links;
     walk.edit_fn = index;
+    g_genGid = index + 1;
     o << "fn " << fn_ident(full, index) << "(";
     for (int a = 0; a < fn.argc; ++a) {
         if (a) o << ", ";
@@ -1987,8 +2576,12 @@ void emit_user(const BpDoc& full, int index, std::ostringstream& o) {
     e.o = &o;
     e.seen.assign(walk.nodes.size(), 0);
     int entry = find_kind(walk, BP_ENTRY);
-    if (entry >= 0) emit_from(e, entry, 0, 1);
+    if (entry >= 0) {
+        emit_trace(o, entry, 1);
+        emit_from(e, entry, 0, 1);
+    }
     o << "    return bp_ret;\n";
+    g_genGid = 0;
     o << "}\n";
 }
 
@@ -2033,6 +2626,125 @@ void emit_value_api(std::ostringstream& o) {
     o << "}\n\n";
 }
 
+void emit_flow_api(std::ostringstream& o) {
+    o << "inline_cpp! {\n";
+    o << "extern \"C\" float engine_bp_state_get(int, int);\n";
+    o << "extern \"C\" void engine_bp_state_set(int, int, float);\n";
+    o << "extern \"C\" float engine_bp_clock_ms();\n";
+    o << "extern \"C\" float engine_bp_rand(float, float);\n";
+    o << "extern \"C\" float engine_bp_fn1(int, float);\n";
+    o << "extern \"C\" float engine_bp_fn2(int, float, float);\n";
+    o << "extern \"C\" const char* engine_bp_fmt(float, int);\n";
+    o << "extern \"C\" void engine_bp_trace(int, int);\n";
+    o << "extern \"C\" void engine_bp_trace_value(int, int, int, float);\n";
+    o << "}\n";
+    o << "fn bp_now(): float {\n";
+    o << "    let r: float = 0.0;\n";
+    o << "    inline_cpp! { r = engine_bp_clock_ms(); }\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_sget(key: int): float {\n";
+    o << "    let me: int = eng_self();\n";
+    o << "    let r: float = 0.0;\n";
+    o << "    inline_cpp! { r = engine_bp_state_get(me, key); }\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_sset(key: int, v: float) {\n";
+    o << "    let me: int = eng_self();\n";
+    o << "    inline_cpp! { engine_bp_state_set(me, key, v); }\n";
+    o << "}\n";
+    o << "fn bp_sseti(key: int, v: int) {\n";
+    o << "    let me: int = eng_self();\n";
+    o << "    inline_cpp! { engine_bp_state_set(me, key, (float)v); }\n";
+    o << "}\n";
+    o << "fn bp_rand(lo: float, hi: float): float {\n";
+    o << "    let r: float = 0.0;\n";
+    o << "    inline_cpp! { r = engine_bp_rand(lo, hi); }\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_f1(op: int, x: float): float {\n";
+    o << "    let r: float = 0.0;\n";
+    o << "    inline_cpp! { r = engine_bp_fn1(op, x); }\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_f2(op: int, a: float, b: float): float {\n";
+    o << "    let r: float = 0.0;\n";
+    o << "    inline_cpp! { r = engine_bp_fn2(op, a, b); }\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_fmt(v: float, dec: int): string {\n";
+    o << "    let r: string = \"\";\n";
+    o << "    inline_cpp! { r = engine_bp_fmt(v, dec); }\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_tr(h: int, k: int) {\n";
+    o << "    inline_cpp! { engine_bp_trace(h, k); }\n";
+    o << "}\n";
+    o << "fn bp_tvf(h: int, k: int, pin: int, v: float): float {\n";
+    o << "    inline_cpp! { engine_bp_trace_value(h, k, pin, v); }\n";
+    o << "    return v;\n";
+    o << "}\n";
+    o << "fn bp_tvb(h: int, k: int, pin: int, v: bool): bool {\n";
+    o << "    let f: float = 0.0;\n";
+    o << "    if (v) { f = 1.0; }\n";
+    o << "    inline_cpp! { engine_bp_trace_value(h, k, pin, f); }\n";
+    o << "    return v;\n";
+    o << "}\n";
+    o << "fn bp_every(key: int, sec: float): bool {\n";
+    o << "    let now: float = bp_now();\n";
+    o << "    let t: float = bp_sget(key);\n";
+    o << "    if (t <= 0.0) {\n";
+    o << "        bp_sset(key, now + sec * 1000.0);\n";
+    o << "        return false;\n";
+    o << "    }\n";
+    o << "    if (now >= t) {\n";
+    o << "        let nt: float = t + sec * 1000.0;\n";
+    o << "        if (nt < now) { nt = now + sec * 1000.0; }\n";
+    o << "        bp_sset(key, nt);\n";
+    o << "        return true;\n";
+    o << "    }\n";
+    o << "    return false;\n";
+    o << "}\n";
+    o << "fn bp_ex(e: int): float {\n";
+    o << "    if (e < 0) { return 0.0; }\n";
+    o << "    let r: float = ent_x(e);\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_ey(e: int): float {\n";
+    o << "    if (e < 0) { return 0.0; }\n";
+    o << "    let r: float = ent_y(e);\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_ez(e: int): float {\n";
+    o << "    if (e < 0) { return 0.0; }\n";
+    o << "    let r: float = ent_z(e);\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_ew(e: int): float {\n";
+    o << "    if (e < 0) { return 0.0; }\n";
+    o << "    let r: float = ent_w(e);\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_eh(e: int): float {\n";
+    o << "    if (e < 0) { return 0.0; }\n";
+    o << "    let r: float = ent_h(e);\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_erot(e: int): float {\n";
+    o << "    if (e < 0) { return 0.0; }\n";
+    o << "    let r: float = ent_rot(e);\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_dist(a: int, b: int): float {\n";
+    o << "    if (a < 0) { return 0.0; }\n";
+    o << "    if (b < 0) { return 0.0; }\n";
+    o << "    let dx: float = bp_ex(a) - bp_ex(b);\n";
+    o << "    let dy: float = bp_ey(a) - bp_ey(b);\n";
+    o << "    let dz: float = bp_ez(a) - bp_ez(b);\n";
+    o << "    return bp_f1(1, dx * dx + dy * dy + dz * dz);\n";
+    o << "}\n\n";
+}
+
 std::string generate_nxa(const BpDoc& src) {
     BpDoc d = src;
     flush_active(d);
@@ -2043,6 +2755,9 @@ std::string generate_nxa(const BpDoc& src) {
     for (int i = 0; i < (int)d.fns.size(); ++i)
         sync_var_nodes(d, d.fns[i].g.nodes, d.fns[i].g.links);
     std::ostringstream o;
+    g_genHash = trace_hash_of(d.path);
+    if (g_genHash == 0) g_genHash = 1;
+    g_genGid = 0;
     o << "// EYESCIRE_BLUEPRINT " << file_name_of(d.path) << "\n";
     o << "// Generated by Eyescire. Edit the blueprint, not this file.\n";
     o << "#include <eyescire/script>\n\n";
@@ -2146,6 +2861,7 @@ std::string generate_nxa(const BpDoc& src) {
     o << "        engine_entity_set_z(slot, engine_entity_z(slot) + (int)(z * scale));\n";
     o << "    }\n";
     o << "}\n\n";
+    emit_flow_api(o);
     if (!d.vars.empty()) emit_value_api(o);
     for (int i = 0; i < (int)d.fns.size(); ++i) {
         emit_user(d, i, o);
@@ -2165,6 +2881,8 @@ std::string generate_nxa(const BpDoc& src) {
         o << "fn ext_shutdown() {\n";
         o << "}\n";
     }
+    g_genHash = 0;
+    g_genGid = 0;
     return o.str();
 }
 
@@ -2458,9 +3176,23 @@ extern "C" void engine_bp_node_set_op(int i, int op) {
         if (op < 0) op = 0;
         if (op > 3) op = 3;
     }
-    if (n->kind == BP_IF) {
+    if (n->kind == BP_IF || n->kind == BP_COMPARE) {
         if (op < 0) op = 0;
         if (op > 5) op = 5;
+    }
+    int top = n->kind == BP_LOGIC ? 2 : n->kind == BP_FUNC1 ? 8 : n->kind == BP_FUNC2 ? 4
+            : n->kind == BP_TOTEXT ? 4 : n->kind == BP_REROUTE ? BP_ENTITY : -1;
+    if (top >= 0) {
+        if (op < 0) op = 0;
+        if (op > top) op = top;
+    }
+    if (n->kind == BP_KEYEVENT && (op < 1 || op > 254)) return;
+    if (n->kind == BP_REROUTE && op != n->op) {
+        /* A new type breaks the wires of the old one. */
+        n->op = op;
+        prune_bad_links(g_bp.nodes, g_bp.links);
+        touch();
+        return;
     }
     if (n->op == op) return;
     n->op = op;
@@ -2546,7 +3278,7 @@ extern "C" int engine_bp_set_key_label(int i, const char* s) {
 
 extern "C" int engine_bp_add_node(int kind, int x, int y) {
     if (!g_bp.open) return -1;
-    if (kind < BP_INIT || kind > BP_FADE) return -1;
+    if (kind < BP_INIT || kind > BP_LAST) return -1;
     if (kind == BP_ENTRY) return -1;
     if (kind == BP_RETURN && g_bp.edit_fn < 0) return -1;
     if ((kind == BP_INIT || kind == BP_UPDATE) && g_bp.edit_fn >= 0) return -1;
@@ -2571,6 +3303,25 @@ extern "C" int engine_bp_add_node(int kind, int x, int y) {
     if (kind == BP_SCENE) n.text = "scenes/main.scene";
     if (kind == BP_TWEEN) { n.a = 0.f; n.b = 0.f; n.text = "0 0 0.5"; }
     if (kind == BP_FADE) { n.a = 0.f; n.b = 0.5f; }
+    if (kind == BP_COMMENT) { n.text = "Comment"; n.a = 320.f; n.b = 180.f; }
+    if (kind == BP_REROUTE) n.op = BP_EXEC;
+    if (kind == BP_KEYEVENT) n.op = 32;
+    if (kind == BP_EVERY) n.a = 1.f;
+    if (kind == BP_FOR) n.text = "0\n9";
+    if (kind == BP_DELAY) n.text = "1";
+    if (kind == BP_RANDOM) n.text = "0\n1";
+    if (kind == BP_COMPARE) n.text = "0\n0";
+    if (kind == BP_LOGIC) n.text = "0\n0";
+    if (kind == BP_NOT) n.text = "0";
+    if (kind == BP_FUNC1) n.text = "0";
+    if (kind == BP_FUNC2) n.text = "0\n0";
+    if (kind == BP_CLAMP) n.text = "0\n0\n1";
+    if (kind == BP_LERP) n.text = "0\n1\n0.5";
+    if (kind == BP_JOIN) n.text = "Hello \nworld";
+    if (kind == BP_TOTEXT) n.text = "0";
+    if (kind == BP_FIND) n.text = "Player";
+    if (kind == BP_SETENTPOS) n.text = "0\n0\n0";
+    if (kind == BP_SETROT) n.text = "0";
     g_bp.nodes.push_back(n);
     touch();
     return (int)g_bp.nodes.size() - 1;
@@ -2849,11 +3600,186 @@ void engine_bp_share_pop() {
     g_bpShareStack.pop_back();
 }
 
+/* Flow state of Delay, Do Once, Flip Flop, Every and Collision nodes:
+   one float per (owner, node key). Cleared with the values on Play. */
+static std::unordered_map<int, std::unordered_map<int, float>> g_bpState;
+static double g_bpClockStart = 0.0;
+
+/* Play debugging: when each node last ran and the last value on its pins. */
+struct BpTraceHit {
+    double t = -1.0;
+    float v[16] = {};
+    double vt[16] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+};
+static std::unordered_map<long long, BpTraceHit> g_bpTrace;
+static bool g_bpDebug = false;
+
 extern "C" void engine_bp_values_forget(int id) {
-    if (id > 0) g_bpHeld.erase(id);
+    if (id > 0) {
+        g_bpHeld.erase(id);
+        g_bpState.erase(id);
+    }
 }
 
-extern "C" void engine_bp_values_clear() { g_bpHeld.clear(); }
+extern "C" void engine_bp_values_clear() {
+    g_bpHeld.clear();
+    g_bpState.clear();
+    g_bpTrace.clear();
+    g_bpClockStart = engine_now_ms();
+}
+
+static int value_owner(int slot);
+
+/* Owner of the shared copy Init wrote into, for the script running now (0: none). */
+static int shared_owner() {
+    if (g_bpShareKey != 0) return 0;
+    return g_bpRunHandle > 0 ? -g_bpRunHandle : 0;
+}
+
+extern "C" float engine_bp_state_get(int slot, int key) {
+    int id = value_owner(slot);
+    auto it = g_bpState.find(id);
+    if (it != g_bpState.end()) {
+        auto k = it->second.find(key);
+        if (k != it->second.end()) return k->second;
+    }
+    /* Not set on this object yet: start from what Init left (a Delay it began). */
+    int sh = shared_owner();
+    if (sh == 0 || sh == id) return 0.f;
+    auto st = g_bpState.find(sh);
+    if (st == g_bpState.end()) return 0.f;
+    auto k = st->second.find(key);
+    return k == st->second.end() ? 0.f : k->second;
+}
+
+extern "C" void engine_bp_state_set(int slot, int key, float v) {
+    int id = value_owner(slot);
+    g_bpState[id][key] = v;
+}
+
+extern "C" float engine_bp_clock_ms() {
+    if (g_bpClockStart <= 0.0) g_bpClockStart = engine_now_ms();
+    return (float)(engine_now_ms() - g_bpClockStart) + 1.f;
+}
+
+extern "C" float engine_bp_rand(float lo, float hi) {
+    static unsigned s = 0;
+    if (s == 0) s = (unsigned)engine_now_ms() * 2654435761u + 12345u;
+    s ^= s << 13;
+    s ^= s >> 17;
+    s ^= s << 5;
+    float t = (float)(s & 0xffffff) / 16777215.f;
+    return lo + (hi - lo) * t;
+}
+
+extern "C" float engine_bp_fn1(int op, float x) {
+    const float rad = 0.017453292519943f;
+    switch (op) {
+    case 0: return std::fabs(x);
+    case 1: return x > 0.f ? std::sqrt(x) : 0.f;
+    case 2: return std::round(x);
+    case 3: return std::floor(x);
+    case 4: return std::ceil(x);
+    case 5: return std::sin(x * rad);
+    case 6: return std::cos(x * rad);
+    case 7: return std::tan(x * rad);
+    case 8: return -x;
+    default: return x;
+    }
+}
+
+extern "C" float engine_bp_fn2(int op, float a, float b) {
+    switch (op) {
+    case 0: return a < b ? a : b;
+    case 1: return a > b ? a : b;
+    case 2: {
+        float r = std::pow(a, b);
+        return std::isfinite(r) ? r : 0.f;
+    }
+    case 3: {
+        if (b == 0.f) return 0.f;
+        float r = std::fmod(a, b);
+        if (r < 0.f) r += std::fabs(b);
+        return r;
+    }
+    case 4: return std::atan2(a, b) * 57.29577951308232f;
+    default: return a;
+    }
+}
+
+extern "C" const char* engine_bp_fmt(float v, int dec) {
+    static thread_local std::string s;
+    if (dec < 0) dec = 0;
+    if (dec > 4) dec = 4;
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.*f", dec, (double)v);
+    s = buf;
+    if (s == "-0") s = "0";
+    return s.c_str();
+}
+
+static long long trace_key(int h, int k) { return ((long long)h << 32) | (unsigned)k; }
+
+extern "C" void engine_bp_trace(int h, int k) {
+    if (!g_bpDebug) return;
+    if (g_bpTrace.size() > 50000) g_bpTrace.clear();
+    g_bpTrace[trace_key(h, k)].t = engine_now_ms();
+}
+
+extern "C" void engine_bp_trace_value(int h, int k, int pin, float v) {
+    if (!g_bpDebug) return;
+    if (g_bpTrace.size() > 50000) g_bpTrace.clear();
+    BpTraceHit& hit = g_bpTrace[trace_key(h, k)];
+    double now = engine_now_ms();
+    hit.t = now;
+    if (pin >= 0 && pin < 16) {
+        hit.v[pin] = v;
+        hit.vt[pin] = now;
+    }
+}
+
+extern "C" void engine_bp_debug(int on) {
+    g_bpDebug = on != 0;
+    if (!g_bpDebug) g_bpTrace.clear();
+}
+
+static const BpTraceHit* trace_of_open(int node) {
+    if (!g_bp.open || node < 0) return nullptr;
+    int h = trace_hash_of(g_bp.path);
+    if (h == 0) h = 1;
+    int k = (g_bp.edit_fn + 1) * 1024 + node;
+    auto it = g_bpTrace.find(trace_key(h, k));
+    return it == g_bpTrace.end() ? nullptr : &it->second;
+}
+
+/* Milliseconds since the node last ran during Play, or -1. */
+extern "C" int engine_bp_hot(int node) {
+    const BpTraceHit* t = trace_of_open(node);
+    if (!t || t->t < 0.0) return -1;
+    double d = engine_now_ms() - t->t;
+    if (d > 1e9) d = 1e9;
+    return (int)d;
+}
+
+/* Last value seen on an output pin during Play ("" if none yet). */
+extern "C" const char* engine_bp_pin_value(int node, int pin) {
+    g_bpRet.clear();
+    const BpTraceHit* t = trace_of_open(node);
+    if (!t || pin < 0 || pin >= 16 || t->vt[pin] < 0.0) return g_bpRet.c_str();
+    PinInfo p = node < (int)g_bp.nodes.size() ? pin_info(g_bp.nodes[node], pin) : PinInfo{};
+    float v = t->v[pin];
+    if (p.ok && p.type == BP_BOOL) {
+        g_bpRet = v != 0.f ? "true" : "false";
+        return g_bpRet.c_str();
+    }
+    char buf[64];
+    float a = std::fabs(v);
+    if (a >= 1000.f || v == std::floor(v)) std::snprintf(buf, sizeof buf, "%.0f", (double)v);
+    else if (a >= 10.f) std::snprintf(buf, sizeof buf, "%.1f", (double)v);
+    else std::snprintf(buf, sizeof buf, "%.2f", (double)v);
+    g_bpRet = buf;
+    return g_bpRet.c_str();
+}
 
 static int value_owner(int slot) {
     if (g_bpShareKey != 0) return g_bpShareKey;
@@ -2872,15 +3798,32 @@ static BpHeld* held_mut(int slot, int index) {
     return &vec[index];
 }
 
-extern "C" float engine_bp_value_get(int slot, int index, float fallback) {
-    if (index < 0 || index > 31) return fallback;
+/* The value an object reads: its own, else the one its script's Init set. */
+static const BpHeld* held_read(int slot, int index) {
+    if (index < 0 || index > 31) return nullptr;
     int id = value_owner(slot);
-    if (id == 0) return fallback;
+    if (id == 0) return nullptr;
     auto it = g_bpHeld.find(id);
-    if (it == g_bpHeld.end() || index >= (int)it->second.size()) return fallback;
-    const BpHeld& h = it->second[index];
-    if (!h.hasF) return fallback;
-    return h.f;
+    const BpHeld* own = (it != g_bpHeld.end() && index < (int)it->second.size()) ? &it->second[index] : nullptr;
+    int sh = shared_owner();
+    if (sh == 0 || sh == id) return own;
+    auto st = g_bpHeld.find(sh);
+    const BpHeld* shared = (st != g_bpHeld.end() && index < (int)st->second.size()) ? &st->second[index] : nullptr;
+    if (!own) return shared;
+    if (!shared) return own;
+    /* Merge per type: an object that only wrote a float still reads Init's text. */
+    static thread_local BpHeld mix;
+    mix = *own;
+    if (!mix.hasF && shared->hasF) { mix.hasF = true; mix.f = shared->f; }
+    if (!mix.hasB && shared->hasB) { mix.hasB = true; mix.b = shared->b; }
+    if (!mix.hasS && shared->hasS) { mix.hasS = true; mix.s = shared->s; }
+    return &mix;
+}
+
+extern "C" float engine_bp_value_get(int slot, int index, float fallback) {
+    const BpHeld* h = held_read(slot, index);
+    if (!h || !h->hasF) return fallback;
+    return h->f;
 }
 
 extern "C" void engine_bp_value_set(int slot, int index, float v) {
@@ -2891,14 +3834,9 @@ extern "C" void engine_bp_value_set(int slot, int index, float v) {
 }
 
 extern "C" int engine_bp_value_get_bool(int slot, int index, int fallback) {
-    if (index < 0 || index > 31) return fallback ? 1 : 0;
-    int id = value_owner(slot);
-    if (id == 0) return fallback ? 1 : 0;
-    auto it = g_bpHeld.find(id);
-    if (it == g_bpHeld.end() || index >= (int)it->second.size()) return fallback ? 1 : 0;
-    const BpHeld& h = it->second[index];
-    if (!h.hasB) return fallback ? 1 : 0;
-    return h.b ? 1 : 0;
+    const BpHeld* h = held_read(slot, index);
+    if (!h || !h->hasB) return fallback ? 1 : 0;
+    return h->b ? 1 : 0;
 }
 
 extern "C" void engine_bp_value_set_bool(int slot, int index, int v) {
@@ -2910,14 +3848,11 @@ extern "C" void engine_bp_value_set_bool(int slot, int index, int v) {
 
 extern "C" const char* engine_bp_value_get_str(int slot, int index, const char* fallback) {
     if (!fallback) fallback = "";
-    if (index < 0 || index > 31) return fallback;
-    int id = value_owner(slot);
-    if (id == 0) return fallback;
-    auto it = g_bpHeld.find(id);
-    if (it == g_bpHeld.end() || index >= (int)it->second.size()) return fallback;
-    const BpHeld& h = it->second[index];
-    if (!h.hasS) return fallback;
-    return h.s.c_str();
+    const BpHeld* h = held_read(slot, index);
+    if (!h || !h->hasS) return fallback;
+    static thread_local std::string out;
+    out = h->s;
+    return out.c_str();
 }
 
 extern "C" void engine_bp_value_set_str(int slot, int index, const char* v) {

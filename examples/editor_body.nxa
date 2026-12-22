@@ -6203,6 +6203,28 @@ fn insp_fog_volume(s: int, x: int, yy: int, w: int): int {
 }
 
 fn insp_water(s: int, x: int, yy: int, w: int): int {
+    /* Clear water: overrides Clarity, See and the deep color while on. */
+    let clr: int = ent_water_get(s, 19);
+    let ck: string = "secondary";
+    let clab: string = "Clear water: Off";
+    if (clr == 1) {
+        ck = "primary";
+        clab = "Clear water: On";
+    }
+    if (ui_button_kind(rect(x, yy, w, 26), clab, ck) == 1) {
+        undo_save_modify(s);
+        ent_water_set(s, 19, 1 - clr);
+        clr = 1 - clr;
+    }
+    yy = yy + 32;
+    if (clr == 1) {
+        th_font(11);
+        draw_text(x, yy - 4, "As clear as it goes. Clarity, See and the", col_text_dim());
+        yy = yy + 16;
+        draw_text(x, yy - 4, "deep color are kept for when you turn it off.", col_text_dim());
+        yy = yy + 20;
+        th_font(14);
+    }
     yy = insp_water_row(s, 0, "water_clear", "Clarity", x, yy, w, 100, 55, "%");
     yy = insp_water_row(s, 1, "water_wave", "Waves", x, yy, w, 100, 30, "%");
     /* sea swells instead of pond ripples: which way they run, how long */
