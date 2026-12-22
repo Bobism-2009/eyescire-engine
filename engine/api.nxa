@@ -325,6 +325,14 @@ extern "C" const char* engine_surface_name(int);
 extern "C" int    engine_surface_id(const char*);
 extern "C" int    engine_entity_surface(int, int);
 extern "C" void   engine_entity_set_surface(int, int, int);
+extern "C" int    engine_entity_glass(int, int);
+extern "C" void   engine_entity_set_glass(int, int, int);
+extern "C" int    engine_glass_hit(int, float, float, float, float);
+extern "C" int    engine_glass_break(int);
+extern "C" void   engine_glass_repair(int);
+extern "C" int    engine_glass_broken(int);
+extern "C" int    engine_glass_damage(int);
+extern "C" int    engine_glass_shard_count();
 extern "C" const char* engine_entity_sound(int);
 extern "C" void   engine_entity_set_sound(int, const char*);
 extern "C" int    engine_entity_sound_loop(int);
@@ -1634,6 +1642,45 @@ fn ent_surface_wear(slot: int): int { return ent_surface_get(slot, 2); }
 fn ent_set_surface_wear(slot: int, v: int) { ent_surface_set(slot, 2, v); }
 fn ent_surface_tint(slot: int): int { return ent_surface_get(slot, 3); }
 fn ent_set_surface_tint(slot: int, v: int) { ent_surface_set(slot, 3, v); }
+/* Glass (Filament): see-through, bends what is behind it, reflects at low
+   angles; the object's color tints it. Settings 0..100 unless noted:
+   which 0 on (0/1), 1 frost, 2 bend, 3 tint, 4 breakable (0/1, cubes),
+   5 strength, 6 shards (how many pieces), 7 seconds the pieces stay
+   (2..120, 120 = forever). */
+fn ent_glass_get(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_glass(slot, which); } return r; }
+fn ent_glass_set(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_glass(slot, which, v); } }
+fn ent_glass(slot: int): int { return ent_glass_get(slot, 0); }
+fn ent_set_glass(slot: int, on: int) { ent_glass_set(slot, 0, on); }
+fn ent_glass_frost(slot: int): int { return ent_glass_get(slot, 1); }
+fn ent_set_glass_frost(slot: int, v: int) { ent_glass_set(slot, 1, v); }
+fn ent_glass_bend(slot: int): int { return ent_glass_get(slot, 2); }
+fn ent_set_glass_bend(slot: int, v: int) { ent_glass_set(slot, 2, v); }
+fn ent_glass_tint(slot: int): int { return ent_glass_get(slot, 3); }
+fn ent_set_glass_tint(slot: int, v: int) { ent_glass_set(slot, 3, v); }
+fn ent_glass_breakable(slot: int): int { return ent_glass_get(slot, 4); }
+fn ent_set_glass_breakable(slot: int, on: int) { ent_glass_set(slot, 4, on); }
+fn ent_glass_strength(slot: int): int { return ent_glass_get(slot, 5); }
+fn ent_set_glass_strength(slot: int, v: int) { ent_glass_set(slot, 5, v); }
+fn ent_glass_shards(slot: int): int { return ent_glass_get(slot, 6); }
+fn ent_set_glass_shards(slot: int, v: int) { ent_glass_set(slot, 6, v); }
+fn ent_glass_stay(slot: int): int { return ent_glass_get(slot, 7); }
+fn ent_set_glass_stay(slot: int, sec: int) { ent_glass_set(slot, 7, sec); }
+/* While playing. glass_hit: a hit at scene point x, y, z, power in percent
+   of what the glass takes: 100 or more shatters it, 20..99 cracks it, and
+   cracks add up (it comes from the camera's side, so the pieces fly away
+   from you). 1 if it was breakable glass, still whole. glass_break
+   shatters it; glass_repair makes it whole; glass_damage is 0..100
+   (100 = broken). Physics hits crack and break it on their own. */
+fn glass_hit(slot: int, x: float, y: float, z: float, power: float): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_glass_hit(slot, x, y, z, power); }
+    return r;
+}
+fn glass_break(slot: int): int { let r: int = 0; inline_cpp! { r = engine_glass_break(slot); } return r; }
+fn glass_repair(slot: int) { inline_cpp! { engine_glass_repair(slot); } }
+fn glass_broken(slot: int): int { let r: int = 0; inline_cpp! { r = engine_glass_broken(slot); } return r; }
+fn glass_damage(slot: int): int { let r: int = 0; inline_cpp! { r = engine_glass_damage(slot); } return r; }
+fn glass_shard_count(): int { let r: int = 0; inline_cpp! { r = engine_glass_shard_count(); } return r; }
 fn ent_sound(slot: int): string {
     let s: string = "";
     inline_cpp! { s = engine_entity_sound(slot); }

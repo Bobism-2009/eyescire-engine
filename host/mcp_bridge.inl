@@ -383,6 +383,15 @@ static std::string entity_to_json(int s, bool full = false) {
                    !e.texMetal.empty() || !e.texHeight.empty() || !e.texAO.empty() ||
                    e.matRough != 55 || e.matMetal != 0 || e.matBump != 100 || e.matTile != 4 ||
                    e.matSurface != 0 || e.matDepth != 50 || e.matWear != 30 || e.matTint != 0;
+    if (full || e.glass || e.glassBreak) {
+        std::snprintf(buf, sizeof(buf),
+            ",\"glass\":%d,\"glass_frost\":%d,\"glass_bend\":%d,\"glass_tint\":%d,"
+            "\"glass_breakable\":%d,\"glass_strength\":%d,\"glass_shards\":%d,\"glass_stay\":%d,"
+            "\"glass_broken\":%d,\"glass_damage\":%d",
+            e.glass, e.glassFrost, e.glassBend, e.glassTint, e.glassBreak, e.glassStrength,
+            e.glassShards, e.glassStay, e.glassBroken ? 1 : 0, engine_glass_damage(s));
+        o += buf;
+    }
     if (full || has_pbr) {
         std::snprintf(buf, sizeof(buf),
             ",\"mat_rough\":%d,\"mat_metal\":%d,\"mat_bump\":%d,\"mat_tile\":%d",
@@ -571,6 +580,27 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "surface_depth", iv))  engine_entity_set_surface(s, 1, iv);
     if (jget_int(req, "surface_wear", iv))   engine_entity_set_surface(s, 2, iv);
     if (jget_int(req, "surface_tint", iv))   engine_entity_set_surface(s, 3, iv);
+    /* Glass */
+    if (jget_int(req, "glass", iv))           engine_entity_set_glass(s, 0, iv);
+    if (jget_int(req, "glass_frost", iv))     engine_entity_set_glass(s, 1, iv);
+    if (jget_int(req, "glass_bend", iv))      engine_entity_set_glass(s, 2, iv);
+    if (jget_int(req, "glass_tint", iv))      engine_entity_set_glass(s, 3, iv);
+    if (jget_int(req, "glass_breakable", iv)) engine_entity_set_glass(s, 4, iv);
+    if (jget_int(req, "glass_strength", iv))  engine_entity_set_glass(s, 5, iv);
+    if (jget_int(req, "glass_shards", iv))    engine_entity_set_glass(s, 6, iv);
+    if (jget_int(req, "glass_stay", iv))      engine_entity_set_glass(s, 7, iv);
+    if (jget_int(req, "glass_repair", iv) && iv) engine_glass_repair(s);
+    if (jget_int(req, "glass_break", iv) && iv)  engine_glass_break(s);
+    {
+        double pw = 0;
+        if (jget_num(req, "glass_hit", pw)) {
+            /* at hit_x, hit_y, hit_z (scene px), else the middle */
+            const Entity& ge = g.entities[s];
+            double hx = ge.x + ge.w * 0.5, hy = ge.y + ge.h * 0.5, hz = ge.z + solid_depth(ge) * 0.5;
+            jget_num(req, "hit_x", hx); jget_num(req, "hit_y", hy); jget_num(req, "hit_z", hz);
+            engine_glass_hit(s, (float)hx, (float)hy, (float)hz, (float)pw);
+        }
+    }
     {
         const Entity& ce = g.entities[s];
         int er = ce.emisR, eg = ce.emisG, eb = ce.emisB;

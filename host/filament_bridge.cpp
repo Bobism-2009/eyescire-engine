@@ -2351,6 +2351,7 @@ void refl_shutdown() {
 #include "filament_trail.inl"
 #include "filament_terrain.inl"
 #include "filament_sky.inl"
+#include "filament_glass.inl"
 
 } // namespace
 
@@ -2392,6 +2393,13 @@ extern "C" void fb_weather(const float* p, int n, const unsigned char* occ, int 
 /* The next mapped draw: how deep its height map looks (in texture
    repeats, 0 flat) and how much it shadows itself, and an AO map that
    darkens only the light from the sky and the room. */
+/* Glass for this frame: see filament_bridge.h. */
+extern "C" void fb_glass(int id, int kind, const float* pos, const float* nrm, int count, const float xform[16],
+                         int r, int g, int b, const float* p, int np,
+                         const unsigned char* crack, int cn, unsigned rev) {
+    glass_submit(id, kind, pos, nrm, count, xform, r, g, b, p, np, crack, cn, rev);
+}
+
 extern "C" void fb_mat_surface(float depth, float shadow, const unsigned char* ao, int aw, int ah) {
     g_surf.depth = depth < 0.f ? 0.f : (depth > 0.2f ? 0.2f : depth);
     g_surf.shadow = shadow < 0.f ? 0.f : (shadow > 1.f ? 1.f : shadow);
@@ -2683,6 +2691,7 @@ extern "C" void fb_shutdown(void) {
         trail_shutdown();
         terrain_shutdown();
         sky_live_shutdown();
+        glass_shutdown();
         if (g_rainOcc) { A->engine->destroy(g_rainOcc); g_rainOcc = nullptr; }
         g_rainOccN = 0; g_rainOccRev = 0xffffffffu;
         gi_shutdown();

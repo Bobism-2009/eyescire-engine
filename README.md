@@ -566,6 +566,37 @@ the Inspector.
     `weather_haze`, `weather_sounds` and `lightning: 1`; the reply also has
     `weather_now`, `weather_now_intensity`, `puddles_now`, `wetness_now`
     and `snow_now`.
+- **Glass** (Filament; the other renderers show it as a see-through
+  tint). Inspector > Glass on any 3D shape: it shows what is behind it, bent
+  by the glass, with reflections that grow toward the edges; the object's
+  colour tints it. **Frost** goes from clear to a soft, milky blur, **Bend**
+  sets how much it bends what is seen through it (a glass ball is a lens),
+  **Tint** how strongly the colour shows. The edges of a pane look green,
+  as thick glass does. Out in the rain, drops bead on it and run down it.
+  - **Breakable** (cubes; the thinnest side is the thickness): while
+    playing, hits from physics objects crack it (lines out from the point,
+    joined by rings, and a crushed spot where it was hit) and, hard enough
+    or after enough cracks, shatter it. The pieces are physics bodies, small
+    near the hit and larger further out. Pieces near the hit fly on, and
+    some at the edges hang on for a moment before they drop; whatever broke
+    it carries on through. The pieces clink as they land, then shrink away.
+    A falling glass block breaks when it lands. Shatter, crack and clink
+    sounds are made by the engine.
+  - **Strength** (at 50 a 1 kg ball at about 11 m/s shatters it; slower or
+    lighter hits crack it), **Shards** (how many pieces) and **Pieces stay**
+    (seconds, 120 = forever). Playing again starts with whole glass.
+  - Saved with the scene. Scripts: `ent_set_glass`, `ent_set_glass_frost`,
+    `ent_set_glass_bend`, `ent_set_glass_tint`, `ent_set_glass_breakable`,
+    `ent_set_glass_strength`, `ent_set_glass_shards`,
+    `ent_set_glass_stay` (and the getters, or `ent_glass_get` /
+    `ent_glass_set` by index), and while playing `glass_hit(slot, x, y, z,
+    power)` (power in percent of what it takes: 100 or more shatters, less
+    cracks), `glass_break`, `glass_repair`, `glass_broken`, `glass_damage`
+    and `glass_shard_count`. MCP: `update_entity` with `glass`,
+    `glass_frost`, `glass_bend`, `glass_tint`, `glass_breakable`,
+    `glass_strength`, `glass_shards`, `glass_stay`, and `glass_hit` (with
+    `hit_x`, `hit_y`, `hit_z`), `glass_break: 1` and `glass_repair: 1`; the
+    entity also reports `glass_broken` and `glass_damage`.
 
 ## Scripting
 

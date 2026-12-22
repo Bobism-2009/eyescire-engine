@@ -268,6 +268,28 @@ struct Entity {
     int         matDepth   = 50;
     int         matWear    = 30;
     int         matTint    = 0;
+    /* Glass (Filament): see-through, bends what is behind it, reflects at
+       low angles; the object's color tints it. glassFrost 0..100 clear to
+       frosted, glassBend 0..100 how much it bends what is seen through it,
+       glassTint 0..100 how strongly the color tints. glassBreak 1 lets a
+       cube of glass crack and shatter (physics hits, scripts, MCP):
+       glassStrength 0..100 how hard a hit it takes, glassShards 0..100 how
+       many pieces, glassStay seconds the shards stay (2..120, 120 =
+       forever). Scene fields 183..190. The rest is Play-only state: broken,
+       damage 0..1, the cracks (pane-local px: x, y, size, seed) and a
+       count that changes with them. */
+    int         glass      = 0;
+    int         glassFrost = 0;
+    int         glassBend  = 40;
+    int         glassTint  = 30;
+    int         glassBreak = 0;
+    int         glassStrength = 50;
+    int         glassShards = 50;
+    int         glassStay  = 12;
+    bool        glassBroken = false;
+    float       glassDamage = 0.f;
+    std::vector<float> glassCracks;
+    int         glassRev   = 0;
     /* Emission (Filament). Glow color 0..255 and strength in hundredths
        (0 = off, 100 = 1x, max 1000 = 10x). emisLight adds a matching point
        light at the center. texEmissive marks which parts glow; it is
@@ -1739,6 +1761,7 @@ static void sfx_on_scene_loaded();
 static void sfx_shutdown();
 static void env_step(float dt);
 static void env_reset();
+static void glass_on_scene_load();
 static void env_apply_day();
 static void env_save_header(std::ostream& f);
 static int  env_try_load_line(const std::string& line);
@@ -7739,7 +7762,9 @@ extern "C" int engine_scene_save(const char* path) {
           << e.waterOcean << "|" << e.waterWind << "|" << e.waterSize << "|"
           << e.buoyancy << "|" << e.waterDrag << "|"
           << e.waterSplash << "|" << e.waterRipple << "|"
-          << e.matSurface << "|" << e.matDepth << "|" << e.matWear << "|" << e.matTint << "\n";
+          << e.matSurface << "|" << e.matDepth << "|" << e.matWear << "|" << e.matTint << "|"
+          << e.glass << "|" << e.glassFrost << "|" << e.glassBend << "|" << e.glassTint << "|"
+          << e.glassBreak << "|" << e.glassStrength << "|" << e.glassShards << "|" << e.glassStay << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -7773,6 +7798,7 @@ extern "C" int engine_scene_load(const char* path) {
     for (int i = 0; i < 6; ++i) g.skyFace[i].clear();
     g.render3d = false;
     env_reset();
+    glass_on_scene_load();
     ++g_probeSerial;
     ++g_giSerial;
     gi_load_sidecar(path);
@@ -8119,6 +8145,14 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(180, e.matDepth, 0, 100);
                     ival(181, e.matWear, 0, 100);
                     ival(182, e.matTint, 0, 100);
+                    ival(183, e.glass, 0, 1);
+                    ival(184, e.glassFrost, 0, 100);
+                    ival(185, e.glassBend, 0, 100);
+                    ival(186, e.glassTint, 0, 100);
+                    ival(187, e.glassBreak, 0, 1);
+                    ival(188, e.glassStrength, 0, 100);
+                    ival(189, e.glassShards, 0, 100);
+                    ival(190, e.glassStay, 2, 120);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -14151,5 +14185,6 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "sky.inl"
 #include "particles.inl"
 #include "environ.inl"
+#include "glass.inl"
 #include "render3d.inl"
 #include "mcp_bridge.inl"

@@ -1075,6 +1075,22 @@ EYESCIRE_API const char* engine_surface_name(int id);
 EYESCIRE_API int         engine_surface_id(const char* name);
 EYESCIRE_API int  engine_entity_surface(int slot, int which);
 EYESCIRE_API void engine_entity_set_surface(int slot, int which, int v);
+/* Glass (Filament). which: 0 on (0/1), 1 frost 0..100, 2 bend 0..100,
+   3 tint 0..100 (how much the color tints it), 4 breakable (0/1, cubes),
+   5 strength 0..100, 6 shards 0..100 (how many pieces), 7 seconds the
+   pieces stay (2..120, 120 = forever). While playing: engine_glass_hit
+   hits breakable glass at scene point x, y, z with power in percent of
+   what it takes (100+ shatters it, 20..99 cracks it; cracks add up), from
+   the camera's side; engine_glass_break shatters it; engine_glass_repair
+   makes it whole; engine_glass_damage is 0..100 (100 = broken). */
+EYESCIRE_API int  engine_entity_glass(int slot, int which);
+EYESCIRE_API void engine_entity_set_glass(int slot, int which, int v);
+EYESCIRE_API int  engine_glass_hit(int slot, float x, float y, float z, float power);
+EYESCIRE_API int  engine_glass_break(int slot);
+EYESCIRE_API void engine_glass_repair(int slot);
+EYESCIRE_API int  engine_glass_broken(int slot);
+EYESCIRE_API int  engine_glass_damage(int slot);
+EYESCIRE_API int  engine_glass_shard_count(void);
 EYESCIRE_API const char* engine_entity_sound(int slot);
 EYESCIRE_API void engine_entity_set_sound(int slot, const char* path);
 EYESCIRE_API int  engine_entity_sound_loop(int slot);

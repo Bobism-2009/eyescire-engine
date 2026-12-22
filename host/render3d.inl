@@ -2897,8 +2897,11 @@ static void draw_entity_mesh(const Entity& e, int s, int pickable) {
     }
     /* Filament draws wet and snowy surfaces in its materials */
     if (g_useFilament) { fil_entity(e, s, 0, 0, 0, 0); return; }
+    if (e.glassBroken) return;   /* its pieces are Filament-only */
     Entity tinted = e;
     env_tint_rgb(tinted.r, tinted.g, tinted.b);
+    /* without Filament, glass is a see-through tint */
+    if (e.glass) tinted.a = std::min(tinted.a, 80);
     if (e.kind == "reflection_probe") return;   /* marker is Filament-only */
     if (e.kind == "light_probe_volume" || e.kind == "fog_volume" || e.kind == "trail3d") return;
     if (g_useVk) { glb::vk_entity(tinted, s); return; }
@@ -3266,6 +3269,7 @@ extern "C" void engine_r3d_end(int or_, int og, int ob) {
     using namespace r3d;
     if (!C.valid || !g.backDC) { g_viewSlot = -1; return; }
     if (g_useFilament) {
+        fil_glass_shards();
         fil_particles();
         if (or_ >= 0) fil_outline(or_, og, ob);
         /* Drop the panel clip too. Leaving the region selected makes the next

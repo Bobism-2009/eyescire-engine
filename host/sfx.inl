@@ -395,26 +395,38 @@ static int sfx_start(const std::string& resolved, float x, float y, float z,
     return sfx_start_idx(resolved, x, y, z, range, loop, spatial, follow, entity) >= 0 ? 1 : 0;
 }
 
-/* Sound made by the engine (weather): 16-bit stereo samples kept under a
-   name that is not a file. The slot that plays it, or -1. */
+/* Sound made by the engine (weather, glass): 16-bit stereo samples kept
+   under a name that is not a file. */
+static void sfx_pcm_cache(const std::string& key, const std::vector<int16_t>& stereo, int rate) {
+    if (g_pcmCache.count(key)) return;
+    auto clip = std::make_unique<PcmClip>();
+    clip->fmt.assign(sizeof(WAVEFORMATEX), 0);
+    WAVEFORMATEX* wf = (WAVEFORMATEX*)clip->fmt.data();
+    wf->wFormatTag = WAVE_FORMAT_PCM;
+    wf->nChannels = 2;
+    wf->nSamplesPerSec = (DWORD)rate;
+    wf->wBitsPerSample = 16;
+    wf->nBlockAlign = 4;
+    wf->nAvgBytesPerSec = (DWORD)rate * 4;
+    clip->pcm.resize(stereo.size() * 2);
+    std::memcpy(clip->pcm.data(), stereo.data(), clip->pcm.size());
+    g_pcmCache[key] = std::move(clip);
+}
+
+/* Plays it everywhere at once. The slot that plays it, or -1. */
 static int sfx_play_pcm(const std::string& key, const std::vector<int16_t>& stereo, int rate,
                         int loop, float gain) {
     if (!sfx_engine_ok() || stereo.size() < 4) return -1;
-    if (!g_pcmCache.count(key)) {
-        auto clip = std::make_unique<PcmClip>();
-        clip->fmt.assign(sizeof(WAVEFORMATEX), 0);
-        WAVEFORMATEX* wf = (WAVEFORMATEX*)clip->fmt.data();
-        wf->wFormatTag = WAVE_FORMAT_PCM;
-        wf->nChannels = 2;
-        wf->nSamplesPerSec = (DWORD)rate;
-        wf->wBitsPerSample = 16;
-        wf->nBlockAlign = 4;
-        wf->nAvgBytesPerSec = (DWORD)rate * 4;
-        clip->pcm.resize(stereo.size() * 2);
-        std::memcpy(clip->pcm.data(), stereo.data(), clip->pcm.size());
-        g_pcmCache[key] = std::move(clip);
-    }
+    sfx_pcm_cache(key, stereo, rate);
     return sfx_start_idx(key, 0, 0, 0, 800, loop, 0, 0, -1, gain);
+}
+
+/* The same, heard from scene point x, y, z (px) out to range px. */
+static int sfx_play_pcm_at(const std::string& key, const std::vector<int16_t>& stereo, int rate,
+                           float x, float y, float z, int range, float gain) {
+    if (!sfx_engine_ok() || stereo.size() < 4) return -1;
+    sfx_pcm_cache(key, stereo, rate);
+    return sfx_start_idx(key, x, y, z, range, 0, 1, 0, -1, gain);
 }
 
 /* Whether slot idx is still playing key. */
@@ -557,6 +569,7 @@ extern "C" int engine_sfx_preview_on() { return 0; }
 extern "C" int engine_sfx_play_at(const char*, float, float, float) { return 0; }
 extern "C" void engine_sfx_set_live(int) {}
 static int sfx_play_pcm(const std::string&, const std::vector<int16_t>&, int, int, float) { return -1; }
+static int sfx_play_pcm_at(const std::string&, const std::vector<int16_t>&, int, float, float, float, int, float) { return -1; }
 static bool sfx_slot_is(int, const std::string&) { return false; }
 static void sfx_slot_gain(int, float) {}
 static void sfx_slot_stop(int) {}

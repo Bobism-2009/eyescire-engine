@@ -99,6 +99,12 @@ struct JoltWorld {
 };
 
 static JoltWorld g_jolt;
+
+/* glass.inl: breakable glass hooks */
+static bool glass_wants_body(const Entity& e);
+static void glass_jolt_begin();
+static void glass_jolt_after(float dt);
+static void glass_jolt_end();
 static bool g_joltTypes = false;
 /* The first frames after Play often include a shader-compile hitch. Those
    must not fast-forward the pile, or every launch settles differently. */
@@ -308,8 +314,10 @@ static void jolt_create_body(int slot) {
     ShapeRefC shape = jolt_make_shape(e, ppm);
     if (shape == nullptr) return;
 
-    EMotionType motion = jolt_motion(e.bodyType);
-    ObjectLayer layer = jolt_layer(e.bodyType);
+    /* breakable glass without a rigidbody of its own stands still */
+    int type = e.hasBody ? e.bodyType : 0;
+    EMotionType motion = jolt_motion(type);
+    ObjectLayer layer = jolt_layer(type);
     Quat rot = scene_orient_to_jolt(e.rotX, e.rotY, e.rotDeg);
 
     BodyCreationSettings settings(shape, scene_to_jolt(cx, cy, cz, ppm), rot, motion, layer);
@@ -352,7 +360,7 @@ static void jolt_rebuild_body(int slot) {
     if (!g_jolt.system || !active_slot(slot)) return;
     Entity& e = g.entities[slot];
     jolt_destroy_body(e);
-    if (e.active && e.hasBody) jolt_create_body(slot);
+    if (e.active && (e.hasBody || glass_wants_body(e))) jolt_create_body(slot);
 }
 
 static void jolt_begin() {
@@ -382,7 +390,7 @@ static void jolt_begin() {
     for (int s = 0; s < (int)g.entities.size(); ++s) {
         g.entities[s].joltBody = kJoltInvalid;
         g.entities[s].body = nullptr;
-        if (g.entities[s].active && g.entities[s].hasBody)
+        if (g.entities[s].active && (g.entities[s].hasBody || glass_wants_body(g.entities[s])))
             jolt_create_body(s);
     }
     /* Terrains: always solid ground. */
@@ -409,6 +417,7 @@ static void jolt_begin() {
             }
         }
     }
+    glass_jolt_begin();
     g_jolt.system->OptimizeBroadPhase();
     g_jolt.inited = true;
     g_joltHold = 2;
@@ -416,6 +425,7 @@ static void jolt_begin() {
 
 static void jolt_end() {
     if (!g_jolt.system) return;
+    glass_jolt_end();
     BodyInterface& bi = g_jolt.system->GetBodyInterface();
     if (g_forestBody != kJoltInvalid) {
         BodyID fid(g_forestBody);
@@ -578,6 +588,7 @@ static void jolt_step(float dt) {
         g_jolt.system->Update(h, 1, g_jolt.temp, g_jolt.jobs);
     }
     jolt_water_events(h * steps);
+    glass_jolt_after(h * steps);
 
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;

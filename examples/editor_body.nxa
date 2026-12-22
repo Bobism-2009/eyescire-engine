@@ -6052,6 +6052,73 @@ fn insp_water(s: int, x: int, yy: int, w: int): int {
     return yy;
 }
 
+/* One glass setting as a slider; undo is saved when a drag starts. */
+fn insp_glass_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int, lo: int, hi: int, def: int, unit: string): int {
+    let v: int = ent_glass_get(s, which);
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = insp_plain_row(id, label, x, yy, w, v, lo, hi, def, unit);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_glass_set(s, which, nv);
+    }
+    return yy + 34;
+}
+
+/* Inspector > Glass: see-through glass, and whether a cube of it breaks. */
+fn insp_glass(s: int, x: int, yy: int, w: int): int {
+    let half: int = (w - 8) / 2;
+    let on: int = ent_glass(s);
+    let gk: string = "secondary";
+    if (on == 1) gk = "primary";
+    if (ui_button_kind(rect(x, yy, half, 26), "Glass", gk) == 1) {
+        undo_save_modify(s);
+        ent_set_glass(s, 1 - on);
+        on = 1 - on;
+    }
+    let cube: int = 0;
+    if (ent_kind(s) == "cube") cube = 1;
+    let brk: int = ent_glass_breakable(s);
+    if (cube == 1 && on == 1) {
+        let bk: string = "secondary";
+        if (brk == 1) bk = "primary";
+        if (ui_button_kind(rect(x + half + 8, yy, half, 26), "Breakable", bk) == 1) {
+            undo_save_modify(s);
+            ent_set_glass_breakable(s, 1 - brk);
+            brk = 1 - brk;
+        }
+    }
+    yy = yy + 34;
+    if (on == 0) {
+        th_font(11);
+        draw_text(x, yy - 4, "See-through, bends what is behind it. Filament.", col_text_dim());
+        th_font(14);
+        return yy + 16;
+    }
+    yy = insp_glass_row(s, 1, "insp_gl_frost", "Frost", x, yy, w, 0, 100, 0, "");
+    yy = insp_glass_row(s, 2, "insp_gl_bend", "Bend", x, yy, w, 0, 100, 40, "");
+    yy = insp_glass_row(s, 3, "insp_gl_tint", "Tint", x, yy, w, 0, 100, 30, "");
+    th_font(11);
+    draw_text(x, yy - 4, "The object's color tints it. Rain beads on it outdoors.", col_text_dim());
+    th_font(14);
+    yy = yy + 16;
+    if (cube == 1 && brk == 1) {
+        yy = insp_glass_row(s, 5, "insp_gl_str", "Strength", x, yy, w, 0, 100, 50, "");
+        yy = insp_glass_row(s, 6, "insp_gl_shards", "Shards", x, yy, w, 0, 100, 50, "");
+        yy = insp_glass_row(s, 7, "insp_gl_stay", "Pieces stay", x, yy, w, 2, 120, 12, " s");
+        th_font(11);
+        draw_text(x, yy - 4, "Cracks, then shatters from hard hits while playing.", col_text_dim());
+        draw_text(x, yy + 10, "Its thinnest side is the thickness. 120 s = forever.", col_text_dim());
+        th_font(14);
+        yy = yy + 30;
+    } else if (cube == 0) {
+        th_font(11);
+        draw_text(x, yy - 4, "Only a cube of glass can break.", col_text_dim());
+        th_font(14);
+        yy = yy + 16;
+    }
+    return yy;
+}
+
 fn insp_glow(s: int, x: int, yy: int, w: int): int {
     th_font(11);
     draw_text(x, yy, "Filament only. Past 1x it feeds bloom (Settings > Graphics).", col_text_dim());
@@ -9182,6 +9249,11 @@ fn inspector_draw_one(s: int) {
         yy = insp_module(x, yy, w, "glow", "Glow");
         if (insp_mod_open == 1) {
             yy = insp_glow(s, x, yy, w);
+            yy = yy + 8;
+        }
+        yy = insp_module(x, yy, w, "glass", "Glass");
+        if (insp_mod_open == 1) {
+            yy = insp_glass(s, x, yy, w);
             yy = yy + 8;
         }
         if (scatter_surface_kind(s) == 1) {

@@ -732,6 +732,83 @@ static void fil_gi_save(std::vector<std::pair<int, GiSavedBake>>& out) {
     }
 }
 
+/* Glass: the shape with the glass material. A cube is a pane (its
+   thinnest side is the thickness), with a matrix taking world points onto
+   its crack map. */
+static void fil_glass(const Entity& e, int slot, int kind, const float* shape, const Model* model) {
+    if (!p_fb_glass) return;
+    float p[21] = {};
+    p[0] = e.glassFrost / 100.f;
+    p[1] = e.glassBend / 100.f;
+    p[2] = e.glassTint / 100.f;
+    float th = std::min({ (float)e.w, (float)e.h, (float)depth_of(e) }) * kUnit;
+    const uint8_t* crack = nullptr;
+    int cn = 0;
+    GlassFrame f;
+    if (e.kind == "cube" && glass_frame(e, f)) {
+        th = 2.f * f.h[2] * kUnit;
+        float c[3] = { f.c[0] * kUnit, f.c[1] * kUnit, f.c[2] * kUnit };
+        for (int r = 0; r < 3; ++r) {
+            float sc = 1.f / (2.f * f.h[r] * kUnit);
+            float row[3] = { f.ax[r][0] * sc, f.ax[r][1] * sc, f.ax[r][2] * sc };
+            for (int k = 0; k < 3; ++k) p[4 + k * 4 + r] = row[k];
+            p[4 + 12 + r] = -(row[0] * c[0] + row[1] * c[1] + row[2] * c[2]) + (r < 2 ? 0.5f : 0.f);
+        }
+        p[4 + 15] = 1.f;
+        crack = glass_crack_rgb(slot, &cn);
+        p[20] = crack ? 1.f : 0.f;
+    }
+    p[3] = th;
+    if (kind == 5 && model) {
+        const FilModelCpu& cpu = fil_model_cpu(*model);
+        if (cpu.pos.empty()) return;
+        p_fb_glass(e.id, 5, cpu.pos.data(), cpu.nrm.data(), (int)cpu.pos.size() / 3, shape, e.r, e.g, e.b,
+                   p, 21, crack, cn, (unsigned)e.glassRev);
+        return;
+    }
+    if (kind == 4) {
+        CapsuleLocal cap = capsule_local((float)e.w, (float)e.h);
+        std::vector<float> pos, nrm;
+        capsule_emit(cap, 1, 1, 1, [&](float px, float py, float pz, float nx, float ny, float nz) {
+            float n2 = nx * nx + ny * ny + nz * nz;
+            float inv = n2 > 1e-8f ? 1.0f / std::sqrt(n2) : 0;
+            pos.push_back(px); pos.push_back(py); pos.push_back(pz);
+            nrm.push_back(nx * inv); nrm.push_back(ny * inv); nrm.push_back(nz * inv);
+        });
+        if (pos.size() >= 9)
+            p_fb_glass(e.id, 0, pos.data(), nrm.data(), (int)pos.size() / 3, shape, e.r, e.g, e.b,
+                       p, 21, nullptr, 0, 0);
+        return;
+    }
+    p_fb_glass(e.id, kind, nullptr, nullptr, 0, shape, e.r, e.g, e.b, p, 21, crack, cn, (unsigned)e.glassRev);
+}
+
+/* The pieces of broken glass, with the look of the pane each came from. */
+static void fil_glass_shards() {
+    if (!p_fb_glass) return;
+    std::vector<int> srcs;
+    glass_shard_sources(srcs);
+    float ppm = g.pixelsPerMeter < 1.f ? 50.f : g.pixelsPerMeter;
+    std::vector<float> pos, nrm;
+    for (int src : srcs) {
+        pos.clear(); nrm.clear();
+        glass_shard_tris(src, ppm * kUnit, pos, nrm);
+        if (pos.size() < 9) continue;
+        float p[21] = {};
+        int r = 235, gg = 240, b = 238;
+        p[1] = 0.4f; p[2] = 0.3f;
+        if (src >= 0) {
+            const Entity& e = g.entities[src];
+            p[0] = e.glassFrost / 100.f; p[1] = e.glassBend / 100.f; p[2] = e.glassTint / 100.f;
+            r = e.r; gg = e.g; b = e.b;
+        }
+        p[3] = 0.01f;
+        float id[16];
+        fil_ident(id);
+        p_fb_glass(-1, 0, pos.data(), nrm.data(), (int)pos.size() / 3, id, r, gg, b, p, 21, nullptr, 0, 0);
+    }
+}
+
 static void water_waves_send(const Entity& e);   /* water_waves.inl */
 
 static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, int ob) {
@@ -838,6 +915,11 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
             return;
         }
     }
+    if (!outline && e.glass && e.kind != "water" && e.kind != "mirror") {
+        if (!e.glassBroken) fil_glass(e, slot, kind, shape, model);
+        return;
+    }
+    if (outline && e.glassBroken) return;
     if (!outline) fil_scatter(e);
     const MapImg* baseM = nullptr;
     const MapImg* nrmM = nullptr;
@@ -1361,7 +1443,7 @@ struct RainOcc {
 static RainOcc g_rocc;
 
 static bool rocc_kind(const Entity& e) {
-    if (e.isCamera) return false;
+    if (e.isCamera || e.glassBroken) return false;
     return e.kind == "cube" || e.kind == "sphere" || e.kind == "cylinder" || e.kind == "capsule"
         || e.kind == "model" || e.kind == "terrain";
 }
@@ -1542,6 +1624,7 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
                C.up.x, C.up.y, C.up.z, (float)fov, aspect, w, h, br, bg, bb,
                g_aa, g_shadows, g_fog, g_fogR, g_fogG, g_fogB, dist);
     env_weather_view();
+    glass_note_eye(C.eye.x / kUnit, -C.eye.y / kUnit, -C.eye.z / kUnit);
     fil_post();
     fil_shadows();
     fil_probe();

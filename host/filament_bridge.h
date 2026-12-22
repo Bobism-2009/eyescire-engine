@@ -286,6 +286,19 @@ FB_API int fb_gi_progress(int id);
 FB_API void fb_gi_dirty(int id, const float lo[3], const float hi[3], float reach);
 FB_API void fb_gi_show(int id);
 
+/* Glass for this frame. kind 1..3 draws the unit box, sphere or cylinder
+   with xform; 5 a model's triangles (pos/nrm, cached by the pos pointer);
+   0 world triangles given here (shards). rgb tints it (sRGB 0..255).
+   p (21 floats): 0 frost 0..1, 1 bend 0..1, 2 tint amount 0..1,
+   3 thickness (m), 4..19 a column-major matrix taking world points to the
+   crack map (x, y 0..1 across the pane, z along its normal; all zero for
+   a shape that is not a pane), 20 crack map on (0/1). crack: cn x cn RGB
+   (r crack lines, g crushed patch, b facet angle), sent again when rev
+   changes; id names the object it belongs to. Glass casts no shadow. */
+FB_API void fb_glass(int id, int kind, const float* pos, const float* nrm, int count, const float xform[16],
+                     int r, int g, int b, const float* p, int np,
+                     const unsigned char* crack, int cn, unsigned rev);
+
 #ifdef __cplusplus
 }
 #endif
