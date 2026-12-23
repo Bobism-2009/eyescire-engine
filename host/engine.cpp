@@ -370,6 +370,22 @@ struct Entity {
     int         navAuto      = 1;
     std::string navRoute;
     std::string navFollow;
+    /* Senses (senses.inl): sight and hearing for an object while playing.
+       senseView is the view cone (degrees), senseRange how far it sees
+       (cm), senseHear how well it hears (% of normal), senseReact what it
+       does by itself (0 nothing / events only, 1 chase, 2 flee),
+       senseNotice how long a target must be in view before it is sure
+       (ms), senseSearch how long it looks for a lost target (s).
+       senseWatch: names (comma separated) of what it watches for; a name
+       also matches names that start with it. Scene fields 210..217. */
+    int         senseOn      = 0;
+    int         senseView    = 110;
+    int         senseRange   = 1500;
+    int         senseHear    = 100;
+    int         senseReact   = 0;
+    int         senseNotice  = 500;
+    int         senseSearch  = 6;
+    std::string senseWatch   = "Player";
     /* Scatter (Filament): grass and rocks on the top of a cube or cylinder.
        0..100 each. scatterMask is kScatterMask^2 pairs (grass, rock) 0..255,
        rows along +z (into the scene); empty means everywhere. scatterRev
@@ -600,6 +616,10 @@ static int* nav_field(int s, int which, int* lo, int* hi);
 static void nav_step_hook(float dt);
 static void nav_begin_hook();
 static void nav_end_hook();
+static int* sense_field(int s, int which, int* lo, int* hi);
+static void sense_step_hook(float dt);
+static void sense_begin_hook();
+static void sense_end_hook();
 
 /* Scatter paint mask: kScatterMask x kScatterMask cells of (grass, rock). */
 constexpr int kScatterMask = 128;
@@ -6822,6 +6842,7 @@ extern "C" int   engine_physics_active() {
 extern "C" void engine_physics_begin() {
     engine_physics_end();
     nav_begin_hook();
+    sense_begin_hook();
     if (g.render3d) {
         /* Real 3D rigid bodies via Jolt — no Box2D / mesh_hold. */
         jolt_begin();
@@ -7127,6 +7148,7 @@ extern "C" void engine_physics_step(double dt) {
     env_step(step);
     tween_step(step);
     nav_step_hook(joltDt);
+    sense_step_hook(joltDt);
 
     if (jolt_active()) {
         jolt_step(joltDt);
@@ -7163,6 +7185,7 @@ extern "C" void engine_physics_step(double dt) {
 
 extern "C" void engine_physics_end() {
     nav_end_hook();
+    sense_end_hook();
     if (jolt_active()) jolt_end();
     if (g.physWorld) {
         delete g.physWorld;   /* frees all bodies/fixtures */
@@ -7927,7 +7950,10 @@ extern "C" int engine_scene_save(const char* path) {
           << e.navSlope << "|" << e.navShow << "|" << e.navLive << "|" << e.navAgent << "|"
           << e.navSpeed << "|" << e.navTurn << "|" << e.navStop << "|" << e.navAvoid << "|"
           << e.navFace << "|" << e.navRouteMode << "|" << e.navWait << "|" << e.navAuto << "|"
-          << pipe_esc(e.navRoute) << "|" << pipe_esc(e.navFollow) << "\n";
+          << pipe_esc(e.navRoute) << "|" << pipe_esc(e.navFollow) << "|"
+          << e.senseOn << "|" << e.senseView << "|" << e.senseRange << "|" << e.senseHear << "|"
+          << e.senseReact << "|" << e.senseNotice << "|" << e.senseSearch << "|"
+          << pipe_esc(e.senseWatch) << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -8280,6 +8306,12 @@ extern "C" int engine_scene_load(const char* path) {
                     }
                     if (parts.size() > 208) e.navRoute = parts[208];
                     if (parts.size() > 209) e.navFollow = parts[209];
+                    for (int t = 0; t < 7; ++t) {
+                        int lo = 0, hi = 0;
+                        int* f = sense_field(si, t, &lo, &hi);
+                        if (f) ival(210 + t, *f, lo, hi);
+                    }
+                    if (parts.size() > 217) e.senseWatch = parts[217];
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -14346,4 +14378,5 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "glass.inl"
 #include "render3d.inl"
 #include "nav.inl"
+#include "senses.inl"
 #include "mcp_bridge.inl"

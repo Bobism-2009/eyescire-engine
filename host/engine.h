@@ -1097,6 +1097,24 @@ EYESCIRE_API void  engine_nav_draw(int playing);
 EYESCIRE_API int   engine_nav2d_runs(int slot);
 EYESCIRE_API int   engine_nav2d_run(int i, int which);
 EYESCIRE_API float engine_nav_agent_path(int slot, int i, int which);
+/* Senses (sight and hearing). which: 0 on, 1 view angle deg, 2 sight range cm,
+   3 hearing %, 4 reaction (0 events only, 1 chase, 2 flee), 5 notice ms,
+   6 search seconds. Watch: names, comma separated (a name also matches names
+   starting with it). */
+EYESCIRE_API int   engine_entity_sense(int slot, int which);
+EYESCIRE_API void  engine_entity_set_sense(int slot, int which, int v);
+EYESCIRE_API const char* engine_entity_sense_watch(int slot);
+EYESCIRE_API void  engine_entity_set_sense_watch(int slot, const char* names);
+/* While playing: state 0 calm, 1 suspicious, 2 alert, 3 searching. */
+EYESCIRE_API int   engine_sense_state(int slot);
+EYESCIRE_API int   engine_sense_sees(int slot);
+EYESCIRE_API int   engine_sense_awareness(int slot);
+EYESCIRE_API int   engine_sense_target(int slot);
+EYESCIRE_API float engine_sense_last(int slot, int axis);
+/* 1 seen, 2 lost, 3 heard; 0 when nothing new. */
+EYESCIRE_API int   engine_sense_take_event(int slot);
+EYESCIRE_API void  engine_make_noise(float x, float y, float z, float radius_m);
+EYESCIRE_API void  engine_sense_draw(void);
 /* Size a Nav Area to hold everything solid; the solid point under a pixel of
    the 3D view (read with engine_nav_point). */
 EYESCIRE_API int   engine_nav_fit(int slot);

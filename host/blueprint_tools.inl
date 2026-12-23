@@ -367,6 +367,9 @@ const BpTypeInfo kBpTypes[] = {
     { BP_NAVSTOP, "stop_moving", "navigation", "Stops an entity walking." },
     { BP_WANDER, "wander", "navigation", "Walks an entity to a random reachable spot within 'radius m' meters of where it stands." },
     { BP_NAVSTATUS, "nav_status", "navigation", "Whether an entity is walking or has arrived, and how far it still has to go (scene px)." },
+    { BP_SENSEEV, "on_sense", "events", "Runs 'seen' when this entity (with Senses on) becomes sure it sees what it watches for, 'lost' when it loses sight of it, 'heard' when it hears a noise; 'who' is what it noticed." },
+    { BP_SENSES, "senses", "navigation", "What an entity's senses report: can see, state (0 calm, 1 suspicious, 2 alert, 3 searching), target, awareness (0..1)." },
+    { BP_NOISE, "make_noise", "navigation", "Makes a noise at x, y, z that objects with Senses hear within 'radius m' meters (less through walls)." },
 };
 const int kBpTypeCount = (int)(sizeof(kBpTypes) / sizeof(kBpTypes[0]));
 
@@ -925,7 +928,7 @@ struct BpIssue {
     std::string msg;
 };
 
-bool is_event_kind(int k) { return k == BP_KEYEVENT || k == BP_EVERY || k == BP_COLLIDE || k == BP_ARRIVED; }
+bool is_event_kind(int k) { return k == BP_KEYEVENT || k == BP_EVERY || k == BP_COLLIDE || k == BP_ARRIVED || k == BP_SENSEEV; }
 
 bool has_exec_in(const BpNode& n) {
     PinInfo p = pin_info(n, 0);

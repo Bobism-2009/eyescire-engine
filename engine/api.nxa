@@ -473,6 +473,18 @@ extern "C" void   engine_nav_draw(int);
 extern "C" int    engine_nav2d_runs(int);
 extern "C" int    engine_nav2d_run(int, int);
 extern "C" float  engine_nav_agent_path(int, int, int);
+extern "C" int    engine_entity_sense(int, int);
+extern "C" void   engine_entity_set_sense(int, int, int);
+extern "C" const char* engine_entity_sense_watch(int);
+extern "C" void   engine_entity_set_sense_watch(int, const char*);
+extern "C" int    engine_sense_state(int);
+extern "C" int    engine_sense_sees(int);
+extern "C" int    engine_sense_awareness(int);
+extern "C" int    engine_sense_target(int);
+extern "C" float  engine_sense_last(int, int);
+extern "C" int    engine_sense_take_event(int);
+extern "C" void   engine_make_noise(float, float, float, float);
+extern "C" void   engine_sense_draw();
 extern "C" int    engine_nav_fit(int);
 extern "C" int    engine_nav_screen_point(int, int);
 extern "C" int    engine_nav_wander(int, float);
@@ -2014,6 +2026,29 @@ fn nav_draw(playing: int) { inline_cpp! { engine_nav_draw(playing); } }
 fn nav2d_runs(slot: int): int { let r: int = 0; inline_cpp! { r = engine_nav2d_runs(slot); } return r; }
 fn nav2d_run(i: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_nav2d_run(i, which); } return r; }
 fn nav_agent_path(slot: int, i: int, which: int): float { let r: float = 0.0; inline_cpp! { r = engine_nav_agent_path(slot, i, which); } return r; }
+/* ---- Senses: sight and hearing ----
+   which: 0 on, 1 view angle deg, 2 sight range cm, 3 hearing % (100 normal),
+   4 reaction (0 events only, 1 chase, 2 flee), 5 notice ms, 6 search seconds. */
+fn ent_sense(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_sense(slot, which); } return r; }
+fn ent_set_sense(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_sense(slot, which, v); } }
+/* Names it watches for, comma separated ("Player" also matches "Player 2"). */
+fn ent_sense_watch(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_sense_watch(slot); } return s; }
+fn ent_set_sense_watch(slot: int, names: string) { inline_cpp! { engine_entity_set_sense_watch(slot, names.c_str()); } }
+/* 0 calm, 1 suspicious, 2 alert (sees its target), 3 searching. */
+fn sense_state(slot: int): int { let r: int = 0; inline_cpp! { r = engine_sense_state(slot); } return r; }
+fn sense_can_see(slot: int): int { let r: int = 0; inline_cpp! { r = engine_sense_sees(slot); } return r; }
+/* 0..100: how sure it is that it saw something. */
+fn sense_awareness(slot: int): int { let r: int = 0; inline_cpp! { r = engine_sense_awareness(slot); } return r; }
+/* What it sees or last noticed (slot), or -1. */
+fn sense_target(slot: int): int { let r: int = 0; inline_cpp! { r = engine_sense_target(slot); } return r; }
+fn sense_last_x(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_sense_last(slot, 0); } return r; }
+fn sense_last_y(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_sense_last(slot, 1); } return r; }
+fn sense_last_z(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_sense_last(slot, 2); } return r; }
+/* 1 seen, 2 lost, 3 heard; 0 when nothing new. Each event is read once. */
+fn sense_take_event(slot: int): int { let r: int = 0; inline_cpp! { r = engine_sense_take_event(slot); } return r; }
+/* A noise at a point, heard within radius_m meters (2D: x, y; z ignored). */
+fn make_noise(x: float, y: float, z: float, radius_m: float) { inline_cpp! { engine_make_noise(x, y, z, radius_m); } }
+fn sense_draw() { inline_cpp! { engine_sense_draw(); } }
 /* Size a Nav Area to hold everything solid in the scene. */
 fn nav_fit(slot: int): int { let r: int = 0; inline_cpp! { r = engine_nav_fit(slot); } return r; }
 /* The solid point under a pixel of the 3D view; read it with nav_point_x/y/z. */

@@ -6408,6 +6408,156 @@ fn insp_nav_agent(s: int, x: int, yy: int, w: int): int {
     return yy + 4;
 }
 
+/* ---- Senses: sight and hearing ---- */
+
+fn sense_state_text(st: int): string {
+    if (st == 1) return "Suspicious";
+    if (st == 2) return "Alert: sees its target";
+    if (st == 3) return "Searching";
+    return "Calm";
+}
+
+/* One senses slider; shown value = stored / scale (sight range is stored
+   in cm and shown in meters). Undo is saved when a drag starts. */
+fn insp_sense_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int,
+                  lo: int, hi: int, def: int, scale: int, unit: string): int {
+    draw_text(x, th_text_y(yy, 28), label, col_text_main());
+    let tx: int = x + 92;
+    let tw: int = w - 92 - 64;
+    if (tw < 40) tw = 40;
+    let v: int = ent_sense(s, which) / scale;
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = ui_hslider(id, tx, yy, tw, v, lo, hi, def, 1);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_set_sense(s, which, nv * scale);
+        v = ent_sense(s, which) / scale;
+    }
+    draw_text_right(x + w - 60, yy, 60, 28, "" + v + unit, col_text_dim());
+    return yy + 34;
+}
+
+fn insp_senses(s: int, x: int, yy: int, w: int): int {
+    if (ent_sense(s, 0) == 0) {
+        if (ui_button_kind(rect(x, yy, w, 26), "Give it senses (sight and hearing)", "secondary") == 1) {
+            undo_save_modify(s);
+            ent_set_sense(s, 0, 1);
+        }
+        yy = yy + 32;
+        yy = nav_hint(x, yy, "Sees what it watches for inside a view");
+        yy = nav_hint(x, yy, "cone, unless a wall is in the way, and");
+        yy = nav_hint(x, yy, "hears footsteps, sounds and noises.");
+        return yy + 4;
+    }
+    if (ui_button(rect(x + w - 110, yy, 110, 22), "Remove") == 1) {
+        undo_save_modify(s);
+        ent_set_sense(s, 0, 0);
+        return yy + 28;
+    }
+    if (viewport_mode == "play") {
+        th_font(12);
+        let st: int = sense_state(s);
+        let c: Color = rgb(120, 220, 140);
+        if (st == 1) c = rgb(240, 200, 90);
+        if (st == 2) c = rgb(250, 110, 90);
+        if (st == 3) c = rgb(110, 180, 250);
+        draw_text(x, yy + 3, sense_state_text(st) + "  (" + sense_awareness(s) + "%)", c);
+        th_font(14);
+    }
+    yy = yy + 30;
+
+    chrome_field_label(x, yy, "Watch for (names, comma separated)");
+    let wcur: string = ent_sense_watch(s);
+    let nw: string = ui_field("sense_watch", rect(x, yy + 16, w, 24), wcur);
+    if (nw != wcur) {
+        undo_save_modify(s);
+        ent_set_sense_watch(s, nw);
+    }
+    yy = yy + 48;
+    yy = insp_sense_row(s, 1, "sense_view", "View angle", x, yy, w, 10, 360, 110, 1, " deg");
+    yy = insp_sense_row(s, 2, "sense_range", "Sight range", x, yy, w, 1, 100, 15, 100, " m");
+    yy = insp_sense_row(s, 3, "sense_hear", "Hearing", x, yy, w, 0, 400, 100, 1, "%");
+    yy = insp_sense_row(s, 5, "sense_notice", "Notice time", x, yy, w, 0, 5000, 500, 1, " ms");
+    yy = insp_sense_row(s, 6, "sense_search", "Search time", x, yy, w, 0, 60, 6, 1, " s");
+
+    /* what it does about it */
+    draw_text(x, th_text_y(yy, 26), "Reaction", col_text_main());
+    let react: int = ent_sense(s, 4);
+    let bx: int = x + 70;
+    let bw: int = (w - 70 - 8) / 3;
+    let k: int = 0;
+    while (k < 3) {
+        let lab: string = "Nothing";
+        if (k == 1) lab = "Chase";
+        if (k == 2) lab = "Flee";
+        let kind: string = "secondary";
+        if (react == k) kind = "primary";
+        if (ui_button_kind(rect(bx + k * (bw + 4), yy, bw, 26), lab, kind) == 1 && react != k) {
+            undo_save_modify(s);
+            ent_set_sense(s, 4, k);
+        }
+        k = k + 1;
+    }
+    yy = yy + 34;
+    if (react == 0) {
+        yy = nav_hint(x, yy, "Only tells scripts and blueprints:");
+        yy = nav_hint(x, yy, "On Sense (seen, lost, heard).");
+    } else if (react == 1) {
+        yy = nav_hint(x, yy, "Goes after what it sees; where it lost");
+        yy = nav_hint(x, yy, "it or heard something, it looks round,");
+        yy = nav_hint(x, yy, "then goes back to what it was doing.");
+    } else {
+        yy = nav_hint(x, yy, "Runs from what it sees or hears, then");
+        yy = nav_hint(x, yy, "goes back to what it was doing.");
+    }
+    if (react != 0) yy = nav_hint(x, yy, "Walks as a nav agent: needs a Nav Area.");
+    yy = nav_hint(x, yy, "Cone: sight. Circle: hears footsteps.");
+    return yy + 4;
+}
+
+/* 2D: the view cone and hearing circle of selected objects with senses. */
+fn sense_draw2d(i: int) {
+    let ppm: float = phys_ppm();
+    let cx: float = ent_x(i) + ent_w(i) / 2;
+    let cy: float = ent_y(i) + ent_h(i) / 2;
+    let face: float = ent_rot(i);
+    let view: float = ent_sense(i, 1);
+    let range: float = ent_sense(i, 2) * 0.01 * ppm;
+    let half: float = view / 2.0;
+    let sx: int = world_to_screen_x(cx);
+    let sy: int = world_to_screen_y(cy);
+    let segs: int = ent_sense(i, 1) / 6;
+    if (segs < 8) segs = 8;
+    let lx: int = 0;
+    let ly: int = 0;
+    let k: int = 0;
+    while (k <= segs) {
+        let a: float = face - half + view * k / segs;
+        let px: int = world_to_screen_x(cx + m3_cos(a) * range);
+        let py: int = world_to_screen_y(cy + m3_sin(a) * range);
+        if (k > 0) eng_line(lx, ly, px, py, 255, 200, 70);
+        if ((k == 0 || k == segs) && ent_sense(i, 1) < 360) eng_line(sx, sy, px, py, 255, 200, 70);
+        lx = px;
+        ly = py;
+        k = k + 1;
+    }
+    let hr: float = 5.6 * ppm * ent_sense(i, 3) / 100.0;
+    if (hr > 1.0) {
+        lx = world_to_screen_x(cx + hr);
+        ly = sy;
+        k = 1;
+        while (k <= 48) {
+            let a: float = k * 7.5;
+            let px: int = world_to_screen_x(cx + m3_cos(a) * hr);
+            let py: int = world_to_screen_y(cy + m3_sin(a) * hr);
+            eng_line(lx, ly, px, py, 120, 190, 255);
+            lx = px;
+            ly = py;
+            k = k + 1;
+        }
+    }
+}
+
 /* How many names are in the agent's route. */
 fn nav_route_count(s: int): int {
     let r: string = ent_nav_route(s);
@@ -6470,6 +6620,7 @@ fn viewport_draw_nav2d() {
             if (ent_selected(i) == 1) c = col_accent();
             waypoint_marker(world_to_screen_x(ent_x(i)), world_to_screen_y(ent_y(i)), c, ent_name(i));
         }
+        if (ent_sense(i, 0) == 1 && ent_selected(i) == 1 && viewport_mode != "play") sense_draw2d(i);
         if (ent_nav_agent(i) == 1 && viewport_mode == "play") {
             let n: float = nav_agent_path(i, 0, -1);
             let lx: int = world_to_screen_x(ent_x(i) + ent_w(i) / 2);
@@ -9559,6 +9710,11 @@ fn inspector_draw_one(s: int) {
         yy = insp_module(x, yy, w, "navagent", "Navigation");
         if (insp_mod_open == 1) {
             yy = insp_nav_agent(s, x, yy, w);
+            yy = yy + 8;
+        }
+        yy = insp_module(x, yy, w, "senses", "Senses");
+        if (insp_mod_open == 1) {
+            yy = insp_senses(s, x, yy, w);
             yy = yy + 8;
         }
     }
@@ -12861,7 +13017,11 @@ fn view3d_draw_meshes(show_cameras: int) {
     }
     /* navigation: the green walkable area while editing, agents' paths in Play */
     if (viewport_mode == "play") nav_draw(1);
-    else nav_draw(0);
+    else {
+        nav_draw(0);
+        /* senses: the view cone and hearing range of the selected object */
+        sense_draw();
+    }
     if (show_cameras == 0) return;
     /* every camera, not only the one flagged for play: the framed rect,
        lines back to the eye, and a body at the same point as the move gizmo */

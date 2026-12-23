@@ -499,6 +499,14 @@ static std::string entity_to_json(int s, bool full = false) {
         o += buf;
         o += ",\"nav_route\":" + jesc(e.navRoute) + ",\"nav_follow\":" + jesc(e.navFollow);
     }
+    if (full || e.senseOn) {
+        std::snprintf(buf, sizeof(buf),
+            ",\"sense_on\":%d,\"sense_view\":%d,\"sense_range\":%d,\"sense_hearing\":%d,\"sense_reaction\":%d"
+            ",\"sense_notice\":%d,\"sense_search\":%d",
+            e.senseOn, e.senseView, e.senseRange, e.senseHear, e.senseReact, e.senseNotice, e.senseSearch);
+        o += buf;
+        o += ",\"sense_watch\":" + jesc(e.senseWatch);
+    }
 
     if (full || !e.sound.empty()) {
         o += ",\"sound\":" + jesc(e.sound);
@@ -663,6 +671,11 @@ static void apply_entity_props(int s, const std::string& req) {
         if (jget_str(req, "nav_route", sv)) engine_entity_set_nav_route(s, sv.c_str());
         if (jget_str(req, "nav_follow", sv)) engine_entity_set_nav_follow(s, sv.c_str());
         if (jget_int(req, "nav_fit", iv) && iv) engine_nav_fit(s);
+        static const char* senseKeys[] = { "sense_on", "sense_view", "sense_range", "sense_hearing",
+                                           "sense_reaction", "sense_notice", "sense_search" };
+        for (int k = 0; k < 7; ++k)
+            if (jget_int(req, senseKeys[k], iv)) engine_entity_set_sense(s, k, iv);
+        if (jget_str(req, "sense_watch", sv)) engine_entity_set_sense_watch(s, sv.c_str());
     }
     /* "x,z,strength;..." in scene px: splashes on whatever water is there */
     if (jget_str(req, "water_splash_at", sv) && !sv.empty()) {
@@ -1172,8 +1185,29 @@ static std::string handle_request(const std::string& req) {
             std::snprintf(buf, sizeof(buf), "],\"length_px\":%.1f}", len);
             return o + buf;
         }
+        if (action == "noise") {
+            double x = 0, y = 0, z = 0, rad = 10;
+            jget_num(req, "x", x); jget_num(req, "y", y); jget_num(req, "z", z);
+            jget_num(req, "radius", rad);
+            if (!engine_physics_active()) return "{\"ok\":false,\"error\":\"noises are heard only while playing\"}";
+            engine_make_noise((float)x, (float)y, (float)z, (float)rad);
+            return std::string("{\"ok\":true,\"playing\":") + (engine_physics_active() ? "true" : "false") + "}";
+        }
         int s = resolve_slot(req);
         if (s < 0) return "{\"ok\":false,\"error\":\"entity not found\"}";
+        if (action == "senses") {
+            static const char* states[] = { "calm", "suspicious", "alert", "searching" };
+            int st = std::clamp(engine_sense_state(s), 0, 3);
+            int ts = engine_sense_target(s);
+            std::snprintf(buf, sizeof(buf),
+                "{\"ok\":true,\"playing\":%s,\"sense_on\":%d,\"state\":\"%s\",\"can_see\":%s,\"awareness\":%d,"
+                "\"target\":%s,\"last_x\":%.1f,\"last_y\":%.1f,\"last_z\":%.1f}",
+                engine_physics_active() ? "true" : "false", g.entities[s].senseOn, states[st],
+                engine_sense_sees(s) ? "true" : "false", engine_sense_awareness(s),
+                ts >= 0 ? jesc(g.entities[ts].name).c_str() : "null",
+                engine_sense_last(s, 0), engine_sense_last(s, 1), engine_sense_last(s, 2));
+            return buf;
+        }
         if (action == "fit") {
             engine_undo_save_modify(s);
             if (!engine_nav_fit(s)) return "{\"ok\":false,\"error\":\"not a nav_area, or nothing solid in the scene\"}";
