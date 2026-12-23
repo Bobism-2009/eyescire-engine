@@ -46,6 +46,7 @@ host/                       native engine (C++17)
   blueprint.inl             blueprint graph -> Nexa code generator
   blueprint_tools.inl       blueprint undo, clipboard, problem checks, MCP calls
   content_crypt.inl         export encryption (see "Content protection")
+  nav.inl                   navigation: nav area baking, A* paths, agents
   mcp_bridge.inl            localhost JSON bridge for AI agents
   sfx.inl, sky.inl, environ.inl, particles.inl
   engine_linux_2d.inl, platform_linux.h, win32_compat_linux.h,
@@ -616,6 +617,39 @@ the Inspector.
     `glass_strength`, `glass_shards`, `glass_stay`, and `glass_hit` (with
     `hit_x`, `hit_y`, `hit_z`), `glass_break: 1` and `glass_repair: 1`; the
     entity also reports `glass_broken` and `glass_damage`.
+- **Navigation (pathfinding)**, 2D and 3D. Add > Navigation > **Nav Area**:
+  a box; everything solid inside it (Static or Kinematic bodies, terrain,
+  tree trunks, glass) is baked into where an agent can walk, shown in
+  green. In 3D that means floors with enough headroom, stairs no taller
+  than **Step height** and slopes up to **Max slope**; agents keep **Agent
+  radius** away from walls. **Fit to scene** sizes the box over every
+  solid; it rebakes by itself a moment after something moves in the
+  editor, and **Update while playing** rebakes during Play too. Areas are
+  axis-aligned (their rotation is ignored).
+  - **Waypoint** (Add > Navigation): a named spot, dropped on the surface
+    under the mouse.
+  - **Agents:** Inspector > Navigation > **Make it walk** on any object.
+    **Speed**, **Turn speed**, **Stop within**, **Steer round others**
+    (agents slow and sidestep instead of walking into each other),
+    **Face where it walks**, **Follow** (an object's name), **Route**
+    (waypoint names, comma separated; **Add waypoint** makes one and adds
+    it), **Loop** / **Back and forth** / **Once**, **Wait at each** and
+    **Start when Play starts**. Dynamic rigidbodies are steered by velocity
+    (gravity still pulls, and they hop up steps); anything else is placed
+    on the ground. Selected agents show their route; during Play the
+    editor draws every agent's path.
+  - Scripts: `nav_move_to(slot, x, y, z)` (2D: x, y), `nav_follow`,
+    `nav_patrol`, `nav_wander(slot, radius_m)`, `nav_stop`,
+    `nav_status` (0 idle, 1 moving, 2 arrived, 3 as near as it can get,
+    4 no way there), `nav_arrived`, `nav_moving`, `nav_take_event`
+    (1 arrived, 2 failed), `nav_distance_left`, `nav_route_index`;
+    `nav_find_path` with `nav_path_x/y/z`, `nav_nearest_point`,
+    `nav_random_point` and `nav_rebuild`; `ent_set_nav` for the settings.
+    Blueprints: Move To, Follow, Patrol, Wander, Stop Moving, On Arrived
+    and Nav Status (an order in Init with no entity goes to every object
+    using that blueprint). MCP: `eyescire_navigation` (info, rebuild, path,
+    nearest, random, fit, move_to, follow, patrol, wander, stop, status)
+    and `update_entity` with the `nav_*` fields. Not in web exports yet.
 
 ## Scripting
 
@@ -644,8 +678,9 @@ fn script_update() {
     Collision start/end), flow (For Loop, Delay, Do Once, Flip Flop), math
     and logic (Random, Compare, And/Or/Xor, Not, Abs/Sqrt/Round/Sin/...,
     Min/Max/Power/Modulo/Atan2, Clamp, Lerp), text (Join, Number To Text),
-    objects (Find by name, Distance, position/rotation/size, Self), plus
-    comment boxes and reroute points.
+    objects (Find by name, Distance, position/rotation/size, Self),
+    navigation (Move To, Follow, Patrol, Wander, Stop Moving, On Arrived,
+    Nav Status), plus comment boxes and reroute points.
   - **Editing:** Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y), Ctrl+C / X / V, Ctrl+D,
     Ctrl+A, Delete. Drag on empty space to box-select; Ctrl-click adds or
     removes a node. C wraps the selection in a comment, which carries its

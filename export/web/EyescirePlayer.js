@@ -38,7 +38,8 @@
 
   function entIsEmpty(e) {
     if (e.kind && e.kind.indexOf('light_') === 0) return true;   // 3D lights: nothing to draw in 2D
-    return e.kind === 'empty';
+    // navigation helpers: nothing to see in the game
+    return e.kind === 'empty' || e.kind === 'nav_area' || e.kind === 'waypoint';
   }
 
   function entIsCamera(e) {

@@ -479,6 +479,27 @@ static std::string entity_to_json(int s, bool full = false) {
         o += buf;
     }
 
+    if (full || e.kind == "nav_area") {
+        std::snprintf(buf, sizeof(buf),
+            ",\"nav_cell\":%d,\"nav_radius\":%d,\"nav_height\":%d,\"nav_step\":%d,\"nav_slope\":%d"
+            ",\"nav_show\":%d,\"nav_live\":%d",
+            e.navCell, e.navRadius, e.navHeight, e.navStep, e.navSlope, e.navShow, e.navLive);
+        o += buf;
+        if (e.kind == "nav_area") {
+            std::snprintf(buf, sizeof(buf), ",\"nav_walkable_cells\":%d,\"nav_islands\":%d,\"nav_cell_px\":%d",
+                          engine_nav_area_info(s, 0), engine_nav_area_info(s, 1), engine_nav_area_info(s, 4));
+            o += buf;
+        }
+    }
+    if (full || e.navAgent) {
+        std::snprintf(buf, sizeof(buf),
+            ",\"nav_agent\":%d,\"nav_speed\":%d,\"nav_turn\":%d,\"nav_stop\":%d,\"nav_avoid\":%d"
+            ",\"nav_face\":%d,\"nav_route_mode\":%d,\"nav_wait\":%d,\"nav_auto\":%d",
+            e.navAgent, e.navSpeed, e.navTurn, e.navStop, e.navAvoid, e.navFace, e.navRouteMode, e.navWait, e.navAuto);
+        o += buf;
+        o += ",\"nav_route\":" + jesc(e.navRoute) + ",\"nav_follow\":" + jesc(e.navFollow);
+    }
+
     if (full || !e.sound.empty()) {
         o += ",\"sound\":" + jesc(e.sound);
         std::snprintf(buf, sizeof(buf), ",\"sound_loop\":%s,\"sound_range\":%d",
@@ -633,6 +654,16 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "water_splashes", iv)) engine_entity_set_water(s, 17, iv);
     if (jget_int(req, "water_ripples", iv))  engine_entity_set_water(s, 18, iv);
     if (jget_int(req, "water_clear", iv))    engine_entity_set_water(s, 19, iv);
+    {
+        static const char* navKeys[] = { "nav_cell", "nav_radius", "nav_height", "nav_step", "nav_slope", "nav_show",
+                                         "nav_live", "nav_agent", "nav_speed", "nav_turn", "nav_stop", "nav_avoid",
+                                         "nav_face", "nav_route_mode", "nav_wait", "nav_auto" };
+        for (int k = 0; k < 16; ++k)
+            if (jget_int(req, navKeys[k], iv)) engine_entity_set_nav(s, k, iv);
+        if (jget_str(req, "nav_route", sv)) engine_entity_set_nav_route(s, sv.c_str());
+        if (jget_str(req, "nav_follow", sv)) engine_entity_set_nav_follow(s, sv.c_str());
+        if (jget_int(req, "nav_fit", iv) && iv) engine_nav_fit(s);
+    }
     /* "x,z,strength;..." in scene px: splashes on whatever water is there */
     if (jget_str(req, "water_splash_at", sv) && !sv.empty()) {
         size_t p0 = 0;
@@ -1069,6 +1100,104 @@ static std::string handle_request(const std::string& req) {
         }
         o += "]}";
         return o;
+    }
+
+    if (cmd == "navigation") {
+        std::string action = "info";
+        jget_str(req, "action", action);
+        char buf[512];
+        if (action == "info" || action == "rebuild") {
+            if (action == "rebuild") engine_nav_rebuild();
+            std::string o = "{\"ok\":true,\"areas\":[";
+            bool first = true;
+            for (int s = 0; s < (int)g.entities.size(); ++s) {
+                const Entity& a = g.entities[s];
+                if (!a.active || a.kind != "nav_area") continue;
+                std::snprintf(buf, sizeof(buf),
+                    "%s{\"id\":%d,\"name\":%s,\"x\":%d,\"y\":%d,\"z\":%d,\"w\":%d,\"h\":%d,\"depth\":%d,"
+                    "\"walkable_cells\":%d,\"islands\":%d,\"cells_across\":%d,\"cells_deep\":%d,\"cell_px\":%d}",
+                    first ? "" : ",", a.id, jesc(a.name).c_str(), a.x, a.y, a.z, a.w, a.h, a.depth,
+                    engine_nav_area_info(s, 0), engine_nav_area_info(s, 1), engine_nav_area_info(s, 2),
+                    engine_nav_area_info(s, 3), engine_nav_area_info(s, 4));
+                o += buf;
+                first = false;
+            }
+            o += "],\"agents\":[";
+            first = true;
+            for (int s = 0; s < (int)g.entities.size(); ++s) {
+                const Entity& e = g.entities[s];
+                if (!e.active || !e.navAgent) continue;
+                std::snprintf(buf, sizeof(buf), "%s{\"id\":%d,\"name\":%s,\"status\":%d,\"distance_left\":%.1f,\"route_index\":%d}",
+                              first ? "" : ",", e.id, jesc(e.name).c_str(), engine_nav_status(s), engine_nav_remaining(s),
+                              engine_nav_route_index(s));
+                o += buf;
+                first = false;
+            }
+            return o + "]}";
+        }
+        if (action == "path" || action == "nearest" || action == "random") {
+            double x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0, rad = 300;
+            jget_num(req, "x", x0); jget_num(req, "y", y0); jget_num(req, "z", z0);
+            jget_num(req, "to_x", x1); jget_num(req, "to_y", y1); jget_num(req, "to_z", z1);
+            jget_num(req, "radius", rad);
+            if (action == "nearest" || action == "random") {
+                int ok = action == "nearest" ? engine_nav_nearest_point((float)x0, (float)y0, (float)z0)
+                                             : engine_nav_random_point((float)x0, (float)y0, (float)z0, (float)rad);
+                if (!ok) return "{\"ok\":false,\"error\":\"no walkable point there (is it inside a Nav Area?)\"}";
+                std::snprintf(buf, sizeof(buf), "{\"ok\":true,\"x\":%.1f,\"y\":%.1f,\"z\":%.1f}",
+                              engine_nav_point(0), engine_nav_point(1), engine_nav_point(2));
+                return buf;
+            }
+            int n = engine_nav_find_path((float)x0, (float)y0, (float)z0, (float)x1, (float)y1, (float)z1);
+            if (n <= 0) return "{\"ok\":false,\"error\":\"no path (the start must be inside a Nav Area, on walkable ground)\"}";
+            std::string o = "{\"ok\":true,\"points\":[";
+            double len = 0, lx = 0, ly = 0, lz = 0;
+            for (int i = 0; i < n; ++i) {
+                double px = engine_nav_path_point(i, 0), py = engine_nav_path_point(i, 1), pz = engine_nav_path_point(i, 2);
+                if (i) len += std::sqrt((px - lx) * (px - lx) + (pz - lz) * (pz - lz) + (g.render3d ? 0.0 : (py - ly) * (py - ly)));
+                lx = px; ly = py; lz = pz;
+                std::snprintf(buf, sizeof(buf), "%s[%.1f,%.1f,%.1f]", i ? "," : "", px, py, pz);
+                o += buf;
+            }
+            std::snprintf(buf, sizeof(buf), "],\"length_px\":%.1f}", len);
+            return o + buf;
+        }
+        int s = resolve_slot(req);
+        if (s < 0) return "{\"ok\":false,\"error\":\"entity not found\"}";
+        if (action == "fit") {
+            engine_undo_save_modify(s);
+            if (!engine_nav_fit(s)) return "{\"ok\":false,\"error\":\"not a nav_area, or nothing solid in the scene\"}";
+            return "{\"ok\":true,\"entity\":" + entity_to_json(s, true) + "}";
+        }
+        int ok = 1;
+        if (action == "move_to") {
+            double x = 0, y = 0, z = 0;
+            jget_num(req, "to_x", x); jget_num(req, "to_y", y); jget_num(req, "to_z", z);
+            ok = engine_nav_move_to(s, (float)x, (float)y, (float)z);
+        } else if (action == "follow") {
+            std::string t;
+            jget_str(req, "target", t);
+            int ts = engine_entity_find_by_name(t.c_str());
+            if (ts < 0) return "{\"ok\":false,\"error\":\"target not found\"}";
+            ok = engine_nav_follow(s, ts);
+        } else if (action == "patrol") {
+            ok = engine_nav_patrol(s);
+            if (!ok) return "{\"ok\":false,\"error\":\"no route: set nav_route to waypoint names\"}";
+        } else if (action == "wander") {
+            double rad = 8;
+            jget_num(req, "radius", rad);
+            ok = engine_nav_wander(s, (float)rad);
+        } else if (action == "stop") {
+            engine_nav_stop(s);
+        } else if (action != "status") {
+            return "{\"ok\":false,\"error\":\"unknown action\"}";
+        }
+        const Entity& e = g.entities[s];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":%s,\"playing\":%s,\"status\":%d,\"distance_left\":%.1f,\"route_index\":%d,\"x\":%d,\"y\":%d,\"z\":%d}",
+            ok ? "true" : "false", engine_physics_active() ? "true" : "false", engine_nav_status(s), engine_nav_remaining(s),
+            engine_nav_route_index(s), e.x, e.y, e.z);
+        return buf;
     }
 
     if (cmd == "bake_light_probes") {

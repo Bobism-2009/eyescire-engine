@@ -271,7 +271,7 @@ let move_from_x: int = 0; /* position of the drag root when the drag started */
 let move_from_y: int = 0;
 let move_axis: int = 0;   /* 0=free, 1=x only, 2=y only */
 
-let insp_mods: string = ",ent,xf,"; /* inspector modules that are open */
+let insp_mods: string = ",ent,xf,navarea,"; /* inspector modules that are open */
 let insp_mod_open: int = 1;
 
 let resize_active: int = 0;
@@ -6202,6 +6202,293 @@ fn insp_fog_volume(s: int, x: int, yy: int, w: int): int {
     return yy + 16;
 }
 
+/* ---- navigation ---- */
+
+fn nav_hint(x: int, yy: int, line: string): int {
+    th_font(11);
+    draw_text(x, yy - 4, line, col_text_dim());
+    th_font(14);
+    return yy + 16;
+}
+
+fn insp_nav_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int,
+                lo: int, hi: int, def: int, unit: string): int {
+    draw_text(x, th_text_y(yy, 28), label, col_text_main());
+    let tx: int = x + 92;
+    let tw: int = w - 92 - 64;
+    if (tw < 40) tw = 40;
+    let v: int = ent_nav(s, which);
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = ui_hslider(id, tx, yy, tw, v, lo, hi, def, 1);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_set_nav(s, which, nv);
+        v = ent_nav(s, which);
+    }
+    draw_text_right(x + w - 60, yy, 60, 28, "" + v + unit, col_text_dim());
+    return yy + 34;
+}
+
+/* A full-width on/off switch for a navigation setting. */
+fn insp_nav_switch(s: int, which: int, label: string, x: int, yy: int, w: int): int {
+    let on: int = ent_nav(s, which);
+    let kind: string = "secondary";
+    let lab: string = label + ": Off";
+    if (on == 1) {
+        kind = "primary";
+        lab = label + ": On";
+    }
+    if (ui_button_kind(rect(x, yy, w, 26), lab, kind) == 1) {
+        undo_save_modify(s);
+        ent_set_nav(s, which, 1 - on);
+    }
+    return yy + 32;
+}
+
+/* cm as "1.5 m" or "35 cm" */
+fn nav_len_text(cm: int): string {
+    if (cm < 100) return "" + cm + " cm";
+    let whole: int = cm / 100;
+    let tenth: int = (cm % 100) / 10;
+    return "" + whole + "." + tenth + " m";
+}
+
+fn insp_nav_area(s: int, x: int, yy: int, w: int): int {
+    let cells: int = nav_area_info(s, 0);
+    let isl: int = nav_area_info(s, 1);
+    let cell_px: int = nav_area_info(s, 4);
+    th_font(12);
+    if (nav_area_info(s, 6) == 1) {
+        draw_text(x, yy, "Updating...", col_text_dim());
+    } else if (cells == 0) {
+        draw_text(x, yy, "Nothing walkable inside yet.", rgb(230, 170, 90));
+    } else {
+        let m2: int = cells * cell_px / phys_ppm() * cell_px / phys_ppm();
+        let line: string = "Walkable: about " + m2 + " m2";
+        if (isl > 1) line = line + " in " + isl + " parts";
+        draw_text(x, yy, line, rgb(120, 220, 140));
+    }
+    th_font(14);
+    yy = yy + 22;
+    let bw: int = (w - 8) / 2;
+    if (ui_button_kind(rect(x, yy, bw, 26), "Fit to scene", "secondary") == 1) {
+        undo_save_modify(s);
+        nav_fit(s);
+    }
+    if (ui_button_kind(rect(x + bw + 8, yy, bw, 26), "Rebuild now", "secondary") == 1) nav_rebuild();
+    yy = yy + 34;
+    yy = insp_nav_switch(s, 5, "Show walkable area", x, yy, w);
+    yy = insp_nav_row(s, 1, "nav_radius", "Agent radius", x, yy, w, 5, 200, 35, " cm");
+    yy = insp_nav_row(s, 2, "nav_height", "Agent height", x, yy, w, 20, 400, 180, " cm");
+    yy = insp_nav_row(s, 3, "nav_step", "Step height", x, yy, w, 0, 150, 40, " cm");
+    if (scene_render3d() == 1) yy = insp_nav_row(s, 4, "nav_slope", "Max slope", x, yy, w, 0, 85, 45, " deg");
+    yy = insp_nav_row(s, 0, "nav_cell", "Detail", x, yy, w, 5, 100, 25, " cm");
+    yy = insp_nav_switch(s, 6, "Update while playing", x, yy, w);
+    yy = nav_hint(x, yy, "Agents walk on what is solid inside the box:");
+    yy = nav_hint(x, yy, "anything with a Static or Kinematic");
+    yy = nav_hint(x, yy, "Rigidbody, terrains and tree trunks.");
+    yy = nav_hint(x, yy, "Smaller Detail fits tighter gaps; bigger");
+    yy = nav_hint(x, yy, "is quicker to update. Green shows where");
+    yy = nav_hint(x, yy, "the middle of an agent can go.");
+    return yy + 4;
+}
+
+fn insp_waypoint(s: int, x: int, yy: int, w: int): int {
+    yy = nav_hint(x, yy, "A spot agents walk to. Add its name to");
+    yy = nav_hint(x, yy, "an agent's Route (Navigation), or use");
+    yy = nav_hint(x, yy, "Add waypoint there. Scripts: nav_move_to.");
+    return yy + 4;
+}
+
+/* Things that can be agents: objects in the world, not helpers. */
+fn nav_can_walk(s: int): int {
+    let k: string = ent_kind(s);
+    if (k == "nav_area" || k == "waypoint" || k == "terrain" || k == "water") return 0;
+    if (k == "light_probe_volume" || k == "fog_volume" || k == "trail3d" || k == "emitter") return 0;
+    if (k == "mirror" || k == "reflection_probe" || k == "empty") return 0;
+    if (ent_is_ui(s) == 1 || ent_is_light(s) == 1 || ent_is_camera_ent(s) == 1) return 0;
+    return 1;
+}
+
+fn nav_status_text(st: int): string {
+    if (st == 1) return "Walking";
+    if (st == 2) return "Arrived";
+    if (st == 3) return "As near as it can get";
+    if (st == 4) return "No way there (needs a Nav Area)";
+    return "Standing still";
+}
+
+/* Append a waypoint name to an agent's route. */
+fn nav_route_add(s: int, name: string) {
+    let r: string = ent_nav_route(s);
+    if (r.len() > 0) r = r + ", ";
+    ent_set_nav_route(s, r + name);
+}
+
+fn insp_nav_agent(s: int, x: int, yy: int, w: int): int {
+    if (ent_nav_agent(s) == 0) {
+        if (ui_button_kind(rect(x, yy, w, 26), "Make it walk (Nav Agent)", "secondary") == 1) {
+            undo_save_modify(s);
+            ent_set_nav_agent(s, 1);
+            /* 2D sprites usually keep their rotation */
+            if (scene_render3d() == 0) ent_set_nav(s, 12, 0);
+        }
+        yy = yy + 32;
+        yy = nav_hint(x, yy, "Walks to points, follows objects or");
+        yy = nav_hint(x, yy, "patrols waypoints, finding its way round");
+        yy = nav_hint(x, yy, "walls inside a Nav Area.");
+        return yy + 4;
+    }
+    if (ui_button(rect(x + w - 110, yy, 110, 22), "Remove") == 1) {
+        undo_save_modify(s);
+        ent_set_nav_agent(s, 0);
+        return yy + 28;
+    }
+    if (viewport_mode == "play") {
+        th_font(12);
+        draw_text(x, yy + 3, nav_status_text(nav_status(s)), rgb(120, 220, 140));
+        th_font(14);
+    }
+    yy = yy + 30;
+    yy = insp_nav_row(s, 8, "nav_speed", "Speed", x, yy, w, 10, 1500, 350, " cm/s");
+    yy = insp_nav_row(s, 9, "nav_turn", "Turn speed", x, yy, w, 30, 1440, 540, " deg/s");
+    yy = insp_nav_row(s, 10, "nav_stop", "Stop within", x, yy, w, 0, 500, 40, " cm");
+    yy = insp_nav_switch(s, 11, "Steer round others", x, yy, w);
+    yy = insp_nav_switch(s, 12, "Face where it walks", x, yy, w);
+
+    chrome_field_label(x, yy, "Follow (object name, e.g. Player)");
+    let fcur: string = ent_nav_follow_name(s);
+    let nf: string = ui_field("nav_follow", rect(x, yy + 16, w, 24), fcur);
+    if (nf != fcur) {
+        undo_save_modify(s);
+        ent_set_nav_follow_name(s, nf);
+    }
+    yy = yy + 48;
+
+    chrome_field_label(x, yy, "Route (waypoint names, comma separated)");
+    let rcur: string = ent_nav_route(s);
+    let nr: string = ui_field("nav_route", rect(x, yy + 16, w, 24), rcur);
+    if (nr != rcur) {
+        undo_save_modify(s);
+        ent_set_nav_route(s, nr);
+    }
+    yy = yy + 48;
+    let bw: int = (w - 8) / 2;
+    if (ui_button_kind(rect(x, yy, bw, 26), "Add waypoint", "secondary") == 1) {
+        /* a new waypoint a little ahead of the agent, already on its route */
+        let m: float = phys_ppm();
+        let n: int = nav_route_count(s);
+        let wx: int = ent_x(s) + ent_w(s) / 2 + m * 2.0 * (n + 1);
+        let wy: int = ent_y(s) + ent_h(s);
+        if (scene_render3d() == 0) wy = ent_y(s) + ent_h(s) / 2;
+        let nm: string = nav_unique_name("Waypoint");
+        let wp: int = ent_create("waypoint", nm, wx, wy, 0, 0, 96, 220, 128);
+        if (wp >= 0) {
+            if (scene_render3d() == 1) ent_set_z(wp, ent_z(s) + ent_depth3d(s) / 2);
+            undo_save_create(wp);
+            undo_save_modify(s);
+            nav_route_add(s, nm);
+        }
+    }
+    let mode: int = ent_nav(s, 13);
+    let mlab: string = "Loop";
+    if (mode == 1) mlab = "Back and forth";
+    if (mode == 2) mlab = "Once";
+    if (ui_button_kind(rect(x + bw + 8, yy, bw, 26), mlab, "secondary") == 1) {
+        undo_save_modify(s);
+        ent_set_nav(s, 13, (mode + 1) % 3);
+    }
+    yy = yy + 34;
+    yy = insp_nav_row(s, 14, "nav_wait", "Wait at each", x, yy, w, 0, 10000, 0, " ms");
+    yy = insp_nav_switch(s, 15, "Start when Play starts", x, yy, w);
+    yy = nav_hint(x, yy, "On Play it follows Follow, else walks the");
+    yy = nav_hint(x, yy, "route. Scripts and blueprints can send");
+    yy = nav_hint(x, yy, "it anywhere (nav_move_to, Move To).");
+    yy = nav_hint(x, yy, "Needs a Nav Area where it walks.");
+    return yy + 4;
+}
+
+/* How many names are in the agent's route. */
+fn nav_route_count(s: int): int {
+    let r: string = ent_nav_route(s);
+    if (r.len() == 0) return 0;
+    let n: int = 1;
+    let i: int = 0;
+    while (i < r.len()) {
+        if (r.substring(i, 1) == ",") n = n + 1;
+        i = i + 1;
+    }
+    return n;
+}
+
+/* A green flag for a waypoint, with its name. */
+fn waypoint_marker(px: int, py: int, c: Color, name: string) {
+    eng_line(px, py, px, py - 18, c.r, c.g, c.b);
+    eng_line(px, py - 18, px + 10, py - 14, c.r, c.g, c.b);
+    eng_line(px + 10, py - 14, px, py - 10, c.r, c.g, c.b);
+    eng_line(px - 4, py, px + 4, py, c.r, c.g, c.b);
+    th_font(11);
+    draw_text(px + 13, py - 19, name, rgb(16, 30, 20));
+    draw_text(px + 12, py - 20, name, c);
+    th_font(14);
+}
+
+/* 2D: a nav area's walkable cells in soft green, with its outline. */
+fn nav_area_draw2d(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    let c: Color = rgb(96, 220, 128);
+    if (ent_selected(slot) == 1) c = col_accent();
+    if (scene_render3d() == 0 && ent_nav(slot, 5) == 1) {
+        let n: int = nav2d_runs(slot);
+        let i: int = 0;
+        while (i < n) {
+            let rx: int = world_to_screen_x(nav2d_run(i, 0));
+            let ry: int = world_to_screen_y(nav2d_run(i, 1));
+            let rw: int = world_len(nav2d_run(i, 2));
+            let rh: int = world_len(nav2d_run(i, 3));
+            if (rw < 1) rw = 1;
+            if (rh < 1) rh = 1;
+            eng_fill_rect_a(rx, ry, rw, rh, 64, 220, 96, 70);
+            i = i + 1;
+        }
+    }
+    draw_outline_rect(rect(sx, sy, sw, sh), 1, c);
+    th_font(11);
+    draw_text(sx + 4, sy - 16, ent_name(slot), c);
+    th_font(14);
+}
+
+/* 2D: waypoints, the routes of selected agents, and agents' paths in Play. */
+fn viewport_draw_nav2d() {
+    if (scene_render3d() == 1) return;
+    let v: Rect = viewport_rect();
+    if (viewport_mode == "play") v = game_view_rect();
+    eng_set_clip(v.x, v.y, v.w, v.h);
+    let i: int = ent_iter_next(0);
+    while (i >= 0) {
+        if (ent_kind(i) == "waypoint" && ent_shown(i) == 1 && viewport_mode != "play") {
+            let c: Color = rgb(96, 220, 128);
+            if (ent_selected(i) == 1) c = col_accent();
+            waypoint_marker(world_to_screen_x(ent_x(i)), world_to_screen_y(ent_y(i)), c, ent_name(i));
+        }
+        if (ent_nav_agent(i) == 1 && viewport_mode == "play") {
+            let n: float = nav_agent_path(i, 0, -1);
+            let lx: int = world_to_screen_x(ent_x(i) + ent_w(i) / 2);
+            let ly: int = world_to_screen_y(ent_y(i) + ent_h(i) / 2);
+            let k: int = 0;
+            while (k < n) {
+                let px: int = world_to_screen_x(nav_agent_path(i, k, 0));
+                let py: int = world_to_screen_y(nav_agent_path(i, k, 1));
+                eng_line(lx, ly, px, py, 90, 230, 255);
+                lx = px;
+                ly = py;
+                k = k + 1;
+            }
+        }
+        i = ent_iter_next(i + 1);
+    }
+    eng_clear_clip();
+}
+
 fn insp_water(s: int, x: int, yy: int, w: int): int {
     /* Clear water: overrides Clarity, See and the deep color while on. */
     let clr: int = ent_water_get(s, 19);
@@ -9252,6 +9539,30 @@ fn inspector_draw_one(s: int) {
         }
     }
 
+    if (ent_kind(s) == "nav_area") {
+        yy = insp_module(x, yy, w, "navarea", "Nav Area");
+        if (insp_mod_open == 1) {
+            yy = insp_nav_area(s, x, yy, w);
+            yy = yy + 8;
+        }
+    }
+
+    if (ent_kind(s) == "waypoint") {
+        yy = insp_module(x, yy, w, "navwp", "Waypoint");
+        if (insp_mod_open == 1) {
+            yy = insp_waypoint(s, x, yy, w);
+            yy = yy + 8;
+        }
+    }
+
+    if (nav_can_walk(s) == 1) {
+        yy = insp_module(x, yy, w, "navagent", "Navigation");
+        if (insp_mod_open == 1) {
+            yy = insp_nav_agent(s, x, yy, w);
+            yy = yy + 8;
+        }
+    }
+
     if (ent_kind(s) == "light_probe_volume") {
         yy = insp_module(x, yy, w, "gi", "Bounce Light");
         if (insp_mod_open == 1) {
@@ -10283,6 +10594,7 @@ fn ent_is_empty(slot: int): int {
     if (ent_kind(slot) == "empty") return 1;
     /* a point in space, picked and moved like an empty */
     if (ent_kind(slot) == "reflection_probe") return 1;
+    if (ent_kind(slot) == "waypoint") return 1;
     return 0;
 }
 
@@ -10424,6 +10736,12 @@ fn viewport_hit_at(mx: int, my: int): int {
             if (ent_is_empty(s) == 1) {
                 let gr: Rect = empty_gizmo_screen(s);
                 if (point_in_rect(mx, my, gr)) hit = 1;
+            } else if (ent_kind(s) == "nav_area") {
+                let ar: Rect = rect(world_to_screen_x(ent_x(s)), world_to_screen_y(ent_y(s)), world_len(ent_w(s)), world_len(ent_h(s)));
+                let outer: Rect = rect(ar.x - 6, ar.y - 6, ar.w + 12, ar.h + 12);
+                let inner: Rect = rect(ar.x + 6, ar.y + 6, ar.w - 12, ar.h - 12);
+                if (point_in_rect(mx, my, outer) && point_in_rect(mx, my, inner) == false) hit = 1;
+                if (point_in_rect(mx, my, rect(ar.x, ar.y - 18, 84, 18))) hit = 1;
             } else {
                 let wxf: float = screen_to_world_x(mx);
                 let wyf: float = screen_to_world_y(my);
@@ -10955,6 +11273,10 @@ fn camera_icon_draw(slot: int, cx: int, cy: int) {
 fn draw_entity_body(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let kind: string = ent_kind(slot);
     let rot: int = ent_rot(slot);
+    if (kind == "nav_area") {
+        if (viewport_mode != "play") nav_area_draw2d(slot, sx, sy, sw, sh);
+        return;
+    }
     if (ent_is_light(slot) == 1) {
         if (viewport_mode != "play") {
             let lr: int = sw / 4;
@@ -12348,6 +12670,7 @@ fn ent_is_mesh3d(slot: int): int {
     if (ent_kind(slot) == "light_probe_volume") return 0;
     if (ent_kind(slot) == "fog_volume") return 0;
     if (ent_kind(slot) == "trail3d") return 0;
+    if (ent_kind(slot) == "nav_area") return 0;
     if (ent_is_ui(slot) == 1) return 0;
     if (ent_is_camera_ent(slot) == 1) return 0;
     if (ent_is_light(slot) == 1) return 0;
@@ -12531,9 +12854,12 @@ fn view3d_draw_meshes(show_cameras: int) {
         /* the probe's chrome ball is an editor marker, gone in Play */
         if (ent_kind(i) == "reflection_probe" && ent_shown(i) == 1 && viewport_mode != "play") r3d_entity(i);
         /* a light probe volume's box and probes, also only while editing */
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d") && ent_shown(i) == 1 && viewport_mode != "play") r3d_gi_marker(i);
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area") && ent_shown(i) == 1 && viewport_mode != "play") r3d_gi_marker(i);
         i = ent_iter_next(i + 1);
     }
+    /* navigation: the green walkable area while editing, agents' paths in Play */
+    if (viewport_mode == "play") nav_draw(1);
+    else nav_draw(0);
     if (show_cameras == 0) return;
     /* every camera, not only the one flagged for play: the framed rect,
        lines back to the eye, and a body at the same point as the move gizmo */
@@ -12731,7 +13057,7 @@ fn view3d_gi_at(mx: int, my: int): int {
     if (viewport_mode == "play") return -1;
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d") && ent_shown(i) == 1) {
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area") && ent_shown(i) == 1) {
             if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
                 let gpx: int = r3d_px();
                 let gpy: int = r3d_py();
@@ -12749,13 +13075,14 @@ fn view3d_draw_gi_icons() {
     eng_set_clip(v.x, v.y, v.w, v.h);
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d") && ent_shown(i) == 1) {
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area") && ent_shown(i) == 1) {
             if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
                 let px: int = r3d_px();
                 let py: int = r3d_py();
                 let c: Color = rgb(255, 196, 120);
                 if (ent_kind(i) == "fog_volume") c = rgb(190, 205, 225);
                 if (ent_kind(i) == "trail3d") c = rgb(150, 210, 255);
+                if (ent_kind(i) == "nav_area") c = rgb(96, 220, 128);
                 if (ent_selected(i) == 1) c = col_accent();
                 eng_line(px - 7, py, px, py - 7, c.r, c.g, c.b);
                 eng_line(px, py - 7, px + 7, py, c.r, c.g, c.b);
@@ -12881,7 +13208,15 @@ fn viewport3d_overlay() {
     eng_set_clip(gv.x, gv.y, gv.w, gv.h);
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if (ent_is_empty(i) == 1 && ent_shown(i) == 1) {
+        if (ent_kind(i) == "waypoint" && ent_shown(i) == 1) {
+            if (viewport_mode != "play" && r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
+                let c: Color = rgb(96, 220, 128);
+                if (ent_selected(i) == 1) c = ac;
+                let wpx: int = r3d_px();
+                let wpy: int = r3d_py();
+                waypoint_marker(wpx, wpy, c, ent_name(i));
+            }
+        } else if (ent_is_empty(i) == 1 && ent_shown(i) == 1) {
             if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
                 let px: int = r3d_px();
                 let py: int = r3d_py();
@@ -14243,6 +14578,7 @@ fn viewport_draw() {
     viewport_draw_grid();
     viewport_draw_tilemap();
     viewport_draw_entities();
+    viewport_draw_nav2d();
     viewport_draw_selection();
     viewport_draw_box_select();
     drag_drop_target_hint();
@@ -15123,7 +15459,7 @@ fn cm_draw_2d_submenu(): int {
 
     let dw: int = 180;
     let item_h: int = 22;
-    let dh: int = 6 + item_h * 4 + 6;
+    let dh: int = 6 + item_h * 6 + 6;
 
     let rx: int = context_sub2_x;
     let ry: int = context_sub2_y;
@@ -15184,6 +15520,28 @@ fn cm_draw_2d_submenu(): int {
     }
     yy = yy + item_h;
 
+    let r5: Rect = rect(rx + 2, yy, dw - 4, item_h);
+    if (point_in_rect(mx, my, r5)) any_hover = 1;
+    if (menu_item(r5.x, r5.y, r5.w, "Nav Area", "") == 1) {
+        let cx: int = cm_spawn_x();
+        let cy: int = cm_spawn_y();
+        context_menu_close();
+        cm_finish_create(spawn_nav_area_at(cx, cy));
+        return 1;
+    }
+    yy = yy + item_h;
+
+    let r6: Rect = rect(rx + 2, yy, dw - 4, item_h);
+    if (point_in_rect(mx, my, r6)) any_hover = 1;
+    if (menu_item(r6.x, r6.y, r6.w, "Waypoint", "") == 1) {
+        let cx: int = cm_spawn_x();
+        let cy: int = cm_spawn_y();
+        context_menu_close();
+        cm_finish_create(spawn_waypoint_at(cx, cy));
+        return 1;
+    }
+    yy = yy + item_h;
+
     return any_hover;
 }
 
@@ -15193,7 +15551,7 @@ fn cm_draw_3d_submenu(): int {
 
     let dw: int = 180;
     let item_h: int = 22;
-    let dh: int = 6 + item_h * 21 + 26 * 3 + 6;
+    let dh: int = 6 + item_h * 23 + 26 * 4 + 6;
 
     let rx: int = context_sub2_x;
     let ry: int = context_sub2_y;
@@ -15286,6 +15644,32 @@ fn cm_draw_3d_submenu(): int {
         }
         ny = ny + item_h;
         ni = ni + 1;
+    }
+
+    /* navigation: the fifth group, where agents can walk */
+    let vy: int = ry + 4 + item_h * 21 + 26 * 3;
+    chrome_hsep(rx + 8, vy + 5, dw - 16);
+    th_caption(rx + 12, vy + 11, "NAVIGATION");
+    if (point_in_rect(mx, my, rect(rx, vy, dw, 26))) fhover = 1;
+    vy = vy + 26;
+    let narow: Rect = rect(rx + 2, vy, dw - 4, item_h);
+    if (point_in_rect(mx, my, narow)) fhover = 1;
+    if (menu_item(narow.x, narow.y, narow.w, "Nav Area", "") == 1) {
+        let acx: int = cm_spawn_x();
+        let acy: int = cm_spawn_y();
+        context_menu_close();
+        cm_finish_create(spawn_nav_area_at(acx, acy));
+        return 1;
+    }
+    vy = vy + item_h;
+    let wprow: Rect = rect(rx + 2, vy, dw - 4, item_h);
+    if (point_in_rect(mx, my, wprow)) fhover = 1;
+    if (menu_item(wprow.x, wprow.y, wprow.w, "Waypoint", "") == 1) {
+        let pcx: int = cm_spawn_x();
+        let pcy: int = cm_spawn_y();
+        context_menu_close();
+        cm_finish_create(spawn_waypoint_at(pcx, pcy));
+        return 1;
     }
 
     /* lights: the second group, under the shapes */
@@ -17178,6 +17562,67 @@ fn spawn_fog_volume_at(x_screen: int, y_screen: int): int {
     if (view3d_active() == 1) ent_set_z(s, sz);
     if (scene_render3d() == 0) eng_log("[3d] tip: fog volumes only show in 3D scenes (Inspector, nothing selected: Rendering 3D)");
     return s;
+}
+
+/* A Nav Area sized to hold everything solid in the scene, so the walkable
+   area shows at once. With nothing solid yet it is a 20 m box at the spawn
+   point. */
+fn spawn_nav_area_at(x_screen: int, y_screen: int): int {
+    spawn_locate(x_screen, y_screen);
+    let m: float = phys_ppm();
+    let ew: int = m * 20.0;
+    let eh: int = m * 4.0;
+    if (scene_render3d() == 0) eh = ew;
+    let wx: int = spawn_wx - ew / 2;
+    let wy: int = spawn_wy - eh / 2;
+    if (scene_render3d() == 1) wy = spawn_wy - eh + m;
+    let aname: string = "Nav Area";
+    let an: int = 2;
+    while (ent_find_by_name(aname) >= 0 && an < 10000) {
+        aname = "Nav Area " + an;
+        an = an + 1;
+    }
+    let s: int = ent_create("nav_area", aname, wx, wy, ew, eh, 96, 220, 128);
+    if (s < 0) return s;
+    if (scene_render3d() == 1) {
+        ent_set_depth(s, ew);
+        let sz: int = spawn_wz - ew / 2;
+        ent_set_z(s, sz);
+        /* a 2D scene ignores depth; nothing else to set */
+    }
+    nav_fit(s);
+    return s;
+}
+
+/* A Waypoint: a point agents walk to, dropped onto what is under the cursor. */
+fn spawn_waypoint_at(x_screen: int, y_screen: int): int {
+    spawn_locate(x_screen, y_screen);
+    let wx: int = spawn_wx;
+    let wy: int = spawn_wy;
+    let wz: int = spawn_wz;
+    if (view3d_active() == 1 && cm_spawn_target < 0) {
+        if (nav_screen_point(x_screen, y_screen) == 1) {
+            wx = nav_point_x();
+            wy = nav_point_y();
+            wz = nav_point_z();
+        }
+    }
+    let name: string = nav_unique_name("Waypoint");
+    let s: int = ent_create("waypoint", name, wx, wy, 0, 0, 96, 220, 128);
+    if (s < 0) return s;
+    if (scene_render3d() == 1) ent_set_z(s, wz);
+    return s;
+}
+
+/* base 1, base 2, ... : the first name no object has yet. */
+fn nav_unique_name(base: string): string {
+    let n: int = 1;
+    while (n < 10000) {
+        let nm: string = base + " " + n;
+        if (ent_find_by_name(nm) < 0) return nm;
+        n = n + 1;
+    }
+    return base;
 }
 
 /* A Trail 3D: a small marker; on an object (right-clicked), at its center
@@ -20467,6 +20912,7 @@ fn play_viewport_draw() {
         viewport_draw_grid();
         viewport_draw_tilemap();
         viewport_draw_entities();
+        viewport_draw_nav2d();
     }
     if (app_state == "play") {
         ui_canvas_layout_game_view(game_view_rect());

@@ -1050,6 +1050,57 @@ EYESCIRE_API const char* engine_entity_trail_target(int slot);
 EYESCIRE_API void engine_entity_set_trail_target(int slot, const char* name);
 EYESCIRE_API void engine_entity_trail_clear(int slot);
 EYESCIRE_API void engine_entity_trail_preset(int slot, int preset);
+/* Navigation (host/nav.inl). A Nav Area (kind "nav_area") bakes where agents
+   can walk inside its box from what is solid there (static and kinematic
+   rigidbodies, terrains, tree trunks, glass). Any object can be an agent.
+   which = 0 cell cm (5..200), 1 agent radius cm (5..500), 2 agent height cm
+   (20..1000), 3 step cm (0..300), 4 steepest slope deg (0..85), 5 show the
+   walkable area in the editor (0/1), 6 rebake while playing (0/1) - these
+   seven on the area - then on an agent: 7 is an agent (0/1), 8 speed cm/s
+   (10..5000), 9 turn deg/s (30..3000), 10 stop distance cm (0..2000),
+   11 steer round others (0/1), 12 face where it walks (0/1), 13 route mode
+   (0 loop, 1 back and forth, 2 once), 14 wait at each waypoint ms
+   (0..60000), 15 start on Play (0/1: follow navFollow, else the route).
+   The route is waypoint names, comma separated. */
+EYESCIRE_API int  engine_entity_nav(int slot, int which);
+EYESCIRE_API void engine_entity_set_nav(int slot, int which, int v);
+EYESCIRE_API const char* engine_entity_nav_route(int slot);
+EYESCIRE_API void engine_entity_set_nav_route(int slot, const char* names);
+EYESCIRE_API const char* engine_entity_nav_follow(int slot);
+EYESCIRE_API void engine_entity_set_nav_follow(int slot, const char* name);
+/* While playing. Positions are scene px; in 3D y is where to stand (the
+   ground under it is found), in 2D (top-down) the plane is x, y. */
+EYESCIRE_API int   engine_nav_move_to(int slot, float x, float y, float z);
+EYESCIRE_API int   engine_nav_follow(int slot, int target);
+EYESCIRE_API int   engine_nav_patrol(int slot);
+EYESCIRE_API void  engine_nav_stop(int slot);
+/* 0 idle, 1 moving, 2 arrived, 3 got as near as it can, 4 no way there */
+EYESCIRE_API int   engine_nav_status(int slot);
+/* 1 arrived (or reached a waypoint), 2 could not get there; read once */
+EYESCIRE_API int   engine_nav_take_event(int slot);
+EYESCIRE_API float engine_nav_remaining(int slot);
+EYESCIRE_API int   engine_nav_route_index(int slot);
+/* Queries (also in the editor). find_path returns the point count. */
+EYESCIRE_API int   engine_nav_find_path(float x0, float y0, float z0, float x1, float y1, float z1);
+EYESCIRE_API float engine_nav_path_point(int i, int axis);
+EYESCIRE_API int   engine_nav_nearest_point(float x, float y, float z);
+EYESCIRE_API int   engine_nav_random_point(float x, float y, float z, float radius);
+EYESCIRE_API float engine_nav_point(int axis);
+EYESCIRE_API void  engine_nav_rebuild(void);
+/* which: 0 walkable cells, 1 islands, 2 columns across, 3 deep, 4 cell px,
+   5 bake count, 6 1 while a change waits to bake */
+EYESCIRE_API int   engine_nav_area_info(int slot, int which);
+/* Editor drawing: 3D overlay (Filament), 2D walkable runs, agent paths. */
+EYESCIRE_API void  engine_nav_draw(int playing);
+EYESCIRE_API int   engine_nav2d_runs(int slot);
+EYESCIRE_API int   engine_nav2d_run(int i, int which);
+EYESCIRE_API float engine_nav_agent_path(int slot, int i, int which);
+/* Size a Nav Area to hold everything solid; the solid point under a pixel of
+   the 3D view (read with engine_nav_point). */
+EYESCIRE_API int   engine_nav_fit(int slot);
+EYESCIRE_API int   engine_nav_screen_point(int x, int y);
+/* Walk to a random reachable spot within radius_m meters. */
+EYESCIRE_API int   engine_nav_wander(int slot, float radius_m);
 /* Terrain (Filament): a height grid over its box (width x depth, height =
    the tallest hill), saved with the scene. which: 0 detail (0..3 = 65, 129,
    257, 513 points a side; resamples), 1 seed, 2 style (0 hills, 1 mountains,

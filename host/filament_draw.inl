@@ -813,7 +813,8 @@ static void water_waves_send(const Entity& e);   /* water_waves.inl */
 
 static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, int ob) {
     if (!p_fb_prim || !p_fb_model || !p_fb_tris) return;
-    if (e.kind == "light_probe_volume" || e.kind == "fog_volume" || e.kind == "trail3d") return;   /* the editor draws a marker */
+    if (e.kind == "light_probe_volume" || e.kind == "fog_volume" || e.kind == "trail3d"
+        || e.kind == "nav_area" || e.kind == "waypoint") return;   /* the editor draws a marker */
     if (e.kind == "tree") { if (!outline) fil_tree(e); return; }
     if (e.kind == "terrain") {
         if (!outline) {

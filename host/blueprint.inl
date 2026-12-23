@@ -24,6 +24,8 @@
 //   62 Lerp  63 Join Text  64 Number To Text  65 Find Entity
 //   66 Distance  67 Entity Position  68 Set Entity Position
 //   69 Get Rotation  70 Set Rotation  71 Get Size  72 Self
+//   73 Move To  74 Follow  75 Patrol  76 Stop Moving  77 Wander
+//   78 On Arrived  79 Nav Status
 // Kinds from 48 on keep the default of each unwired input in text, one line
 // per non-exec input in pin order. A Comment keeps its title in text and its
 // size in a/b. A Reroute's pins take the type stored in op.
@@ -111,7 +113,14 @@ enum BpKind {
     BP_SETROT = 70,
     BP_GETSIZE = 71,
     BP_SELF = 72,
-    BP_LAST = 72
+    BP_MOVETO = 73,
+    BP_FOLLOW = 74,
+    BP_PATROL = 75,
+    BP_NAVSTOP = 76,
+    BP_WANDER = 77,
+    BP_ARRIVED = 78,
+    BP_NAVSTATUS = 79,
+    BP_LAST = 79
 };
 
 /* Kinds that keep their unwired input defaults as lines of text. */
@@ -537,7 +546,49 @@ PinSet pins_for(int kind) {
         { 1, BP_FLOAT, "h" }
     };
     static const PinDef self[] = { { 1, BP_ENTITY, "entity" } };
+    static const PinDef moveto[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "entity" },
+        { 0, BP_FLOAT, "x" },
+        { 0, BP_FLOAT, "y" },
+        { 0, BP_FLOAT, "z" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef follow[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "entity" },
+        { 0, BP_ENTITY, "target" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef patrol[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "entity" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef wander[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "entity" },
+        { 0, BP_FLOAT, "radius m" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef arrived[] = {
+        { 1, BP_EXEC, "arrived" },
+        { 1, BP_EXEC, "failed" }
+    };
+    static const PinDef navstatus[] = {
+        { 0, BP_ENTITY, "entity" },
+        { 1, BP_BOOL, "moving" },
+        { 1, BP_BOOL, "arrived" },
+        { 1, BP_FLOAT, "distance left" }
+    };
     switch (kind) {
+    case BP_MOVETO:     return { moveto, 6 };
+    case BP_FOLLOW:     return { follow, 4 };
+    case BP_PATROL:     return { patrol, 3 };
+    case BP_NAVSTOP:    return { patrol, 3 };
+    case BP_WANDER:     return { wander, 4 };
+    case BP_ARRIVED:    return { arrived, 2 };
+    case BP_NAVSTATUS:  return { navstatus, 4 };
     case BP_KEYEVENT:   return { keyev, 3 };
     case BP_EVERY:      return { every, 1 };
     case BP_COLLIDE:    return { collide, 3 };
@@ -680,6 +731,13 @@ const char* kind_name_of(int kind) {
     case BP_SETROT:     return "Set Rotation";
     case BP_GETSIZE:    return "Get Size";
     case BP_SELF:       return "Self";
+    case BP_MOVETO:     return "Move To";
+    case BP_FOLLOW:     return "Follow";
+    case BP_PATROL:     return "Patrol";
+    case BP_NAVSTOP:    return "Stop Moving";
+    case BP_WANDER:     return "Wander";
+    case BP_ARRIVED:    return "On Arrived";
+    case BP_NAVSTATUS:  return "Nav Status";
     default:            return "";
     }
 }
@@ -1877,6 +1935,10 @@ std::string expr_new_kind(const BpDoc& d, int node, int pin, int depth) {
         return "bp_erot(" + in(0) + ")";
     case BP_GETSIZE: return pin == 2 ? "bp_eh(" + in(0) + ")" : "bp_ew(" + in(0) + ")";
     case BP_SELF: return "me";
+    case BP_NAVSTATUS:
+        if (pin == 1) return "(nav_moving(" + in(0) + ") == 1)";
+        if (pin == 2) return "(nav_arrived(" + in(0) + ") == 1)";
+        return "nav_distance_left(" + in(0) + ")";
     default: return "0";
     }
 }
@@ -2104,6 +2166,23 @@ void emit_node(Emit& e, int node, int ind, int in_pin = 0) {
         indent_nxa(o, ind);
         o << "}\n";
         emit_from(e, node, 5, ind);
+    } else if (n.kind == BP_MOVETO) {
+        indent_nxa(o, ind);
+        o << "nav_move_to(" << expr_in_raw(*e.d, node, 1, 0) << ", " << expr_in_raw(*e.d, node, 2, 0) << ", "
+          << expr_in_raw(*e.d, node, 3, 0) << ", " << expr_in_raw(*e.d, node, 4, 0) << ");\n";
+        emit_from(e, node, 5, ind);
+    } else if (n.kind == BP_FOLLOW) {
+        indent_nxa(o, ind);
+        o << "nav_follow(" << expr_in_raw(*e.d, node, 1, 0) << ", " << expr_in_raw(*e.d, node, 2, 0) << ");\n";
+        emit_from(e, node, 3, ind);
+    } else if (n.kind == BP_PATROL || n.kind == BP_NAVSTOP) {
+        indent_nxa(o, ind);
+        o << (n.kind == BP_PATROL ? "nav_patrol(" : "nav_stop(") << expr_in_raw(*e.d, node, 1, 0) << ");\n";
+        emit_from(e, node, 2, ind);
+    } else if (n.kind == BP_WANDER) {
+        indent_nxa(o, ind);
+        o << "nav_wander(" << expr_in_raw(*e.d, node, 1, 0) << ", " << expr_in_raw(*e.d, node, 2, 0) << ");\n";
+        emit_from(e, node, 3, ind);
     } else if (n.kind == BP_SETROT) {
         indent_nxa(o, ind);
         o << "bp_t" << N << " = " << expr_in_raw(*e.d, node, 1, 0) << ";\n";
@@ -2459,6 +2538,20 @@ void emit_events(Emit& e, int ind) {
             indent_nxa(o, ind);
             o << "}\n";
             e.seen[i] = 1;
+        } else if (n.kind == BP_ARRIVED) {
+            if (!out_linked(d, i, 0) && !out_linked(d, i, 1)) continue;
+            indent_nxa(o, ind);
+            o << "bp_ar" << N << " = nav_take_event(me);\n";
+            for (int p = 0; p < 2; ++p) {
+                if (!out_linked(d, i, p)) continue;
+                indent_nxa(o, ind);
+                o << "if (bp_ar" << N << " == " << (p + 1) << ") {\n";
+                emit_trace(o, i, ind + 1);
+                emit_from(e, i, p, ind + 1);
+                indent_nxa(o, ind);
+                o << "}\n";
+            }
+            e.seen[i] = 1;
         } else if (n.kind == BP_COLLIDE) {
             indent_nxa(o, ind);
             o << "bp_co" << N << " = ent_first_overlap(me, " << nxa_str(n.text) << ");\n";
@@ -2506,6 +2599,8 @@ void emit_locals(const BpDoc& d, std::ostringstream& o) {
             o << "    let bp_co" << i << ": int = -1;\n";
             o << "    let bp_cp" << i << ": float = 0.0;\n";
         }
+        if (d.nodes[i].kind == BP_ARRIVED)
+            o << "    let bp_ar" << i << ": int = 0;\n";
         if (d.nodes[i].kind == BP_SETENTPOS || d.nodes[i].kind == BP_SETROT)
             o << "    let bp_t" << i << ": int = -1;\n";
         if (d.nodes[i].kind == BP_SPAWN || d.nodes[i].kind == BP_SPAWN3)
@@ -3322,6 +3417,8 @@ extern "C" int engine_bp_add_node(int kind, int x, int y) {
     if (kind == BP_FIND) n.text = "Player";
     if (kind == BP_SETENTPOS) n.text = "0\n0\n0";
     if (kind == BP_SETROT) n.text = "0";
+    if (kind == BP_MOVETO) n.text = "0\n0\n0";
+    if (kind == BP_WANDER) n.text = "8";
     g_bp.nodes.push_back(n);
     touch();
     return (int)g_bp.nodes.size() - 1;

@@ -361,9 +361,10 @@ fn bp_over_props(mx: int, my: int): int {
     return 0;
 }
 
-fn bp_palette_count(): int { return 64; }
+fn bp_palette_count(): int { return 71; }
 
 fn bp_palette_kind(i: int): int {
+    if (i >= 64) return 73 + (i - 64);
     if (i >= 37) {
         let j: int = i - 37;
         if (j < 25) return 48 + j;
@@ -650,7 +651,8 @@ fn bp_find_link(mx: int, my: int): int {
 }
 
 fn bp_head_color(kind: int): Color {
-    if (kind == 1 || kind == 2 || kind == 48 || kind == 49 || kind == 50) return rgb(168, 124, 48);
+    if (kind == 1 || kind == 2 || kind == 48 || kind == 49 || kind == 50 || kind == 78) return rgb(168, 124, 48);
+    if (kind >= 73 && kind <= 79) return rgb(52, 140, 92);
     if (kind >= 51 && kind <= 54) return rgb(56, 104, 168);
     if (kind >= 55 && kind <= 62) return rgb(108, 78, 158);
     if (kind == 63 || kind == 64) return rgb(176, 128, 56);
@@ -2119,6 +2121,13 @@ fn bp_kind_help(kind: int): string {
     if (kind == 70) return "Turns an object, in degrees. Unwired: this one.";
     if (kind == 71) return "Width and height of an object. Unwired: this one.";
     if (kind == 72) return "The object this blueprint runs on.";
+    if (kind == 73) return "Walks an object (unwired: this one) to x, y, z, finding its way round walls inside a Nav Area. In 3D, y is where to stand.";
+    if (kind == 74) return "Keeps walking after Target, stopping at the stop distance (Navigation settings).";
+    if (kind == 75) return "Walks the object's route of waypoints from the first one, as set in its Navigation settings.";
+    if (kind == 76) return "Stops the object walking.";
+    if (kind == 77) return "Walks to a random spot it can reach within Radius meters.";
+    if (kind == 78) return "Runs Arrived when this object gets where it was walking (or reaches a waypoint), Failed when it cannot get there.";
+    if (kind == 79) return "Whether the object is walking or has arrived, and how far it still has to go.";
     return "";
 }
 
@@ -3073,7 +3082,7 @@ fn bp_menu_match_at(q: string, nth: int): int {
     return -1;
 }
 
-fn bp_cat_count(): int { return 11; }
+fn bp_cat_count(): int { return 12; }
 
 fn bp_cat_name(c: int): string {
     if (c == 0) return "Events";
@@ -3087,12 +3096,14 @@ fn bp_cat_name(c: int): string {
     if (c == 8) return "Layout";
     if (c == 9) return "Values";
     if (c == 10) return "Functions";
+    if (c == 11) return "Navigation";
     return "";
 }
 
 fn bp_menu_cat_of(i: int): int {
     if (i < bp_palette_count()) {
         let k: int = bp_palette_kind(i);
+        if (k >= 73 && k <= 79) return 11;
         if (k == 48 || k == 49 || k == 50) return 0;
         if (k == 18 || k == 3 || k == 4 || (k >= 51 && k <= 54)) return 1;
         if (k == 11 || k == 33 || k == 55 || (k >= 59 && k <= 62)) return 2;
@@ -3170,6 +3181,7 @@ fn bp_cat_color(c: int): Color {
     if (c == 7) return rgb(80, 160, 220);
     if (c == 8) return rgb(130, 146, 176);
     if (c == 9) return rgb(228, 168, 68);
+    if (c == 11) return rgb(96, 200, 120);
     return rgb(90, 198, 206);
 }
 

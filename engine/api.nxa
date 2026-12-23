@@ -447,6 +447,34 @@ extern "C" const char* engine_entity_trail_target(int);
 extern "C" void   engine_entity_set_trail_target(int, const char*);
 extern "C" void   engine_entity_trail_clear(int);
 extern "C" void   engine_entity_trail_preset(int, int);
+extern "C" int    engine_entity_nav(int, int);
+extern "C" void   engine_entity_set_nav(int, int, int);
+extern "C" const char* engine_entity_nav_route(int);
+extern "C" void   engine_entity_set_nav_route(int, const char*);
+extern "C" const char* engine_entity_nav_follow(int);
+extern "C" void   engine_entity_set_nav_follow(int, const char*);
+extern "C" int    engine_nav_move_to(int, float, float, float);
+extern "C" int    engine_nav_follow(int, int);
+extern "C" int    engine_nav_patrol(int);
+extern "C" void   engine_nav_stop(int);
+extern "C" int    engine_nav_status(int);
+extern "C" int    engine_nav_take_event(int);
+extern "C" float  engine_nav_remaining(int);
+extern "C" int    engine_nav_route_index(int);
+extern "C" int    engine_nav_find_path(float, float, float, float, float, float);
+extern "C" float  engine_nav_path_point(int, int);
+extern "C" int    engine_nav_nearest_point(float, float, float);
+extern "C" int    engine_nav_random_point(float, float, float, float);
+extern "C" float  engine_nav_point(int);
+extern "C" void   engine_nav_rebuild();
+extern "C" int    engine_nav_area_info(int, int);
+extern "C" void   engine_nav_draw(int);
+extern "C" int    engine_nav2d_runs(int);
+extern "C" int    engine_nav2d_run(int, int);
+extern "C" float  engine_nav_agent_path(int, int, int);
+extern "C" int    engine_nav_fit(int);
+extern "C" int    engine_nav_screen_point(int, int);
+extern "C" int    engine_nav_wander(int, float);
 extern "C" int    engine_entity_terrain(int, int);
 extern "C" void   engine_entity_set_terrain(int, int, int);
 extern "C" const char* engine_entity_terrain_tex(int, int);
@@ -1914,6 +1942,80 @@ fn ent_set_trail_target(slot: int, name: string) { inline_cpp! { engine_entity_s
 fn ent_trail_clear(slot: int) { inline_cpp! { engine_entity_trail_clear(slot); } }
 /* 0 sword slash, 1 rocket smoke, 2 laser, 3 magic, 4 tire marks. Sets the color too. */
 fn ent_trail_preset(slot: int, preset: int) { inline_cpp! { engine_entity_trail_preset(slot, preset); } }
+
+/* Navigation. A Nav Area (kind "nav_area") works out where agents can walk
+   inside its box from what is solid there: static and kinematic
+   rigidbodies, terrains, tree trunks and glass. Any object can walk it.
+   Positions are scene px. In 3D, y is where to stand (the ground under the
+   point is found); in 2D (top-down) the plane is x, y and z is ignored.
+
+   Area settings, which: 0 cell cm (5..200), 1 agent radius cm, 2 agent
+   height cm, 3 step cm, 4 steepest slope deg, 5 show walkable area in the
+   editor (0/1), 6 rebake while playing (0/1).
+   Agent settings: 7 is an agent (0/1), 8 speed cm/s, 9 turn deg/s, 10 stop
+   distance cm, 11 steer round others (0/1), 12 face where it walks (0/1),
+   13 route mode (0 loop, 1 back and forth, 2 once), 14 wait at each
+   waypoint ms, 15 start on Play (0/1). */
+fn ent_nav(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_nav(slot, which); } return r; }
+fn ent_set_nav(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_nav(slot, which, v); } }
+fn ent_nav_agent(slot: int): int { return ent_nav(slot, 7); }
+fn ent_set_nav_agent(slot: int, on: int) { ent_set_nav(slot, 7, on); }
+fn ent_nav_speed(slot: int): int { return ent_nav(slot, 8); }
+fn ent_set_nav_speed(slot: int, cm_per_s: int) { ent_set_nav(slot, 8, cm_per_s); }
+fn ent_nav_stop_distance(slot: int): int { return ent_nav(slot, 10); }
+fn ent_set_nav_stop_distance(slot: int, cm: int) { ent_set_nav(slot, 10, cm); }
+/* Waypoint names, comma separated: "Post A, Post B, Post C". */
+fn ent_nav_route(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_nav_route(slot); } return s; }
+fn ent_set_nav_route(slot: int, names: string) { inline_cpp! { engine_entity_set_nav_route(slot, names.c_str()); } }
+/* Name of the object it follows when Play starts ("" = none). */
+fn ent_nav_follow_name(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_nav_follow(slot); } return s; }
+fn ent_set_nav_follow_name(slot: int, name: string) { inline_cpp! { engine_entity_set_nav_follow(slot, name.c_str()); } }
+
+/* Walk to a point. Returns 1 when it set off (the path is found as it goes). */
+fn nav_move_to(slot: int, x: float, y: float, z: float): int { let r: int = 0; inline_cpp! { r = engine_nav_move_to(slot, x, y, z); } return r; }
+/* Keep walking after another object, stopping at the stop distance. */
+fn nav_follow(slot: int, target: int): int { let r: int = 0; inline_cpp! { r = engine_nav_follow(slot, target); } return r; }
+/* Walk to a random reachable spot within radius_m meters of where it stands. */
+fn nav_wander(slot: int, radius_m: float): int { let r: int = 0; inline_cpp! { r = engine_nav_wander(slot, radius_m); } return r; }
+/* Walk its route of waypoints from the first one. */
+fn nav_patrol(slot: int): int { let r: int = 0; inline_cpp! { r = engine_nav_patrol(slot); } return r; }
+fn nav_stop(slot: int) { inline_cpp! { engine_nav_stop(slot); } }
+/* 0 idle, 1 moving, 2 arrived, 3 got as near as it can, 4 no way there */
+fn nav_status(slot: int): int { let r: int = 0; inline_cpp! { r = engine_nav_status(slot); } return r; }
+fn nav_arrived(slot: int): int { if (nav_status(slot) == 2) return 1; return 0; }
+fn nav_moving(slot: int): int { if (nav_status(slot) == 1 || nav_status(slot) == 3) return 1; return 0; }
+/* 1 the moment it arrives (or reaches a waypoint), 2 the moment it cannot
+   get there; 0 otherwise. Each one is read once. */
+fn nav_take_event(slot: int): int { let r: int = 0; inline_cpp! { r = engine_nav_take_event(slot); } return r; }
+/* How far it still has to walk, scene px. */
+fn nav_distance_left(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_nav_remaining(slot); } return r; }
+/* The waypoint it is walking to (0-based), -1 when not on its route. */
+fn nav_route_index(slot: int): int { let r: int = 0; inline_cpp! { r = engine_nav_route_index(slot); } return r; }
+/* A path between two points; returns how many points it has (0 = none). */
+fn nav_find_path(fx: float, fy: float, fz: float, tx: float, ty: float, tz: float): int { let r: int = 0; inline_cpp! { r = engine_nav_find_path(fx, fy, fz, tx, ty, tz); } return r; }
+fn nav_path_x(i: int): float { let r: float = 0.0; inline_cpp! { r = engine_nav_path_point(i, 0); } return r; }
+fn nav_path_y(i: int): float { let r: float = 0.0; inline_cpp! { r = engine_nav_path_point(i, 1); } return r; }
+fn nav_path_z(i: int): float { let r: float = 0.0; inline_cpp! { r = engine_nav_path_point(i, 2); } return r; }
+/* Nearest walkable point / a random reachable one within radius px.
+   Return 1 when found; read it with nav_point_x/y/z. */
+fn nav_nearest_point(x: float, y: float, z: float): int { let r: int = 0; inline_cpp! { r = engine_nav_nearest_point(x, y, z); } return r; }
+fn nav_random_point(x: float, y: float, z: float, radius: float): int { let r: int = 0; inline_cpp! { r = engine_nav_random_point(x, y, z, radius); } return r; }
+fn nav_point_x(): float { let r: float = 0.0; inline_cpp! { r = engine_nav_point(0); } return r; }
+fn nav_point_y(): float { let r: float = 0.0; inline_cpp! { r = engine_nav_point(1); } return r; }
+fn nav_point_z(): float { let r: float = 0.0; inline_cpp! { r = engine_nav_point(2); } return r; }
+/* Bake every Nav Area again now (after moving walls by script, say). */
+fn nav_rebuild() { inline_cpp! { engine_nav_rebuild(); } }
+/* which: 0 walkable cells, 1 islands, 2 columns across, 3 deep, 4 cell px,
+   5 bake count, 6 1 while a change waits to bake */
+fn nav_area_info(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_nav_area_info(slot, which); } return r; }
+fn nav_draw(playing: int) { inline_cpp! { engine_nav_draw(playing); } }
+fn nav2d_runs(slot: int): int { let r: int = 0; inline_cpp! { r = engine_nav2d_runs(slot); } return r; }
+fn nav2d_run(i: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_nav2d_run(i, which); } return r; }
+fn nav_agent_path(slot: int, i: int, which: int): float { let r: float = 0.0; inline_cpp! { r = engine_nav_agent_path(slot, i, which); } return r; }
+/* Size a Nav Area to hold everything solid in the scene. */
+fn nav_fit(slot: int): int { let r: int = 0; inline_cpp! { r = engine_nav_fit(slot); } return r; }
+/* The solid point under a pixel of the 3D view; read it with nav_point_x/y/z. */
+fn nav_screen_point(x: int, y: int): int { let r: int = 0; inline_cpp! { r = engine_nav_screen_point(x, y); } return r; }
 
 /* Terrain (Filament): hills over the object's box, walkable and solid.
    which: 0 detail (0..3), 1 seed, 2 style (0 hills, 1 mountains, 2 plateaus,

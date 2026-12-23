@@ -341,6 +341,35 @@ struct Entity {
        (full clarity, 100 m visibility, a light deep color) without changing
        the sliders, so turning it off brings their look back. Scene field 191. */
     int         waterClearOn = 0;
+    /* Navigation (host/nav.inl). A Nav Area (kind "nav_area") bakes where
+       agents can walk inside its box: navCell grid size, navRadius how far
+       to keep from walls, navHeight the headroom needed, navStep the
+       highest step (all cm), navSlope the steepest slope (degrees), navShow
+       draws the walkable area in the editor, navLive rebakes while playing.
+       Any object can be an agent (navAgent): navSpeed cm/s, navTurn deg/s,
+       navStop how near counts as there (cm), navAvoid steers round others,
+       navFace turns to where it walks; a route of waypoint names
+       (navRoute) walked as a loop, back and forth or once (navRouteMode
+       0..2), waiting navWait ms at each; navAuto starts following navFollow
+       or else the route when Play starts. Scene fields 192..209. */
+    int         navCell      = 25;
+    int         navRadius    = 35;
+    int         navHeight    = 180;
+    int         navStep      = 40;
+    int         navSlope     = 45;
+    int         navShow      = 1;
+    int         navLive      = 0;
+    int         navAgent     = 0;
+    int         navSpeed     = 350;
+    int         navTurn      = 540;
+    int         navStop      = 40;
+    int         navAvoid     = 1;
+    int         navFace      = 1;
+    int         navRouteMode = 0;
+    int         navWait      = 0;
+    int         navAuto      = 1;
+    std::string navRoute;
+    std::string navFollow;
     /* Scatter (Filament): grass and rocks on the top of a cube or cylinder.
        0..100 each. scatterMask is kScatterMask^2 pairs (grass, rock) 0..255,
        rows along +z (into the scene); empty means everywhere. scatterRev
@@ -565,6 +594,12 @@ struct Entity {
     b2Body*     body          = nullptr;  /* runtime only, not serialized (Box2D / 2D) */
     uint32_t    joltBody      = EYESCIRE_JOLT_INVALID_BODY; /* runtime only (Jolt / 3D) */
 };
+
+/* host/nav.inl: navigation fields and the Play hooks. */
+static int* nav_field(int s, int which, int* lo, int* hi);
+static void nav_step_hook(float dt);
+static void nav_begin_hook();
+static void nav_end_hook();
 
 /* Scatter paint mask: kScatterMask x kScatterMask cells of (grass, rock). */
 constexpr int kScatterMask = 128;
@@ -6747,6 +6782,7 @@ extern "C" int   engine_physics_active() {
 
 extern "C" void engine_physics_begin() {
     engine_physics_end();
+    nav_begin_hook();
     if (g.render3d) {
         /* Real 3D rigid bodies via Jolt — no Box2D / mesh_hold. */
         jolt_begin();
@@ -7051,6 +7087,7 @@ extern "C" void engine_physics_step(double dt) {
     if (step > 0.05f) step = 0.05f;
     env_step(step);
     tween_step(step);
+    nav_step_hook(joltDt);
 
     if (jolt_active()) {
         jolt_step(joltDt);
@@ -7086,6 +7123,7 @@ extern "C" void engine_physics_step(double dt) {
 }
 
 extern "C" void engine_physics_end() {
+    nav_end_hook();
     if (jolt_active()) jolt_end();
     if (g.physWorld) {
         delete g.physWorld;   /* frees all bodies/fixtures */
@@ -7770,7 +7808,12 @@ extern "C" int engine_scene_save(const char* path) {
           << e.matSurface << "|" << e.matDepth << "|" << e.matWear << "|" << e.matTint << "|"
           << e.glass << "|" << e.glassFrost << "|" << e.glassBend << "|" << e.glassTint << "|"
           << e.glassBreak << "|" << e.glassStrength << "|" << e.glassShards << "|" << e.glassStay << "|"
-          << e.waterClearOn << "\n";
+          << e.waterClearOn << "|"
+          << e.navCell << "|" << e.navRadius << "|" << e.navHeight << "|" << e.navStep << "|"
+          << e.navSlope << "|" << e.navShow << "|" << e.navLive << "|" << e.navAgent << "|"
+          << e.navSpeed << "|" << e.navTurn << "|" << e.navStop << "|" << e.navAvoid << "|"
+          << e.navFace << "|" << e.navRouteMode << "|" << e.navWait << "|" << e.navAuto << "|"
+          << pipe_esc(e.navRoute) << "|" << pipe_esc(e.navFollow) << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -8160,6 +8203,13 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(189, e.glassShards, 0, 100);
                     ival(190, e.glassStay, 2, 120);
                     ival(191, e.waterClearOn, 0, 1);
+                    for (int t = 0; t < 16; ++t) {
+                        int lo = 0, hi = 0;
+                        int* f = nav_field(si, t, &lo, &hi);
+                        if (f) ival(192 + t, *f, lo, hi);
+                    }
+                    if (parts.size() > 208) e.navRoute = parts[208];
+                    if (parts.size() > 209) e.navFollow = parts[209];
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -14225,4 +14275,5 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "environ.inl"
 #include "glass.inl"
 #include "render3d.inl"
+#include "nav.inl"
 #include "mcp_bridge.inl"

@@ -292,6 +292,7 @@ const BpTypeInfo kBpTypes[] = {
     { BP_UPDATE, "update", "events", "Runs every frame. One per blueprint, event graph only." },
     { BP_KEYEVENT, "key_event", "events", "key: key name (Space, W, Left, F1...). Runs 'pressed' once, 'released' once, 'held' every frame." },
     { BP_EVERY, "every", "events", "Runs 'tick' every a seconds (a: interval, default 1)." },
+    { BP_ARRIVED, "on_arrived", "events", "Runs 'arrived' when this entity (a nav agent) gets where it was walking, or reaches a waypoint of its route; 'failed' when it cannot get there." },
     { BP_COLLIDE, "on_collision", "events", "Runs 'start' when this entity starts touching another, 'end' when it stops. text: only names starting with this (empty: any). Output 'other'." },
     { BP_BRANCH, "branch", "flow", "Runs 'true' when the bool input is true, else 'false'." },
     { BP_IF, "if", "flow", "Compares value with another. compare: equal, not_equal, greater, less, at_least, at_most." },
@@ -360,6 +361,12 @@ const BpTypeInfo kBpTypes[] = {
     { BP_ENTRY, "function_entry", "functions", "Start of a function graph. Made for you; give it in bp_set only to place it." },
     { BP_COMMENT, "comment", "layout", "A titled box behind nodes. text: title, a/b: width/height. No pins." },
     { BP_REROUTE, "reroute", "layout", "A bend in a wire. carries: exec, bool, float, text or entity." },
+    { BP_MOVETO, "move_to", "navigation", "Walks an entity (unwired: this one) to x, y, z along a path round walls, inside a Nav Area. In 3D y is where to stand." },
+    { BP_FOLLOW, "follow", "navigation", "Makes an entity (unwired: this one) keep walking after target, stopping at its stop distance." },
+    { BP_PATROL, "patrol", "navigation", "Walks an entity's route of waypoints (set in its Navigation settings) from the first one." },
+    { BP_NAVSTOP, "stop_moving", "navigation", "Stops an entity walking." },
+    { BP_WANDER, "wander", "navigation", "Walks an entity to a random reachable spot within 'radius m' meters of where it stands." },
+    { BP_NAVSTATUS, "nav_status", "navigation", "Whether an entity is walking or has arrived, and how far it still has to go (scene px)." },
 };
 const int kBpTypeCount = (int)(sizeof(kBpTypes) / sizeof(kBpTypes[0]));
 
@@ -918,7 +925,7 @@ struct BpIssue {
     std::string msg;
 };
 
-bool is_event_kind(int k) { return k == BP_KEYEVENT || k == BP_EVERY || k == BP_COLLIDE; }
+bool is_event_kind(int k) { return k == BP_KEYEVENT || k == BP_EVERY || k == BP_COLLIDE || k == BP_ARRIVED; }
 
 bool has_exec_in(const BpNode& n) {
     PinInfo p = pin_info(n, 0);
