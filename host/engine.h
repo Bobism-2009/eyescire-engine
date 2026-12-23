@@ -1310,6 +1310,8 @@ EYESCIRE_API int  engine_r3d_basis_angle(int x, int y, double cx, double cy, dou
                                          double ux, double uy, double uz,
                                          double vx, double vy, double vz);
 EYESCIRE_API int  engine_r3d_ray_point(int x, int y, double dist); /* result: hx / hy / hz, scene px */
+/* Make a rect of the HUD drawn over the 3D view see-through this frame (alpha 0..255), e.g. to fade a popup with its text. */
+EYESCIRE_API void engine_r3d_overlay_fade(int x, int y, int w, int h, int alpha);
 EYESCIRE_API double engine_r3d_hz();
 EYESCIRE_API double engine_r3d_hx();
 EYESCIRE_API double engine_r3d_hy();

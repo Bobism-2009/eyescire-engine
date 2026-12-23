@@ -817,7 +817,17 @@ static bool save_backbuffer_png(const std::string& path, bool composite3d = fals
                     uint32_t gr = sRow[col * 4 + 1];
                     uint32_t b = sRow[col * 4 + 2];
                     uint32_t px = 0xFF000000u | (r << 16) | (gr << 8) | b;
-                    if (oRow && (oRow[col] >> 24) != 0) px = oRow[col] | 0xFF000000u;
+                    if (oRow && (oRow[col] >> 24) != 0) {
+                        uint32_t o = oRow[col], oa = o >> 24;
+                        if (oa >= 255) px = o | 0xFF000000u;
+                        else {  /* premultiplied: overlay + scene * (1 - a) */
+                            uint32_t k = 255 - oa;
+                            uint32_t rr = ((o >> 16) & 255) + r * k / 255;
+                            uint32_t gg2 = ((o >> 8) & 255) + gr * k / 255;
+                            uint32_t bb = (o & 255) + b * k / 255;
+                            px = 0xFF000000u | (std::min(rr, 255u) << 16) | (std::min(gg2, 255u) << 8) | std::min(bb, 255u);
+                        }
+                    }
                     dstRow[dx] = px;
                 }
             }

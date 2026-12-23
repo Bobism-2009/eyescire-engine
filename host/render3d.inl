@@ -3487,6 +3487,17 @@ extern "C" int engine_r3d_renderer(const char* name) {
     return 1;
 }
 
+/* Areas of the HUD overlay drawn see-through this frame (back-buffer px,
+   alpha 0..255), so a fading HUD piece fades text and all over the 3D view.
+   Set while drawing, used and cleared by r3d::overlay_present(). */
+struct OvFade { int x, y, w, h, a; };
+static std::vector<OvFade> g_ovFades;
+
+extern "C" void engine_r3d_overlay_fade(int x, int y, int w, int h, int alpha) {
+    if (w <= 0 || h <= 0 || alpha >= 255) return;
+    g_ovFades.push_back({ x, y, w, h, alpha });
+}
+
 #ifdef _WIN32
 static HDC g_ovDC = nullptr;
 static HBITMAP g_ovBmp = nullptr;
@@ -3543,6 +3554,7 @@ extern "C" void r3d_overlay_sync_pos() {
 
 void r3d::overlay_present() {
     if (!g_glFrame) {
+        g_ovFades.clear();
         glb::hide_view();
         if (g_ov && IsWindowVisible(g_ov)) ShowWindow(g_ov, SW_HIDE);
         view_hole(0, 0, 0, 0, 0);
@@ -3572,7 +3584,21 @@ void r3d::overlay_present() {
             if (p == key) px[i] = 0;
             else { px[i] = p | 0xFF000000u; any = true; }
         }
+        /* see-through areas: premultiplied, as UpdateLayeredWindow wants */
+        for (const OvFade& f : g_ovFades) {
+            int x0 = std::max(0, f.x - C.sx), y0 = std::max(0, f.y - C.sy);
+            int x1 = std::min(T.w, f.x + f.w - C.sx), y1 = std::min(T.h, f.y + f.h - C.sy);
+            uint32_t a = (uint32_t)std::clamp(f.a, 0, 255);
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) {
+                    uint32_t& q = px[(size_t)y * T.w + x];
+                    if ((q >> 24) == 0) continue;
+                    uint32_t r = ((q >> 16) & 255) * a / 255, gg = ((q >> 8) & 255) * a / 255, b = (q & 255) * a / 255;
+                    q = (a << 24) | (r << 16) | (gg << 8) | b;
+                }
+        }
     }
+    g_ovFades.clear();
     g_ovAny = any;
     /* Present the 3D scene without running HUD/popups through Filament's ACES
        tone-mapper, then composite the exact GDI overlay pixels via DWM. */

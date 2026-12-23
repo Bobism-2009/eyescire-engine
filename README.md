@@ -237,7 +237,9 @@ the Inspector.
   - lights: Directional, Point, Spot, Ambient
   - reflection & water: Mirror, Reflection Probe, Water
 - Navigation:
-  - Hold the right mouse button to look around, with WASD/QE to fly.
+  - Hold the right mouse button to look around, with WASD/QE to fly
+    (Shift is 4x). The wheel changes the fly speed while flying; a small
+    pill shows the new speed in m/s for a moment.
   - Alt+drag orbits, middle-drag pans, the wheel zooms, and F frames the
     selection.
   - Ctrl+drag moves the selection in depth.

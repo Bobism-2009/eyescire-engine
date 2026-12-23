@@ -373,6 +373,7 @@ extern "C" int    engine_r3d_plane_hit(int, int, double);
 extern "C" int    engine_r3d_axis_angle(int, int, int, double, double, double);
 extern "C" int    engine_r3d_basis_angle(int, int, double, double, double, double, double, double, double, double, double, double, double, double);
 extern "C" int    engine_r3d_ray_point(int, int, double);
+extern "C" void   engine_r3d_overlay_fade(int, int, int, int, int);
 extern "C" double engine_r3d_hz();
 extern "C" double engine_r3d_hx();
 extern "C" double engine_r3d_hy();
@@ -2161,6 +2162,8 @@ fn r3d_basis_angle(x: int, y: int, cx: float, cy: float, cz: float, nx: float, n
 }
 /* point `dist` world units along the ray through a pixel; read with r3d_hx / hy / hz */
 fn r3d_ray_point(x: int, y: int, dist: float): int { let r: int = 0; inline_cpp! { r = engine_r3d_ray_point(x, y, dist); } return r; }
+/* See-through HUD over the 3D view, for this frame: alpha 0..255 over a rect. */
+fn r3d_overlay_fade(x: int, y: int, w: int, h: int, alpha: int) { inline_cpp! { engine_r3d_overlay_fade(x, y, w, h, alpha); } }
 fn r3d_hz(): float { let r: float = 0.0; inline_cpp! { r = engine_r3d_hz(); } return r; }
 fn r3d_hx(): float { let r: float = 0.0; inline_cpp! { r = engine_r3d_hx(); } return r; }
 fn r3d_hy(): float { let r: float = 0.0; inline_cpp! { r = engine_r3d_hy(); } return r; }
