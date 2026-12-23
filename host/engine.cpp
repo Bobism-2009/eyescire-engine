@@ -48,6 +48,8 @@
 #include <cstdlib>
 #include <chrono>
 #include <thread>
+#include <queue>
+#include <map>
 #include <future>
 #include <atomic>
 #include <memory>

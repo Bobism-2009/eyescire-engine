@@ -128,7 +128,12 @@ build.cmd
 
 On Linux, `./build.sh` builds `libengine.so`, and with NexaC installed also
 `build/editor` and `libEyescirePlayer.so`. Without NexaC it falls back to
-pre-emitted C++ in `build/`, if that's there.
+pre-emitted C++ in `build/`, if that's there. To make that C++ on Windows,
+flatten `examples/editor.nxa` the way `build.sh` does, then run
+`NexaC build\_editor_bundle.nxa -p --source build\_editor_linux.cpp` and
+`NexaC examples\runtime.nxa -p --source build\_runtime_linux.cpp`. WSL works
+for running `./build.sh`. On Linux a frame is held to 60 per second while
+VSync is on.
 
 Packaging:
 

@@ -17,6 +17,8 @@ static int   g_shadows = 1;
 static int   g_fog     = 0;
 static int   g_fogR = 168, g_fogG = 186, g_fogB = 206;
 static int   g_fogDist = 4800;
+static int   g_fogQuality = 1;     /* volumetric fog: 0 low, 1 medium, 2 high */
+static int   g_shadowQuality = 1;  /* Filament shadows: 0 low, 1 medium, 2 high */
 static int   g_glPresented = 0;
 static bool  g_mouseLocked = false;
 static int   g_mouseLockDx = 0;
@@ -35,14 +37,24 @@ static void update_display_layout() {
     g.displayX = 0;
     g.displayY = 0;
 }
+/* Text sets a font on almost every call. cairo_select_font_face looks the
+   face up through fontconfig each time, so faces are made once and kept;
+   the context is only touched when its face or size really differs (it is
+   asked, so a cairo_restore that put an older font back is noticed). */
+static std::map<std::pair<std::string, int>, cairo_font_face_t*> g_lxFaces;
 static void select_font() {
     using namespace eyescire_linux;
     if (!g_lx.cr) return;
-    cairo_select_font_face(g_lx.cr,
-        g.fontFace.empty() ? "Sans" : g.fontFace.c_str(),
-        CAIRO_FONT_SLANT_NORMAL,
-        g.fontBold ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_font_size(g_lx.cr, (double)(g.fontSize > 0 ? g.fontSize : 14));
+    std::pair<std::string, int> key(g.fontFace.empty() ? std::string("Sans") : g.fontFace, g.fontBold ? 1 : 0);
+    cairo_font_face_t*& face = g_lxFaces[key];
+    if (!face)
+        face = cairo_toy_font_face_create(key.first.c_str(), CAIRO_FONT_SLANT_NORMAL,
+                                          key.second ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
+    if (cairo_get_font_face(g_lx.cr) != face) cairo_set_font_face(g_lx.cr, face);
+    const double size = (double)(g.fontSize > 0 ? g.fontSize : 14);
+    cairo_matrix_t m;
+    cairo_get_font_matrix(g_lx.cr, &m);
+    if (m.xx != size || m.yy != size || m.xy != 0.0 || m.yx != 0.0) cairo_set_font_size(g_lx.cr, size);
 }
 
 extern "C" void engine_spin_set(int cx, int cy, float deg) {
@@ -82,6 +94,13 @@ static void env_reset();
 static int env_try_load_line(const std::string& line);
 static void env_apply_day();
 static void part_reset();
+static void glass_on_scene_load();
+static std::string g_settingsBase;   /* scene settings as last seen by undo */
+static bool g_settingsBaseOk = false;
+static std::string scene_settings_text();
+static void scene_settings_apply(const std::string& text);
+static std::string ui_theme_text();                       /* ui_style.inl */
+static void ui_theme_apply_text(const std::string& text);
 static void mcp_tick();
 static void mcp_shutdown();
 namespace r3d { void overlay_present(); void ent_maps_invalidate(); }
@@ -168,6 +187,19 @@ extern "C" int engine_aa()    { return g_aa ? 1 : 0; }
 extern "C" void engine_present() {
     sfx_tick();
     eyescire_linux::present();
+    /* X11 + Cairo has no swap that waits for the monitor, so with VSync on a
+       frame is held to 60 per second here; without this the loop spins a
+       whole CPU core. The deadline advances by whole frames so the pace
+       stays even; after a long frame it restarts from now. */
+    if (g_vsync) {
+        using clk = std::chrono::steady_clock;
+        static clk::time_point next = clk::now();
+        const auto frame = std::chrono::microseconds(16667);
+        auto now = clk::now();
+        next += frame;
+        if (next < now - frame) next = now;
+        else if (next > now) std::this_thread::sleep_until(next);
+    }
 }
 
 extern "C" int engine_window_w() { return g.width; }
@@ -478,9 +510,74 @@ extern "C" int engine_image_h(int id) {
     return it == g.images.end() ? 0 : it->second.h;
 }
 
+/* A whole picture drawn at another size is scaled once and kept: scaling
+   with CAIRO_FILTER_BEST on every draw was most of an editor frame.
+   mode: 0 smooth, 1 nearest, or 0x1000000 | rgb for a tinted mask. */
+struct LxScaledKey {
+    cairo_surface_t* src; int w, h, mode;
+    bool operator<(const LxScaledKey& o) const {
+        if (src != o.src) return src < o.src;
+        if (w != o.w) return w < o.w;
+        if (h != o.h) return h < o.h;
+        return mode < o.mode;
+    }
+};
+static std::map<LxScaledKey, cairo_surface_t*> g_lxScaled;
+static size_t g_lxScaledBytes = 0;
+static void lx_scaled_clear() {
+    for (auto& kv : g_lxScaled) cairo_surface_destroy(kv.second);
+    g_lxScaled.clear();
+    g_lxScaledBytes = 0;
+}
+static void lx_scaled_drop(cairo_surface_t* src) {
+    for (auto it = g_lxScaled.begin(); it != g_lxScaled.end();) {
+        if (it->first.src == src) {
+            g_lxScaledBytes -= (size_t)it->first.w * it->first.h * 4;
+            cairo_surface_destroy(it->second);
+            it = g_lxScaled.erase(it);
+        } else ++it;
+    }
+}
+static cairo_surface_t* lx_scaled(cairo_surface_t* src, int sw, int sh, int w, int h, int mode) {
+    LxScaledKey key{ src, w, h, mode };
+    auto it = g_lxScaled.find(key);
+    if (it != g_lxScaled.end()) return it->second;
+    if (w <= 0 || h <= 0 || (size_t)w * h > (size_t)4096 * 4096 || sw <= 0 || sh <= 0) return nullptr;
+    if (g_lxScaledBytes > ((size_t)96 << 20)) lx_scaled_clear();
+    cairo_surface_t* out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    if (cairo_surface_status(out) != CAIRO_STATUS_SUCCESS) { cairo_surface_destroy(out); return nullptr; }
+    cairo_t* c = cairo_create(out);
+    cairo_scale(c, (double)w / sw, (double)h / sh);
+    if (mode & 0x1000000) {
+        cairo_set_source_rgb(c, ((mode >> 16) & 255) / 255.0, ((mode >> 8) & 255) / 255.0, (mode & 255) / 255.0);
+        cairo_mask_surface(c, src, 0, 0);
+    } else {
+        cairo_set_source_surface(c, src, 0, 0);
+        cairo_pattern_set_filter(cairo_get_source(c), mode == 1 ? CAIRO_FILTER_NEAREST : CAIRO_FILTER_BEST);
+        cairo_paint(c);
+    }
+    cairo_destroy(c);
+    cairo_surface_flush(out);
+    g_lxScaledBytes += (size_t)w * h * 4;
+    g_lxScaled[key] = out;
+    return out;
+}
+
 static void lx_blit_surface(cairo_surface_t* surf, int sw, int sh, int x, int y, int w, int h,
                             int sx, int sy, int src_w, int src_h, int deg, int a, bool nearest) {
     cairo_t* cr = lx_cr(); if (!cr || !surf || w <= 0 || h <= 0 || src_w <= 0 || src_h <= 0) return;
+    if (deg == 0 && sx == 0 && sy == 0 && src_w == sw && src_h == sh && (w != sw || h != sh)) {
+        if (cairo_surface_t* sc = lx_scaled(surf, sw, sh, w, h, nearest ? 1 : 0)) {
+            cairo_save(cr);
+            lx_apply_spin(cr);
+            cairo_set_source_surface(cr, sc, x, y);
+            cairo_rectangle(cr, x, y, w, h);
+            if (a >= 255) cairo_fill(cr);
+            else { cairo_clip(cr); cairo_paint_with_alpha(cr, std::clamp(a, 0, 255) / 255.0); }
+            cairo_restore(cr);
+            return;
+        }
+    }
     cairo_save(cr);
     lx_apply_spin(cr);
     if (deg != 0) {
@@ -515,6 +612,16 @@ extern "C" void engine_image_blit_scaled_nn(int id, int x, int y, int w, int h) 
 extern "C" void engine_image_blit_scaled_tint(int id, int x, int y, int w, int h, int r, int g_, int b) {
     auto it = g.images.find(id); if (it == g.images.end() || !it->second.bmp || w <= 0 || h <= 0) return;
     cairo_t* cr = lx_cr(); if (!cr) return;
+    const int mode = 0x1000000 | (std::clamp(r, 0, 255) << 16) | (std::clamp(g_, 0, 255) << 8) | std::clamp(b, 0, 255);
+    if (cairo_surface_t* sc = lx_scaled(it->second.bmp, it->second.w, it->second.h, w, h, mode)) {
+        cairo_save(cr);
+        lx_apply_spin(cr);
+        cairo_set_source_surface(cr, sc, x, y);
+        cairo_rectangle(cr, x, y, w, h);
+        cairo_fill(cr);
+        cairo_restore(cr);
+        return;
+    }
     cairo_save(cr);
     lx_apply_spin(cr);
     cairo_translate(cr, x, y);
@@ -553,7 +660,7 @@ extern "C" void engine_image_blit_scaled_rot_a(int id, int x, int y, int w, int 
 extern "C" void engine_image_free(int id) {
     auto it = g.images.find(id);
     if (it == g.images.end()) return;
-    if (it->second.bmp) cairo_surface_destroy(it->second.bmp);
+    if (it->second.bmp) { lx_scaled_drop(it->second.bmp); cairo_surface_destroy(it->second.bmp); }
     g.images.erase(it);
 }
 extern "C" int engine_image_load_cached(const char* path) {
@@ -568,6 +675,7 @@ extern "C" int engine_image_load_thumb(const char* path, int) {
     return engine_image_load_cached(path);
 }
 extern "C" void engine_image_cache_clear() {
+    lx_scaled_clear();
     for (auto& kv : g.images) {
         if (kv.second.bmp) cairo_surface_destroy(kv.second.bmp);
     }

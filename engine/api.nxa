@@ -1458,8 +1458,8 @@ fn ent_sprite_size(slot: int, which: int): int { let r: int = 0; inline_cpp! { r
 fn eng_fill_round_grad(x: int, y: int, w: int, h: int, radius: int, c1: int, c2: int, a: int, dir: int) {
     inline_cpp! { engine_fill_round_grad(x, y, w, h, radius, c1, c2, a, dir); }
 }
-fn eng_glow_round(x: int, y: int, w: int, h: int, radius: int, size: int, rgb: int, a: int) {
-    inline_cpp! { engine_glow_round(x, y, w, h, radius, size, rgb, a); }
+fn eng_glow_round(x: int, y: int, w: int, h: int, radius: int, size: int, col: int, a: int) {
+    inline_cpp! { engine_glow_round(x, y, w, h, radius, size, col, a); }
 }
 fn ent_blit_nine(slot: int, x: int, y: int, w: int, h: int, scale: float): int {
     let r: int = 0;
