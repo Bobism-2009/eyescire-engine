@@ -216,6 +216,9 @@ Older versions still load.
   switch back to the scene view.
 - **Inspector:** per-kind properties, physics, lights, materials, audio,
   particles, UI styling, and a script's public variables.
+- **Undo:** Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) cover objects and the scene
+  settings (sky, clouds, weather, fog, wind, shadows, gravity, day and
+  night). A slider drag or a typed value is one step.
 - **Project panel:** scenes, prefabs, assets, scripts and blueprints, with a
   built-in script editor.
 - **Settings:** display, VSync, anti-aliasing, renderer, post-processing,

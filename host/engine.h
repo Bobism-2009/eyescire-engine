@@ -704,6 +704,8 @@ EYESCIRE_API void engine_undo_clear();
 EYESCIRE_API void engine_undo_trim(int keep);
 EYESCIRE_API int  engine_undo_depth();
 EYESCIRE_API int  engine_redo_depth();
+/* Editor, every frame while editing: records a finished change to the scene settings as one undo step. idle = no mouse button held and no text field open. */
+EYESCIRE_API void engine_undo_settings_poll(int idle);
 
 /* ======================================================================== */
 /*  Project state                                                           */

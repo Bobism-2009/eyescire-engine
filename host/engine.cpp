@@ -792,10 +792,11 @@ static const ForestLayout& forest_layout(const Entity& e, float hx, float hy, bo
 }
 
 struct UndoEntry {
-    int         op;          /* 0=modify, 1=create, 2=delete */
+    int         op;          /* 0=modify, 1=create, 2=delete, 3=scene settings */
     int         slot;
     int         group;       /* 0 = its own step; shared id undoes together */
     Entity      snap;        /* full snapshot */
+    std::string settings;    /* op 3: the scene's settings lines, as saved */
 };
 
 /* A loaded script/extension DLL: a real HMODULE, or a module mapped from
@@ -1804,6 +1805,10 @@ static void glass_on_scene_load();
 static void env_apply_day();
 static void env_save_header(std::ostream& f);
 static int  env_try_load_line(const std::string& line);
+static std::string g_settingsBase;   /* scene settings as last seen by undo */
+static bool g_settingsBaseOk = false;
+static std::string scene_settings_text();
+static void scene_settings_apply(const std::string& text);
 static void mcp_tick();
 static void mcp_shutdown();
 
@@ -6140,6 +6145,11 @@ extern "C" int engine_undo() {
             engine_entity_destroy(top.slot);
         } else if (top.op == 2) {     /* delete: undo restores */
             apply_snap_inplace(top.slot, top.snap);
+        } else if (top.op == 3) {     /* scene settings: swap */
+            redo.settings = scene_settings_text();
+            scene_settings_apply(top.settings);
+            g_settingsBase = scene_settings_text();
+            g_settingsBaseOk = true;
         }
         g.redoStack.push_back(std::move(redo));
         if ((int)g.redoStack.size() > kUndoCap) g.redoStack.erase(g.redoStack.begin());
@@ -6162,6 +6172,11 @@ extern "C" int engine_redo() {
         } else if (top.op == 2) {     /* redoing delete: destroy */
             if (active_slot(top.slot)) undo.snap = g.entities[top.slot];
             engine_entity_destroy(top.slot);
+        } else if (top.op == 3) {
+            undo.settings = scene_settings_text();
+            scene_settings_apply(top.settings);
+            g_settingsBase = scene_settings_text();
+            g_settingsBaseOk = true;
         }
         g.undoStack.push_back(std::move(undo));
         if ((int)g.undoStack.size() > kUndoCap) g.undoStack.erase(g.undoStack.begin());
@@ -6173,6 +6188,30 @@ extern "C" void engine_undo_clear() {
     g.undoStack.clear();
     g.redoStack.clear();
     g.undoGroup = 0;
+    g_settingsBaseOk = false;
+}
+
+/* The editor calls this every frame while editing. When the scene settings
+   have changed since the last look and the user has let go (no mouse button
+   held, no text field open), the old settings become one undo step, so a
+   whole slider drag undoes at once. */
+extern "C" void engine_undo_settings_poll(int idle) {
+    if (!g_settingsBaseOk) {
+        g_settingsBase = scene_settings_text();
+        g_settingsBaseOk = true;
+        return;
+    }
+    if (!idle) return;
+    std::string now = scene_settings_text();
+    if (now == g_settingsBase) return;
+    UndoEntry e{};
+    e.op = 3;
+    e.slot = -1;
+    e.group = g.undoGroup;
+    e.settings = g_settingsBase;
+    undo_push_back(g.undoStack, std::move(e));
+    g.redoStack.clear();
+    g_settingsBase = now;
 }
 extern "C" void engine_undo_trim(int keep) {
     if (keep < 0) keep = 0;
@@ -7715,12 +7754,10 @@ extern "C" const char* engine_pub_string(const char* name, const char* fallback)
     return g_pubRet.c_str();
 }
 
-extern "C" int engine_scene_save(const char* path) {
-    if (!path) return 0;
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return 0;
-    f << "EYESCIRE_SCENE 9\n";
-    f << "NEXT_ID " << g.nextEntityId << "\n";
+/* ---- Scene settings (gravity, sky, clouds, weather, fog, shadows, ...) ----
+   One writer and one reader, shared by the scene file and by undo, which
+   keeps a copy of these lines to put back. */
+static void scene_settings_write(std::ostream& f) {
     f << "GRAVITY " << g.gravityX << " " << g.gravityY << "\n";
     f << "PPM " << g.pixelsPerMeter << "\n";
     f << "CLEAR " << g.clearR << " " << g.clearG << " " << g.clearB << "\n";
@@ -7734,8 +7771,85 @@ extern "C" int engine_scene_save(const char* path) {
         for (int i = 0; i < 6; ++i) f << (i ? "|" : " ") << g.skyFace[i];
         f << "\n";
     } else f << "SKY day\n";
-    if (g.render3d) f << "RENDER 3D\n";
     env_save_header(f);
+}
+
+static void scene_settings_reset() {
+    g.gravityX = 0.0f;
+    g.gravityY = 980.0f;
+    g.pixelsPerMeter = 50.0f;
+    g.clearR = 28; g.clearG = 32; g.clearB = 40;
+    g.sceneFov = 60.0f;
+    g.skyMode = 4;
+    for (int i = 0; i < 6; ++i) g.skyFace[i].clear();
+    env_reset();
+}
+
+/* 1 when the line was a scene setting (and is now applied). */
+static int scene_settings_line(const std::string& line) {
+    if (env_try_load_line(line)) return 1;
+    if (line.rfind("GRAVITY ", 0) == 0) {
+        std::istringstream gs(line.substr(8));
+        gs >> g.gravityX >> g.gravityY;
+        return 1;
+    }
+    if (line.rfind("PPM ", 0) == 0) {
+        try { g.pixelsPerMeter = std::stof(line.substr(4)); } catch (...) {}
+        if (g.pixelsPerMeter < 1.0f) g.pixelsPerMeter = 50.0f;
+        if (g.pixelsPerMeter > 400.0f) g.pixelsPerMeter = 400.0f;
+        return 1;
+    }
+    if (line.rfind("CLEAR ", 0) == 0) {
+        std::istringstream cs(line.substr(6));
+        int cr = 28, cg = 32, cb = 40;
+        cs >> cr >> cg >> cb;
+        engine_scene_set_clear(cr, cg, cb);
+        return 1;
+    }
+    if (line.rfind("FOV ", 0) == 0) {
+        float deg = 60.0f;
+        try { deg = std::stof(line.substr(4)); } catch (...) {}
+        engine_scene_set_fov(deg);
+        return 1;
+    }
+    if (line.rfind("SKY ", 0) == 0) {
+        std::string rest = line.substr(4);
+        if (rest.rfind("custom", 0) == 0) {
+            g.skyMode = 3;
+            std::string faces = rest.size() > 7 ? rest.substr(7) : "";
+            auto parts = split_pipe(faces);
+            for (int i = 0; i < 6 && i < (int)parts.size(); ++i) g.skyFace[i] = parts[i];
+        } else if (rest == "sunset") g.skyMode = 1;
+        else if (rest == "night") g.skyMode = 2;
+        else if (rest == "solid") g.skyMode = 4;
+        else if (rest == "live") g.skyMode = 5;
+        else g.skyMode = 0;
+        return 1;
+    }
+    return 0;
+}
+
+static std::string scene_settings_text() {
+    std::ostringstream o;
+    scene_settings_write(o);
+    return o.str();
+}
+
+static void scene_settings_apply(const std::string& text) {
+    scene_settings_reset();
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) scene_settings_line(line);
+}
+
+extern "C" int engine_scene_save(const char* path) {
+    if (!path) return 0;
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return 0;
+    f << "EYESCIRE_SCENE 9\n";
+    f << "NEXT_ID " << g.nextEntityId << "\n";
+    scene_settings_write(f);
+    if (g.render3d) f << "RENDER 3D\n";
     for (const Entity& e : g.entities) {
         if (!e.active) continue;
         int parentId = 0;
@@ -7838,15 +7952,9 @@ extern "C" int engine_scene_load(const char* path) {
     engine_tilemap_destroy();
     engine_entity_clear_all();
     /* reset scene gravity to the default; a GRAVITY line overrides it */
-    g.gravityX = 0.0f;
-    g.gravityY = 980.0f;
-    g.pixelsPerMeter = 50.0f;
-    g.clearR = 28; g.clearG = 32; g.clearB = 40;
-    g.sceneFov = 60.0f;
-    g.skyMode = 4;
-    for (int i = 0; i < 6; ++i) g.skyFace[i].clear();
+    scene_settings_reset();
     g.render3d = false;
-    env_reset();
+    g_settingsBaseOk = false;
     glass_on_scene_load();
     ++g_probeSerial;
     ++g_giSerial;
@@ -7864,51 +7972,13 @@ extern "C" int engine_scene_load(const char* path) {
             if (line.size() > 15) { try { scene_ver = std::stoi(line.substr(15)); } catch (...) {} }
             continue;
         }
-        if (env_try_load_line(line)) continue;
+        if (scene_settings_line(line)) continue;
         if (line.rfind("NEXT_ID ", 0) == 0) {
             try { g.nextEntityId = std::stoi(line.substr(8)); } catch (...) {}
             continue;
         }
-        if (line.rfind("GRAVITY ", 0) == 0) {
-            std::istringstream gs(line.substr(8));
-            gs >> g.gravityX >> g.gravityY;
-            continue;
-        }
-        if (line.rfind("PPM ", 0) == 0) {
-            try { g.pixelsPerMeter = std::stof(line.substr(4)); } catch (...) {}
-            if (g.pixelsPerMeter < 1.0f) g.pixelsPerMeter = 50.0f;
-            if (g.pixelsPerMeter > 400.0f) g.pixelsPerMeter = 400.0f;
-            continue;
-        }
-        if (line.rfind("CLEAR ", 0) == 0) {
-            std::istringstream cs(line.substr(6));
-            int cr = 28, cg = 32, cb = 40;
-            cs >> cr >> cg >> cb;
-            engine_scene_set_clear(cr, cg, cb);
-            continue;
-        }
-        if (line.rfind("FOV ", 0) == 0) {
-            float deg = 60.0f;
-            try { deg = std::stof(line.substr(4)); } catch (...) {}
-            engine_scene_set_fov(deg);
-            continue;
-        }
         if (line.rfind("RENDER ", 0) == 0) {
             g.render3d = line.substr(7) == "3D";
-            continue;
-        }
-        if (line.rfind("SKY ", 0) == 0) {
-            std::string rest = line.substr(4);
-            if (rest.rfind("custom", 0) == 0) {
-                g.skyMode = 3;
-                std::string faces = rest.size() > 7 ? rest.substr(7) : "";
-                auto parts = split_pipe(faces);
-                for (int i = 0; i < 6 && i < (int)parts.size(); ++i) g.skyFace[i] = parts[i];
-            } else if (rest == "sunset") g.skyMode = 1;
-            else if (rest == "night") g.skyMode = 2;
-            else if (rest == "solid") g.skyMode = 4;
-            else if (rest == "live") g.skyMode = 5;
-            else g.skyMode = 0;
             continue;
         }
         if (line.rfind("ENTITY ", 0) == 0) {

@@ -761,6 +761,7 @@ extern "C" void engine_undo_clear();
 extern "C" void engine_undo_trim(int);
 extern "C" int  engine_undo_depth();
 extern "C" int  engine_redo_depth();
+extern "C" void engine_undo_settings_poll(int);
 
 extern "C" int         engine_project_loaded();
 extern "C" const char* engine_project_root();
@@ -2917,6 +2918,8 @@ fn undo_begin_group() { inline_cpp! { engine_undo_begin_group(); } }
 fn undo_end_group() { inline_cpp! { engine_undo_end_group(); } }
 fn undo(): int { let r: int = 0; inline_cpp! { r = engine_undo(); } return r; }
 fn redo(): int { let r: int = 0; inline_cpp! { r = engine_redo(); } return r; }
+/* Editor: call every frame while editing; records finished scene-settings changes for undo. */
+fn undo_settings_poll(idle: int) { inline_cpp! { engine_undo_settings_poll(idle); } }
 fn undo_clear() { inline_cpp! { engine_undo_clear(); } }
 fn undo_trim(keep: int) { inline_cpp! { engine_undo_trim(keep); } }
 fn undo_depth(): int { let r: int = 0; inline_cpp! { r = engine_undo_depth(); } return r; }

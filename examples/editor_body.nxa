@@ -22218,6 +22218,13 @@ fn settings_draw() {
 
 fn edit_frame() {
     os_file_drop_handle();
+    /* scene settings (clouds, weather, sky...) join undo once a change is
+       finished: no button held and no field being typed in */
+    if (app_state == "edit" && proj_loaded() == 1) {
+        let idle: int = 1;
+        if (mouse_down(MOUSE_LEFT) || edit_target.len() > 0) idle = 0;
+        undo_settings_poll(idle);
+    }
     edit_hotkeys();
     menu_dismiss_if_outside_click();
     drag_update();
