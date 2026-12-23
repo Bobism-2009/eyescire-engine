@@ -471,7 +471,8 @@ static void fil_terrain(const Entity& e) {
     for (int l = 0; l < 5; ++l) {
         if (e.terrTex[l].empty()) continue;
         FilTerrTex& t = g_filTerrTex[e.terrTex[l]];
-        if (t.img.w <= 0 && t.tries < 3) { ++t.tries; ent_load_map_path(e.terrTex[l], t.img); }
+        /* a picture still decoding on a worker does not use up a try */
+        if (t.img.w <= 0 && t.tries < 3) { if (ent_load_map_path(e.terrTex[l], t.img) >= 0) ++t.tries; }
         if (t.img.w > 0) { tex[l] = t.img.rgb.data(); wh[l * 2] = t.img.w; wh[l * 2 + 1] = t.img.h; }
     }
     float d = (float)terr_depth(e);

@@ -374,6 +374,18 @@ let play_paused: int = 0;
 let scripts_built_ok: int = 1;
 
 let compile_active:  int    = 0;
+let compile_waiting: int    = 0;   /* scripts NexaC is building on workers right now */
+/* Up to four scripts build at once. Slot k: its job (0 free) and script. */
+let compile_job0: int = 0;
+let compile_job1: int = 0;
+let compile_job2: int = 0;
+let compile_job3: int = 0;
+let compile_src0: int = 0;
+let compile_src1: int = 0;
+let compile_src2: int = 0;
+let compile_src3: int = 0;
+let compile_done: int = 0;        /* scripts finished (built, failed or up to date) */
+let compile_last_job: int = 0;    /* the job compile_script_start just started */
 let compile_index:   int    = 0;
 let compile_total:   int    = 0;
 let compile_current: string = "";
@@ -2391,7 +2403,9 @@ fn welcome_frame() {
 // Script compile pipeline (only fires on Play / Build All)
 // =============================================================================
 
-fn compile_script_index(i: int): int {
+/* Starts building script i. 1: up to date (loaded), 2: NexaC is running on a
+   worker (compile_step polls it), 0: could not start. */
+fn compile_script_start(i: int): int {
     if (i < 0 || i >= proj_script_count()) return 0;
     let src: string = proj_script_path(i);
     let dll: string = proj_script_dll(i);
@@ -2414,7 +2428,15 @@ fn compile_script_index(i: int): int {
 
     let cmd: string = "cmd /c NexaC \"" + src + "\" --dll --link \"" + lib + "\" -p -o \"" + dll + "\"";
     eng_log("[build] " + proj_script_name(i));
-    let code: int = eng_run_command(cmd);
+    compile_last_job = eng_run_command_async(cmd);
+    if (compile_last_job > 0) return 2;
+    /* a build is somehow still running: fall back to waiting here */
+    return compile_script_finish(i, eng_run_command(cmd));
+}
+
+/* NexaC finished script i with exit code code: report and load it. */
+fn compile_script_finish(i: int, code: int): int {
+    let dll: string = proj_script_dll(i);
     let out: string = eng_last_command_output();
     if (code != 0) {
         eng_log("[build] FAILED " + proj_script_name(i));
@@ -2486,6 +2508,12 @@ fn compile_begin(target: string) {
     }
     compile_active  = 1;
     compile_index   = 0;
+    compile_done    = 0;
+    compile_waiting = 0;
+    compile_job0 = 0;
+    compile_job1 = 0;
+    compile_job2 = 0;
+    compile_job3 = 0;
     compile_total   = n;
     compile_failed  = 0;
     compile_current = proj_script_name(0);
@@ -2516,16 +2544,35 @@ fn compile_overlay_draw() {
 
     th_font(13);
     let label: string = compile_current;
-    if (label.len() == 0) label = "starting...";
+    if (label.len() == 0) label = "starting";
+    /* the build runs on a worker: animate so it never looks stuck */
+    let tick: int = eng_now_ms() / 400.0;
+    let dots: string = ".";
+    if (tick % 3 == 1) dots = "..";
+    if (tick % 3 == 2) dots = "...";
+    if (compile_waiting == 1) label = "Building " + label + dots;
+    if (compile_waiting > 1) label = "Building " + compile_waiting + " scripts at once" + dots;
     draw_text(px + 28, py + 62, label, col_text_dim());
 
     let progress_x: int = px + 28;
     let progress_y: int = py + 112;
     let progress_w: int = pw - 56;
-    th_progress(progress_x, progress_y, progress_w, compile_index, compile_total);
+    th_progress(progress_x, progress_y, progress_w, compile_done, compile_total);
+    if (compile_waiting > 0 && compile_total > 0) {
+        /* a light sweeping across the slice of the bar for the scripts in progress */
+        let seg_w: int = progress_w * compile_waiting / compile_total;
+        let seg_x: int = progress_x + progress_w * compile_done / compile_total;
+        let now_i: int = eng_now_ms();
+        let pf: float = now_i % 1200;
+        let phase: float = pf / 1200.0;
+        let sw: int = seg_w / 3;
+        if (sw < 12) sw = 12;
+        let sx: int = seg_x + (seg_w - sw) * phase;
+        eng_fill_round_a(sx, progress_y, sw, 6, 3, 120, 160, 255, 150);
+    }
 
     th_font_semi(12);
-    let count: string = "" + compile_index + " / " + compile_total;
+    let count: string = "" + compile_done + " / " + compile_total;
     let cw_text: int = eng_text_width(count);
     draw_text(progress_x + progress_w - cw_text, progress_y - 22, count, col_text_main());
     th_font(12);
@@ -2533,28 +2580,83 @@ fn compile_overlay_draw() {
     th_font(14);
 }
 
+fn compile_slot_job(k: int): int {
+    if (k == 0) return compile_job0;
+    if (k == 1) return compile_job1;
+    if (k == 2) return compile_job2;
+    return compile_job3;
+}
+fn compile_slot_src(k: int): int {
+    if (k == 0) return compile_src0;
+    if (k == 1) return compile_src1;
+    if (k == 2) return compile_src2;
+    return compile_src3;
+}
+fn compile_slot_set(k: int, job: int, src: int) {
+    if (k == 0) { compile_job0 = job; compile_src0 = src; }
+    else if (k == 1) { compile_job1 = job; compile_src1 = src; }
+    else if (k == 2) { compile_job2 = job; compile_src2 = src; }
+    else { compile_job3 = job; compile_src3 = src; }
+}
+
 fn compile_step() {
     if (compile_active == 0) return;
-    if (compile_index >= compile_total) {
-        compile_active = 0;
-        force_rebuild  = 0;     /* one-shot: clears after each build cycle */
-        eng_mcp_set_build_state(0, mcp_last_build_error);
-        if (compile_failed == 0) {
-            if      (compile_target == "play")         play_pending = 1;
-            else if (compile_target == "export")       do_export();
-            else if (compile_target == "export_linux") do_export_linux();
-        } else {
-            eng_log("[build] one or more scripts failed - nothing was played or exported.");
-            dock_tab = "console";
-            console_scroll = 0;
-            if (compile_target == "export" || compile_target == "export_linux") mcp_export_finish(0, "script build failed: " + mcp_last_build_error);
+    /* finished builds: report and load them */
+    let k: int = 0;
+    while (k < 4) {
+        let job: int = compile_slot_job(k);
+        if (job > 0) {
+            let code: int = eng_command_poll(job);
+            if (code != -2) {
+                let src: int = compile_slot_src(k);
+                compile_slot_set(k, 0, 0);
+                if (compile_script_finish(src, code) == 0) compile_failed = 1;
+                compile_done = compile_done + 1;
+            }
         }
-        return;
+        k = k + 1;
     }
-    compile_current = proj_script_name(compile_index);
-    let ok: int = compile_script_index(compile_index);
-    if (ok == 0) compile_failed = 1;
-    compile_index = compile_index + 1;
+    /* start the next scripts in free slots (up-to-date ones take no slot) */
+    let started: int = 0;
+    k = 0;
+    while (k < 4 && compile_index < compile_total && started < 8) {
+        if (compile_slot_job(k) == 0) {
+            compile_current = proj_script_name(compile_index);
+            let st: int = compile_script_start(compile_index);
+            started = started + 1;
+            if (st == 2) {
+                compile_slot_set(k, compile_last_job, compile_index);
+                k = k + 1;
+            } else {
+                if (st == 0) compile_failed = 1;
+                compile_done = compile_done + 1;
+            }
+            compile_index = compile_index + 1;
+        } else {
+            k = k + 1;
+        }
+    }
+    let running: int = 0;
+    k = 0;
+    while (k < 4) {
+        if (compile_slot_job(k) > 0) running = running + 1;
+        k = k + 1;
+    }
+    compile_waiting = running;
+    if (running > 0 || compile_index < compile_total) return;
+    compile_active = 0;
+    force_rebuild  = 0;     /* one-shot: clears after each build cycle */
+    eng_mcp_set_build_state(0, mcp_last_build_error);
+    if (compile_failed == 0) {
+        if      (compile_target == "play")         play_pending = 1;
+        else if (compile_target == "export")       do_export();
+        else if (compile_target == "export_linux") do_export_linux();
+    } else {
+        eng_log("[build] one or more scripts failed - nothing was played or exported.");
+        dock_tab = "console";
+        console_scroll = 0;
+        if (compile_target == "export" || compile_target == "export_linux") mcp_export_finish(0, "script build failed: " + mcp_last_build_error);
+    }
 }
 
 fn compile_frame() {
@@ -2926,7 +3028,7 @@ fn assets_subtab_strip(strip: Rect) {
 }
 
 fn assets_grid_scenes(b: Rect) {
-    proj_rescan_scenes();
+    proj_poll_folder(0);
     let n: int = proj_scene_count();
     let bar_h: int = 34;
     let bar: Rect = rect(b.x, b.y, b.w, bar_h);
@@ -3028,7 +3130,7 @@ fn assets_grid_scenes(b: Rect) {
 }
 
 fn assets_grid_scripts(b: Rect) {
-    proj_rescan_scripts();
+    proj_poll_folder(1);
     let view: Rect = panel_folder_bar(b, browse_scripts, "scripts");
     if (browse_went_up == 1) { browse_up("scripts"); return; }
     let n: int = proj_script_count();
@@ -3332,7 +3434,7 @@ fn os_file_drop_handle() {
 
 fn assets_grid_assets(b: Rect) {
     if (sound_listen_path.len() > 0 && sfx_preview_on() == 0) sound_listen_path = "";
-    proj_rescan_assets();
+    proj_poll_folder(2);
     let view: Rect = panel_folder_bar(b, browse_assets, "assets");
     if (browse_went_up == 1) { browse_up("assets"); return; }
     let n: int = proj_asset_count();
@@ -3535,7 +3637,7 @@ fn assets_grid_assets(b: Rect) {
 }
 
 fn assets_grid_prefabs(b: Rect) {
-    proj_rescan_prefabs();
+    proj_poll_folder(3);
     let view: Rect = panel_folder_bar(b, browse_prefabs, "prefabs");
     if (browse_went_up == 1) { browse_up("prefabs"); return; }
     let n: int = proj_prefab_count();
@@ -5043,11 +5145,14 @@ fn pick_checker(x: int, y: int, w: int, h: int) {
 }
 
 fn pick_write_rgb(slot: int, r: int, gv: int, b: int) {
-    if (r == ent_r(slot) && gv == ent_g(slot) && b == ent_b(slot)) return;
+    let themed: int = 0;
+    if (ent_is_ui(slot) == 1 && ui_style(slot, 15) >= 0 && ent_ui_style(slot, 14) == 0) themed = 1;
+    if (themed == 0 && r == ent_r(slot) && gv == ent_g(slot) && b == ent_b(slot)) return;
     if (pick_undo == 0) {
         undo_save_modify(slot);
         pick_undo = 1;
     }
+    if (themed == 1) ent_set_ui_style(slot, 14, 1);
     ent_set_color(slot, r, gv, b);
 }
 
@@ -5954,6 +6059,612 @@ fn insp_choice4(label: string, x: int, yy: int, w: int, a: string, b: string, c:
         i = i + 1;
     }
     return picked;
+}
+
+// -----------------------------------------------------------------------------
+// Inspector > Looks (game UI): theme, font, gradient, text outline / shadow /
+// glow, box glow, and nine-slice pictures with draggable guides. Themes are
+// edited here too (they are saved in the project, not undone).
+// -----------------------------------------------------------------------------
+let lk_menu: string = "";          /* "theme" / "font" / "tfont": which pick list is open */
+let lk_theme_edit: int = 0;        /* the theme editor is open */
+let lk_theme_buf: string = "";
+let lk_theme_buf_i: int = -1;
+let lk_val: int = 0;               /* lk_color_row's result */
+let lk_nine_drag: int = -1;        /* guide being dragged: 0 left, 1 right, 2 top, 3 bottom */
+let lk_nine_held: int = 0;
+
+fn lk_hex_digit(v: int): string {
+    let d: string = "0123456789abcdef";
+    return d.substring(v, 1);
+}
+fn lk_hex(c: int): string {
+    if (c < 0) return "";
+    let r: int = c / 65536;
+    let g: int = (c / 256) % 256;
+    let b: int = c % 256;
+    return "#" + lk_hex_digit(r / 16) + lk_hex_digit(r % 16) + lk_hex_digit(g / 16) + lk_hex_digit(g % 16) + lk_hex_digit(b / 16) + lk_hex_digit(b % 16);
+}
+/* "#rrggbb" or "rrggbb" -> packed color, else def */
+fn lk_parse_hex(t: string, def: int): int {
+    let s: string = t;
+    if (s.len() == 7 && s.substring(0, 1) == "#") s = s.substring(1, 6);
+    if (s.len() != 6) return def;
+    let v: int = 0;
+    let i: int = 0;
+    let digits: string = "0123456789abcdef";
+    let up: string = "0123456789ABCDEF";
+    while (i < 6) {
+        let ch: string = s.substring(i, 1);
+        let k: int = 0;
+        let found: int = -1;
+        while (k < 16) {
+            if (digits.substring(k, 1) == ch || up.substring(k, 1) == ch) found = k;
+            k = k + 1;
+        }
+        if (found < 0) return def;
+        v = v * 16 + found;
+        i = i + 1;
+    }
+    return v;
+}
+
+/* A color: swatch, hex field, a row of quick colors. cur -1 = not set
+   (auto_label shows instead; the Auto button puts it back). Result in
+   lk_val (same as cur when nothing changed). */
+fn lk_color_row(id: string, label: string, x: int, yy: int, w: int, cur: int, shown: int, auto_label: string): int {
+    lk_val = cur;
+    draw_text(x, th_text_y(yy, 24), label, col_text_main());
+    let fx: int = x + 92;
+    let sw_c: int = cur;
+    if (sw_c < 0) sw_c = shown;
+    if (sw_c >= 0) th_fill(rect(fx, yy + 1, 22, 22), 5, rgb(sw_c / 65536, (sw_c / 256) % 256, sw_c % 256));
+    th_edge(rect(fx, yy + 1, 22, 22), 5, col_ui_border());
+    let fw: int = w - 92 - 30;
+    if (auto_label.len() > 0) fw = fw - 62;
+    let txt: string = lk_hex(cur);
+    if (cur < 0) txt = auto_label;
+    let nt: string = ui_field(id, rect(fx + 30, yy, fw, 24), txt);
+    if (nt != txt) {
+        let nv: int = lk_parse_hex(nt, -2);
+        if (nv >= 0) lk_val = nv;
+    }
+    if (auto_label.len() > 0) {
+        let k: string = "secondary";
+        if (cur < 0) k = "primary";
+        if (ui_button_kind(rect(x + w - 58, yy, 58, 24), auto_label, k) == 1 && cur >= 0) lk_val = -1;
+    }
+    yy = yy + 28;
+    let pal = [16777215, 0, 1974828, 4877520, 3073791, 5025642, 14198840, 14698568, 9067052, 11559136];
+    let i: int = 0;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let step: int = (w - 92) / 10;
+    if (step > 24) step = 24;
+    while (i < 10) {
+        let pc: int = pal[i];
+        let r: Rect = rect(fx + i * step, yy, step - 4, step - 4);
+        if (pc == cur) th_edge(rect(r.x - 2, r.y - 2, r.w + 4, r.h + 4), 6, col_text_main());
+        th_fill(r, 4, rgb(pc / 65536, (pc / 256) % 256, pc % 256));
+        if (point_in_rect(mx, my, r) && mouse_pressed(MOUSE_LEFT)) lk_val = pc;
+        i = i + 1;
+    }
+    return yy + step + 2;
+}
+
+fn lk_choice3(label: string, x: int, yy: int, w: int, a: string, b: string, c: string, cur: int): int {
+    draw_text(x, th_text_y(yy, 26), label, col_text_main());
+    let bx: int = x + 92;
+    let bw: int = (w - 92 - 2 * 4) / 3;
+    let picked: int = cur;
+    let i: int = 0;
+    while (i < 3) {
+        let k: string = "secondary";
+        if (i == cur) k = "primary";
+        let t: string = a;
+        if (i == 1) t = b;
+        if (i == 2) t = c;
+        if (ui_button_kind(rect(bx + i * (bw + 4), yy, bw, 26), t, k) == 1) picked = i;
+        i = i + 1;
+    }
+    return picked;
+}
+
+fn lk_choice2(label: string, x: int, yy: int, w: int, a: string, b: string, cur: int): int {
+    draw_text(x, th_text_y(yy, 26), label, col_text_main());
+    let bw: int = (w - 92 - 4) / 2;
+    let picked: int = cur;
+    let k0: string = "secondary";
+    let k1: string = "secondary";
+    if (cur == 0) k0 = "primary";
+    else k1 = "primary";
+    if (ui_button_kind(rect(x + 92, yy, bw, 26), a, k0) == 1) picked = 0;
+    if (ui_button_kind(rect(x + 96 + bw, yy, bw, 26), b, k1) == 1) picked = 1;
+    return picked;
+}
+
+fn lk_font_name(path: string): string {
+    if (path.len() == 0) return "Built-in";
+    if (path == "-") return "Built-in";
+    let i: int = path.len() - 1;
+    while (i >= 0) {
+        if (path.substring(i, 1) == "/" || path.substring(i, 1) == "\\") return path.substring(i + 1, path.len() - i - 1);
+        i = i - 1;
+    }
+    return path;
+}
+
+/* Is a the same as b, or inside it? */
+fn lk_under(a: int, b: int): int {
+    let guard: int = 0;
+    while (a >= 0 && guard < 64) {
+        if (a == b) return 1;
+        a = ent_parent(a);
+        guard = guard + 1;
+    }
+    return 0;
+}
+
+/* Pick a theme for s: the theme colors s and everything inside it again. */
+fn lk_assign_theme(s: int, name: string) {
+    undo_save_modify_tree(s);
+    ent_set_ui_theme(s, name);
+    let i: int = ent_iter_next(0);
+    while (i >= 0) {
+        if (ent_is_ui(i) == 1 && lk_under(i, s) == 1) ent_set_ui_style(i, 14, 0);
+        i = ent_iter_next(i + 1);
+    }
+}
+
+/* One of the element's own look numbers; undo when a drag starts. */
+fn lk_style_slider(s: int, which: int, id: string, label: string, x: int, yy: int, w: int, lo: int, hi: int, def: int, unit: string): int {
+    let v: int = ent_ui_style(s, which);
+    if (v < lo) v = def;
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = insp_plain_row(id, label, x, yy, w, v, lo, hi, def, unit);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_set_ui_style(s, which, nv);
+    }
+    return yy + 34;
+}
+fn lk_style_color(s: int, which: int, id: string, label: string, x: int, yy: int, w: int, shown: int, auto_label: string): int {
+    let cur: int = ent_ui_style(s, which);
+    yy = lk_color_row(id, label, x, yy, w, cur, shown, auto_label);
+    if (lk_val != cur) {
+        undo_save_modify(s);
+        ent_set_ui_style(s, which, lk_val);
+    }
+    return yy;
+}
+/* "From theme / None / Own" for a size that the theme can give (-1 / 0 / > 0). */
+fn lk_tri(s: int, which: int, label: string, x: int, yy: int, w: int, own_def: int): int {
+    let v: int = ent_ui_style(s, which);
+    let cur: int = 2;
+    if (v < 0) cur = 0;
+    if (v == 0) cur = 1;
+    let pick: int = lk_choice3(label, x, yy, w, "Theme", "None", "Own", cur);
+    if (pick != cur) {
+        undo_save_modify(s);
+        if (pick == 0) ent_set_ui_style(s, which, -1);
+        if (pick == 1) ent_set_ui_style(s, which, 0);
+        if (pick == 2) ent_set_ui_style(s, which, own_def);
+    }
+    return yy + 32;
+}
+
+/* Theme settings (saved at once into ui_themes.cfg). */
+fn lk_theme_slider(t: int, field: int, id: string, label: string, x: int, yy: int, w: int, lo: int, hi: int, def: int, unit: string): int {
+    let v: int = ui_theme_get(t, field);
+    let nv: int = insp_plain_row(id, label, x, yy, w, v, lo, hi, def, unit);
+    if (nv != v) ui_theme_set(t, field, nv);
+    return yy + 34;
+}
+fn lk_theme_color(t: int, field: int, id: string, label: string, x: int, yy: int, w: int, auto_label: string): int {
+    let cur: int = ui_theme_get(t, field);
+    yy = lk_color_row(id, label, x, yy, w, cur, -1, auto_label);
+    if (lk_val != cur) ui_theme_set(t, field, lk_val);
+    return yy;
+}
+
+/* A pick list of font files: "Theme's" (when allowed), "Built-in", then the
+   files in assets. Returns the path picked, or "?" when none was. */
+fn lk_font_list(x: int, yy: int, w: int, cur: string, with_theme: int): string {
+    let picked: string = "?";
+    let rowh: int = 26;
+    if (with_theme == 1) {
+        let on0: int = 0;
+        if (cur.len() == 0) on0 = 1;
+        if (ui_pill(rect(x, yy, w, 24), "Theme's font", on0) == 1) picked = "";
+        yy = yy + rowh;
+    }
+    let onb: int = 0;
+    if (cur == "-" || (with_theme == 0 && cur.len() == 0)) onb = 1;
+    if (ui_pill(rect(x, yy, w, 24), "Built-in", onb) == 1) {
+        picked = "-";
+        if (with_theme == 0) picked = "";
+    }
+    yy = yy + rowh;
+    let i: int = 0;
+    let f: string = ui_font_file_at(0);
+    while (f.len() > 0 && i < 60) {
+        let on: int = 0;
+        if (f == cur) on = 1;
+        if (ui_pill(rect(x, yy, w, 24), lk_font_name(f), on) == 1) picked = f;
+        yy = yy + rowh;
+        i = i + 1;
+        f = ui_font_file_at(i);
+    }
+    lk_list_end = yy;
+    if (i == 0) {
+        th_font(11);
+        draw_text(x, yy, "Put .ttf or .otf files in assets to use them here.", col_text_dim());
+        th_font(14);
+        lk_list_end = yy + 16;
+    }
+    return picked;
+}
+let lk_list_end: int = 0;
+
+fn lk_theme_editor(t: int, x: int, yy: int, w: int): int {
+    if (lk_theme_buf_i != t || edit_target != "lk_tname") {
+        lk_theme_buf = ui_theme_name(t);
+        lk_theme_buf_i = t;
+    }
+    chrome_field_label(x, yy, "Theme name");
+    let nb: string = ui_field("lk_tname", rect(x, yy + 16, w - 80, 24), lk_theme_buf);
+    if (nb != lk_theme_buf) {
+        lk_theme_buf = nb;
+        if (nb.len() > 0 && nb != "-") ui_theme_rename(t, nb);
+    }
+    if (ui_button_kind(rect(x + w - 72, yy + 16, 72, 24), "Delete", "danger") == 1) {
+        ui_theme_remove(t);
+        lk_theme_edit = 0;
+        return yy + 48;
+    }
+    yy = yy + 48;
+    yy = nav_hint(x, yy, "Changes show on every element using this theme.");
+    chrome_field_label(x, yy, "COLORS");
+    yy = yy + 18;
+    yy = lk_theme_color(t, 0, "lk_t0", "Panels", x, yy, w, "");
+    yy = lk_theme_color(t, 1, "lk_t1", "Buttons", x, yy, w, "");
+    yy = lk_theme_color(t, 2, "lk_t2", "Accent", x, yy, w, "");
+    yy = nav_hint(x, yy, "Accent fills bars, sliders, checks and toggles.");
+    yy = lk_theme_color(t, 3, "lk_t3", "Track", x, yy, w, "");
+    yy = nav_hint(x, yy, "Track is behind bars and sliders, and inside fields.");
+    yy = lk_theme_color(t, 4, "lk_t4", "Text", x, yy, w, "");
+    chrome_field_label(x, yy, "SHAPE");
+    yy = yy + 18;
+    yy = lk_theme_slider(t, 5, "lk_t5", "Corners", x, yy, w, -1, 40, -1, " px");
+    yy = lk_theme_slider(t, 6, "lk_t6", "Border", x, yy, w, -1, 8, -1, " px");
+    yy = nav_hint(x, yy, "-1 = the built-in corners and border.");
+    yy = lk_theme_color(t, 7, "lk_t7", "Border color", x, yy, w, "Auto");
+    let gd: int = ui_theme_get(t, 8);
+    let ngd: int = insp_choice4("Gradient", x, yy, w, "None", "Down", "Across", "Diagonal", gd);
+    if (ngd != gd) ui_theme_set(t, 8, ngd);
+    yy = yy + 32;
+    if (ngd > 0) yy = lk_theme_slider(t, 9, "lk_t9", "Shade", x, yy, w, -100, 100, -30, "%");
+    chrome_field_label(x, yy, "TEXT");
+    yy = yy + 18;
+    yy = lk_theme_slider(t, 10, "lk_t10", "Outline", x, yy, w, 0, 8, 0, " px");
+    if (ui_theme_get(t, 10) > 0) yy = lk_theme_color(t, 11, "lk_t11", "Outline color", x, yy, w, "");
+    let fx: int = ui_theme_get(t, 12);
+    let nfx: int = lk_choice3("Effect", x, yy, w, "None", "Shadow", "Glow", fx);
+    if (nfx != fx) ui_theme_set(t, 12, nfx);
+    yy = yy + 32;
+    if (nfx > 0) {
+        yy = lk_theme_color(t, 13, "lk_t13", "Effect color", x, yy, w, "");
+        yy = lk_theme_slider(t, 14, "lk_t14", "Effect size", x, yy, w, 0, 30, 6, " px");
+    }
+    let tf: string = ui_theme_font(t);
+    draw_text(x, th_text_y(yy, 24), "Font", col_text_main());
+    let fl: string = lk_font_name(tf);
+    if (ui_button(rect(x + 92, yy, w - 92, 24), fl) == 1) {
+        if (lk_menu == "tfont") lk_menu = "";
+        else lk_menu = "tfont";
+    }
+    yy = yy + 30;
+    if (lk_menu == "tfont") {
+        let p: string = lk_font_list(x, yy, w, tf, 0);
+        yy = lk_list_end + 4;
+        if (p != "?") {
+            ui_theme_set_font(t, p);
+            lk_menu = "";
+        }
+    }
+    chrome_field_label(x, yy, "GLOW");
+    yy = yy + 18;
+    yy = lk_theme_slider(t, 15, "lk_t15", "Box glow", x, yy, w, 0, 40, 0, " px");
+    if (ui_theme_get(t, 15) > 0) yy = lk_theme_color(t, 16, "lk_t16", "Glow color", x, yy, w, "");
+    return yy + 4;
+}
+
+/* The picture with its four guides; drag a guide to set what does not stretch. */
+fn lk_nine_editor(s: int, x: int, yy: int, w: int): int {
+    let iw: int = ent_sprite_size(s, 0);
+    let ih: int = ent_sprite_size(s, 1);
+    if (iw < 1 || ih < 1) return nav_hint(x, yy, "Pick a picture in Appearance first.");
+    let pw: int = w;
+    let ph: int = pw * ih / iw;
+    if (ph > 220) {
+        ph = 220;
+        pw = ph * iw / ih;
+    }
+    if (ph < 40) ph = 40;
+    let px: int = x + (w - pw) / 2;
+    let py: int = yy;
+    th_fill(rect(px - 4, py - 4, pw + 8, ph + 8), 6, rgb(20, 22, 28));
+    ent_blit_sprite_plain(s, px, py, pw, ph);
+    let l: int = ent_ui_style(s, 1);
+    let r: int = ent_ui_style(s, 2);
+    let t: int = ent_ui_style(s, 3);
+    let b: int = ent_ui_style(s, 4);
+    let gx0: int = px + l * pw / iw;
+    let gx1: int = px + pw - r * pw / iw;
+    let gy0: int = py + t * ph / ih;
+    let gy1: int = py + ph - b * ph / ih;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let inside: int = 0;
+    if (mx >= px - 6 && mx < px + pw + 6 && my >= py - 6 && my < py + ph + 6) inside = 1;
+    /* which guide is under the pointer */
+    let near: int = -1;
+    let best: int = 7;
+    if (inside == 1) {
+        let d: int = mx - gx0;
+        if (d < 0) d = 0 - d;
+        if (d < best) { best = d; near = 0; }
+        d = mx - gx1;
+        if (d < 0) d = 0 - d;
+        if (d < best) { best = d; near = 1; }
+        d = my - gy0;
+        if (d < 0) d = 0 - d;
+        if (d < best) { best = d; near = 2; }
+        d = my - gy1;
+        if (d < 0) d = 0 - d;
+        if (d < best) { best = d; near = 3; }
+    }
+    if (lk_nine_drag < 0 && near >= 0 && mouse_pressed(MOUSE_LEFT)) {
+        lk_nine_drag = near;
+        lk_nine_held = 0;
+    }
+    if (lk_nine_drag >= 0) {
+        if (mouse_down(MOUSE_LEFT) == 0) {
+            lk_nine_drag = -1;
+        } else {
+            let v: int = 0;
+            if (lk_nine_drag == 0) v = (mx - px) * iw / pw;
+            if (lk_nine_drag == 1) v = (px + pw - mx) * iw / pw;
+            if (lk_nine_drag == 2) v = (my - py) * ih / ph;
+            if (lk_nine_drag == 3) v = (py + ph - my) * ih / ph;
+            if (v < 0) v = 0;
+            let lim: int = iw;
+            if (lk_nine_drag >= 2) lim = ih;
+            if (v > lim) v = lim;
+            if (v != ent_ui_style(s, lk_nine_drag + 1)) {
+                if (lk_nine_held == 0) undo_save_modify(s);
+                lk_nine_held = 1;
+                ent_set_ui_style(s, lk_nine_drag + 1, v);
+            }
+        }
+    }
+    let gc: Color = rgb(255, 200, 40);
+    let hot: Color = rgb(255, 255, 255);
+    let c0: Color = gc;
+    let c1: Color = gc;
+    let c2: Color = gc;
+    let c3: Color = gc;
+    let hl: int = lk_nine_drag;
+    if (hl < 0) hl = near;
+    if (hl == 0) c0 = hot;
+    if (hl == 1) c1 = hot;
+    if (hl == 2) c2 = hot;
+    if (hl == 3) c3 = hot;
+    th_fill(rect(gx0, py - 4, 2, ph + 8), 0, c0);
+    th_fill(rect(gx1 - 1, py - 4, 2, ph + 8), 0, c1);
+    th_fill(rect(px - 4, gy0, pw + 8, 2), 0, c2);
+    th_fill(rect(px - 4, gy1 - 1, pw + 8, 2), 0, c3);
+    yy = py + ph + 10;
+    th_font(11);
+    draw_text(x, yy, "Left " + l + "   Right " + r + "   Top " + t + "   Bottom " + b + "  (picture px)", col_text_dim());
+    th_font(14);
+    yy = yy + 16;
+    yy = nav_hint(x, yy, "Drag the yellow lines. Corners outside them stay sharp;");
+    return nav_hint(x, yy, "the middle stretches to fit.");
+}
+
+/* Inspector > Looks for a UI element. */
+fn insp_ui_looks(s: int, x: int, yy: int, w: int): int {
+    let kind: string = ent_kind(s);
+    let is_label: int = 0;
+    if (kind == "label" || kind == "ui_label") is_label = 1;
+    let boxy: int = 0;
+    if (kind == "panel" || kind == "ui_panel" || kind == "button" || kind == "ui_button") boxy = 1;
+
+    /* ---- theme ---- */
+    let own: string = ent_ui_theme(s);
+    let ti: int = ui_style(s, 15);
+    let shown: string = "None";
+    if (own.len() == 0) {
+        if (ti >= 0) shown = "From parent: " + ui_theme_name(ti);
+        else shown = "From parent: none";
+    } else if (own != "-") {
+        shown = own;
+        if (ti < 0) shown = own + " (missing)";
+    }
+    draw_text(x, th_text_y(yy, 24), "Theme", col_text_main());
+    if (ui_button(rect(x + 92, yy, w - 92, 24), shown) == 1) {
+        if (lk_menu == "theme") lk_menu = "";
+        else lk_menu = "theme";
+    }
+    yy = yy + 30;
+    if (lk_menu == "theme") {
+        let on0: int = 0;
+        if (own.len() == 0) on0 = 1;
+        if (ui_pill(rect(x, yy, w, 24), "From parent", on0) == 1) { lk_assign_theme(s, ""); lk_menu = ""; }
+        yy = yy + 26;
+        let on1: int = 0;
+        if (own == "-") on1 = 1;
+        if (ui_pill(rect(x, yy, w, 24), "None (built-in look)", on1) == 1) { lk_assign_theme(s, "-"); lk_menu = ""; }
+        yy = yy + 26;
+        let i: int = 0;
+        while (i < ui_theme_count()) {
+            let nm: string = ui_theme_name(i);
+            let on: int = 0;
+            if (nm == own) on = 1;
+            if (ui_pill(rect(x, yy, w, 24), nm, on) == 1) { lk_assign_theme(s, nm); lk_menu = ""; }
+            yy = yy + 26;
+            i = i + 1;
+        }
+        chrome_field_label(x, yy, "NEW THEME FROM");
+        yy = yy + 18;
+        let qw: int = (w - 12) / 4;
+        let presets = ["Dark", "Light", "Fantasy", "Sci-fi"];
+        let pi: int = 0;
+        while (pi < 4) {
+            if (ui_button(rect(x + pi * (qw + 4), yy, qw, 24), presets[pi]) == 1) {
+                let ni: int = ui_theme_add(presets[pi], pi, -1);
+                if (ni >= 0) {
+                    lk_assign_theme(s, ui_theme_name(ni));
+                    lk_theme_edit = 1;
+                }
+                lk_menu = "";
+            }
+            pi = pi + 1;
+        }
+        yy = yy + 30;
+        if (ti >= 0) {
+            if (ui_button(rect(x, yy, w, 24), "Copy " + ui_theme_name(ti)) == 1) {
+                let ci: int = ui_theme_add(ui_theme_name(ti), 0, ti);
+                if (ci >= 0) {
+                    lk_assign_theme(s, ui_theme_name(ci));
+                    lk_theme_edit = 1;
+                }
+                lk_menu = "";
+            }
+            yy = yy + 30;
+        }
+    }
+    ti = ui_style(s, 15);
+    if (ti >= 0) {
+        let lab: string = "Edit theme " + ui_theme_name(ti);
+        if (lk_theme_edit == 1) lab = "Done editing " + ui_theme_name(ti);
+        if (ui_button(rect(x, yy, w, 24), lab) == 1) {
+            if (lk_theme_edit == 1) lk_theme_edit = 0;
+            else lk_theme_edit = 1;
+        }
+        yy = yy + 30;
+        if (lk_theme_edit == 1) {
+            let top: int = yy;
+            yy = lk_theme_editor(ti, x + 10, yy, w - 10);
+            th_fill(rect(x, top, 3, yy - top - 4), 1, col_accent());
+        }
+        if (ent_ui_style(s, 14) == 1) {
+            yy = nav_hint(x, yy, "Its own color wins over the theme's.");
+            if (ui_button(rect(x, yy, w, 24), "Use the theme's color") == 1) {
+                undo_save_modify(s);
+                ent_set_ui_style(s, 14, 0);
+            }
+            yy = yy + 30;
+        }
+    } else {
+        yy = nav_hint(x, yy, "A theme colors this and everything inside it.");
+    }
+
+    /* ---- font ---- */
+    let ef: string = ent_ui_font(s);
+    let fshow: string = "Theme's: " + lk_font_name(ui_style_font(s));
+    if (ti < 0) fshow = "Built-in";
+    if (ef == "-") fshow = "Built-in";
+    else if (ef.len() > 0) fshow = lk_font_name(ef);
+    draw_text(x, th_text_y(yy, 24), "Font", col_text_main());
+    if (ui_button(rect(x + 92, yy, w - 92, 24), fshow) == 1) {
+        if (lk_menu == "font") lk_menu = "";
+        else lk_menu = "font";
+    }
+    yy = yy + 30;
+    if (lk_menu == "font") {
+        let p: string = lk_font_list(x, yy, w, ef, 1);
+        yy = lk_list_end + 4;
+        if (p != "?") {
+            undo_save_modify(s);
+            ent_set_ui_font(s, p);
+            lk_menu = "";
+        }
+    }
+
+    /* ---- text effects ---- */
+    yy = lk_tri(s, 7, "Text outline", x, yy, w, 2);
+    if (ent_ui_style(s, 7) > 0) {
+        yy = lk_style_slider(s, 7, "lk_ol", "Thickness", x, yy, w, 1, 8, 2, " px");
+        yy = lk_style_color(s, 8, "lk_olc", "Color", x, yy, w, ui_style(s, 9), "Theme");
+    }
+    let tfx: int = ent_ui_style(s, 9);
+    let tcur: int = tfx + 1;
+    let tpick: int = insp_choice4("Text effect", x, yy, w, "Theme", "None", "Shadow", "Glow", tcur);
+    if (tpick != tcur) {
+        undo_save_modify(s);
+        ent_set_ui_style(s, 9, tpick - 1);
+    }
+    yy = yy + 32;
+    if (ent_ui_style(s, 9) > 0) {
+        yy = lk_style_color(s, 10, "lk_fxc", "Color", x, yy, w, ui_style(s, 11), "Theme");
+        yy = lk_style_slider(s, 11, "lk_fxs", "Size", x, yy, w, 0, 30, 6, " px");
+    }
+
+    if (is_label == 1) return yy;
+
+    /* ---- fill ---- */
+    let gd: int = ent_ui_style(s, 5);
+    let gpick: int = gd + 1;
+    if (gpick > 4) gpick = 4;
+    draw_text(x, th_text_y(yy, 26), "Gradient", col_text_main());
+    let gx: int = x + 92;
+    let gw: int = (w - 92 - 4 * 3) / 5;
+    let names = ["Theme", "None", "Down", "Across", "Diag."];
+    let gi: int = 0;
+    while (gi < 5) {
+        let k: string = "secondary";
+        if (gi == gpick) k = "primary";
+        if (ui_button_kind(rect(gx + gi * (gw + 3), yy, gw, 26), names[gi], k) == 1 && gi != gpick) {
+            undo_save_modify(s);
+            ent_set_ui_style(s, 5, gi - 1);
+        }
+        gi = gi + 1;
+    }
+    yy = yy + 32;
+    if (ui_style(s, 6) > 0) yy = lk_style_color(s, 6, "lk_g2", "End color", x, yy, w, ui_style(s, 7), "Auto");
+
+    yy = lk_tri(s, 12, "Box glow", x, yy, w, 10);
+    if (ent_ui_style(s, 12) > 0) {
+        yy = lk_style_slider(s, 12, "lk_gl", "Size", x, yy, w, 1, 40, 10, " px");
+        yy = lk_style_color(s, 13, "lk_glc", "Color", x, yy, w, ui_style(s, 14), "Theme");
+    }
+
+    /* ---- nine-slice ---- */
+    if (boxy == 1) {
+        let nine: int = ent_ui_style(s, 0);
+        let npick: int = lk_choice2("Nine-slice", x, yy, w, "Off", "On", nine);
+        if (npick != nine) {
+            undo_save_modify(s);
+            ent_set_ui_style(s, 0, npick);
+            if (npick == 1 && ent_ui_style(s, 1) + ent_ui_style(s, 2) + ent_ui_style(s, 3) + ent_ui_style(s, 4) == 0) {
+                let iw: int = ent_sprite_size(s, 0);
+                let ih: int = ent_sprite_size(s, 1);
+                let q: int = iw;
+                if (ih < q) q = ih;
+                q = q / 4;
+                ent_set_ui_style(s, 1, q);
+                ent_set_ui_style(s, 2, q);
+                ent_set_ui_style(s, 3, q);
+                ent_set_ui_style(s, 4, q);
+            }
+        }
+        yy = yy + 32;
+        if (ent_ui_style(s, 0) == 1) yy = lk_nine_editor(s, x, yy, w);
+        else yy = nav_hint(x, yy, "On: the picture's corners keep their size when it stretches.");
+    }
+    return yy;
 }
 
 /* One UI layout setting as a slider; undo is saved when a drag starts. */
@@ -7109,6 +7820,13 @@ fn insp_albedo(s: int, x: int, yy: int, w: int): int {
     let gg: int = ent_g(s);
     let bb: int = ent_b(s);
     let aa: int = ent_a(s);
+    /* A themed UI element shows its theme's color; picking one gives it its own. */
+    if (ent_is_ui(s) == 1 && ent_kind(s) != "sprite2d" && ui_style(s, 15) >= 0 && ent_ui_style(s, 14) == 0) {
+        let tc: int = ui_style(s, 0);
+        rr = tc / 65536;
+        gg = (tc / 256) % 256;
+        bb = tc % 256;
+    }
     if (pick_slot != s) {
         pick_drag = 0;
         pick_undo = 0;
@@ -9736,6 +10454,13 @@ fn inspector_draw_one(s: int) {
         if (insp_mod_open == 1) {
             yy = insp_ui_layout(s, x, yy, w);
             yy = yy + 8;
+        }
+        if (ent_kind(s) != "sprite2d") {
+            yy = insp_module(x, yy, w, "uilook", "Looks");
+            if (insp_mod_open == 1) {
+                yy = insp_ui_looks(s, x, yy, w);
+                yy = yy + 8;
+            }
         }
     }
 
@@ -18282,7 +19007,7 @@ fn spawn_ui_panel_at(x_screen: int, y_screen: int): int {
     let uyf: float = screen_to_ui_y(y_screen);
     let ux: int = uxf - 80.0;
     let uy: int = uyf - 50.0;
-    return ent_create("panel", "Panel", ux, uy, 160, 100, 60, 64, 80);
+    return ent_create("panel", "Panel", ux, uy, 160, 100, 22, 25, 31);
 }
 
 /* "UI Button": rect with text. */
@@ -18301,7 +19026,7 @@ fn spawn_ui_button_at(x_screen: int, y_screen: int): int {
     let uyf: float = screen_to_ui_y(y_screen);
     let ux: int = uxf - 60.0;
     let uy: int = uyf - 14.0;
-    let s: int = ent_create("button", "Button", ux, uy, 120, 28, 80, 110, 180);
+    let s: int = ent_create("button", "Button", ux, uy, 120, 28, 42, 47, 57);
     if (s >= 0) ent_set_text(s, "Button");
     return s;
 }
@@ -18319,19 +19044,19 @@ fn spawn_ui_at(x_screen: int, y_screen: int, kind: string, name: string, w: int,
 }
 
 fn spawn_ui_check_at(x_screen: int, y_screen: int): int {
-    return spawn_ui_at(x_screen, y_screen, "checkbox", "Checkbox", 160, 28, 90, 180, 120, "Checkbox", 0);
+    return spawn_ui_at(x_screen, y_screen, "checkbox", "Checkbox", 160, 28, 91, 140, 255, "Checkbox", 0);
 }
 fn spawn_ui_toggle_at(x_screen: int, y_screen: int): int {
-    return spawn_ui_at(x_screen, y_screen, "toggle", "Toggle", 160, 28, 80, 150, 220, "Toggle", 0);
+    return spawn_ui_at(x_screen, y_screen, "toggle", "Toggle", 160, 28, 91, 140, 255, "Toggle", 0);
 }
 fn spawn_ui_slider_at(x_screen: int, y_screen: int): int {
-    return spawn_ui_at(x_screen, y_screen, "slider", "Slider", 220, 28, 80, 140, 210, "", 40);
+    return spawn_ui_at(x_screen, y_screen, "slider", "Slider", 220, 28, 91, 140, 255, "", 40);
 }
 fn spawn_ui_bar_at(x_screen: int, y_screen: int): int {
-    return spawn_ui_at(x_screen, y_screen, "bar", "Progress", 220, 22, 90, 180, 120, "", 65);
+    return spawn_ui_at(x_screen, y_screen, "bar", "Progress", 220, 22, 91, 140, 255, "", 65);
 }
 fn spawn_ui_field_at(x_screen: int, y_screen: int): int {
-    return spawn_ui_at(x_screen, y_screen, "field", "Text field", 200, 28, 120, 170, 230, "", 0);
+    return spawn_ui_at(x_screen, y_screen, "field", "Text field", 200, 28, 91, 140, 255, "", 0);
 }
 
 fn add_ui_label_at_center() {
@@ -18366,7 +19091,7 @@ fn spawn_ui_label_at(x_screen: int, y_screen: int): int {
     let uyf: float = screen_to_ui_y(y_screen);
     let ux: int = uxf;
     let uy: int = uyf;
-    let s: int = ent_create("label", "label", ux, uy, 120, 18, 230, 230, 230);
+    let s: int = ent_create("label", "label", ux, uy, 120, 18, 231, 233, 238);
     if (s >= 0) ent_set_text(s, "Label");
     return s;
 }
@@ -18698,6 +19423,27 @@ fn web_entity_json_from_line(line: string, escaped: int): string {
         js = js + ",\"" + kparts[li] + "\":" + lv;
         li = li + 1;
     }
+    /* UI looks: nine-slice, gradient, text effects, glow (-1 = theme), theme and font */
+    let look_keys: string = "uiNine,uiNineL,uiNineR,uiNineT,uiNineB,uiGradDir,uiGrad2,uiTxtOutline,uiTxtOutlineC,uiTxtFx,uiTxtFxC,uiTxtFxSize,uiGlow,uiGlowC,uiOwnFill";
+    let look_defs: string = "0,0,0,0,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,0";
+    let lkp = look_keys.split(",");
+    let ldp = look_defs.split(",");
+    let lki: int = 0;
+    while (lki < 15) {
+        let lv2: int = parse_int_or(ldp[lki], 0);
+        if (nparts > 227 + lki) lv2 = parse_int_or(parts[227 + lki], lv2);
+        js = js + ",\"" + lkp[lki] + "\":" + lv2;
+        lki = lki + 1;
+    }
+    let uth: string = "";
+    if (nparts > 242) uth = parts[242];
+    if (escaped == 1) uth = web_scene_unescape(uth);
+    let ufo: string = "";
+    if (nparts > 243) ufo = parts[243];
+    if (escaped == 1) ufo = web_scene_unescape(ufo);
+    ufo = ufo.replace("\\", "/");
+    js = js + ",\"uiTheme\":" + web_json_escape(uth);
+    js = js + ",\"uiFont\":" + web_json_escape(ufo);
     js = js + "}";
     return js;
 }
@@ -18735,6 +19481,22 @@ fn web_write_game_data(web_dir: string): int {
     out = out + "  \"projectName\": " + web_json_escape(proj_name()) + ",\n";
     out = out + "  \"gravityX\": " + grav_x + ",\n";
     out = out + "  \"gravityY\": " + grav_y + ",\n";
+    /* game UI themes (ui_themes.cfg) */
+    out = out + "  \"uiThemes\": [";
+    let thi: int = 0;
+    while (thi < ui_theme_count()) {
+        if (thi > 0) out = out + ",";
+        out = out + "{\"name\":" + web_json_escape(ui_theme_name(thi)) + ",\"v\":[";
+        let tf: int = 0;
+        while (tf < 17) {
+            if (tf > 0) out = out + ",";
+            out = out + ui_theme_get(thi, tf);
+            tf = tf + 1;
+        }
+        out = out + "],\"font\":" + web_json_escape(ui_theme_font(thi).replace("\\", "/")) + "}";
+        thi = thi + 1;
+    }
+    out = out + "],\n";
     out = out + "  \"entities\": [\n";
 
     let first: int = 1;

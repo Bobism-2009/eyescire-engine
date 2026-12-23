@@ -715,6 +715,115 @@ static bool model_load_image(const std::string& path, MapImg& im) {
     return false;
 }
 
+/* ---- map pictures decoded off the main thread ------------------------------
+   An object's texture maps used to decode (GDI+ / WIC, then a 2K resize) in
+   the frame that first drew it, so opening a textured scene froze the editor.
+   Now the decode runs on a worker; the object draws without the map until
+   it is in. g_imgGen counts finished decodes, so a slot waiting for one
+   only looks again when something arrived. */
+struct ImgSlots {
+    std::mutex m;
+    std::condition_variable cv;
+    int free = std::max(1, (int)std::thread::hardware_concurrency() - 1);
+    void acquire() { std::unique_lock<std::mutex> l(m); cv.wait(l, [&] { return free > 0; }); --free; }
+    void release() { { std::lock_guard<std::mutex> l(m); ++free; } cv.notify_one(); }
+};
+static ImgSlots& img_slots() { static ImgSlots s; return s; }
+static std::unordered_map<std::string, std::future<MapImg>> g_imgJobs;
+static int g_imgGen = 0;
+
+/* Decode with stb_image (thread-safe, no GDI+ lock), scaled to at most
+   2048 on a side, rows bottom-up as model_decode_bitmap gives them. */
+static bool model_decode_stb(const std::string& path, MapImg& im) {
+    auto bytes = content_read_bytes(path);
+    if (bytes.empty()) return false;
+    int sw = 0, sh = 0, ch = 0;
+    unsigned char* px = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &sw, &sh, &ch, 3);
+    if (!px || sw < 1 || sh < 1) { if (px) stbi_image_free(px); return false; }
+    int side = std::max(sw, sh), tw = sw, th = sh;
+    if (side > 2048) {
+        float s = 2048.f / (float)side;
+        tw = std::max(1, (int)(sw * s));
+        th = std::max(1, (int)(sh * s));
+    }
+    im.w = tw;
+    im.h = th;
+    im.rgb.assign((size_t)tw * th * 3, 0);
+    for (int j = 0; j < th; ++j) {
+        int srcRow = th - 1 - j;   /* bottom-up */
+        if (tw == sw && th == sh) {
+            std::memcpy(&im.rgb[(size_t)j * tw * 3], px + (size_t)srcRow * sw * 3, (size_t)tw * 3);
+            continue;
+        }
+        /* bilinear down-scale */
+        float fy = (srcRow + 0.5f) * sh / th - 0.5f;
+        int y0 = std::clamp((int)std::floor(fy), 0, sh - 1), y1 = std::min(y0 + 1, sh - 1);
+        float ty = std::clamp(fy - y0, 0.f, 1.f);
+        for (int i = 0; i < tw; ++i) {
+            float fx = (i + 0.5f) * sw / tw - 0.5f;
+            int x0 = std::clamp((int)std::floor(fx), 0, sw - 1), x1 = std::min(x0 + 1, sw - 1);
+            float tx = std::clamp(fx - x0, 0.f, 1.f);
+            for (int c = 0; c < 3; ++c) {
+                float a = px[((size_t)y0 * sw + x0) * 3 + c], b = px[((size_t)y0 * sw + x1) * 3 + c];
+                float d = px[((size_t)y1 * sw + x0) * 3 + c], e = px[((size_t)y1 * sw + x1) * 3 + c];
+                float v = (a + (b - a) * tx) * (1 - ty) + (d + (e - d) * tx) * ty;
+                im.rgb[((size_t)j * tw + i) * 3 + c] = (unsigned char)std::lround(std::clamp(v, 0.f, 255.f));
+            }
+        }
+    }
+    stbi_image_free(px);
+    return true;
+}
+
+static MapImg model_decode_any(const std::string& path) {
+    MapImg im;
+    if (model_decode_stb(path, im)) return im;
+    im = {};
+    if (model_path_has_image_ext(path)) {
+        /* stb could not read it: GDI+ as a last resort */
+        if (model_load_image_at(path, im)) return im;
+        return MapImg{};
+    }
+    static const char* kExt[] = { ".png", ".jpg", ".jpeg", ".bmp", ".tga", ".PNG", ".JPG", ".JPEG", ".BMP", ".TGA" };
+    for (const char* ext : kExt) {
+        im = {};
+        if (model_decode_stb(path + ext, im)) return im;
+    }
+    return MapImg{};
+}
+
+/* Moves finished decodes into the cache. */
+static void img_jobs_poll() {
+    for (auto it = g_imgJobs.begin(); it != g_imgJobs.end();) {
+        if (it->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
+        MapImg r = it->second.get();
+        if (r.w > 0) g_imgCache[it->first] = std::move(r);
+        else g_imgCache[it->first] = MapImg{};   /* remembered as missing until maps are invalidated */
+        it = g_imgJobs.erase(it);
+        ++g_imgGen;
+    }
+}
+
+/* 1 loaded, 0 missing, -1 still decoding (im is left empty). */
+static int model_load_image_async(const std::string& path, MapImg& im) {
+    im = {};
+    if (path.empty()) return 0;
+    auto c = g_imgCache.find(path);
+    if (c != g_imgCache.end()) { im = c->second; return im.w > 0 ? 1 : 0; }
+    if (g_imgJobs.find(path) == g_imgJobs.end()) {
+        g_imgJobs.emplace(path, std::async(std::launch::async, [path] {
+            img_slots().acquire();
+            MapImg r = model_decode_any(path);
+            img_slots().release();
+            return r;
+        }));
+    }
+    img_jobs_poll();
+    c = g_imgCache.find(path);
+    if (c != g_imgCache.end()) { im = c->second; return im.w > 0 ? 1 : 0; }
+    return -1;
+}
+
 static void model_sample(const MapImg& im, float u, float v, int& r, int& g, int& b) {
     if (im.w < 1 || im.h < 1 || im.rgb.empty()) return;
     u -= std::floor(u);
@@ -891,9 +1000,11 @@ struct EntMapCache {
     EntMapSet maps;
     int ready = 0;
     int fails = 0;
+    int waitGen = -1;   /* >= 0: a map was still decoding at g_imgGen == waitGen */
 };
 
 static std::unordered_map<int, EntMapCache> g_entMapCache;
+static bool g_mapPending = false;   /* set by ent_load_map_path while filling a set */
 
 static bool ent_has_tex(const Entity& e) {
     return !e.texAlbedo.empty() || !e.texNormal.empty() || !e.texRough.empty()
@@ -915,12 +1026,19 @@ static std::unordered_map<std::string, EmisMapRec> g_emisMaps;
 void ent_maps_invalidate() {
     g_entMapCache.clear();
     g_emisMaps.clear();
+    /* pictures may have changed on disk: decode them again (missing ones too) */
+    for (auto it = g_imgCache.begin(); it != g_imgCache.end();) {
+        if (it->second.w <= 0) it = g_imgCache.erase(it); else ++it;
+    }
 }
 
-static void ent_load_map_path(const std::string& rel, MapImg& out) {
+/* 1 loaded, 0 missing, -1 still decoding on a worker. */
+static int ent_load_map_path(const std::string& rel, MapImg& out) {
     out = {};
-    if (rel.empty()) return;
-    model_load_image(asset_resolve(rel), out);
+    if (rel.empty()) return 0;
+    int st = model_load_image_async(asset_resolve(rel), out);
+    if (st < 0) g_mapPending = true;
+    return st;
 }
 
 /* Load entity-assigned maps. AO darkens albedo when both are present;
@@ -972,8 +1090,7 @@ static const MapImg* ent_emis_map(const Entity& e) {
     if (e.texEmissive.empty()) return nullptr;
     EmisMapRec& r = g_emisMaps[e.texEmissive];
     if (r.img.w <= 0 && r.tries < 3) {
-        ++r.tries;
-        ent_load_map_path(e.texEmissive, r.img);
+        if (ent_load_map_path(e.texEmissive, r.img) >= 0) ++r.tries;
     }
     return r.img.w > 0 ? &r.img : nullptr;
 }
@@ -997,6 +1114,11 @@ static const EntMapSet* ent_maps_for_draw(int slot, const Entity& e, const Model
     bool pathChange = c.albedo != e.texAlbedo || c.normal != e.texNormal || c.rough != e.texRough
         || c.metal != e.texMetal || c.height != e.texHeight || c.ao != e.texAO
         || c.model != modelKey || c.fil != fil;
+    /* waiting on a decode: only look again once one has finished */
+    if (!pathChange && c.waitGen >= 0) {
+        img_jobs_poll();
+        if (c.waitGen == g_imgGen) return &c.maps;
+    }
     c.fil = fil;
     if (pathChange) c.fails = 0;
     c.albedo = e.texAlbedo;
@@ -1007,8 +1129,15 @@ static const EntMapSet* ent_maps_for_draw(int slot, const Entity& e, const Model
     c.ao = e.texAO;
     c.model = modelKey;
     c.maps = {};
+    g_mapPending = false;
     if (model) ent_merge_model_maps(e, *model, c.maps, fil);
     else ent_fill_maps(e, c.maps, fil);
+    if (g_mapPending) {
+        /* draw with what is in; fill again when a decode finishes */
+        c.waitGen = g_imgGen;
+        return &c.maps;
+    }
+    c.waitGen = -1;
     /* Do not freeze an empty result — project root may not be ready on first try. */
     if (ent_maps_any(c.maps)) {
         c.ready = 1;
@@ -3493,6 +3622,22 @@ extern "C" int engine_r3d_renderer(const char* name) {
 struct OvFade { int x, y, w, h, a; };
 static std::vector<OvFade> g_ovFades;
 
+/* Soft HUD pixels (UI glows, text shadows and outline edges) that fall on
+   see-through parts of the 3D view: premultiplied ARGB, back-buffer sized.
+   Keyed copying would freeze them over the key color as a dark rim, so
+   ui_style.inl puts them here and overlay_present() lays them in with their
+   own alpha. g_ovSoftBox is the dirty area, cleared after each present. */
+static std::vector<uint32_t> g_ovSoft;
+static int g_ovSoftW = 0, g_ovSoftH = 0;
+static RECT g_ovSoftBox{ 0, 0, 0, 0 };
+static void ov_soft_clear() {
+    if (g_ovSoftBox.right <= g_ovSoftBox.left) return;
+    for (int y = g_ovSoftBox.top; y < g_ovSoftBox.bottom; ++y)
+        std::fill(g_ovSoft.begin() + (size_t)y * g_ovSoftW + g_ovSoftBox.left,
+                  g_ovSoft.begin() + (size_t)y * g_ovSoftW + g_ovSoftBox.right, 0u);
+    g_ovSoftBox = RECT{ 0, 0, 0, 0 };
+}
+
 extern "C" void engine_r3d_overlay_fade(int x, int y, int w, int h, int alpha) {
     if (w <= 0 || h <= 0 || alpha >= 255) return;
     g_ovFades.push_back({ x, y, w, h, alpha });
@@ -3553,6 +3698,7 @@ extern "C" void r3d_overlay_sync_pos() {
 }
 
 void r3d::overlay_present() {
+    struct SoftClear { ~SoftClear() { ov_soft_clear(); } } softClear;
     if (!g_glFrame) {
         g_ovFades.clear();
         glb::hide_view();
@@ -3567,22 +3713,70 @@ void r3d::overlay_present() {
         return;
     }
     view_hole(1, C.sx, C.sy, T.w, T.h);
+    const bool resized = g_ovW != T.w || g_ovH != T.h;
     ensure_ov_dib(T.w, T.h);
     bool any = false;
+    /* changed: the overlay differs from what the layered window shows. When
+       it does not, UpdateLayeredWindow (the costly part) is skipped. */
+    static int lastX = -1, lastY = -1, lastW = -1, lastH = -1;
+    static bool lastAny = false, lastPartial = false;
+    bool changed = resized || C.sx != lastX || C.sy != lastY || T.w != lastW || T.h != lastH;
     if (g_ovBits) {
-        /* A panel clip still selected here would copy only that panel, so a
-           menu drawn across the view would lose its fill inside the picture. */
-        int saved = SaveDC(g.backDC);
-        SelectClipRgn(g.backDC, nullptr);
-        BitBlt(g_ovDC, 0, 0, T.w, T.h, g.backDC, C.sx, C.sy, SRCCOPY);
-        RestoreDC(g.backDC, saved);
         auto* px = (uint32_t*)g_ovBits;
         uint32_t key = ((uint32_t)g_frameClearR << 16) | ((uint32_t)g_frameClearG << 8) | (uint32_t)g_frameClearB;
-        int n = T.w * T.h;
-        for (int i = 0; i < n; ++i) {
-            uint32_t p = px[i] & 0x00FFFFFFu;
-            if (p == key) px[i] = 0;
-            else { px[i] = p | 0xFF000000u; any = true; }
+        const bool direct = g.backBits && C.sx >= 0 && C.sy >= 0 &&
+                            C.sx + T.w <= g.backW && C.sy + T.h <= g.backH;
+        if (direct) {
+            /* key straight from the back buffer's pixels, row by row */
+            GdiFlush();
+            uint32_t diff = 0;
+            for (int y = 0; y < T.h; ++y) {
+                const uint32_t* src = g.backBits + (size_t)(y + C.sy) * g.backW + C.sx;
+                uint32_t* dst = px + (size_t)y * T.w;
+                for (int x = 0; x < T.w; ++x) {
+                    uint32_t p = src[x] & 0x00FFFFFFu;
+                    uint32_t v = p == key ? 0u : (p | 0xFF000000u);
+                    diff |= v ^ dst[x];
+                    dst[x] = v;
+                }
+            }
+            if (diff) changed = true;
+            /* any opaque pixel? (cheap when nothing changed: reuse the answer) */
+            if (changed || lastPartial) {
+                int n = T.w * T.h;
+                for (int i = 0; i < n; ++i) if (px[i]) { any = true; break; }
+            } else {
+                any = lastAny;
+            }
+        } else {
+            /* A panel clip still selected here would copy only that panel, so a
+               menu drawn across the view would lose its fill inside the picture. */
+            int saved = SaveDC(g.backDC);
+            SelectClipRgn(g.backDC, nullptr);
+            BitBlt(g_ovDC, 0, 0, T.w, T.h, g.backDC, C.sx, C.sy, SRCCOPY);
+            RestoreDC(g.backDC, saved);
+            int n = T.w * T.h;
+            for (int i = 0; i < n; ++i) {
+                uint32_t p = px[i] & 0x00FFFFFFu;
+                if (p == key) px[i] = 0;
+                else { px[i] = p | 0xFF000000u; any = true; }
+            }
+            changed = true;
+        }
+        /* Soft pixels and fades rewrite the keyed picture, so the next
+           frame cannot compare against it: present this one and the next. */
+        const bool partial = g_ovSoftBox.right > g_ovSoftBox.left || !g_ovFades.empty();
+        if (partial || lastPartial) changed = true;
+        lastPartial = partial;
+        if (g_ovSoftBox.right > g_ovSoftBox.left) {
+            int x0 = std::max<int>(g_ovSoftBox.left, C.sx), x1 = std::min<int>(g_ovSoftBox.right, C.sx + T.w);
+            int y0 = std::max<int>(g_ovSoftBox.top, C.sy), y1 = std::min<int>(g_ovSoftBox.bottom, C.sy + T.h);
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) {
+                    uint32_t sp = g_ovSoft[(size_t)y * g_ovSoftW + x];
+                    uint32_t& q = px[(size_t)(y - C.sy) * T.w + (x - C.sx)];
+                    if (sp && q == 0) { q = sp; any = true; }
+                }
         }
         /* see-through areas: premultiplied, as UpdateLayeredWindow wants */
         for (const OvFade& f : g_ovFades) {
@@ -3593,13 +3787,15 @@ void r3d::overlay_present() {
                 for (int x = x0; x < x1; ++x) {
                     uint32_t& q = px[(size_t)y * T.w + x];
                     if ((q >> 24) == 0) continue;
+                    uint32_t qa = (q >> 24) * a / 255;
                     uint32_t r = ((q >> 16) & 255) * a / 255, gg = ((q >> 8) & 255) * a / 255, b = (q & 255) * a / 255;
-                    q = (a << 24) | (r << 16) | (gg << 8) | b;
+                    q = (qa << 24) | (r << 16) | (gg << 8) | b;
                 }
         }
     }
     g_ovFades.clear();
     g_ovAny = any;
+    lastX = C.sx; lastY = C.sy; lastW = T.w; lastH = T.h; lastAny = any;
     /* Present the 3D scene without running HUD/popups through Filament's ACES
        tone-mapper, then composite the exact GDI overlay pixels via DWM. */
     glb::show_window(nullptr, T.w, T.h);
@@ -3614,8 +3810,10 @@ void r3d::overlay_present() {
             bf.BlendOp = AC_SRC_OVER;
             bf.SourceConstantAlpha = 255;
             bf.AlphaFormat = AC_SRC_ALPHA;
-            if (!IsWindowVisible(g_ov)) ShowWindow(g_ov, SW_SHOWNOACTIVATE);
-            UpdateLayeredWindow(g_ov, nullptr, &ptDst, &sz, g_ovDC, &ptSrc, 0, &bf, ULW_ALPHA);
+            const bool shown = IsWindowVisible(g_ov) != FALSE;
+            if (!shown) ShowWindow(g_ov, SW_SHOWNOACTIVATE);
+            if (changed || !shown)
+                UpdateLayeredWindow(g_ov, nullptr, &ptDst, &sz, g_ovDC, &ptSrc, 0, &bf, ULW_ALPHA);
         }
     } else if (g_ov && IsWindowVisible(g_ov)) {
         ShowWindow(g_ov, SW_HIDE);

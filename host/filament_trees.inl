@@ -377,7 +377,7 @@ Material* make_tree_mat() {
         .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
         .materialVertex(v.c_str())
         .material(f.c_str());
-    return build_package(b);
+    return build_package(b, "EyescireTree");
 }
 
 /* ---- CPU side of the leaf shapes (for the billboards) ---------------------- */
@@ -1007,6 +1007,9 @@ void draw_impostor(const TreeCpuMesh& m, float R, float H, std::vector<std::vect
                 if (w0 < 0 || w1 < 0 || w2 < 0) continue;
                 float z = w0 * V[0]->p[2] + w1 * V[1]->p[2] + w2 * V[2]->p[2];
                 Smp& s = sm[(size_t)y * SW + x];
+                /* behind both what is drawn and the nearest bark: nothing here
+                   can change, so skip the costly leaf shape */
+                if (z <= s.z && z <= s.zb) continue;
                 float lr = 0.f;
                 bool leaf = triLeaf;
                 if (leaf) {
@@ -1132,7 +1135,8 @@ Texture* make_mip_tex(const std::vector<std::vector<uint8_t>>& lv) {
    16 variants (columns). Texel: leaf cover, leaf number, vein, any cover. */
 constexpr int kLeafTile = 128, kLeafVar = 16, kLeafTypes = 6;
 
-Texture* make_leaf_atlas() {
+/* The atlas as bytes, level by level (CPU only; runs on a worker thread). */
+std::vector<std::vector<uint8_t>> leaf_atlas_levels() {
     const int W = kLeafTile * kLeafVar, H = kLeafTile * kLeafTypes, S = 3;
     std::vector<float> base((size_t)W * H * 4, 0.f);
     auto rowsFrom = [&](int y0, int y1) {
@@ -1163,16 +1167,13 @@ Texture* make_leaf_atlas() {
     for (int i = 0; i < nt; ++i) th.emplace_back(rowsFrom, H * i / nt, H * (i + 1) / nt);
     for (auto& t : th) t.join();
     const int levels = 6;   /* 128 .. 4 a tile */
-    Texture* t = Texture::Builder().width(W).height(H).levels(levels)
-        .sampler(Texture::Sampler::SAMPLER_2D).format(Texture::InternalFormat::RGBA8).build(*A->engine);
-    if (!t) return nullptr;
+    std::vector<std::vector<uint8_t>> out;
     std::vector<float> cur = base;
     int w = W, h = H;
     for (int l = 0; l < levels; ++l) {
-        auto* bytes = new std::vector<uint8_t>((size_t)w * h * 4);
-        for (size_t i = 0; i < cur.size(); ++i) (*bytes)[i] = (uint8_t)std::lround(std::clamp(cur[i], 0.f, 1.f) * 255.f);
-        t->setImage(*A->engine, l, Texture::PixelBufferDescriptor(bytes->data(), bytes->size(),
-            Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, bytes));
+        std::vector<uint8_t> bytes((size_t)w * h * 4);
+        for (size_t i = 0; i < cur.size(); ++i) bytes[i] = (uint8_t)std::lround(std::clamp(cur[i], 0.f, 1.f) * 255.f);
+        out.push_back(std::move(bytes));
         if (l + 1 == levels) break;
         int nw = w / 2, nh = h / 2;
         std::vector<float> nx((size_t)nw * nh * 4);
@@ -1196,13 +1197,36 @@ Texture* make_leaf_atlas() {
         cur.swap(nx);
         w = nw; h = nh;
     }
+    return out;
+}
+
+Texture* make_leaf_atlas(const std::vector<std::vector<uint8_t>>& lv) {
+    const int W = kLeafTile * kLeafVar, H = kLeafTile * kLeafTypes;
+    if (lv.empty()) return nullptr;
+    Texture* t = Texture::Builder().width(W).height(H).levels((uint8_t)lv.size())
+        .sampler(Texture::Sampler::SAMPLER_2D).format(Texture::InternalFormat::RGBA8).build(*A->engine);
+    if (!t) return nullptr;
+    for (size_t l = 0; l < lv.size(); ++l) {
+        auto* bytes = new std::vector<uint8_t>(lv[l]);
+        t->setImage(*A->engine, l, Texture::PixelBufferDescriptor(bytes->data(), bytes->size(),
+            Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, bytes));
+    }
     return t;
 }
 
 /* ---- per-look data ---------------------------------------------------------- */
 
+/* Everything a look needs that the CPU makes: built on a worker thread so
+   opening a scene with trees does not stall the editor. */
+struct CpuLook {
+    TreeCpuMesh m0, m1;
+    float H = 1.f, R = 1.f, Rx = 1.f, Rz = 1.f, crownY = 0.5f, crownR = 0.5f;
+    std::vector<std::vector<uint8_t>> i0, i1;
+};
+
 struct TreeLook {
     bool tried = false, ok = false;
+    std::future<CpuLook> job;   /* pending CPU build */
     GpuMesh lod[2];
     Texture* imp0 = nullptr;
     Texture* imp1 = nullptr;
@@ -1229,10 +1253,20 @@ struct TreeState {
         int start[kTreeSpecies][kTreeVariants][3] = {};
         int count[kTreeSpecies][kTreeVariants][3] = {};
         int lastFrame = 0;
+        int gen = -1;
     };
     std::unordered_map<int, Forest> forests;
+    std::future<std::vector<std::vector<uint8_t>>> atlasJob;
+    bool atlasDone = false;
+    int readyGen = 0;   /* bumped when a look finishes: forests re-list their trees */
 };
 TreeState g_tree;
+
+/* Worker slots for look builds: leave one core for the editor. */
+std::counting_semaphore<64>& tree_slots() {
+    static std::counting_semaphore<64> s(std::clamp((int)std::thread::hardware_concurrency() - 1, 1, 64));
+    return s;
+}
 
 bool tree_shared_meshes() {
     /* billboard quad: corners in position xy */
@@ -1273,45 +1307,69 @@ bool tree_shared_meshes() {
     return true;
 }
 
+/* The leaf atlas is drawn on a worker thread; trees show once it is in. */
 bool tree_ready() {
-    if (g_tree.tried) return g_tree.ok;
-    g_tree.tried = true;
-    g_tree.mat = make_tree_mat();
-    g_tree.leaf = make_leaf_atlas();
+    if (!g_tree.tried) {
+        g_tree.tried = true;
+        g_tree.mat = make_tree_mat();
+        g_tree.atlasJob = std::async(std::launch::async, leaf_atlas_levels);
+    }
+    if (g_tree.atlasDone) return g_tree.ok;
+    if (!g_tree.atlasJob.valid() ||
+        g_tree.atlasJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+    g_tree.atlasDone = true;
+    g_tree.leaf = make_leaf_atlas(g_tree.atlasJob.get());
     g_tree.ok = g_tree.mat && g_tree.leaf && tree_shared_meshes();
     if (!g_tree.ok) note("trees: material or meshes failed");
     return g_tree.ok;
 }
 
-/* Grown the first time it is drawn. */
-TreeLook* tree_look(int sp, int var) {
-    sp = std::clamp(sp, 0, kTreeSpecies - 1);
-    var = std::clamp(var, 0, kTreeVariants - 1);
-    TreeLook& L = g_tree.look[sp][var];
-    if (L.tried) return L.ok ? &L : nullptr;
-    L.tried = true;
+CpuLook build_cpu_look(int sp, int var) {
+    tree_slots().acquire();
+    CpuLook c;
     TreeSkel sk = grow_tree(sp, var);
     float3 cc; float cr;
-    TreeCpuMesh m0 = emit_tree(sk, 0, cc, cr);
-    TreeCpuMesh m1 = emit_tree(sk, 1, cc, cr);
+    c.m0 = emit_tree(sk, 0, cc, cr);
+    c.m1 = emit_tree(sk, 1, cc, cr);
     float mxX = 0.01f, mxZ = 0.01f, mxY = 0.01f;
-    for (const TreeVtx& v : m0.v) {
+    for (const TreeVtx& v : c.m0.v) {
         mxX = std::max(mxX, std::abs(v.p[0]));
         mxZ = std::max(mxZ, std::abs(v.p[2]));
         mxY = std::max(mxY, v.p[1]);
     }
-    L.H = mxY;
-    L.Rx = mxX;
-    L.Rz = mxZ;
-    L.R = std::max(mxX, mxZ);
-    L.crownY = cc.y;
-    L.crownR = cr;
-    std::vector<std::vector<uint8_t>> i0, i1;
-    draw_impostor(m0, L.R, L.H, i0, i1);
-    L.imp0 = make_mip_tex(i0);
-    L.imp1 = make_mip_tex(i1);
-    L.ok = upload_tree_mesh(L.lod[0], m0.v, m0.ix) && upload_tree_mesh(L.lod[1], m1.v, m1.ix) && L.imp0 && L.imp1;
+    c.H = mxY;
+    c.Rx = mxX;
+    c.Rz = mxZ;
+    c.R = std::max(mxX, mxZ);
+    c.crownY = cc.y;
+    c.crownR = cr;
+    draw_impostor(c.m0, c.R, c.H, c.i0, c.i1);
+    tree_slots().release();
+    return c;
+}
+
+/* Grown on a worker thread the first time it is asked for; nullptr (not
+   drawn yet) until the build is in and uploaded. */
+TreeLook* tree_look(int sp, int var) {
+    sp = std::clamp(sp, 0, kTreeSpecies - 1);
+    var = std::clamp(var, 0, kTreeVariants - 1);
+    TreeLook& L = g_tree.look[sp][var];
+    if (L.ok) return &L;
+    if (!L.tried) {
+        L.tried = true;
+        L.job = std::async(std::launch::async, build_cpu_look, sp, var);
+        return nullptr;
+    }
+    if (!L.job.valid() || L.job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return nullptr;
+    CpuLook c = L.job.get();
+    L.H = c.H; L.Rx = c.Rx; L.Rz = c.Rz; L.R = c.R;
+    L.crownY = c.crownY;
+    L.crownR = c.crownR;
+    L.imp0 = make_mip_tex(c.i0);
+    L.imp1 = make_mip_tex(c.i1);
+    L.ok = upload_tree_mesh(L.lod[0], c.m0.v, c.m0.ix) && upload_tree_mesh(L.lod[1], c.m1.v, c.m1.ix) && L.imp0 && L.imp1;
     if (!L.ok) note("trees: a look failed");
+    else ++g_tree.readyGen;
     return L.ok ? &L : nullptr;
 }
 
@@ -1483,8 +1541,10 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev, 
     if (count == 0) return;
     float3 cam = toLocal(float3{ (float)A->eye.x, (float)A->eye.y, (float)A->eye.z });
     /* bands are rebuilt when the camera has moved a little */
-    if (changed || !f.data || length(cam - f.lastCam) > 1.5f) {
+    /* also when a look finished building: its trees join the lists */
+    if (changed || !f.data || length(cam - f.lastCam) > 1.5f || f.gen != g_tree.readyGen) {
         f.lastCam = cam;
+        f.gen = g_tree.readyGen;
         std::vector<float> rows;
         int total = 0;
         for (int sp = 0; sp < kTreeSpecies; ++sp) {

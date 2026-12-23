@@ -122,6 +122,7 @@ extern "C" int    engine_text_height();
 extern "C" int    engine_text_baseline_y(int, int);
 extern "C" void   engine_set_font_size(int);
 extern "C" void   engine_set_font(const char*, int);
+extern "C" void   engine_set_font_ui(const char*, int);
 extern "C" void   engine_set_font_bold(int);
 extern "C" void   engine_text_file(int, int, const char*, int, int, int, int, const char*);
 extern "C" int    engine_text_file_width(const char*, int, const char*);
@@ -162,6 +163,33 @@ extern "C" float  engine_ui_scroll(int, int);
 extern "C" void   engine_ui_set_scroll(int, int, float);
 extern "C" float  engine_ui_scroll_max(int, int);
 extern "C" int    engine_ui_scroll_at(float, float, int);
+extern "C" int engine_ui_theme_count();
+extern "C" const char* engine_ui_theme_name(int);
+extern "C" int engine_ui_theme_find(const char*);
+extern "C" int engine_ui_theme_add(const char*, int, int);
+extern "C" int engine_ui_theme_rename(int, const char*);
+extern "C" void engine_ui_theme_remove(int);
+extern "C" int engine_ui_theme_get(int, int);
+extern "C" void engine_ui_theme_set(int, int, int);
+extern "C" const char* engine_ui_theme_font(int);
+extern "C" void engine_ui_theme_set_font(int, const char*);
+extern "C" int engine_entity_ui_style(int, int);
+extern "C" void engine_entity_set_ui_style(int, int, int);
+extern "C" const char* engine_entity_ui_theme(int);
+extern "C" void engine_entity_set_ui_theme(int, const char*);
+extern "C" const char* engine_entity_ui_font(int);
+extern "C" void engine_entity_set_ui_font(int, const char*);
+extern "C" int engine_ui_style(int, int);
+extern "C" const char* engine_ui_style_font(int);
+extern "C" void engine_ui_font_use(const char*);
+extern "C" int engine_entity_sprite_size(int, int);
+extern "C" void engine_fill_round_grad(int, int, int, int, int, int, int, int, int);
+extern "C" void engine_glow_round(int, int, int, int, int, int, int, int);
+extern "C" int engine_entity_blit_nine(int, int, int, int, int, int);
+extern "C" void engine_text_fx(int, int, int, int, int, int);
+extern "C" void engine_text_fx_off();
+extern "C" int engine_entity_blit_sprite_plain(int, int, int, int, int);
+extern "C" const char* engine_ui_font_file(int);
 extern "C" int    engine_ui_screen_x(int);
 extern "C" int    engine_ui_screen_y(int);
 extern "C" int    engine_ui_screen_w(int);
@@ -203,6 +231,7 @@ extern "C" int    engine_entity_color_b(int);
 extern "C" int    engine_entity_color_a(int);
 extern "C" const char* engine_entity_name(int);
 extern "C" const char* engine_entity_kind(int);
+extern "C" int engine_entity_is_ui(int);
 extern "C" const char* engine_entity_text(int);
 extern "C" const char* engine_entity_sprite(int);
 extern "C" const char* engine_entity_script(int);
@@ -700,6 +729,8 @@ extern "C" void       engine_guard_int_set(int, long long);
 extern "C" void       engine_guard_int_free(int);
 
 extern "C" int        engine_run_command(const char*);
+extern "C" int        engine_run_command_async(const char*);
+extern "C" int        engine_command_poll(int);
 extern "C" const char* engine_last_command_output();
 extern "C" const char* engine_exe_dir();
 extern "C" const char* engine_engine_lib();
@@ -807,6 +838,7 @@ extern "C" int         engine_project_add_scene(const char*);
 extern "C" int         engine_project_remove_scene(int);
 extern "C" int         engine_project_rename_scene(int, const char*);
 extern "C" void        engine_project_rescan_scenes();
+extern "C" void        engine_project_poll(int);
 extern "C" int         engine_project_script_count();
 extern "C" const char* engine_project_script_name(int);
 extern "C" const char* engine_project_script_path(int);
@@ -1295,6 +1327,7 @@ fn eng_text_baseline_y(rect_y: int, rect_h: int): int {
 }
 fn eng_set_font_size(px: int) { inline_cpp! { engine_set_font_size(px); } }
 fn eng_set_font(face: string, px: int) { inline_cpp! { engine_set_font(face.c_str(), px); } }
+fn eng_set_font_ui(face: string, px: int) { inline_cpp! { engine_set_font_ui(face.c_str(), px); } }
 fn eng_set_font_bold(on: int) { inline_cpp! { engine_set_font_bold(on); } }
 fn eng_text_file(x: int, y: int, s: string, r: int, g: int, b: int, px: int, path: string) {
     inline_cpp! { engine_text_file(x, y, s.c_str(), r, g, b, px, path.c_str()); }
@@ -1390,6 +1423,57 @@ fn ui_set_scroll_x(slot: int, v: float) { inline_cpp! { engine_ui_set_scroll(slo
 fn ui_scroll_max_y(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_ui_scroll_max(slot, 1); } return r; }
 fn ui_scroll_max_x(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_ui_scroll_max(slot, 0); } return r; }
 fn ui_scroll_at(x: float, y: float, notches: int): int { let r: int = -1; inline_cpp! { r = engine_ui_scroll_at(x, y, notches); } return r; }
+
+// ----- game UI looks: themes, fonts, effects (host/ui_style.inl) -----------
+fn ui_theme_count(): int { let r: int = 0; inline_cpp! { r = engine_ui_theme_count(); } return r; }
+fn ui_theme_name(i: int): string { let s: string = ""; inline_cpp! { s = engine_ui_theme_name(i); } return s; }
+fn ui_theme_find(name: string): int { let r: int = -1; inline_cpp! { r = engine_ui_theme_find(name.c_str()); } return r; }
+/* preset 0 dark, 1 light, 2 fantasy, 3 sci-fi; copy_of >= 0 copies that theme */
+fn ui_theme_add(name: string, preset: int, copy_of: int): int { let r: int = -1; inline_cpp! { r = engine_ui_theme_add(name.c_str(), preset, copy_of); } return r; }
+fn ui_theme_rename(i: int, name: string): int { let r: int = 0; inline_cpp! { r = engine_ui_theme_rename(i, name.c_str()); } return r; }
+fn ui_theme_remove(i: int) { inline_cpp! { engine_ui_theme_remove(i); } }
+/* field: 0 panel, 1 button, 2 accent, 3 track, 4 text, 5 radius, 6 border, 7 border color,
+   8 gradient dir, 9 gradient shade, 10 text outline, 11 outline color, 12 text effect,
+   13 effect color, 14 effect size, 15 box glow, 16 glow color */
+fn ui_theme_get(i: int, field: int): int { let r: int = 0; inline_cpp! { r = engine_ui_theme_get(i, field); } return r; }
+fn ui_theme_set(i: int, field: int, v: int) { inline_cpp! { engine_ui_theme_set(i, field, v); } }
+fn ui_theme_font(i: int): string { let s: string = ""; inline_cpp! { s = engine_ui_theme_font(i); } return s; }
+fn ui_theme_set_font(i: int, path: string) { inline_cpp! { engine_ui_theme_set_font(i, path.c_str()); } }
+/* which: 0 nine-slice on, 1..4 slice l/r/t/b, 5 gradient dir, 6 gradient color, 7 text outline,
+   8 outline color, 9 text effect, 10 effect color, 11 effect size, 12 box glow, 13 glow color,
+   14 own fill color */
+fn ent_ui_style(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_ui_style(slot, which); } return r; }
+fn ent_set_ui_style(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_ui_style(slot, which, v); } }
+fn ent_ui_theme(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_ui_theme(slot); } return s; }
+fn ent_set_ui_theme(slot: int, name: string) { inline_cpp! { engine_entity_set_ui_theme(slot, name.c_str()); } }
+fn ent_ui_font(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_ui_font(slot); } return s; }
+fn ent_set_ui_font(slot: int, path: string) { inline_cpp! { engine_entity_set_ui_font(slot, path.c_str()); } }
+/* resolved: 0 fill, 1 text color, 2 radius, 3 border, 4 border color, 5 track, 6 gradient dir,
+   7 gradient color, 8 outline, 9 outline color, 10 effect, 11 effect color, 12 effect size,
+   13 box glow, 14 glow color, 15 theme index */
+fn ui_style(slot: int, which: int): int { let r: int = -1; inline_cpp! { r = engine_ui_style(slot, which); } return r; }
+fn ui_style_font(slot: int): string { let s: string = ""; inline_cpp! { s = engine_ui_style_font(slot); } return s; }
+fn eng_ui_font_use(path: string) { inline_cpp! { engine_ui_font_use(path.c_str()); } }
+fn ent_sprite_size(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_sprite_size(slot, which); } return r; }
+fn eng_fill_round_grad(x: int, y: int, w: int, h: int, radius: int, c1: int, c2: int, a: int, dir: int) {
+    inline_cpp! { engine_fill_round_grad(x, y, w, h, radius, c1, c2, a, dir); }
+}
+fn eng_glow_round(x: int, y: int, w: int, h: int, radius: int, size: int, rgb: int, a: int) {
+    inline_cpp! { engine_glow_round(x, y, w, h, radius, size, rgb, a); }
+}
+fn ent_blit_nine(slot: int, x: int, y: int, w: int, h: int, scale: float): int {
+    let r: int = 0;
+    let sc: int = scale * 1000.0;
+    inline_cpp! { r = engine_entity_blit_nine(slot, x, y, w, h, sc); }
+    return r;
+}
+fn eng_text_fx(outline: int, outline_rgb: int, mode: int, fx_rgb: int, size: int, alpha: int) {
+    inline_cpp! { engine_text_fx(outline, outline_rgb, mode, fx_rgb, size, alpha); }
+}
+fn eng_text_fx_off() { inline_cpp! { engine_text_fx_off(); } }
+fn ent_blit_sprite_plain(slot: int, x: int, y: int, w: int, h: int): int { let r: int = 0; inline_cpp! { r = engine_entity_blit_sprite_plain(slot, x, y, w, h); } return r; }
+/* i = 0 rescans assets; "" past the end */
+fn ui_font_file_at(i: int): string { let s: string = ""; inline_cpp! { s = engine_ui_font_file(i); } return s; }
 
 fn eng_ui_set_map(ox: int, oy: int, sx: float, sy: float) {
     let mx: int = sx * 1000.0;
@@ -2668,6 +2752,20 @@ fn eng_run_command(cmd: string): int {
     inline_cpp! { r = engine_run_command(cmd.c_str()); }
     return r;
 }
+/* Starts a command on a worker thread: its job number, or 0 if it could not
+   start. Several can run at once. */
+fn eng_run_command_async(cmd: string): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_run_command_async(cmd.c_str()); }
+    return r;
+}
+/* Job from eng_run_command_async: -2 still running, -3 not known, else its
+   exit code, given once (output via eng_last_command_output). */
+fn eng_command_poll(job: int): int {
+    let r: int = -3;
+    inline_cpp! { r = engine_command_poll(job); }
+    return r;
+}
 fn eng_last_command_output(): string {
     let s: string = "";
     inline_cpp! { s = engine_last_command_output(); }
@@ -3071,6 +3169,9 @@ fn proj_rename_scene(i: int, rel: string): int {
     return r;
 }
 fn proj_rescan_scenes() { inline_cpp! { engine_project_rescan_scenes(); } }
+/* Rescan a project folder only if something in it changed since the last
+   call: 0 scenes, 1 scripts, 2 assets, 3 prefabs. Cheap enough every frame. */
+fn proj_poll_folder(which: int) { inline_cpp! { engine_project_poll(which); } }
 
 fn proj_script_count(): int { let r: int = 0; inline_cpp! { r = engine_project_script_count(); } return r; }
 fn proj_script_name(i: int): string {

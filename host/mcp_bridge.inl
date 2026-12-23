@@ -50,6 +50,12 @@ static bool sock_wouldblock() {
 #endif
 
 static Sock g_listen = kBadSock;
+#ifdef _WIN32
+/* Signalled when a client connects, sends or leaves (WSAEventSelect on every
+   socket). Most frames nothing happened, and checking it costs no socket
+   call at all; select() or accept() each frame showed in the profile. */
+static WSAEVENT g_sockEvent = WSA_INVALID_EVENT;
+#endif
 static bool g_started = false;
 /* Off until the editor calls engine_mcp_enable(1): exported games never listen. */
 static bool g_enabled = false;
@@ -560,10 +566,38 @@ static std::string entity_to_json(int s, bool full = false) {
             engine_ui_rect(s, 0), engine_ui_rect(s, 1), engine_ui_rect(s, 2), engine_ui_rect(s, 3),
             engine_ui_rect(s, 8) > 0.5f ? "true" : "false", e.uiScrollY);
         o += buf;
+        /* looks: what is set on the element (-1 = from its theme), then what it draws with */
+        std::snprintf(buf, sizeof(buf),
+            ",\"ui_nine\":%d,\"ui_nine_left\":%d,\"ui_nine_right\":%d,\"ui_nine_top\":%d,\"ui_nine_bottom\":%d,"
+            "\"ui_gradient\":%d,\"ui_gradient_color\":%d,\"ui_text_outline\":%d,\"ui_text_outline_color\":%d,"
+            "\"ui_text_effect\":%d,\"ui_text_effect_color\":%d,\"ui_text_effect_size\":%d,"
+            "\"ui_glow\":%d,\"ui_glow_color\":%d,\"ui_own_fill\":%d,"
+            "\"ui_resolved\":{\"fill\":%d,\"text\":%d,\"radius\":%d,\"border\":%d,\"gradient\":%d,"
+            "\"text_outline\":%d,\"text_effect\":%d,\"glow\":%d,\"theme_index\":%d}",
+            e.uiNine, e.uiNineL, e.uiNineR, e.uiNineT, e.uiNineB, e.uiGradDir, e.uiGrad2,
+            e.uiTxtOutline, e.uiTxtOutlineC, e.uiTxtFx, e.uiTxtFxC, e.uiTxtFxSize, e.uiGlow, e.uiGlowC, e.uiOwnFill,
+            engine_ui_style(s, 0), engine_ui_style(s, 1), engine_ui_style(s, 2), engine_ui_style(s, 3),
+            engine_ui_style(s, 6), engine_ui_style(s, 8), engine_ui_style(s, 10), engine_ui_style(s, 13),
+            engine_ui_style(s, 15));
+        o += buf;
+        o += ",\"ui_theme\":" + jesc(e.uiTheme);
+        o += ",\"ui_font\":" + jesc(e.uiFont);
+        o += ",\"ui_font_used\":" + jesc(engine_ui_style_font(s));
     }
 
     o += "}";
     return o;
+}
+
+/* An integer, or a color written "#rrggbb" (packed as 0xRRGGBB). */
+static bool mcp_color_or_int(const std::string& req, const char* key, int& out) {
+    std::string sv;
+    if (jget_str(req, key, sv) && sv.size() == 7 && sv[0] == '#') {
+        char* end = nullptr;
+        long v = std::strtol(sv.c_str() + 1, &end, 16);
+        if (end && *end == 0) { out = (int)v; return true; }
+    }
+    return jget_int(req, key, out);
 }
 
 static void apply_entity_props(int s, const std::string& req) {
@@ -804,6 +838,17 @@ static void apply_entity_props(int s, const std::string& req) {
         for (int k = 0; k < 9; ++k)
             if (jget_int(req, layKeys[k], iv)) engine_entity_set_ui_layout(s, k, iv);
         if (jget_num(req, "ui_scroll_y", dv)) engine_ui_set_scroll(s, 1, (float)dv);
+        static const char* styleKeys[] = { "ui_nine", "ui_nine_left", "ui_nine_right", "ui_nine_top",
+                                           "ui_nine_bottom", "ui_gradient", "ui_gradient_color",
+                                           "ui_text_outline", "ui_text_outline_color", "ui_text_effect",
+                                           "ui_text_effect_color", "ui_text_effect_size", "ui_glow",
+                                           "ui_glow_color", "ui_own_fill" };
+        for (int k = 0; k < 15; ++k) {
+            int cv = 0;
+            if (mcp_color_or_int(req, styleKeys[k], cv)) engine_entity_set_ui_style(s, k, cv);
+        }
+        if (jget_str(req, "ui_theme", sv)) engine_entity_set_ui_theme(s, sv.c_str());
+        if (jget_str(req, "ui_font", sv)) engine_entity_set_ui_font(s, sv.c_str());
     }
     if (jget_int(req, "ui_shadow", iv))      engine_entity_set_ui_shadow(s, iv);
     if (jget_int(req, "btn_toggle", iv))     engine_entity_set_button_toggle(s, iv);
@@ -1142,6 +1187,50 @@ static std::string handle_request(const std::string& req) {
         }
         o += "]}";
         return o;
+    }
+
+    if (cmd == "ui_theme") {
+        /* list | add (name, preset 0..3 or copy) | set (name, fields...) | rename (name, to) | remove (name) */
+        static const char* tk[] = { "panel", "button", "accent", "track", "text", "radius", "border",
+                                    "border_color", "gradient", "gradient_shade", "text_outline",
+                                    "text_outline_color", "text_effect", "text_effect_color",
+                                    "text_effect_size", "glow", "glow_color" };
+        std::string action = "list", name, sv;
+        jget_str(req, "action", action);
+        jget_str(req, "name", name);
+        int idx = name.empty() ? -1 : engine_ui_theme_find(name.c_str());
+        if (action == "add") {
+            int preset = 0;
+            jget_int(req, "preset", preset);
+            std::string copy;
+            int from = jget_str(req, "copy", copy) ? engine_ui_theme_find(copy.c_str()) : -1;
+            idx = engine_ui_theme_add(name.empty() ? "Theme" : name.c_str(), preset, from);
+            if (idx < 0) return "{\"ok\":false,\"error\":\"could not add a theme (no project, or 64 already)\"}";
+            action = "set";
+        }
+        if (action == "set" || action == "rename" || action == "remove") {
+            if (idx < 0) return "{\"ok\":false,\"error\":\"no theme with that name\"}";
+            if (action == "remove") { engine_ui_theme_remove(idx); idx = -1; }
+            else if (action == "rename") {
+                std::string to;
+                if (!jget_str(req, "to", to) || !engine_ui_theme_rename(idx, to.c_str()))
+                    return "{\"ok\":false,\"error\":\"missing or taken new name (to)\"}";
+            } else {
+                for (int k = 0; k < 17; ++k) {
+                    int v = 0;
+                    if (mcp_color_or_int(req, tk[k], v)) engine_ui_theme_set(idx, k, v);
+                }
+                if (jget_str(req, "font", sv)) engine_ui_theme_set_font(idx, sv.c_str());
+            }
+        }
+        std::string o = "{\"ok\":true,\"themes\":[";
+        for (int i = 0; i < engine_ui_theme_count(); ++i) {
+            if (i) o += ",";
+            o += "{\"name\":" + jesc(engine_ui_theme_name(i));
+            for (int k = 0; k < 17; ++k) o += ",\"" + std::string(tk[k]) + "\":" + std::to_string(engine_ui_theme_get(i, k));
+            o += ",\"font\":" + jesc(engine_ui_theme_font(i)) + "}";
+        }
+        return o + "]}";
     }
 
     if (cmd == "navigation") {
@@ -1744,6 +1833,10 @@ static void start() {
     }
     sock_nonblock(s);
     g_listen = s;
+#ifdef _WIN32
+    g_sockEvent = WSACreateEvent();
+    if (g_sockEvent != WSA_INVALID_EVENT) WSAEventSelect(s, g_sockEvent, FD_ACCEPT | FD_READ | FD_CLOSE);
+#endif
     log_push("[mcp] bridge listening on 127.0.0.1:" + std::to_string(g_port));
 }
 
@@ -1751,6 +1844,9 @@ static void shutdown() {
     for (auto& c : g_clients) sock_close(c.sock);
     g_clients.clear();
     if (g_listen != kBadSock) { sock_close(g_listen); g_listen = kBadSock; }
+#ifdef _WIN32
+    if (g_sockEvent != WSA_INVALID_EVENT) { WSACloseEvent(g_sockEvent); g_sockEvent = WSA_INVALID_EVENT; }
+#endif
     g_started = false;
 }
 
@@ -1814,11 +1910,46 @@ static void tick() {
             edit_complete("{\"ok\":false,\"error\":\"the editor did not process this request (is Eyescire Editor running?)\"}");
     }
 
+    /* Nothing happened on any socket since the last look: skip every
+       accept and recv (buffered lines below are still handled). */
+#ifdef _WIN32
+    bool polled = false;
+    if (g_sockEvent != WSA_INVALID_EVENT) {
+        polled = true;
+        if (WaitForSingleObject(g_sockEvent, 0) == WAIT_OBJECT_0) {
+            WSAResetEvent(g_sockEvent);
+            polled = false;   /* look at every socket this frame */
+        }
+    }
+    auto readable = [&](Sock) { return !polled; };
+#else
+    fd_set ready;
+    FD_ZERO(&ready);
+    bool fits = g_clients.size() + 1 < (size_t)FD_SETSIZE && (int)g_listen < FD_SETSIZE;
+    for (const Client& cl : g_clients) if ((int)cl.sock >= FD_SETSIZE) fits = false;
+    bool polled = false;
+    if (fits) {
+        FD_SET(g_listen, &ready);
+        int maxFd = (int)g_listen;
+        for (const Client& cl : g_clients) {
+            FD_SET(cl.sock, &ready);
+            if ((int)cl.sock > maxFd) maxFd = (int)cl.sock;
+        }
+        timeval zero{ 0, 0 };
+        polled = ::select(maxFd + 1, &ready, nullptr, nullptr, &zero) >= 0;
+    }
+    auto readable = [&](Sock sk) { return !polled || FD_ISSET(sk, &ready); };
+#endif
+
     /* Accept any waiting MCP clients (non-blocking). */
     for (;;) {
+        if (!readable(g_listen)) break;
         Sock c = ::accept(g_listen, nullptr, nullptr);
         if (c == kBadSock) break;
         sock_nonblock(c);
+#ifdef _WIN32
+        if (g_sockEvent != WSA_INVALID_EVENT) WSAEventSelect(c, g_sockEvent, FD_READ | FD_CLOSE);
+#endif
         g_clients.push_back(Client{ c, {} });
     }
 
@@ -1828,6 +1959,7 @@ static void tick() {
         Client& cl = g_clients[i];
         bool dead = false;
         for (;;) {
+            if (!readable(cl.sock)) break;
             int n = (int)::recv(cl.sock, buf, sizeof(buf), 0);
             if (n > 0) {
                 cl.inbuf.append(buf, (size_t)n);

@@ -57,6 +57,8 @@
 #include <utility>
 #include <vector>
 #include <thread>
+#include <future>
+#include <semaphore>
 
 using namespace filament;
 using namespace filament::math;
@@ -713,6 +715,101 @@ void water_bind(MaterialInstance* mi) {
         mi->setParameter("rainOcc", g_rainOcc ? g_rainOcc : A->black, A->sampEdge);
 }
 
+/* Compiled materials are kept on disk (%LOCALAPPDATA%\Eyescire\shader-cache).
+   Compiling them from source took about a second each time the first 3D
+   scene opened. A package is found again by its key (what the call site
+   puts in it, e.g. the name and options) together with this bridge build
+   (its file size and time), so a rebuilt bridge compiles afresh. */
+static uint64_t pkg_fnv(uint64_t h, const void* data, size_t n) {
+    const unsigned char* p = (const unsigned char*)data;
+    for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 0x100000001B3ull; }
+    return h;
+}
+
+static const std::wstring& pkg_cache_dir() {
+    static std::wstring dir;
+    static bool done = false;
+    if (done) return dir;
+    done = true;
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return dir;
+    std::wstring d = std::wstring(buf) + L"\\Eyescire";
+    CreateDirectoryW(d.c_str(), nullptr);
+    d += L"\\shader-cache";
+    CreateDirectoryW(d.c_str(), nullptr);
+    dir = d;
+    return dir;
+}
+
+static uint64_t pkg_build_id() {
+    static uint64_t id = 0;
+    if (id) return id;
+    id = 0xCBF29CE484222325ull;
+    HMODULE self = nullptr;
+    wchar_t path[MAX_PATH];
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCWSTR)(void*)&pkg_build_id, &self) &&
+        GetModuleFileNameW(self, path, MAX_PATH)) {
+        WIN32_FILE_ATTRIBUTE_DATA fa{};
+        if (GetFileAttributesExW(path, GetFileExInfoStandard, &fa)) {
+            id = pkg_fnv(id, &fa.ftLastWriteTime, sizeof(fa.ftLastWriteTime));
+            id = pkg_fnv(id, &fa.nFileSizeLow, sizeof(fa.nFileSizeLow));
+            id = pkg_fnv(id, &fa.nFileSizeHigh, sizeof(fa.nFileSizeHigh));
+        }
+    }
+    return id;
+}
+
+Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& key) {
+    std::wstring file;
+    const std::wstring& dir = pkg_cache_dir();
+    if (!dir.empty()) {
+        uint64_t h = pkg_fnv(pkg_build_id(), key.data(), key.size());
+        wchar_t name[40];
+        swprintf(name, 40, L"\\%016llx.filamat", (unsigned long long)h);
+        file = dir + name;
+        HANDLE f = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (f != INVALID_HANDLE_VALUE) {
+            LARGE_INTEGER sz{};
+            std::vector<char> data;
+            if (GetFileSizeEx(f, &sz) && sz.QuadPart > 0 && sz.QuadPart < (64ll << 20)) {
+                data.resize((size_t)sz.QuadPart);
+                DWORD got = 0;
+                if (!ReadFile(f, data.data(), (DWORD)data.size(), &got, nullptr) || got != data.size()) data.clear();
+            }
+            CloseHandle(f);
+            if (!data.empty()) {
+                Material* m = Material::Builder().package(data.data(), data.size()).build(*A->engine);
+                if (m) return m;
+            }
+        }
+    }
+    filamat::Package pkg = b.build(A->engine->getJobSystem());
+    if (!pkg.isValid() || pkg.getSize() == 0) return nullptr;
+    if (!file.empty()) {
+        /* written beside, then moved in place, so a half-written file is never read */
+        std::wstring tmp = file + L".tmp";
+        HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD put = 0;
+            BOOL ok = WriteFile(f, pkg.getData(), (DWORD)pkg.getSize(), &put, nullptr);
+            CloseHandle(f);
+            if (ok && put == pkg.getSize()) MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING);
+            else DeleteFileW(tmp.c_str());
+        }
+    }
+    return Material::Builder().package(pkg.getData(), pkg.getSize()).build(*A->engine);
+}
+
+static std::string pkg_key_hash(const char* s) {
+    if (!s) return "-";
+    uint64_t h = pkg_fnv(0xCBF29CE484222325ull, s, std::strlen(s));
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "%016llx", (unsigned long long)h);
+    return buf;
+}
+
 Material* make_mat(const char* name, Shading shading, BlendingMode blend,
                    bool depthWrite, bool depthCull, VertexDomain domain,
                    bool uv, bool sampler, const char* code,
@@ -795,9 +892,10 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
     } else if (std::strcmp(name, "EyescireSpriteBatch") == 0) {
         b.parameter("spriteMode", backend::UniformType::FLOAT2);
     }
-    filamat::Package pkg = b.build(A->engine->getJobSystem());
-    if (!pkg.isValid() || pkg.getSize() == 0) return nullptr;
-    return Material::Builder().package(pkg.getData(), pkg.getSize()).build(*A->engine);
+    char opts[160];
+    std::snprintf(opts, sizeof(opts), "|%d|%d|%d|%d|%d|%d|%d|%d|%d|", (int)shading, (int)blend, depthWrite ? 1 : 0,
+                  depthCull ? 1 : 0, (int)domain, uv ? 1 : 0, sampler ? 1 : 0, objVary ? 1 : 0, (int)cull);
+    return build_package_keyed(b, std::string("mat|") + name + opts + pkg_key_hash(code) + "|" + pkg_key_hash(vcode));
 }
 
 /* Water: unlit, shaded by hand. The vertex stage lifts the grid into a few
@@ -1224,9 +1322,7 @@ Material* make_water_mat() {
         .parameter("ripInfo", backend::UniformType::FLOAT4)
         .materialVertex(vcode.c_str())
         .material(fcode.c_str());
-    filamat::Package pkg = b.build(A->engine->getJobSystem());
-    if (!pkg.isValid() || pkg.getSize() == 0) return nullptr;
-    return Material::Builder().package(pkg.getData(), pkg.getSize()).build(*A->engine);
+    return build_package_keyed(b, "water|" + pkg_key_hash(vcode.c_str()) + "|" + pkg_key_hash(fcode.c_str()));
 }
 
 Texture* solid_tex(unsigned char r, unsigned char g, unsigned char b, bool srgb) {
@@ -2672,6 +2768,51 @@ extern "C" int fb_init(void* hwnd) {
     }
 }
 
+/* fb_tris geometry by content: the editor sends the same triangles (nav
+   sheets, sense cones, capsules) frame after frame. Building tangents and
+   uploading new buffers each time showed in every frame; the same data
+   now reuses the buffers from the frame before. Dropped after 3 frames
+   unused. */
+struct TriGeo { VertexBuffer* vb = nullptr; IndexBuffer* ib = nullptr; int last = 0; };
+static std::unordered_map<uint64_t, TriGeo> g_triCache;
+
+static uint64_t tri_hash(const float* pos, const float* nrm, int count, int lit) {
+    uint64_t h = 0x9E3779B97F4A7C15ull ^ ((uint64_t)count << 1) ^ (uint64_t)lit;
+    auto mix = [&](const void* data, size_t bytes) {
+        const unsigned char* p = (const unsigned char*)data;
+        size_t i = 0;
+        for (; i + 8 <= bytes; i += 8) {
+            uint64_t v;
+            std::memcpy(&v, p + i, 8);
+            h ^= v;
+            h *= 0xFF51AFD7ED558CCDull;
+            h ^= h >> 32;
+        }
+        for (; i < bytes; ++i) { h ^= p[i]; h *= 0x100000001B3ull; }
+    };
+    mix(pos, (size_t)count * 3 * sizeof(float));
+    if (nrm) mix(nrm, (size_t)count * 3 * sizeof(float));
+    return h;
+}
+
+static void tris_gc() {
+    for (auto it = g_triCache.begin(); it != g_triCache.end();) {
+        if (A->frameNo - it->second.last > 3) {
+            if (it->second.vb) A->engine->destroy(it->second.vb);
+            if (it->second.ib) A->engine->destroy(it->second.ib);
+            it = g_triCache.erase(it);
+        } else ++it;
+    }
+}
+
+static void tris_shutdown() {
+    for (auto& kv : g_triCache) {
+        if (kv.second.vb) A->engine->destroy(kv.second.vb);
+        if (kv.second.ib) A->engine->destroy(kv.second.ib);
+    }
+    g_triCache.clear();
+}
+
 extern "C" void fb_shutdown(void) {
     if (!A) return;
     if (A->engine) {
@@ -2695,6 +2836,7 @@ extern "C" void fb_shutdown(void) {
         if (g_rainOcc) { A->engine->destroy(g_rainOcc); g_rainOcc = nullptr; }
         g_rainOccN = 0; g_rainOccRev = 0xffffffffu;
         gi_shutdown();
+        tris_shutdown();
         for (auto& kv : A->models) destroy_mesh(kv.second);
         A->models.clear();
         for (auto& kv : A->textures) if (kv.second.tex) A->engine->destroy(kv.second.tex);
@@ -2741,6 +2883,7 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     if (!A || !A->engine) return;
     destroy_frame();
     ++A->frameNo;
+    tris_gc();
     scatter_gc();
     terrain_gc();
     tree_gc();
@@ -3620,32 +3763,42 @@ extern "C" void fb_tris(const float* pos, const float* nrm, int count, const flo
     EmisScope emisScope;
     if (!A || !A->engine || !pos || count < 3 || a < 1) return;
     (void)depth_write;
-    if (lit && nrm) {
-        std::vector<quatf> q;
-        build_tangents(pos, nrm, nullptr, count, q);
-        VertexBuffer* vb = make_vb(pos, q.data(), nullptr, count, false);
-        IndexBuffer* ib = make_ib((uint32_t)count);
+    const bool litMesh = lit && nrm;
+    const uint64_t key = tri_hash(pos, litMesh ? nrm : nullptr, count, litMesh ? 1 : 0);
+    auto hit = g_triCache.find(key);
+    const bool reuse = hit != g_triCache.end();   /* renderables can share buffers */
+    VertexBuffer* vb = nullptr;
+    IndexBuffer* ib = nullptr;
+    if (reuse) {
+        vb = hit->second.vb;
+        ib = hit->second.ib;
+    } else {
+        if (litMesh) {
+            std::vector<quatf> q;
+            build_tangents(pos, nrm, nullptr, count, q);
+            vb = make_vb(pos, q.data(), nullptr, count, false);
+        } else {
+            vb = make_pos_vb(pos, count);
+        }
+        ib = make_ib((uint32_t)count);
         if (!vb || !ib) {
             if (vb) A->engine->destroy(vb);
             if (ib) A->engine->destroy(ib);
             return;
         }
-        MaterialInstance* mi = lit_mi(r, g, b, a, 0);
-        add_mesh(vb, ib, (uint32_t)count, mat_from(xform), mi, a >= 250 ? cast_shadow : 0, a < 250 ? 5 : 4, false,
-                 A->drawLayer);
-        return;
     }
-    VertexBuffer* vb = make_pos_vb(pos, count);
-    IndexBuffer* ib = make_ib((uint32_t)count);
-    if (!vb || !ib) {
-        if (vb) A->engine->destroy(vb);
-        if (ib) A->engine->destroy(ib);
+    const bool cached = true;   /* the cache owns the buffers */
+    g_triCache[key] = TriGeo{ vb, ib, A->frameNo };
+    if (litMesh) {
+        MaterialInstance* mi = lit_mi(r, g, b, a, 0);
+        add_mesh(vb, ib, (uint32_t)count, mat_from(xform), mi, a >= 250 ? cast_shadow : 0, a < 250 ? 5 : 4, cached,
+                 A->drawLayer);
         return;
     }
     int front = depth_test ? 0 : 1;
     int pri = depth_test == 2 ? 3 : front ? 6 : 5;
     MaterialInstance* mi = depth_test == 2 ? hull_mi(r, g, b) : unlit_mi(r, g, b, a, front);
-    add_mesh(vb, ib, (uint32_t)count, mat_from(xform), mi, 0, pri, false, 2);
+    add_mesh(vb, ib, (uint32_t)count, mat_from(xform), mi, 0, pri, cached, 2);
 }
 
 extern "C" void fb_line(float x1, float y1, float z1, float x2, float y2, float z2,

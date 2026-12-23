@@ -234,7 +234,7 @@ Material* terr_make_mat() {
         .parameter("info", backend::UniformType::FLOAT4)
         .materialVertex(kTerrVert)
         .material(f.c_str());
-    return build_package(b);
+    return build_package(b, "EyescireTerrain");
 }
 
 /* Shared index buffers: the chunk grid at each step, then the skirt. */

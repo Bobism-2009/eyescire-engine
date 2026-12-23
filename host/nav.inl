@@ -1643,6 +1643,14 @@ extern "C" int engine_nav2d_run(int i, int which) {
     return g_nav2dRuns[(size_t)i * 4 + which];
 }
 
+struct NavSheet {
+    int rev = -1;
+    const NavGrid* grid = nullptr;
+    size_t spans = 0;
+    std::vector<float> pos, nrm, lines;
+};
+static std::unordered_map<int, NavSheet> g_navSheets;
+
 /* 3D (Filament): the walkable surface of every shown Nav Area as a green
    sheet, the routes of selected agents, and while playing the paths agents
    are walking. Editor only. */
@@ -1657,9 +1665,17 @@ extern "C" void engine_nav_draw(int playing) {
             if (!nav_is_area(a) || !a.navShow || !entity_shown(s)) continue;
             NavGrid* G = nav_grid_for(s, false);
             if (!G || !G->baked || G->flat) continue;
-            std::vector<float> pos, nrm;
-            pos.reserve(G->walkable * 18 / 2 + 64);
+            /* The sheet and its outline only change when the area bakes again,
+               so they are built once per bake and drawn from the cache. */
+            NavSheet& C = g_navSheets[a.id];
             const float lift = std::max(2.f, G->cell * 0.06f);
+            if (C.rev != G->rev || C.grid != G || C.spans != G->spans.size()) {
+            C.rev = G->rev; C.grid = G; C.spans = G->spans.size();
+            std::vector<float>& pos = C.pos;
+            std::vector<float>& nrm = C.nrm;
+            pos.clear(); nrm.clear(); C.lines.clear();
+            pos.reserve(G->walkable * 18 + 64);
+            nrm.reserve(G->walkable * 18 + 64);
             auto corner = [&](int sp, int du, int dv) {
                 /* average with the neighbours that share the corner */
                 const NavSpan& S = G->spans[sp];
@@ -1683,10 +1699,11 @@ extern "C" void engine_nav_draw(int playing) {
                 float q[4][3] = { { x0 * U, -y00 * U, -z0 * U }, { x1 * U, -y10 * U, -z0 * U },
                                   { x1 * U, -y11 * U, -z1 * U }, { x0 * U, -y01 * U, -z1 * U } };
                 static const int tri[6] = { 0, 2, 1, 0, 3, 2 };
-                for (int t : tri) { pos.insert(pos.end(), q[t], q[t] + 3); nrm.insert(nrm.end(), { 0.f, 1.f, 0.f }); }
+                for (int t : tri) {
+                    pos.push_back(q[t][0]); pos.push_back(q[t][1]); pos.push_back(q[t][2]);
+                    nrm.push_back(0.f); nrm.push_back(1.f); nrm.push_back(0.f);
+                }
             }
-            if (pos.size() >= 9)
-                p_fb_tris(pos.data(), nrm.data(), (int)pos.size() / 3, ident, 64, 220, 96, a.selected ? 120 : 92, 0, 1, 0, 0);
             /* outline of the walkable part: edges where the neighbour is not walkable */
             int lines = 0;
             for (int sp = 0; sp < (int)G->spans.size() && lines < 40000; ++sp) {
@@ -1702,9 +1719,17 @@ extern "C" void engine_nav_draw(int playing) {
                     else if (d == 2) { ax0 = x0; az0 = z0; ax1 = x0; az1 = z0 + G->cell; }
                     else if (d == 1) { ax0 = x0; az0 = z0 + G->cell; ax1 = x0 + G->cell; az1 = az0; }
                     else { ax0 = x0; az0 = z0; ax1 = x0 + G->cell; az1 = z0; }
-                    p_fb_line(ax0 * U, -y * U, -az0 * U, ax1 * U, -y * U, -az1 * U, 40, 160, 70, 220, 1);
+                    const float seg[6] = { ax0 * U, -y * U, -az0 * U, ax1 * U, -y * U, -az1 * U };
+                    C.lines.insert(C.lines.end(), seg, seg + 6);
                     ++lines;
                 }
+            }
+            }
+            if (C.pos.size() >= 9)
+                p_fb_tris(C.pos.data(), C.nrm.data(), (int)C.pos.size() / 3, ident, 64, 220, 96, a.selected ? 120 : 92, 0, 1, 0, 0);
+            for (size_t L = 0; L + 6 <= C.lines.size(); L += 6) {
+                const float* q = &C.lines[L];
+                p_fb_line(q[0], q[1], q[2], q[3], q[4], q[5], 40, 160, 70, 220, 1);
             }
         }
         /* selected agents: their route through the waypoints */

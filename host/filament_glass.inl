@@ -194,9 +194,7 @@ bool glass_ready() {
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .material(f.c_str());
     water_params(b);
-    filamat::Package pkg = b.build(A->engine->getJobSystem());
-    if (pkg.isValid() && pkg.getSize() > 0)
-        g_glass.mat = Material::Builder().package(pkg.getData(), pkg.getSize()).build(*A->engine);
+    g_glass.mat = build_package_keyed(b, "glass|" + pkg_key_hash(f.c_str()));
     g_glass.samp = TextureSampler(TextureSampler::MinFilter::LINEAR, TextureSampler::MagFilter::LINEAR,
                                   TextureSampler::WrapMode::CLAMP_TO_EDGE);
     g_glass.ok = g_glass.mat != nullptr;

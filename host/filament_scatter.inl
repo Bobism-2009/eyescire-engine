@@ -49,10 +49,9 @@ const char* kScatterNoise =
     "  return mix(a, b, f.z);"
     "}";
 
-Material* build_package(filamat::MaterialBuilder& b) {
-    filamat::Package pkg = b.build(A->engine->getJobSystem());
-    if (!pkg.isValid() || pkg.getSize() == 0) return nullptr;
-    return Material::Builder().package(pkg.getData(), pkg.getSize()).build(*A->engine);
+/* key: the material's name; its options and code are fixed in this build */
+Material* build_package(filamat::MaterialBuilder& b, const char* key) {
+    return build_package_keyed(b, std::string("pkg|") + key);
 }
 
 Material* make_grass_mat() {
@@ -225,7 +224,7 @@ Material* make_grass_mat() {
         .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
         .materialVertex(v.c_str())
         .material(f.c_str());
-    return build_package(b);
+    return build_package(b, "EyescireGrass");
 }
 
 Material* make_rock_mat() {
@@ -296,7 +295,7 @@ Material* make_rock_mat() {
         .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
         .materialVertex(v)
         .material(f.c_str());
-    return build_package(b);
+    return build_package(b, "EyescireRock");
 }
 
 /* Small deterministic random numbers. */

@@ -48,6 +48,27 @@
 #include <cstdlib>
 #include <chrono>
 #include <thread>
+#include <future>
+#include <atomic>
+#include <memory>
+/* stb_image: worker-thread picture decode (GDI+ holds one global lock, so
+   decoding with it off the main thread stalls the editor's own drawing). */
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_HDR
+#define STBI_NO_PIC
+#define STBI_NO_PNM
+#define STBI_NO_PSD
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#endif
+#include "../third_party/stb/stb_image.h"
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+#include <mutex>
+#include <condition_variable>
 
 namespace fs = std::filesystem;
 
@@ -404,6 +425,30 @@ struct Entity {
     int         uiScroll     = 0;
     float       uiScrollX    = 0.f;
     float       uiScrollY    = 0.f;
+    /* Game UI looks (host/ui_style.inl). uiNine: draw the picture cut in
+       nine, corners uiNineL/R/T/B picture px. uiGradDir -1 theme, 0 none,
+       1 down, 2 across, 3 diagonal to uiGrad2 (-1 auto). Text outline px /
+       color, text effect (0 none, 1 shadow, 2 glow) color / size, box glow
+       px / color: -1 = from the theme. uiOwnFill: the element's color wins
+       over its theme's. uiTheme: theme name ("" parent's, "-" none);
+       uiFont: font file ("" theme's, "-" built-in). Scene fields 227..243. */
+    int         uiNine       = 0;
+    int         uiNineL      = 0;
+    int         uiNineR      = 0;
+    int         uiNineT      = 0;
+    int         uiNineB      = 0;
+    int         uiGradDir    = -1;
+    int         uiGrad2      = -1;
+    int         uiTxtOutline = -1;
+    int         uiTxtOutlineC = -1;
+    int         uiTxtFx      = -1;
+    int         uiTxtFxC     = -1;
+    int         uiTxtFxSize  = -1;
+    int         uiGlow       = -1;
+    int         uiGlowC      = -1;
+    int         uiOwnFill    = 0;
+    std::string uiTheme;
+    std::string uiFont;
     /* Scatter (Filament): grass and rocks on the top of a cube or cylinder.
        0..100 each. scatterMask is kScatterMask^2 pairs (grass, rock) 0..255,
        rows along +z (into the scene); empty means everywhere. scatterRev
@@ -640,6 +685,12 @@ static void sense_begin_hook();
 static void sense_end_hook();
 /* host/ui_layout.inl: anchors and panel layouts of game UI. */
 static int* ui_layout_field(int s, int which, int* lo, int* hi);
+/* host/ui_style.inl: themes, fonts and text effects of game UI. */
+static int* ui_style_field(int s, int which, int* lo, int* hi);
+static void ui_style_base_rgb(int s, int& r, int& g_, int& b);
+static bool tfx_wants();
+static void tfx_draw(int kind, int x, int y, int w, int h, const char* s, int ha, int va, int scale);
+static std::string g_uiFontOverride;   /* font file eng_set_font uses instead of the face asked for */
 
 /* Scatter paint mask: kScatterMask x kScatterMask cells of (grass, rock). */
 constexpr int kScatterMask = 128;
@@ -852,6 +903,8 @@ struct EngineState {
     HDC       backDC   = nullptr;
     HBITMAP   backBmp  = nullptr;
     HBITMAP   oldBackBmp = nullptr;
+    uint32_t* backBits = nullptr;   /* the back buffer's pixels (0x00RRGGBB, top-down) */
+    int       backW = 0, backH = 0;
     HDC       frontDC  = nullptr;
     HBITMAP   frontBmp = nullptr;
     HGDIOBJ   oldFrontBmp = nullptr;
@@ -863,6 +916,7 @@ struct EngineState {
     int       fontSize = 14;
     std::string fontFace = "Consolas";
     int       fontBold = 0;
+    int       fontClear = 0;   /* game UI text: ClearType natural (engine_set_font_ui) */
     int       width    = 0;   /* render buffer width */
     int       height   = 0;   /* render buffer height */
     int       clientW  = 0;   /* window client area */
@@ -1127,6 +1181,12 @@ static HRGN g_clipRgn = nullptr;
 static HRGN g_clipSaved[8];
 static int  g_clipDepth = 0;
 
+/* The clip as a rectangle too (every clip is one), for drawing that writes
+   the back buffer's pixels itself. */
+struct ClipBox { int x0, y0, x1, y1; bool on; };
+static ClipBox g_clipBox{0, 0, 0, 0, false};
+static ClipBox g_clipBoxSaved[8];
+
 static void clip_stack_reset() {
     while (g_clipDepth > 0) {
         --g_clipDepth;
@@ -1181,9 +1241,59 @@ extern "C" void engine_spin_set(int cx, int cy, float deg) {
     round_gfx_drop();
 }
 
+/* The font selected into the back buffer, and the metrics of each font.
+   Text is drawn with many font changes a frame; selecting and measuring the
+   same font again costs a kernel call each time. */
+static HFONT g_dcFont = nullptr;
+static std::unordered_map<HFONT, TEXTMETRICA> g_fontMetrics;
+static void dc_font(HFONT f) {
+    static HDC dcFor = nullptr;
+    if (g.backDC != dcFor) { dcFor = g.backDC; g_dcFont = nullptr; }
+    if (!g.backDC || !f || f == g_dcFont) return;
+    HFONT prev = (HFONT)SelectObject(g.backDC, f);
+    if (!g.oldFont) g.oldFont = prev;   /* the DC's original font, restored at shutdown */
+    g_dcFont = f;
+}
+static const TEXTMETRICA& dc_font_metrics() {
+    static TEXTMETRICA none{};
+    auto it = g_fontMetrics.find(g_dcFont);
+    if (it != g_fontMetrics.end()) return it->second;
+    if (!g.backDC || !g_dcFont) { GetTextMetricsA(g.backDC, &none); return none; }
+    TEXTMETRICA tm{};
+    GetTextMetricsA(g.backDC, &tm);
+    return g_fontMetrics[g_dcFont] = tm;
+}
+
+struct RecentFont { std::string face; int size, bold, clear; HFONT f; };
+static RecentFont recent[16];
+static int recentNext = 0;
+
 void rebuild_font() {
+    /* same font as last time: nothing to do */
+    static std::string lastFace;
+    static int lastSize = -1, lastBold = -1, lastClear = -1;
+    static HDC lastDC = nullptr;
+    if (g.font && g.backDC == lastDC && g.fontSize == lastSize && g.fontBold == lastBold &&
+        g.fontClear == lastClear && g.fontFace == lastFace) {
+        dc_font(g.font);
+        return;
+    }
+    /* the editor switches between a handful of fonts all frame */
+    if (g.backDC) {
+        for (const RecentFont& r : recent) {
+            if (r.f && r.size == g.fontSize && r.bold == g.fontBold && r.clear == g.fontClear &&
+                r.face == g.fontFace) {
+                g.font = r.f;
+                dc_font(g.font);
+                lastFace = g.fontFace; lastSize = g.fontSize; lastBold = g.fontBold;
+                lastClear = g.fontClear; lastDC = g.backDC;
+                return;
+            }
+        }
+    }
     const std::string face = g.fontFace.empty() ? std::string("Consolas") : g.fontFace;
-    const std::string key = face + "|" + std::to_string(g.fontSize) + "|" + (g.fontBold ? "b" : "n");
+    const std::string key = face + "|" + std::to_string(g.fontSize) + "|" + (g.fontBold ? "b" : "n") +
+                            (g.fontClear ? "c" : "g");
     HFONT f = nullptr;
     auto it = g_fontCache.find(key);
     if (it != g_fontCache.end()) {
@@ -1195,22 +1305,28 @@ void rebuild_font() {
             DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,
             CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY,
+            g.fontClear ? CLEARTYPE_NATURAL_QUALITY : ANTIALIASED_QUALITY,
             FF_DONTCARE,
             face.c_str());
         if (f) g_fontCache[key] = f;
     }
     g.font = f;
     if (g.backDC && g.font) {
-        HFONT prev = (HFONT)SelectObject(g.backDC, g.font);
-        if (!g.oldFont) g.oldFont = prev;   /* the DC's original font, restored at shutdown */
+        dc_font(g.font);
         SetBkMode(g.backDC, TRANSPARENT);
+        recent[recentNext] = RecentFont{g.fontFace, g.fontSize, g.fontBold, g.fontClear, f};
+        recentNext = (recentNext + 1) % 16;
+        lastFace = g.fontFace; lastSize = g.fontSize; lastBold = g.fontBold;
+        lastClear = g.fontClear; lastDC = g.backDC;
     }
 }
 
 static void release_fonts() {
     if (g.backDC && g.oldFont) SelectObject(g.backDC, g.oldFont);
     g.oldFont = nullptr;
+    g_dcFont = nullptr;
+    g_fontMetrics.clear();
+    for (RecentFont& r : recent) r = RecentFont{};
     for (auto& kv : g_fontCache) DeleteObject(kv.second);
     g_fontCache.clear();
     g.font = nullptr;
@@ -1325,6 +1441,30 @@ static void ensure_front_buffer() {
     g.oldFrontBmp = SelectObject(g.frontDC, g.frontBmp);
     g.frontW = g.clientW;
     g.frontH = g.clientH;
+}
+
+/* The back buffer is a 32-bit DIB section, not a device bitmap: GDI+ then
+   draws straight into its memory (on a device bitmap every anti-aliased
+   shape read the pixels back through GDI), and hot primitives can write
+   pixels directly (g.backBits). */
+static HBITMAP make_back_bitmap(HDC ref, int w, int h) {
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;   /* top-down */
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(ref, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bmp) {
+        g.backBits = nullptr;
+        return CreateCompatibleBitmap(ref, w, h);
+    }
+    g.backBits = (uint32_t*)bits;
+    g.backW = w;
+    g.backH = h;
+    return bmp;
 }
 
 static void compose_frame() {
@@ -1493,6 +1633,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 #endif
 }  // anonymous namespace
+static std::string font_family_for(const std::string& rel);   /* fonts from files, below */
 #ifdef _WIN32
 
 /* ============================================================ */
@@ -1808,7 +1949,7 @@ extern "C" int engine_init(int w, int h, const char* title) {
 
     HDC windowDC = GetDC(g.hwnd);
     g.backDC      = CreateCompatibleDC(windowDC);
-    g.backBmp     = CreateCompatibleBitmap(windowDC, w, h);
+    g.backBmp     = make_back_bitmap(windowDC, w, h);
     g.oldBackBmp  = (HBITMAP)SelectObject(g.backDC, g.backBmp);
     ReleaseDC(g.hwnd, windowDC);
 
@@ -1849,6 +1990,8 @@ static std::string g_settingsBase;   /* scene settings as last seen by undo */
 static bool g_settingsBaseOk = false;
 static std::string scene_settings_text();
 static void scene_settings_apply(const std::string& text);
+static std::string ui_theme_text();                       /* ui_style.inl */
+static void ui_theme_apply_text(const std::string& text);
 static void mcp_tick();
 static void mcp_shutdown();
 
@@ -2004,7 +2147,7 @@ static void resize_back_buffer(int w, int h) {
     if (g.oldBackBmp) SelectObject(g.backDC, g.oldBackBmp);
     if (g.backBmp) { DeleteObject(g.backBmp); g.backBmp = nullptr; }
     HDC hdc = GetDC(g.hwnd);
-    g.backBmp = CreateCompatibleBitmap(hdc, w, h);
+    g.backBmp = make_back_bitmap(hdc, w, h);
     g.oldBackBmp = (HBITMAP)SelectObject(g.backDC, g.backBmp);
     ReleaseDC(g.hwnd, hdc);
     release_front_buffer();
@@ -2159,17 +2302,38 @@ static HBRUSH fill_brush(int r, int g_, int b) {
     return (HBRUSH)GetStockObject(DC_BRUSH);
 }
 
+/* A solid rectangle written straight into the back buffer's pixels (inside
+   the clip). FillRect goes through the kernel for each call. */
+static bool soft_rect(int x, int y, int w, int h, int r, int g_, int b) {
+    if (!g.backBits) return false;
+    int x0 = std::max(x, 0), y0 = std::max(y, 0);
+    int x1 = std::min(x + w, g.backW), y1 = std::min(y + h, g.backH);
+    if (g_clipBox.on) {
+        x0 = std::max(x0, g_clipBox.x0); y0 = std::max(y0, g_clipBox.y0);
+        x1 = std::min(x1, g_clipBox.x1); y1 = std::min(y1, g_clipBox.y1);
+    }
+    if (x0 >= x1 || y0 >= y1) return true;
+    gdip_flush();
+    GdiFlush();
+    const uint32_t col = ((uint32_t)(r & 255) << 16) | ((uint32_t)(g_ & 255) << 8) | (uint32_t)(b & 255);
+    for (int yy = y0; yy < y1; ++yy)
+        std::fill_n(g.backBits + (size_t)yy * g.backW + x0, x1 - x0, col);
+    return true;
+}
+
 extern "C" void engine_clear(int r, int g_, int b) {
     g_frameClearR = r;
     g_frameClearG = g_;
     g_frameClearB = b;
     if (!g.backDC) return;
+    if (soft_rect(0, 0, g.width, g.height, r, g_, b)) return;
     RECT rc{ 0, 0, g.width, g.height };
     FillRect(g.backDC, &rc, fill_brush(r, g_, b));
 }
 
 extern "C" void engine_fill_rect(int x, int y, int w, int h, int r, int g_, int b) {
-    if (!g.backDC) return;
+    if (!g.backDC || w <= 0 || h <= 0) return;
+    if (soft_rect(x, y, w, h, r, g_, b)) return;
     clip_hold();
     RECT rc{ x, y, x + w, y + h };
     FillRect(g.backDC, &rc, fill_brush(r, g_, b));
@@ -2180,6 +2344,13 @@ extern "C" void engine_outline_rect(int x, int y, int w, int h, int thickness, i
     clip_hold();
     if (thickness > w / 2 + 1) thickness = w / 2 + 1;
     if (thickness > h / 2 + 1) thickness = h / 2 + 1;
+    if (g.backBits) {
+        soft_rect(x, y, w, thickness, r, g_, b);
+        soft_rect(x, y + h - thickness, w, thickness, r, g_, b);
+        soft_rect(x, y + thickness, thickness, h - 2 * thickness, r, g_, b);
+        soft_rect(x + w - thickness, y + thickness, thickness, h - 2 * thickness, r, g_, b);
+        return;
+    }
     HBRUSH br = fill_brush(r, g_, b);
     RECT top{ x, y, x + w, y + thickness };
     RECT bot{ x, y + h - thickness, x + w, y + h };
@@ -2267,6 +2438,7 @@ static std::wstring utf8_to_wide(const char* s) {
 
 extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
     if (!g.backDC || !s) return;
+    if (tfx_wants()) tfx_draw(0, x, y, 0, 0, s, 0, 0, 0);
     if (fabsf(g_spinDeg) >= 0.05f) {
         spin_text(x, y, 0, 0, s, r, g_, b, 0, 0, 0);
         return;
@@ -2281,6 +2453,7 @@ extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
 
 extern "C" void engine_text_box(int x, int y, int w, int h, const char* s, int r, int g_, int b) {
     if (!g.backDC || !s || w < 1 || h < 1) return;
+    if (tfx_wants()) tfx_draw(1, x, y, w, h, s, 0, 0, 0);
     if (fabsf(g_spinDeg) >= 0.05f) {
         spin_text(x, y, w, h, s, r, g_, b, 0, 0, 1);
         return;
@@ -2297,6 +2470,7 @@ extern "C" void engine_text_box(int x, int y, int w, int h, const char* s, int r
 extern "C" void engine_text_box_align(int x, int y, int w, int h, const char* s,
                                      int r, int g_, int b, int ha, int va) {
     if (!g.backDC || !s || w < 1 || h < 1) return;
+    if (tfx_wants()) tfx_draw(2, x, y, w, h, s, ha, va, 0);
     if (fabsf(g_spinDeg) >= 0.05f) {
         spin_text(x, y, w, h, s, r, g_, b, ha, va, 1);
         return;
@@ -2426,6 +2600,7 @@ extern "C" void engine_text_px(int x, int y, const char* s, int r, int g_, int b
     if (!g.backDC || !s) return;
     if (scale < 1) scale = 1;
     if (scale > 64) scale = 64;
+    if (tfx_wants()) tfx_draw(3, x, y, 0, 0, s, 0, 0, scale);
     if (fabsf(g_spinDeg) >= 0.05f) {
         /* Hover / rotation is live: draw the pixels through GDI+ with the same
            spin transform the other text paths use, so the label turns with its widget. */
@@ -2460,9 +2635,7 @@ extern "C" int engine_text_width(const char* s) {
 
 extern "C" int engine_text_height() {
     if (!g.backDC) return g.fontSize;
-    TEXTMETRICA tm{};
-    GetTextMetricsA(g.backDC, &tm);
-    return tm.tmHeight;
+    return dc_font_metrics().tmHeight;
 }
 
 extern "C" int engine_text_baseline_y(int rect_y, int rect_h) {
@@ -2470,8 +2643,7 @@ extern "C" int engine_text_baseline_y(int rect_y, int rect_h) {
     // Center the ink (ascent), not the full cell, so unused descent does not lift the letters.
     int ink = g.fontSize;
     if (g.backDC) {
-        TEXTMETRICA tm{};
-        GetTextMetricsA(g.backDC, &tm);
+        const TEXTMETRICA& tm = dc_font_metrics();
         ink = tm.tmAscent;
         if (ink < 8) ink = tm.tmHeight;
     }
@@ -2486,7 +2658,24 @@ extern "C" void engine_set_font_size(int px) {
 }
 
 extern "C" void engine_set_font(const char* face, int px) {
+    g.fontClear = 0;
     if (face && *face) g.fontFace = face;
+    if (!g_uiFontOverride.empty()) {
+        std::string fam = font_family_for(g_uiFontOverride);
+        if (!fam.empty()) g.fontFace = fam;
+    }
+    engine_set_font_size(px);
+}
+
+/* Game UI text: the same, drawn with ClearType natural. Grayscale hinting
+   squeezes Segoe UI at small sizes (digits run together). */
+extern "C" void engine_set_font_ui(const char* face, int px) {
+    if (face && *face) g.fontFace = face;
+    if (!g_uiFontOverride.empty()) {
+        std::string fam = font_family_for(g_uiFontOverride);
+        if (!fam.empty()) g.fontFace = fam;
+    }
+    g.fontClear = 1;
     engine_set_font_size(px);
 }
 
@@ -2526,10 +2715,109 @@ extern "C" void engine_fill_rect_a(int x, int y, int w, int h, int r, int g_, in
     gfx.FillRectangle(&brush, x, y, w, h);
 }
 
+/* Rounded rectangles drawn straight into the back buffer's pixels, with
+   antialiased edges. GDI+ paths and GDI regions cost far more per call, and
+   the editor draws hundreds of these a frame. Pixel centers sit on whole
+   numbers, as in GDI+, so the shape covers [x, x+w] like the path did.
+   grow widens the shape on every side (0.5 makes edge pixels solid).
+   ring > 0 draws only an outline that wide, centered on the edge. */
+static bool soft_round(int x, int y, int w, int h, int rad, float grow, float ring,
+                       int r, int g_, int b, int a) {
+    if (!g.backBits || fabsf(g_spinDeg) >= 0.05f || a <= 0) return g.backBits != nullptr && a <= 0;
+    if (rad < 0) rad = 0;
+    if (rad * 2 > w) rad = w / 2;
+    if (rad * 2 > h) rad = h / 2;
+    const float hx = w * 0.5f + grow, hy = h * 0.5f + grow;
+    const float cx = x + w * 0.5f, cy = y + h * 0.5f;
+    const float R = rad > 0 ? rad + grow : 0.f;
+    const float half = ring * 0.5f;
+    const float pad = (ring > 0 ? half : 0.f) + 1.f;
+    int x0 = (int)floorf(cx - hx - pad), x1 = (int)ceilf(cx + hx + pad);
+    int y0 = (int)floorf(cy - hy - pad), y1 = (int)ceilf(cy + hy + pad);
+    int bx0 = 0, by0 = 0, bx1 = g.backW, by1 = g.backH;
+    if (g_clipBox.on) {
+        bx0 = std::max(bx0, g_clipBox.x0); by0 = std::max(by0, g_clipBox.y0);
+        bx1 = std::min(bx1, g_clipBox.x1); by1 = std::min(by1, g_clipBox.y1);
+    }
+    x0 = std::max(x0, bx0); y0 = std::max(y0, by0);
+    x1 = std::min(x1, bx1); y1 = std::min(y1, by1);
+    if (x0 >= x1 || y0 >= y1) return true;
+    gdip_flush();
+    GdiFlush();
+    const uint32_t col = ((uint32_t)r << 16) | ((uint32_t)g_ << 8) | (uint32_t)b;
+    const int ia = a;
+    auto put = [&](uint32_t* p, float cov) {
+        if (cov <= 0.f) return;
+        int k = (int)(cov * ia + 0.5f);
+        if (k >= 255) { *p = col; return; }
+        if (k <= 0) return;
+        uint32_t d = *p;
+        uint32_t rb = ((col & 0xFF00FFu) * k + (d & 0xFF00FFu) * (255 - k) + 0x800080u) >> 8;
+        uint32_t gg = ((col & 0x00FF00u) * k + (d & 0x00FF00u) * (255 - k) + 0x008000u) >> 8;
+        *p = (rb & 0xFF00FFu) | (gg & 0x00FF00u);
+    };
+    /* signed distance to the edge: negative inside */
+    const float ex = hx - R, ey = hy - R;
+    auto dist = [&](float px, float py) {
+        float qx = fabsf(px - cx) - ex, qy = fabsf(py - cy) - ey;
+        float ox = qx > 0 ? qx : 0.f, oy = qy > 0 ? qy : 0.f;
+        float in = qx > qy ? qx : qy;
+        return sqrtf(ox * ox + oy * oy) + (in < 0 ? in : 0.f) - R;
+    };
+    auto cover = [&](float d) {
+        float c = ring > 0 ? half + 0.5f - fabsf(d) : 0.5f - d;
+        return c < 0 ? 0.f : (c > 1 ? 1.f : c);
+    };
+    const int stride = g.backW;
+    const bool solid = ia >= 255;
+    /* Per row, the pixels within w of the center column where the distance
+       is at most t, or -1 if none (closed form of dist() along a row). */
+    auto span = [&](float qy, float t) -> float {
+        if (qy > R + t) return -1.f;
+        if (qy <= 0.f) return hx + t;
+        float rr = R + t;
+        return ex + sqrtf(std::max(0.f, rr * rr - qy * qy));
+    };
+    /* constant-alpha blend for the inside of a translucent fill */
+    const uint32_t ka = (uint32_t)ia, kb = 255u - ka;
+    const uint32_t crb = (col & 0xFF00FFu) * ka, cg = (col & 0x00FF00u) * ka;
+    for (int py = y0; py < y1; ++py) {
+        uint32_t* row = g.backBits + (size_t)py * stride;
+        const float qy = fabsf(py - cy) - ey;
+        /* pixels outside [lo, hi] get nothing; inside [ilo, ihi] all the same */
+        const float wOut = span(qy, ring > 0 ? half + 0.5f : 0.5f);
+        if (wOut < 0.f) continue;
+        int lo = std::max(x0, (int)ceilf(cx - wOut - 1.f)), hi = std::min(x1 - 1, (int)floorf(cx + wOut + 1.f));
+        const float wIn = span(qy, ring > 0 ? -(half + 0.5f) : -0.5f);
+        int ilo = hi + 1, ihi = hi;   /* empty */
+        if (wIn >= 0.f) {
+            ilo = std::max(lo, (int)ceilf(cx - wIn));
+            ihi = std::min(hi, (int)floorf(cx + wIn));
+            if (ilo > ihi) { ilo = hi + 1; ihi = hi; }
+        }
+        const int edgeEnd = std::min(ilo, hi + 1);
+        for (int px = lo; px < edgeEnd; ++px) put(row + px, cover(dist((float)px, (float)py)));
+        if (ilo <= ihi && ring <= 0) {
+            if (solid) std::fill_n(row + ilo, ihi - ilo + 1, col);
+            else
+                for (int px = ilo; px <= ihi; ++px) {
+                    uint32_t d = row[px];
+                    uint32_t rb = (crb + (d & 0xFF00FFu) * kb + 0x800080u) >> 8;
+                    uint32_t gg = (cg + (d & 0x00FF00u) * kb + 0x008000u) >> 8;
+                    row[px] = (rb & 0xFF00FFu) | (gg & 0x00FF00u);
+                }
+        }
+        for (int px = std::max(ihi + 1, lo); px <= hi; ++px) put(row + px, cover(dist((float)px, (float)py)));
+    }
+    return true;
+}
+
 extern "C" void engine_fill_round_a(int x, int y, int w, int h, int radius, int r, int g_, int b, int a) {
     if (!g.backDC || w <= 0 || h <= 0) return;
     if (a < 0) a = 0;
     if (a > 255) a = 255;
+    /* opaque: edge pixels solid (the old region fill covered x..x+w) */
+    if (soft_round(x, y, w, h, radius, a >= 250 ? 0.5f : 0.f, 0.f, r, g_, b, a)) return;
     /* Opaque chrome is a solid round. GDI fills it in a fraction of the time
        an antialiased path takes, and the outline pass covers the corner. */
     if (a >= 250 && fabsf(g_spinDeg) < 0.05f) {
@@ -2556,6 +2844,7 @@ extern "C" void engine_outline_round_a(int x, int y, int w, int h, int radius, i
     if (!g.backDC || w <= 0 || h <= 0 || thickness <= 0) return;
     if (a < 0) a = 0;
     if (a > 255) a = 255;
+    if (soft_round(x, y, w, h, radius, 0.f, (float)thickness, r, g_, b, a)) return;
     Gdiplus::Graphics* gfx = round_gfx();
     if (!gfx) return;
     Gdiplus::GraphicsPath path;
@@ -2597,6 +2886,7 @@ extern "C" void engine_set_clip(int x, int y, int w, int h) {
     clip_stack_reset();
     if (g_clipRgn) DeleteObject(g_clipRgn);
     g_clipRgn = CreateRectRgn(x, y, x + w, y + h);
+    g_clipBox = {x, y, x + w, y + h, true};
     SelectClipRgn(g.backDC, g_clipRgn);
 }
 
@@ -2607,6 +2897,7 @@ extern "C" void engine_clip_push_rect(int x, int y, int w, int h) {
     HRGN box = CreateRectRgn(x, y, x + w, y + h);
     if (!box) return;
     g_clipSaved[g_clipDepth] = g_clipRgn;
+    g_clipBoxSaved[g_clipDepth] = g_clipBox;
     HRGN next = CreateRectRgn(0, 0, 1, 1);
     if (!next) {
         DeleteObject(box);
@@ -2617,6 +2908,11 @@ extern "C" void engine_clip_push_rect(int x, int y, int w, int h) {
     else CombineRgn(next, box, box, RGN_COPY);
     DeleteObject(box);
     g_clipRgn = next;
+    if (g_clipBox.on)
+        g_clipBox = {std::max(g_clipBox.x0, x), std::max(g_clipBox.y0, y),
+                     std::min(g_clipBox.x1, x + w), std::min(g_clipBox.y1, y + h), true};
+    else
+        g_clipBox = {x, y, x + w, y + h, true};
     ++g_clipDepth;
     SelectClipRgn(g.backDC, g_clipRgn);
 }
@@ -2627,6 +2923,7 @@ extern "C" void engine_clip_pop() {
     --g_clipDepth;
     if (g_clipRgn) DeleteObject(g_clipRgn);
     g_clipRgn = g_clipSaved[g_clipDepth];
+    g_clipBox = g_clipBoxSaved[g_clipDepth];
     g_clipSaved[g_clipDepth] = nullptr;
     SelectClipRgn(g.backDC, g_clipRgn);
 }
@@ -2639,6 +2936,7 @@ extern "C" void engine_clear_clip() {
         DeleteObject(g_clipRgn);
         g_clipRgn = nullptr;
     }
+    g_clipBox.on = false;
     SelectClipRgn(g.backDC, nullptr);
 }
 
@@ -2717,9 +3015,15 @@ static Gdiplus::Graphics* image_gfx(Gdiplus::InterpolationMode filter) {
     return gfx;
 }
 
+struct PixImage;
+static bool pix_ok();
+static const PixImage* pix_scaled(int id, Gdiplus::Bitmap* src, int w, int h, int mode);
+static bool pix_draw(const PixImage* img, int x, int y);
+
 extern "C" void engine_image_blit(int id, int x, int y) {
     auto it = g.images.find(id);
     if (it == g.images.end() || !g.backDC || !it->second.bmp) return;
+    if (pix_ok() && pix_draw(pix_scaled(id, it->second.bmp, it->second.w, it->second.h, -2), x, y)) return;
     Gdiplus::Graphics* gfx = image_gfx(Gdiplus::InterpolationModeNearestNeighbor);
     if (!gfx) return;
     gfx->DrawImage(it->second.bmp, x, y, it->second.w, it->second.h);
@@ -2728,6 +3032,7 @@ extern "C" void engine_image_blit(int id, int x, int y) {
 extern "C" void engine_image_blit_scaled(int id, int x, int y, int w, int h) {
     auto it = g.images.find(id);
     if (it == g.images.end() || !g.backDC || !it->second.bmp) return;
+    if (pix_ok() && pix_draw(pix_scaled(id, it->second.bmp, w, h, -1), x, y)) return;
     Gdiplus::Graphics* gfx = image_gfx(Gdiplus::InterpolationModeBilinear);
     if (!gfx) return;
     gfx->DrawImage(it->second.bmp, x, y, w, h);
@@ -2751,12 +3056,109 @@ struct TintHash {
 };
 static std::unordered_map<TintKey, Gdiplus::Bitmap*, TintHash> g_tintCache;
 
+/* Pictures at the size they are drawn, premultiplied BGRA, blended
+   straight into the back buffer. GDI+ DrawImage scaled (and for a file
+   picture, asked the WIC decoder about it) on every draw of every frame.
+   rgb: the tint, or -1 untinted bilinear, -2 nearest neighbour. */
+struct PixImage { int w = 0, h = 0; std::vector<uint32_t> px; };
+static std::unordered_map<TintKey, PixImage, TintHash> g_pixCache;
+static size_t g_pixBytes = 0;
+
+static void pix_cache_clear() {
+    g_pixCache.clear();
+    g_pixBytes = 0;
+}
+
+static void pix_cache_drop_id(int id) {
+    for (auto it = g_pixCache.begin(); it != g_pixCache.end(); ) {
+        if (it->first.id == id) {
+            g_pixBytes -= it->second.px.size() * 4;
+            it = g_pixCache.erase(it);
+        } else ++it;
+    }
+}
+
+static bool pix_from_bitmap(Gdiplus::Bitmap* b, PixImage& out) {
+    int w = (int)b->GetWidth(), h = (int)b->GetHeight();
+    if (w <= 0 || h <= 0) return false;
+    Gdiplus::BitmapData bd{};
+    Gdiplus::Rect rc(0, 0, w, h);
+    if (b->LockBits(&rc, Gdiplus::ImageLockModeRead, PixelFormat32bppPARGB, &bd) != Gdiplus::Ok) return false;
+    out.w = w;
+    out.h = h;
+    out.px.resize((size_t)w * h);
+    for (int y = 0; y < h; ++y)
+        std::memcpy(&out.px[(size_t)y * w], (const uint8_t*)bd.Scan0 + (ptrdiff_t)y * bd.Stride, (size_t)w * 4);
+    b->UnlockBits(&bd);
+    return true;
+}
+
+/* src drawn at w x h the way image_gfx draws it on screen */
+static const PixImage* pix_scaled(int id, Gdiplus::Bitmap* src, int w, int h, int mode) {
+    TintKey key{ id, w, h, mode };
+    auto found = g_pixCache.find(key);
+    if (found != g_pixCache.end()) return &found->second;
+    if (w <= 0 || h <= 0 || (size_t)w * h > (size_t)4096 * 4096) return nullptr;
+    if (g_pixBytes > ((size_t)96 << 20)) pix_cache_clear();
+    PixImage img;
+    if (mode == -2 && (int)src->GetWidth() == w && (int)src->GetHeight() == h) {
+        if (!pix_from_bitmap(src, img)) return nullptr;
+    } else {
+        Gdiplus::Bitmap scaled(w, h, PixelFormat32bppPARGB);
+        {
+            Gdiplus::Graphics gfx(&scaled);
+            gfx.SetSmoothingMode(Gdiplus::SmoothingModeNone);
+            gfx.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+            gfx.SetInterpolationMode(mode == -2 ? Gdiplus::InterpolationModeNearestNeighbor
+                                                : Gdiplus::InterpolationModeBilinear);
+            gfx.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
+            gfx.Clear(Gdiplus::Color(0, 0, 0, 0));
+            gfx.DrawImage(src, 0, 0, w, h);
+        }
+        if (!pix_from_bitmap(&scaled, img)) return nullptr;
+    }
+    g_pixBytes += img.px.size() * 4;
+    return &(g_pixCache[key] = std::move(img));
+}
+
+/* premultiplied over, inside the clip */
+static bool pix_draw(const PixImage* img, int x, int y) {
+    if (!img || !g.backBits) return false;
+    int x0 = std::max(x, 0), y0 = std::max(y, 0);
+    int x1 = std::min(x + img->w, g.backW), y1 = std::min(y + img->h, g.backH);
+    if (g_clipBox.on) {
+        x0 = std::max(x0, g_clipBox.x0); y0 = std::max(y0, g_clipBox.y0);
+        x1 = std::min(x1, g_clipBox.x1); y1 = std::min(y1, g_clipBox.y1);
+    }
+    if (x0 >= x1 || y0 >= y1) return true;
+    gdip_flush();
+    GdiFlush();
+    for (int yy = y0; yy < y1; ++yy) {
+        const uint32_t* sp = &img->px[(size_t)(yy - y) * img->w + (x0 - x)];
+        uint32_t* dp = g.backBits + (size_t)yy * g.backW + x0;
+        for (int n = x1 - x0; n > 0; --n, ++sp, ++dp) {
+            uint32_t s = *sp, a = s >> 24;
+            if (a == 0) continue;
+            if (a == 255) { *dp = s & 0x00FFFFFFu; continue; }
+            uint32_t d = *dp, k = 255 - a;
+            uint32_t rb = (s & 0xFF00FFu) + ((((d & 0xFF00FFu) * k + 0x800080u) >> 8) & 0xFF00FFu);
+            uint32_t gg = (s & 0x00FF00u) + ((((d & 0x00FF00u) * k + 0x008000u) >> 8) & 0x00FF00u);
+            *dp = (rb & 0xFF00FFu) | (gg & 0x00FF00u);
+        }
+    }
+    return true;
+}
+
+static bool pix_ok() { return g.backBits && fabsf(g_spinDeg) < 0.05f; }
+
 static void tint_cache_clear() {
     for (auto& kv : g_tintCache) delete kv.second;
     g_tintCache.clear();
+    pix_cache_clear();
 }
 
 static void tint_cache_drop_id(int id) {
+    pix_cache_drop_id(id);
     for (auto it = g_tintCache.begin(); it != g_tintCache.end(); ) {
         if (it->first.id == id) {
             delete it->second;
@@ -2769,7 +3171,10 @@ static Gdiplus::Bitmap* tint_bitmap(int id, Gdiplus::Bitmap* src, int w, int h, 
     TintKey key{ id, w, h, (r << 16) | (g << 8) | b };
     auto found = g_tintCache.find(key);
     if (found != g_tintCache.end()) return found->second;
-    if (g_tintCache.size() > 192) tint_cache_clear();
+    if (g_tintCache.size() > 512) {
+        for (auto& kv : g_tintCache) delete kv.second;
+        g_tintCache.clear();
+    }
 
     /* Shrinking a 128 px glyph to 16-24 px: GDI+ bilinear only samples a 2x2
        neighborhood, so a 1.5 px stroke breaks into speckle. Average the whole
@@ -2862,6 +3267,18 @@ extern "C" void engine_image_blit_scaled_tint(int id, int x, int y, int w, int h
     if (r > 255) r = 255;
     if (g_ > 255) g_ = 255;
     if (b > 255) b = 255;
+    if (pix_ok()) {
+        TintKey key{ id, w, h, (r << 16) | (g_ << 8) | b };
+        auto found = g_pixCache.find(key);
+        if (found != g_pixCache.end() && pix_draw(&found->second, x, y)) return;
+        Gdiplus::Bitmap* t = tint_bitmap(id, it->second.bmp, w, h, r, g_, b);
+        PixImage img;
+        if (t && pix_from_bitmap(t, img)) {
+            g_pixBytes += img.px.size() * 4;
+            PixImage& slot = g_pixCache[key] = std::move(img);
+            if (pix_draw(&slot, x, y)) return;
+        }
+    }
     Gdiplus::Bitmap* tinted = tint_bitmap(id, it->second.bmp, w, h, r, g_, b);
     if (!tinted) return;
     Gdiplus::Graphics* gfx = image_gfx(Gdiplus::InterpolationModeNearestNeighbor);
@@ -2872,6 +3289,7 @@ extern "C" void engine_image_blit_scaled_tint(int id, int x, int y, int w, int h
 extern "C" void engine_image_blit_scaled_nn(int id, int x, int y, int w, int h) {
     auto it = g.images.find(id);
     if (it == g.images.end() || !g.backDC || !it->second.bmp) return;
+    if (pix_ok() && w > 0 && h > 0 && pix_draw(pix_scaled(id, it->second.bmp, w, h, -2), x, y)) return;
     Gdiplus::Graphics* gfx = image_gfx(Gdiplus::InterpolationModeNearestNeighbor);
     if (!gfx) return;
     gfx->DrawImage(it->second.bmp, x, y, w, h);
@@ -3436,6 +3854,20 @@ extern "C" int engine_entity_color_b(int s) { return active_slot(s) ? g.entities
 extern "C" int engine_entity_color_a(int s) { return active_slot(s) ? g.entities[s].a : 255; }
 extern "C" const char* engine_entity_name(int s)   { return active_slot(s) ? g.entities[s].name.c_str()   : ""; }
 extern "C" const char* engine_entity_kind(int s)   { return active_slot(s) ? g.entities[s].kind.c_str()   : ""; }
+/* 1 for a game UI element (screen picture, label, panel, button, checkbox,
+   toggle, slider, bar, field). The editor asks this for every object several
+   times a frame, so it is answered here without building strings. */
+extern "C" int engine_entity_is_ui(int s) {
+    if (!active_slot(s)) return 0;
+    const char* k = g.entities[s].kind.c_str();
+    if (std::strcmp(k, "sprite2d") == 0) return 1;   /* no "ui_" form */
+    if (k[0] == 'u' && k[1] == 'i' && k[2] == '_') k += 3;
+    static const char* const kinds[] = {"label", "panel", "button", "checkbox",
+                                        "toggle", "slider", "bar", "field"};
+    for (const char* n : kinds)
+        if (std::strcmp(k, n) == 0) return 1;
+    return 0;
+}
 extern "C" const char* engine_entity_text(int s)   { return active_slot(s) ? g.entities[s].text.c_str()   : ""; }
 extern "C" const char* engine_entity_sprite(int s) { return active_slot(s) ? g.entities[s].sprite.c_str() : ""; }
 extern "C" const char* engine_entity_script(int s) { return active_slot(s) ? g.entities[s].script.c_str() : ""; }
@@ -4261,6 +4693,9 @@ static int tint_ch(const Entity::BtnTint& t, int channel) {
 }
 
 /* which 0 hover, 1 pressed, 2 on, 3 on+hover. Ignores the pointer. */
+/* A dark button (modern themes) gets lighter on hover and press, not darker. */
+static bool button_dark(int r, int g, int b) { return r * 299 + g * 587 + b * 114 < 80 * 1000; }
+
 static void button_resolved_rgb(const Entity& e, int which, int& r, int& g, int& b) {
     const Entity::BtnTint* t = button_tint(e, which);
     if (which == 2) {
@@ -4277,6 +4712,7 @@ static void button_resolved_rgb(const Entity& e, int which, int& r, int& g, int&
     }
     if (t->custom) { r = t->r; g = t->g; b = t->b; return; }
     int amt = (which == 1) ? 56 : 36;
+    if (button_dark(e.r, e.g, e.b)) amt = (which == 1) ? -10 : -24;   /* dark buttons light up */
     r = clamp_ch(e.r - amt);
     g = clamp_ch(e.g - amt);
     b = clamp_ch(e.b - amt);
@@ -4309,7 +4745,8 @@ extern "C" int engine_entity_button_resolved(int slot, int which, int channel) {
 }
 extern "C" int engine_entity_button_fill(int slot, int hovered, int held, int channel) {
     if (!active_slot(slot)) return 0;
-    const Entity& e = g.entities[slot];
+    Entity e = g.entities[slot];
+    ui_style_base_rgb(slot, e.r, e.g, e.b);   /* theme color, unless the element has its own */
     int r = e.r, g = e.g, b = e.b;
     if (!entity_is_button(e)) {
         if (channel == 1) return g;
@@ -4319,7 +4756,10 @@ extern "C" int engine_entity_button_fill(int slot, int hovered, int held, int ch
     if (e.btnToggle && e.btnToggled) button_resolved_rgb(e, 2, r, g, b);
     if (held) {
         if (e.btnPress.custom) { r = e.btnPress.r; g = e.btnPress.g; b = e.btnPress.b; }
-        else { r = clamp_ch(r - 28); g = clamp_ch(g - 28); b = clamp_ch(b - 28); }
+        else {
+            int d = button_dark(r, g, b) ? -10 : 28;
+            r = clamp_ch(r - d); g = clamp_ch(g - d); b = clamp_ch(b - d);
+        }
     } else if (hovered) {
         if (e.btnToggle && e.btnToggled) button_resolved_rgb(e, 3, r, g, b);
         else button_resolved_rgb(e, 0, r, g, b);
@@ -4614,7 +5054,7 @@ static HFONT font_select_file(const char* path, int px) {
     if (face.empty()) return nullptr;
     HFONT f = font_cached(face, px);
     if (!f) return nullptr;
-    SelectObject(g.backDC, f);
+    dc_font(f);
     return f;
 }
 
@@ -4622,22 +5062,22 @@ extern "C" int engine_text_file_width(const char* s, int px, const char* path) {
     if (!s) return 0;
     HFONT prev = g.font;
     if (!font_select_file(path, px)) {
-        if (prev) SelectObject(g.backDC, prev);
+        if (prev) dc_font(prev);
         return 0;
     }
     int w = engine_text_width(s);
-    if (prev) SelectObject(g.backDC, prev);
+    if (prev) dc_font(prev);
     return w;
 }
 
 extern "C" void engine_text_file(int x, int y, const char* s, int r, int g_, int b, int px, const char* path) {
     HFONT prev = g.font;
     if (!font_select_file(path, px)) {
-        if (g.backDC && prev) SelectObject(g.backDC, prev);
+        if (g.backDC && prev) dc_font(prev);
         return;
     }
     engine_text(x, y, s, r, g_, b);
-    if (prev) SelectObject(g.backDC, prev);
+    if (prev) dc_font(prev);
 }
 #else
 extern "C" int engine_text_file_width(const char* s, int px, const char*) {
@@ -7872,17 +8312,24 @@ static int scene_settings_line(const std::string& line) {
     return 0;
 }
 
+/* Undo snapshots of settings carry the project's UI themes after a marker
+   line, so a theme edit undoes in order with everything else. */
+static const char* const kUndoThemesMark = "\x01UI_THEMES\n";
+
 static std::string scene_settings_text() {
     std::ostringstream o;
     scene_settings_write(o);
+    o << kUndoThemesMark << ui_theme_text();
     return o.str();
 }
 
 static void scene_settings_apply(const std::string& text) {
+    size_t mark = text.find(kUndoThemesMark);
     scene_settings_reset();
-    std::istringstream in(text);
+    std::istringstream in(text.substr(0, mark));
     std::string line;
     while (std::getline(in, line)) scene_settings_line(line);
+    if (mark != std::string::npos) ui_theme_apply_text(text.substr(mark + strlen(kUndoThemesMark)));
 }
 
 extern "C" int engine_scene_save(const char* path) {
@@ -7975,7 +8422,11 @@ extern "C" int engine_scene_save(const char* path) {
           << e.senseReact << "|" << e.senseNotice << "|" << e.senseSearch << "|"
           << pipe_esc(e.senseWatch) << "|"
           << e.uiAnchorX << "|" << e.uiAnchorY << "|" << e.uiLayout << "|" << e.uiGap << "|"
-          << e.uiPad << "|" << e.uiLayAlign << "|" << e.uiCols << "|" << e.uiFill << "|" << e.uiScroll << "\n";
+          << e.uiPad << "|" << e.uiLayAlign << "|" << e.uiCols << "|" << e.uiFill << "|" << e.uiScroll << "|"
+          << e.uiNine << "|" << e.uiNineL << "|" << e.uiNineR << "|" << e.uiNineT << "|" << e.uiNineB << "|"
+          << e.uiGradDir << "|" << e.uiGrad2 << "|" << e.uiTxtOutline << "|" << e.uiTxtOutlineC << "|"
+          << e.uiTxtFx << "|" << e.uiTxtFxC << "|" << e.uiTxtFxSize << "|" << e.uiGlow << "|" << e.uiGlowC << "|"
+          << e.uiOwnFill << "|" << pipe_esc(e.uiTheme) << "|" << pipe_esc(e.uiFont) << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -8339,6 +8790,13 @@ extern "C" int engine_scene_load(const char* path) {
                         int* f = ui_layout_field(si, t, &lo, &hi);
                         if (f) ival(218 + t, *f, lo, hi);
                     }
+                    for (int t = 0; t < 15; ++t) {
+                        int lo = 0, hi = 0;
+                        int* f = ui_style_field(si, t, &lo, &hi);
+                        if (f) ival(227 + t, *f, lo, hi);
+                    }
+                    if (parts.size() > 242) e.uiTheme = parts[242];
+                    if (parts.size() > 243) e.uiFont = parts[243];
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -8439,20 +8897,76 @@ extern "C" long long engine_fs_mtime(const char* path) {
     return (long long)t.time_since_epoch().count();
 }
 
-extern "C" const char* engine_fs_list(const char* dir, int i) {
-    if (!dir) return nullptr;
+/* Listing a folder entry by entry used to walk the folder from the start
+   for every entry, every frame. A listing is kept per folder and read again
+   only when the folder changes (or at the start of a listing, where no
+   change notice can be had). */
+namespace {
+struct FsListCache {
+    std::string dir;
+    std::vector<std::string> names;
+#ifdef _WIN32
+    HANDLE watch = INVALID_HANDLE_VALUE;
+#endif
+    bool valid = false;
+    unsigned use = 0;
+};
+FsListCache g_fsLists[8];
+unsigned g_fsListUse = 0;
+
+void fs_list_fill(FsListCache& c) {
+    c.names.clear();
     std::error_code ec;
-    if (!fs::is_directory(dir, ec)) return nullptr;
-    int idx = 0;
-    for (auto& entry : fs::directory_iterator(dir, ec)) {
-        if (ec) return nullptr;
-        if (idx == i) {
-            g_fsListEntry = entry.path().filename().string();
-            return g_fsListEntry.c_str();
-        }
-        ++idx;
+    if (!fs::is_directory(c.dir, ec)) { c.valid = true; return; }
+    for (auto& entry : fs::directory_iterator(c.dir, ec)) {
+        if (ec) break;
+        c.names.push_back(entry.path().filename().string());
     }
-    return nullptr;
+    c.valid = true;
+}
+} // namespace
+
+extern "C" const char* engine_fs_list(const char* dir, int i) {
+    if (!dir || i < 0) return nullptr;
+    FsListCache* c = nullptr;
+    for (FsListCache& e : g_fsLists) if (e.valid && e.dir == dir) { c = &e; break; }
+    if (!c) {
+        /* reuse the least recently used slot */
+        c = &g_fsLists[0];
+        for (FsListCache& e : g_fsLists) if (e.use < c->use) c = &e;
+#ifdef _WIN32
+        if (c->watch != INVALID_HANDLE_VALUE) FindCloseChangeNotification(c->watch);
+        c->watch = INVALID_HANDLE_VALUE;
+#endif
+        c->dir = dir;
+        c->valid = false;
+    }
+    c->use = ++g_fsListUse;
+    if (!c->valid) {
+#ifdef _WIN32
+        std::wstring wd = fs::path(c->dir).wstring();
+        c->watch = FindFirstChangeNotificationW(wd.c_str(), FALSE,
+                                                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME);
+#endif
+        fs_list_fill(*c);
+    } else if (i == 0) {
+#ifdef _WIN32
+        bool stale = c->watch == INVALID_HANDLE_VALUE;
+        if (!stale && WaitForSingleObject(c->watch, 0) == WAIT_OBJECT_0) {
+            stale = true;
+            if (!FindNextChangeNotification(c->watch)) {
+                FindCloseChangeNotification(c->watch);
+                c->watch = INVALID_HANDLE_VALUE;
+            }
+        }
+        if (stale) fs_list_fill(*c);
+#else
+        fs_list_fill(*c);
+#endif
+    }
+    if (i >= (int)c->names.size()) return nullptr;
+    g_fsListEntry = c->names[(size_t)i];
+    return g_fsListEntry.c_str();
 }
 
 extern "C" int engine_fs_copy_file(const char* src, const char* dst) {
@@ -9013,9 +9527,9 @@ extern "C" int engine_players_delete(int i) {
 /*  Subprocess (used by hot-reload to run NexaC --dll)          */
 /* ============================================================ */
 
-extern "C" int engine_run_command(const char* cmd_line) {
-    if (ext_block("engine_run_command")) return -1;
-    g.lastCmdOutput.clear();
+/* Runs a command, waits for it, and collects its stdout + stderr in out. */
+static int run_command_capture(const char* cmd_line, std::string& out) {
+    out.clear();
     if (!cmd_line) return -1;
 #ifdef _WIN32
     SECURITY_ATTRIBUTES sa{};
@@ -9042,14 +9556,14 @@ extern "C" int engine_run_command(const char* cmd_line) {
     CloseHandle(wp);
     if (!ok) {
         CloseHandle(rp);
-        g.lastCmdOutput = "CreateProcess failed";
+        out = "CreateProcess failed";
         return -1;
     }
 
     char buf[1024];
     DWORD got = 0;
     while (ReadFile(rp, buf, sizeof(buf), &got, nullptr) && got > 0) {
-        g.lastCmdOutput.append(buf, buf + got);
+        out.append(buf, buf + got);
     }
     CloseHandle(rp);
 
@@ -9062,14 +9576,58 @@ extern "C" int engine_run_command(const char* cmd_line) {
 #else
     std::string cmd = std::string(cmd_line) + " 2>&1";
     FILE* p = popen(cmd.c_str(), "r");
-    if (!p) { g.lastCmdOutput = "popen failed"; return -1; }
+    if (!p) { out = "popen failed"; return -1; }
     char buf[1024];
     while (size_t got = std::fread(buf, 1, sizeof(buf), p)) {
-        g.lastCmdOutput.append(buf, buf + got);
+        out.append(buf, buf + got);
     }
     int st = pclose(p);
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 #endif
+}
+
+extern "C" int engine_run_command(const char* cmd_line) {
+    if (ext_block("engine_run_command")) return -1;
+    return run_command_capture(cmd_line, g.lastCmdOutput);
+}
+
+/* The same on a worker thread, so the editor keeps drawing (and Windows does
+   not call it "Not responding") while NexaC builds a script. Several can run
+   at once: engine_run_command_async gives a job number (0 if it could not
+   start), engine_command_poll(job) gives -2 while it runs, then its exit
+   code once (and engine_last_command_output() its output); -3 for a job
+   that is not known. */
+struct AsyncCommand {
+    std::atomic<int> done{ 0 };
+    int code = -1;
+    std::string out;
+};
+/* shared with the (detached) workers, so quitting mid-build is safe */
+static std::unordered_map<int, std::shared_ptr<AsyncCommand>> g_asyncCmds;
+static int g_asyncNext = 1;
+
+extern "C" int engine_run_command_async(const char* cmd_line) {
+    if (ext_block("engine_run_command_async")) return 0;
+    if (!cmd_line || g_asyncCmds.size() >= 16) return 0;
+    auto job = std::make_shared<AsyncCommand>();
+    int id = g_asyncNext++;
+    g_asyncCmds[id] = job;
+    std::string cmd = cmd_line;
+    std::thread([job, cmd] {
+        job->code = run_command_capture(cmd.c_str(), job->out);
+        job->done.store(1);
+    }).detach();
+    return id;
+}
+
+extern "C" int engine_command_poll(int job) {
+    auto it = g_asyncCmds.find(job);
+    if (it == g_asyncCmds.end()) return -3;
+    if (!it->second->done.load()) return -2;
+    int code = it->second->code;
+    g.lastCmdOutput = std::move(it->second->out);
+    g_asyncCmds.erase(it);
+    return code;
 }
 
 extern "C" const char* engine_last_command_output() {
@@ -9147,14 +9705,22 @@ std::string normalize_path(const std::string& p) {
 
 } // namespace
 
+/* Scripts ask for their DLL every frame. Making the path canonical asks
+   the file system each time, so a path already seen is answered from here.
+   Cleared whenever a DLL is unloaded. */
+static std::unordered_map<std::string, int> g_dllByRaw;
+
 extern "C" int engine_dll_load(const char* path) {
     if (ext_block("engine_dll_load")) return 0;
     if (!path) return 0;
+    auto raw = g_dllByRaw.find(path);
+    if (raw != g_dllByRaw.end() && g.dlls.count(raw->second)) return raw->second;
     std::string norm = normalize_path(path);
     auto it = g.dllByPath.find(norm);
     if (it != g.dllByPath.end()) {
         /* idempotent: return the existing handle. Use engine_dll_reload
            to force a fresh LoadLibraryA. */
+        g_dllByRaw[path] = it->second;
         return it->second;
     }
     DllEntry entry;
@@ -9181,6 +9747,7 @@ extern "C" int engine_dll_load(const char* path) {
     int handle = g.nextDllHandle++;
     g.dlls[handle] = entry;
     g.dllByPath[norm] = handle;
+    g_dllByRaw[path] = handle;
     /* Secure: re-check this game-code module's in-memory code for runtime patching. */
     engine_content_guard_watch(dll_entry_base(entry));
     return handle;
@@ -9200,6 +9767,7 @@ extern "C" int engine_dll_reload(const char* path) {
 extern "C" void engine_dll_unload(int handle) {
     auto it = g.dlls.find(handle);
     if (it == g.dlls.end()) return;
+    g_dllByRaw.clear();
     engine_content_guard_unwatch(dll_entry_base(it->second));
     dll_entry_free(it->second);
     g.dlls.erase(it);
@@ -10279,6 +10847,8 @@ extern "C" void engine_pref_set_int(const char* key, int value) {
 
 static void splash_load();
 static void splash_reset();
+static void ui_theme_load();
+static void ui_theme_reset();
 
 extern "C" int engine_project_open(const char* path) {
     if (!path) return 0;
@@ -10332,6 +10902,7 @@ extern "C" int engine_project_open(const char* path) {
     }
     pref_load();
     splash_load();
+    ui_theme_load();
     engine_ext_rescan();
     engine_project_recent_push(g.projRoot.c_str());
     return 1;
@@ -10364,6 +10935,7 @@ extern "C" void engine_project_close() {
     g_shadowQuality = 1;
     pp_reset();
     splash_reset();
+    ui_theme_reset();
 }
 
 /* Splash screens. splash.cfg sits next to project.eye and is copied on export.
@@ -11238,6 +11810,64 @@ extern "C" void engine_project_rescan_assets() {
     proj_scan_dir_multi(proj_join(g.projRoot, "assets"), {}, g.projAssets);
 }
 
+/* The project panel asks for its folder every frame. Walking the folder each
+   time costs file system calls per file, so the walk runs only when the
+   folder (or anything under it) has changed since the last one.
+   which: 0 scenes, 1 scripts, 2 assets, 3 prefabs. */
+namespace {
+struct DirWatch {
+    std::string dir;
+#ifdef _WIN32
+    HANDLE h = INVALID_HANDLE_VALUE;
+#endif
+    double next = 0.0;   /* when no watch could be made: walk at most this often */
+};
+DirWatch g_dirWatch[4];
+
+bool dir_watch_changed(DirWatch& w, const std::string& dir) {
+    double now = engine_now_ms();
+    if (w.dir != dir) {
+#ifdef _WIN32
+        if (w.h != INVALID_HANDLE_VALUE) FindCloseChangeNotification(w.h);
+        w.h = INVALID_HANDLE_VALUE;
+#endif
+        w.dir = dir;
+        w.next = 0.0;
+    }
+#ifdef _WIN32
+    if (w.h == INVALID_HANDLE_VALUE) {
+        if (now < w.next) return false;
+        std::wstring wd = fs::path(dir).wstring();
+        w.h = FindFirstChangeNotificationW(wd.c_str(), TRUE,
+                                           FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
+                                           FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE);
+        w.next = now + 1000.0;
+        return true;   /* walk now; changes from here on are reported */
+    }
+    if (WaitForSingleObject(w.h, 0) != WAIT_OBJECT_0) return false;
+    if (!FindNextChangeNotification(w.h)) {
+        FindCloseChangeNotification(w.h);
+        w.h = INVALID_HANDLE_VALUE;
+    }
+    return true;
+#else
+    if (now < w.next) return false;
+    w.next = now + 1000.0;
+    return true;
+#endif
+}
+} // namespace
+
+extern "C" void engine_project_poll(int which) {
+    if (!g.projLoaded || which < 0 || which > 3) return;
+    static const char* const dirs[4] = {"scenes", "scripts", "assets", "prefabs"};
+    if (!dir_watch_changed(g_dirWatch[which], proj_join(g.projRoot, dirs[which]))) return;
+    if (which == 0) engine_project_rescan_scenes();
+    else if (which == 1) engine_project_rescan_scripts();
+    else if (which == 2) engine_project_rescan_assets();
+    else engine_project_rescan_prefabs();
+}
+
 static std::string g_lastImport;
 
 static bool import_subdir_ok(const char* into_rel, std::string& out) {
@@ -11585,6 +12215,7 @@ extern "C" int engine_export_used_count() {
     export_add_tree(root / "prefabs", "prefabs/");
     export_add_tree(root / "bin", "bin/");
     export_add_abs(root / "splash.cfg", "splash.cfg");
+    export_add_abs(root / "ui_themes.cfg", "ui_themes.cfg");
 
     std::unordered_set<std::string> seenNeedle;
     for (int i = 0; i < (int)g_xcat.size(); ++i) {
@@ -11613,6 +12244,7 @@ extern "C" int engine_export_used_count() {
         export_enqueue_rel(g.projScenes[g_exportStart]);
     }
     export_enqueue_rel("splash.cfg");
+    export_enqueue_rel("ui_themes.cfg");
     for (const SplashItem& s : g_splash) export_enqueue_rel(s.image);
 
     bool pulledScenes = false;
@@ -14407,4 +15039,5 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "nav.inl"
 #include "senses.inl"
 #include "ui_layout.inl"
+#include "ui_style.inl"
 #include "mcp_bridge.inl"

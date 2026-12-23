@@ -346,6 +346,7 @@ extern "C" void engine_set_font(const char* face, int px) {
     if (px > 0) g.fontSize = px;
     select_font();
 }
+extern "C" void engine_set_font_ui(const char* face, int px) { engine_set_font(face, px); }
 extern "C" void engine_set_font_bold(int on) {
     g.fontBold = on ? 1 : 0;
     select_font();

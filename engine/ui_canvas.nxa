@@ -85,19 +85,11 @@ fn ui_named(slot: int, want: string): int {
 }
 
 fn ent_is_ui(slot: int): int {
-    if (slot < 0) return 0;
-    let kind: string = ent_kind(slot);
-    /* Screen picture. x/y/w/h are canvas pixels, drawn over the 3D view. */
-    if (kind == "sprite2d") return 1;
-    if (kind == "label" || kind == "ui_label") return 1;
-    if (ui_named(slot, "panel") == 1) return 1;
-    if (ui_named(slot, "button") == 1) return 1;
-    if (ui_named(slot, "checkbox") == 1) return 1;
-    if (ui_named(slot, "toggle") == 1) return 1;
-    if (ui_named(slot, "slider") == 1) return 1;
-    if (ui_named(slot, "bar") == 1) return 1;
-    if (ui_named(slot, "field") == 1) return 1;
-    return 0;
+    /* Screen picture (sprite2d), label or ui_label, and panel, button,
+       checkbox, toggle, slider, bar, field with or without "ui_". */
+    let r: int = 0;
+    inline_cpp! { r = engine_entity_is_ui(slot); }
+    return r;
 }
 
 fn ui_ent_is_check(slot: int): int { return ui_named(slot, "checkbox"); }
@@ -290,8 +282,81 @@ fn ui_pack_text(r: int, g: int, b: int): int {
     return r * 65536 + g * 256 + b;
 }
 
+/* A look size in canvas px (outline, glow) as screen px; 0 stays 0. */
+fn ui_style_px(v: int): int {
+    if (v <= 0) return 0;
+    let f: float = v;
+    let px: int = f * ui_scale_y + 0.5;
+    if (px < 1) px = 1;
+    return px;
+}
+
+/* Track (behind bars, sliders, off checks and toggles, fields): the theme's
+   track color, else the built-in one. */
+let ui_trk_r: int = 28;
+let ui_trk_g: int = 32;
+let ui_trk_b: int = 40;
+fn ui_load_track(slot: int, dr: int, dg: int, db: int) {
+    let c: int = ui_style(slot, 5);
+    if (c < 0) { ui_trk_r = dr; ui_trk_g = dg; ui_trk_b = db; return; }
+    ui_trk_r = c / 65536;
+    ui_trk_g = (c / 256) % 256;
+    ui_trk_b = c % 256;
+}
+/* Fill of a bar, slider, check or toggle: the element's color or its theme's accent. */
+let ui_acc_r: int = 0;
+let ui_acc_g: int = 0;
+let ui_acc_b: int = 0;
+fn ui_load_accent(slot: int) {
+    let c: int = ui_style(slot, 0);
+    ui_acc_r = c / 65536;
+    ui_acc_g = (c / 256) % 256;
+    ui_acc_b = c % 256;
+}
+
+/* How far text effects reach past the words (screen px), so a widget's clip
+   does not cut its outline or glow. */
+let ui_fx_pad: int = 0;
+fn ui_clip_text(sx: int, sy: int, sw: int, sh: int) {
+    eng_clip_push_rect(sx - ui_fx_pad, sy - ui_fx_pad, sw + ui_fx_pad * 2, sh + ui_fx_pad * 2);
+}
+
+/* Font file of the element being drawn ("" = built-in faces). */
+let ui_cur_font: string = "";
+/* Built-in face of game UI text (no font file chosen): a clean sans. */
+fn ui_face(): string { return "Segoe UI"; }
+/* Button and panel captions: a heavier cut of the same family. */
+fn ui_face_strong(): string { return "Segoe UI Semibold"; }
+/* The old 5x7 pixel font is no longer the default in 3D. */
+fn ui_pixel_text(): int {
+    return 0;
+}
+/* Font and text effects of one element, for everything drawn until ui_text_style_end. */
+fn ui_text_style_begin(slot: int) {
+    ui_cur_font = ui_style_font(slot);
+    if (ui_cur_font.len() > 0) eng_ui_font_use(ui_cur_font);
+    let ol: int = ui_style_px(ui_style(slot, 8));
+    let fx: int = ui_style(slot, 10);
+    ui_fx_pad = 0;
+    if (ol > 0 || fx > 0) {
+        let fsz: int = ui_style_px(ui_style(slot, 12));
+        eng_text_fx(ol, ui_style(slot, 9), fx, ui_style(slot, 11), fsz, ent_a(slot));
+        ui_fx_pad = ol;
+        if (fx > 0) ui_fx_pad = ui_fx_pad + fsz * 2 + 2;
+    }
+}
+fn ui_text_style_end() {
+    eng_text_fx_off();
+    ui_fx_pad = 0;
+    if (ui_cur_font.len() > 0) {
+        eng_ui_font_use("");
+        eng_set_font("Consolas", 14);
+    }
+    ui_cur_font = "";
+}
+
 fn ui_text_chan(slot: int, ch: int): int {
-    let p: int = ent_ui_text(slot);
+    let p: int = ui_style(slot, 1);   /* the element's text color, else its theme's */
     if (p < 0) return -1;
     if (ch == 0) return p / 65536;
     if (ch == 1) return (p / 256) % 256;
@@ -300,7 +365,7 @@ fn ui_text_chan(slot: int, ch: int): int {
 
 /* dr/dg/db are the color used when the widget has no custom text color. */
 fn ui_load_text_color(slot: int, dr: int, dg: int, db: int) {
-    let p: int = ent_ui_text(slot);
+    let p: int = ui_style(slot, 1);
     if (p < 0) {
         ui_tr = dr;
         ui_tg = dg;
@@ -315,7 +380,7 @@ fn ui_load_text_color(slot: int, dr: int, dg: int, db: int) {
 
 /* auto_px is the built-in corner size in screen pixels. A stored radius replaces it. */
 fn ui_radius_screen(slot: int, sw: int, sh: int, auto_px: int): int {
-    let custom: int = ent_ui_radius(slot);
+    let custom: int = ui_style(slot, 2);
     let rad: int = auto_px;
     if (custom >= 0) {
         let f: float = custom;
@@ -337,7 +402,7 @@ fn ui_draw_box(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let base: float = 10.0;
     if (is_button == 1) base = 6.0;
     let auto_rad: int = base * ui_scale_y;
-    if (auto_rad < 2 && ent_ui_radius(slot) < 0) auto_rad = 2;
+    if (auto_rad < 2 && ui_style(slot, 2) < 0) auto_rad = 2;
     let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
     let drop: int = 2.0 * ui_scale_y;
     if (drop < 1) drop = 1;
@@ -346,12 +411,41 @@ fn ui_draw_box(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let g: int = ui_fill_g;
     let b: int = ui_fill_b;
     let a: int = ent_a(slot);
+    let glow: int = ui_style_px(ui_style(slot, 13));
+    if (glow > 0) eng_glow_round(sx, sy, sw, sh, rad, glow, ui_style(slot, 14), a);
+    /* A nine-slice picture is the whole box: corners keep their size. */
+    if (ent_ui_style(slot, 0) == 1 && ent_sprite(slot).len() > 0) {
+        if (ent_blit_nine(slot, sx, sy, sw, sh, ui_scale_y) == 1) return;
+    }
     let shadow: int = ent_ui_shadow(slot);
     if (shadow == 2 || shadow == 0) {
-        eng_fill_round_a(sx, sy + drop, sw, sh, rad, 0, 0, 0, 70 * a / 255);
+        /* soft elevation: a blurred dark halo, a little below the box */
+        let el: float = 10.0;
+        if (is_button == 1) el = 4.0;
+        let es: int = el * ui_scale_y;
+        if (es < 2) es = 2;
+        eng_glow_round(sx, sy + es / 3 + drop / 2, sw, sh, rad, es, 0, a);
     }
-    eng_fill_round_a(sx, sy, sw, sh, rad, r, g, b, a);
-    let border: int = ent_ui_border(slot);
+    let gdir: int = ui_style(slot, 6);
+    if (gdir > 0) {
+        /* the second color follows hover / press by the same amount */
+        let base_c: int = ui_style(slot, 0);
+        let c2: int = ui_style(slot, 7);
+        let dr: int = r - base_c / 65536;
+        let dg: int = g - (base_c / 256) % 256;
+        let db: int = b - base_c % 256;
+        let c2r: int = c2 / 65536 + dr;
+        let c2g: int = (c2 / 256) % 256 + dg;
+        let c2b: int = c2 % 256 + db;
+        eng_fill_round_grad(sx, sy, sw, sh, rad, ui_pack_text(r, g, b), ui_pack_text(c2r, c2g, c2b), a, gdir);
+    } else {
+        eng_fill_round_a(sx, sy, sw, sh, rad, r, g, b, a);
+    }
+    if (is_button == 1 && sh > 6) {
+        /* a faint light line along the top edge reads as a raised face */
+        eng_fill_round_a(sx + rad, sy + 1, sw - rad * 2, 1, 0, 255, 255, 255, 22 * a / 255);
+    }
+    let border: int = ui_style(slot, 3);
     let draw_edge: int = 0;
     let thick: int = 1;
     if (border < 0) {
@@ -364,8 +458,13 @@ fn ui_draw_box(slot: int, sx: int, sy: int, sw: int, sh: int) {
         if (thick < 1) thick = 1;
     }
     if (draw_edge == 1) {
-        eng_outline_round_a(sx, sy, sw - 1, sh - 1, rad, thick,
-                            ui_lighten(r, 22), ui_lighten(g, 22), ui_lighten(b, 22), a);
+        let bc: int = ui_style(slot, 4);
+        if (bc >= 0) {
+            eng_outline_round_a(sx, sy, sw - 1, sh - 1, rad, thick, bc / 65536, (bc / 256) % 256, bc % 256, a);
+        } else {
+            eng_outline_round_a(sx, sy, sw - 1, sh - 1, rad, thick,
+                                ui_lighten(r, 22), ui_lighten(g, 22), ui_lighten(b, 22), a);
+        }
     }
     /* A sprite or a frame list plays inside the widget, on top of the fill. */
     if (ent_sprite(slot).len() > 0 || ent_anim_frames(slot).len() > 0) {
@@ -432,7 +531,7 @@ fn ui_label_font_px(scaled_h: int): int {
 /* Rect (panel/button) caption sits at ~60% of the element height. */
 fn ui_rect_text_font_px(scaled_h: int): int {
     let f: float = scaled_h;
-    let px: int = f * 0.6;
+    let px: int = f * 0.44;
     return ui_clamp_font(px);
 }
 
@@ -454,12 +553,12 @@ fn ui_px_caption_scale(sw: int, sh: int, nchars: int): int {
 }
 
 fn ui_text_w(s: string, px: int): int {
-    if (scene_render3d() == 1) {
+    if (ui_pixel_text() == 1) {
         let sc: int = px / 8;
         if (sc < 1) sc = 1;
         return s.len() * 6 * sc;
     }
-    eng_set_font("Consolas", px);
+    eng_set_font_ui(ui_face(), px);
     return eng_text_width(s);
 }
 
@@ -471,13 +570,14 @@ fn ui_font_file(path: string): int {
 }
 
 /* A label whose picture path is a font file draws with that font.
-   Other labels stay on the pixel font in 3D and Consolas in 2D. */
+   Other labels use the built-in sans (ui_face). */
 fn ui_draw_label(sx: int, sy: int, sw: int, sh: int, txt: string, r: int, g: int, b: int, font_path: string, font_px: int, font_ox: int, font_oy: int, ha: int, va: int) {
     if (txt.len() == 0) return;
-    if (scene_render3d() == 0) {
+    /* 3D labels without a font file share the 2D path (built-in sans) */
+    if (scene_render3d() == 0 || ui_font_file(font_path) == 0) {
         let px: int = ui_font_screen(font_px);
         if (px < 6) px = ui_label_font_px(sh);
-        eng_clip_push_rect(sx, sy, sw, sh);
+        ui_clip_text(sx, sy, sw, sh);
         if (ha == 0 && va == 0) {
             let ox: int = ui_len_w(font_ox);
             let oy: int = ui_len_h(font_oy);
@@ -487,12 +587,12 @@ fn ui_draw_label(sx: int, sy: int, sw: int, sh: int, txt: string, r: int, g: int
                 if (px > 320) px = 320;
                 eng_text_file(sx + ox, sy + oy, txt, r, g, b, px, font_path);
             } else {
-                eng_set_font("Consolas", px);
+                eng_set_font_ui(ui_face(), px);
                 eng_text_box(sx + ox, sy + oy, tw, sh + 4096, txt, r, g, b);
                 eng_set_font("Consolas", 14);
             }
         } else {
-            eng_set_font("Consolas", px);
+            eng_set_font_ui(ui_face(), px);
             eng_text_box_align(sx, sy, sw, sh, txt, r, g, b, ha, va);
             eng_set_font("Consolas", 14);
         }
@@ -541,7 +641,7 @@ fn ui_draw_label(sx: int, sy: int, sw: int, sh: int, txt: string, r: int, g: int
 fn ui_draw_caption(sx: int, sy: int, sw: int, sh: int, txt: string, font_px: int, font_ox: int, font_oy: int, r: int, g: int, b: int, ha: int, va: int) {
     if (txt.len() == 0) return;
     if (r < 0) { r = 240; g = 240; b = 240; }
-    if (scene_render3d() == 1) {
+    if (ui_pixel_text() == 1) {
         let sc: int = ui_px_caption_scale(sw, sh, txt.len());
         let tw: int = txt.len() * 6 * sc;
         eng_text_px(sx + (sw - tw) / 2, sy + (sh - 7 * sc) / 2, txt, r, g, b, sc);
@@ -549,8 +649,8 @@ fn ui_draw_caption(sx: int, sy: int, sw: int, sh: int, txt: string, font_px: int
     }
     let px: int = ui_font_screen(font_px);
     if (px < 6) px = ui_rect_text_font_px(sh);
-    if (ui_spin_on == 0) eng_clip_push_rect(sx, sy, sw, sh);
-    eng_set_font("Cascadia Mono", px);
+    if (ui_spin_on == 0) ui_clip_text(sx, sy, sw, sh);
+    eng_set_font_ui(ui_face_strong(), px);
     if (ha == 0 && va == 0) {
         let ox: int = ui_len_w(font_ox);
         let oy: int = ui_len_h(font_oy);
@@ -575,10 +675,12 @@ fn ui_draw_widget(slot: int, sx: int, sy: int, sw: int, sh: int) {
         eng_spin_set(sx + sw / 2, sy + sh / 2, deg);
     }
     let kind: string = ent_kind(slot);
+    ui_text_style_begin(slot);
     if (kind == "label" || kind == "ui_label") {
         let cap: string = ent_text(slot);
         if (cap.len() == 0) cap = ent_name(slot);
-        ui_draw_label(sx, sy, sw, sh, cap, ent_r(slot), ent_g(slot), ent_b(slot), ent_sprite(slot), ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_ha(slot), ui_va(slot));
+        let lc: int = ui_style(slot, 0);
+        ui_draw_label(sx, sy, sw, sh, cap, lc / 65536, (lc / 256) % 256, lc % 256, ui_cur_font, ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_ha(slot), ui_va(slot));
     } else if (ent_is_ui(slot) == 1 && kind != "sprite2d") {
         ui_draw_box(slot, sx, sy, sw, sh);
         ui_draw_scrollbar(slot, sx, sy, sw, sh);
@@ -596,6 +698,7 @@ fn ui_draw_widget(slot: int, sx: int, sy: int, sw: int, sh: int) {
     } else if (ent_blit_sprite(slot, sx, sy, sw, sh) == 0) {
         eng_fill_rect_a(sx, sy, sw, sh, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
     }
+    ui_text_style_end();
     if (on == 1) {
         eng_spin_set(0, 0, 0.0);
         ui_spin_on = 0;
@@ -635,12 +738,12 @@ fn ui_draw_scrollbar(slot: int, sx: int, sy: int, sw: int, sh: int) {
 
 fn ui_draw_text(x: int, y: int, s: string, r: int, g: int, b: int, px: int) {
     if (s.len() == 0) return;
-    if (scene_render3d() == 1) {
+    if (ui_pixel_text() == 1) {
         let sc: int = px / 8;
         if (sc < 1) sc = 1;
         eng_text_px(x, y, s, r, g, b, sc);
     } else {
-        eng_set_font("Consolas", px);
+        eng_set_font_ui(ui_face(), px);
         eng_text(x, y, s, r, g, b);
         eng_set_font("Consolas", 14);
     }
@@ -794,15 +897,17 @@ fn ui_slider_from_mouse(slot: int) {
 }
 
 fn ui_draw_check(slot: int, sx: int, sy: int, sw: int, sh: int) {
-    eng_clip_push_rect(sx, sy, sw, sh);
+    ui_clip_text(sx, sy, sw, sh);
     let bs: int = sh;
     if (bs > sw) bs = sw;
     if (bs < 8) bs = 8;
     let rad: int = bs / 5;
     if (rad < 2) rad = 2;
-    eng_fill_round_a(sx, sy, bs, bs, rad, 28, 32, 40, 255);
+    ui_load_track(slot, 28, 32, 40);
+    ui_load_accent(slot);
+    eng_fill_round_a(sx, sy, bs, bs, rad, ui_trk_r, ui_trk_g, ui_trk_b, 255);
     if (ent_button_toggled(slot) == 1) {
-        eng_fill_round_a(sx, sy, bs, bs, rad, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
+        eng_fill_round_a(sx, sy, bs, bs, rad, ui_acc_r, ui_acc_g, ui_acc_b, ent_a(slot));
         let x0: int = sx + bs / 4;
         let y0: int = sy + bs / 2;
         let x1: int = sx + bs * 2 / 5;
@@ -823,16 +928,18 @@ fn ui_draw_check(slot: int, sx: int, sy: int, sw: int, sh: int) {
 }
 
 fn ui_draw_toggle(slot: int, sx: int, sy: int, sw: int, sh: int) {
-    eng_clip_push_rect(sx, sy, sw, sh);
+    ui_clip_text(sx, sy, sw, sh);
     let pw: int = sh * 2;
     if (pw > sw) pw = sw;
     if (pw < sh) pw = sh;
     let rad: int = sh / 2;
     if (rad < 2) rad = 2;
+    ui_load_track(slot, 40, 44, 54);
+    ui_load_accent(slot);
     if (ent_button_toggled(slot) == 1) {
-        eng_fill_round_a(sx, sy, pw, sh, rad, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
+        eng_fill_round_a(sx, sy, pw, sh, rad, ui_acc_r, ui_acc_g, ui_acc_b, ent_a(slot));
     } else {
-        eng_fill_round_a(sx, sy, pw, sh, rad, 40, 44, 54, 255);
+        eng_fill_round_a(sx, sy, pw, sh, rad, ui_trk_r, ui_trk_g, ui_trk_b, 255);
     }
     let ks: int = sh - 6;
     if (ks < 4) ks = 4;
@@ -849,7 +956,7 @@ fn ui_draw_toggle(slot: int, sx: int, sy: int, sw: int, sh: int) {
 }
 
 fn ui_draw_slider(slot: int, sx: int, sy: int, sw: int, sh: int) {
-    eng_clip_push_rect(sx, sy, sw, sh);
+    ui_clip_text(sx, sy, sw, sh);
     ui_slider_layout(slot, sx, sy, sw, sh);
     let px: int = ui_font;
     if (ui_lab_w > 0) {
@@ -862,12 +969,14 @@ fn ui_draw_slider(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let ty: int = sy + (sh - th) / 2;
     let trad: int = th / 2;
     if (trad < 2) trad = 2;
-    eng_fill_round_a(ui_tx, ty, ui_tw, th, trad, 28, 32, 40, 255);
+    ui_load_track(slot, 28, 32, 40);
+    ui_load_accent(slot);
+    eng_fill_round_a(ui_tx, ty, ui_tw, th, trad, ui_trk_r, ui_trk_g, ui_trk_b, 255);
     let v: int = ent_ui_value(slot);
     let fw: int = ui_tw * v / 100;
     if (fw < trad * 2 && v > 0) fw = trad * 2;
     if (fw > ui_tw) fw = ui_tw;
-    if (fw > 0) eng_fill_round_a(ui_tx, ty, fw, th, trad, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
+    if (fw > 0) eng_fill_round_a(ui_tx, ty, fw, th, trad, ui_acc_r, ui_acc_g, ui_acc_b, ent_a(slot));
     let kr: int = sh / 2;
     if (kr < 5) kr = 5;
     if (kr > 12) kr = 12;
@@ -887,24 +996,39 @@ fn ui_draw_bar(slot: int, sx: int, sy: int, sw: int, sh: int) {
     if (auto_rad > 8) auto_rad = 8;
     if (auto_rad < 2) auto_rad = 2;
     let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
-    eng_fill_round_a(sx, sy, sw, sh, rad, 28, 32, 40, 255);
+    ui_load_track(slot, 28, 32, 40);
+    ui_load_accent(slot);
+    let glow: int = ui_style_px(ui_style(slot, 13));
+    if (glow > 0) eng_glow_round(sx, sy, sw, sh, rad, glow, ui_style(slot, 14), ent_a(slot));
+    eng_fill_round_a(sx, sy, sw, sh, rad, ui_trk_r, ui_trk_g, ui_trk_b, 255);
     let v: int = ent_ui_value(slot);
     let fw: int = sw * v / 100;
     if (fw > sw) fw = sw;
-    if (fw > 0) eng_fill_round_a(sx, sy, fw, sh, rad, ent_r(slot), ent_g(slot), ent_b(slot), ent_a(slot));
+    if (fw > 0) {
+        let gdir: int = ui_style(slot, 6);
+        if (gdir > 0) {
+            eng_fill_round_grad(sx, sy, fw, sh, rad, ui_pack_text(ui_acc_r, ui_acc_g, ui_acc_b), ui_style(slot, 7), ent_a(slot), gdir);
+        } else {
+            eng_fill_round_a(sx, sy, fw, sh, rad, ui_acc_r, ui_acc_g, ui_acc_b, ent_a(slot));
+        }
+    }
 }
 
 fn ui_draw_field(slot: int, sx: int, sy: int, sw: int, sh: int) {
-    eng_clip_push_rect(sx, sy, sw, sh);
+    ui_clip_text(sx, sy, sw, sh);
     ui_blink = ui_blink + 1;
     let auto_rad: int = 6;
     if (auto_rad * 2 > sh) auto_rad = sh / 2;
     let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
-    eng_fill_round_a(sx, sy, sw, sh, rad, 22, 26, 34, 255);
+    ui_load_track(slot, 22, 26, 34);
+    ui_load_accent(slot);
+    eng_fill_round_a(sx, sy, sw, sh, rad, ui_trk_r, ui_trk_g, ui_trk_b, 255);
     let br: int = 70;
     let bg: int = 76;
     let bb: int = 88;
-    if (ui_focus == slot) { br = ent_r(slot); bg = ent_g(slot); bb = ent_b(slot); }
+    let bcol: int = ui_style(slot, 4);
+    if (bcol >= 0) { br = bcol / 65536; bg = (bcol / 256) % 256; bb = bcol % 256; }
+    if (ui_focus == slot) { br = ui_acc_r; bg = ui_acc_g; bb = ui_acc_b; }
     eng_outline_round_a(sx, sy, sw - 1, sh - 1, rad, 1, br, bg, bb, 255);
     let px: int = ui_text_px_for(slot, sh);
     let txt: string = ent_text(slot);

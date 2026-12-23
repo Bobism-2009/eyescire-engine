@@ -163,6 +163,7 @@ EYESCIRE_API int  engine_text_height();
 EYESCIRE_API int  engine_text_baseline_y(int rect_y, int rect_h);
 EYESCIRE_API void engine_set_font_size(int px);
 EYESCIRE_API void engine_set_font(const char* face, int px);
+EYESCIRE_API void engine_set_font_ui(const char* face, int px);
 EYESCIRE_API void engine_set_font_bold(int on);
 EYESCIRE_API void engine_text_file(int x, int y, const char* s, int r, int g, int b, int px, const char* path);
 EYESCIRE_API int  engine_text_file_width(const char* s, int px, const char* path);
@@ -217,6 +218,34 @@ EYESCIRE_API float engine_ui_scroll(int slot, int axis);
 EYESCIRE_API void  engine_ui_set_scroll(int slot, int axis, float v);
 EYESCIRE_API float engine_ui_scroll_max(int slot, int axis);
 EYESCIRE_API int   engine_ui_scroll_at(float x, float y, int notches);
+/* host/ui_style.inl: themes, fonts and effects of game UI. */
+EYESCIRE_API int engine_ui_theme_count();
+EYESCIRE_API const char* engine_ui_theme_name(int i);
+EYESCIRE_API int engine_ui_theme_find(const char* name);
+EYESCIRE_API int engine_ui_theme_add(const char* name, int preset, int copy_of);
+EYESCIRE_API int engine_ui_theme_rename(int i, const char* name);
+EYESCIRE_API void engine_ui_theme_remove(int i);
+EYESCIRE_API int engine_ui_theme_get(int i, int field);
+EYESCIRE_API void engine_ui_theme_set(int i, int field, int v);
+EYESCIRE_API const char* engine_ui_theme_font(int i);
+EYESCIRE_API void engine_ui_theme_set_font(int i, const char* path);
+EYESCIRE_API int engine_entity_ui_style(int slot, int which);
+EYESCIRE_API void engine_entity_set_ui_style(int slot, int which, int v);
+EYESCIRE_API const char* engine_entity_ui_theme(int slot);
+EYESCIRE_API void engine_entity_set_ui_theme(int slot, const char* name);
+EYESCIRE_API const char* engine_entity_ui_font(int slot);
+EYESCIRE_API void engine_entity_set_ui_font(int slot, const char* path);
+EYESCIRE_API int engine_ui_style(int slot, int which);
+EYESCIRE_API const char* engine_ui_style_font(int slot);
+EYESCIRE_API void engine_ui_font_use(const char* path);
+EYESCIRE_API int engine_entity_sprite_size(int slot, int which);
+EYESCIRE_API void engine_fill_round_grad(int x, int y, int w, int h, int radius, int c1, int c2, int a, int dir);
+EYESCIRE_API void engine_glow_round(int x, int y, int w, int h, int radius, int size, int rgb, int a);
+EYESCIRE_API int engine_entity_blit_nine(int slot, int x, int y, int w, int h, int scale1000);
+EYESCIRE_API void engine_text_fx(int outline, int outline_rgb, int mode, int fx_rgb, int size, int alpha);
+EYESCIRE_API void engine_text_fx_off();
+EYESCIRE_API int engine_entity_blit_sprite_plain(int slot, int x, int y, int w, int h);
+EYESCIRE_API const char* engine_ui_font_file(int i);
 EYESCIRE_API int engine_ui_screen_x(int x);
 EYESCIRE_API int engine_ui_screen_y(int y);
 EYESCIRE_API int engine_ui_screen_w(int w);
@@ -269,6 +298,7 @@ EYESCIRE_API int  engine_entity_color_b(int slot);
 EYESCIRE_API int  engine_entity_color_a(int slot);
 EYESCIRE_API const char* engine_entity_name(int slot);
 EYESCIRE_API const char* engine_entity_kind(int slot);
+EYESCIRE_API int engine_entity_is_ui(int slot);
 EYESCIRE_API const char* engine_entity_text(int slot);
 EYESCIRE_API const char* engine_entity_sprite(int slot);
 EYESCIRE_API const char* engine_entity_script(int slot);
@@ -603,6 +633,8 @@ EYESCIRE_API void      engine_guard_int_free(int handle);
 /* ======================================================================== */
 
 EYESCIRE_API int engine_run_command(const char* cmd_line);
+EYESCIRE_API int engine_run_command_async(const char* cmd_line);
+EYESCIRE_API int engine_command_poll(int job);
 EYESCIRE_API const char* engine_last_command_output();
 EYESCIRE_API const char* engine_exe_dir();          /* directory of the running .exe */
 EYESCIRE_API const char* engine_engine_lib();       /* absolute path to engine.lib next to the .exe */
@@ -913,6 +945,7 @@ EYESCIRE_API const char* engine_project_asset_name(int i);   /* "player.png" */
 EYESCIRE_API const char* engine_project_asset_path(int i);   /* full filesystem path */
 EYESCIRE_API const char* engine_project_asset_rel(int i);    /* "assets/player.png" */
 EYESCIRE_API void        engine_project_rescan_assets();
+EYESCIRE_API void engine_project_poll(int which);
 EYESCIRE_API int         engine_project_import_asset(const char* src_path);
 /* into_rel is under assets/ ("" = assets root). Folders are copied recursively. */
 EYESCIRE_API int         engine_project_import_asset_into(const char* src_path, const char* into_rel);

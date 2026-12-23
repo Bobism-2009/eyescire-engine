@@ -437,7 +437,7 @@ Material* sky_make_mat() {
         .parameter("noise3", backend::SamplerType::SAMPLER_3D)
         .materialVertex(kSkyVert)
         .material(kSkyFrag);
-    return build_package(b);
+    return build_package(b, "EyescireSkyLive");
 }
 
 bool sky_live_make() {

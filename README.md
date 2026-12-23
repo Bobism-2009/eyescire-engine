@@ -223,6 +223,12 @@ Older versions still load.
   built-in script editor.
 - **Settings:** display, VSync, anti-aliasing, renderer, post-processing,
   reflections, UI scale, autosave, extensions.
+- **Loading and building in the background:** scripts build on worker
+  threads, up to four at once, while the editor keeps drawing. Textures and
+  trees load in the background too, and appear once they are ready.
+  Compiled Filament materials are kept in
+  `%LOCALAPPDATA%\Eyescire\shader-cache`, so only the first 3D scene after
+  a new `filament_bridge.dll` compiles them. Deleting that folder is safe.
 
 ### 3D
 
@@ -714,6 +720,42 @@ the Inspector.
     MCP: `update_entity` with `ui_anchor_x/y`, `ui_layout`, `ui_gap`,
     `ui_pad`, `ui_layout_align`, `ui_columns`, `ui_fill`, `ui_scroll` and
     `ui_scroll_y`; `get_entity` also returns `ui_rect`.
+- **Game UI looks** (Inspector > Looks), 2D and 3D, desktop and web.
+  - **Themes:** named looks saved in the project (`ui_themes.cfg`). A theme
+    sets the panel, button, accent (bars, sliders, checks, toggles, fields),
+    track and text colors, corners, border, gradient, font, text outline,
+    text shadow or glow, and box glow. An element picks a theme, or **None**,
+    or takes its parent's, so a theme on a panel styles everything inside.
+    Start from Dark (the clean modern default: quiet dark panels, thin
+    borders, a blue accent), Light, Fantasy or Sci-fi, or copy another
+    theme; edit
+    it with **Edit theme** and every element using it changes. Values set
+    on an element win over its theme. Theme edits undo with Ctrl+Z.
+  - **Fonts:** pick a `.ttf` / `.otf` from the project's assets per element
+    (default: the theme's font). Fonts used are shipped in exports,
+    including web. Without a font file, game UI text uses a clean sans
+    (Segoe UI on Windows, the system sans on web), in 2D and 3D.
+  - **Effects:** gradient fill (down, across or diagonal, with an end color
+    or a shade), text outline, text drop shadow or glow, and a soft glow
+    around a box. They start subtle; use them sparingly.
+  - Dark buttons get lighter on hover and press; light ones darker.
+  - Panels and buttons sit on a soft shadow (Inspector shadow setting),
+    buttons have a faint top highlight, and captions use the semibold cut
+    at about 44% of the box height. Game UI text is drawn with ClearType
+    so small sizes stay crisp.
+  - **Nine-slice:** an image on a panel or button stretches without blurring
+    its corners. Set the four cut lines by dragging the yellow guides over
+    the picture preview.
+  - Scripts: `ent_ui_style` / `ent_set_ui_style(slot, which, v)`,
+    `ent_ui_theme` / `ent_set_ui_theme`, `ent_ui_font` / `ent_set_ui_font`,
+    `ui_style(slot, which)` (the resolved value), and `ui_theme_count`,
+    `ui_theme_name`, `ui_theme_add`, `ui_theme_get` / `ui_theme_set`,
+    `ui_theme_rename`, `ui_theme_remove`. MCP: `update_entity` with
+    `ui_theme`, `ui_font`, `ui_nine*`, `ui_gradient*`, `ui_text_*`,
+    `ui_glow*`; `eyescire_ui_theme` lists, adds, sets, renames and removes
+    themes. Colors are `0xRRGGBB` or `'#rrggbb'`.
+  - Linux builds draw gradients as a flat average and skip glows and text
+    effects.
 
 ## Scripting
 

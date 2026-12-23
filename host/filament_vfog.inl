@@ -222,7 +222,7 @@ Material* make_fog_mat() {
         .parameter("giCount", backend::UniformType::FLOAT)
         .materialVertex(kFogVertex)
         .material(f.c_str());
-    return build_package(b);
+    return build_package(b, "EyescireFog");
 }
 
 /* One quad per slice, far ones first so they blend back to front. Each
