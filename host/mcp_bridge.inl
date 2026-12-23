@@ -549,6 +549,18 @@ static std::string entity_to_json(int s, bool full = false) {
         o += ",\"btn_script\":" + jesc(e.btnScript);
         o += ",\"btn_fn\":"     + jesc(e.btnFn);
     }
+    if (ui_kind(e)) {
+        /* layout, and where it really is on the screen canvas right now */
+        engine_ui_relayout();
+        std::snprintf(buf, sizeof(buf),
+            ",\"ui_anchor_x\":%d,\"ui_anchor_y\":%d,\"ui_layout\":%d,\"ui_gap\":%d,\"ui_pad\":%d,"
+            "\"ui_layout_align\":%d,\"ui_columns\":%d,\"ui_fill\":%d,\"ui_scroll\":%d,"
+            "\"ui_rect\":[%.1f,%.1f,%.1f,%.1f],\"ui_placed_by_layout\":%s,\"ui_scroll_y\":%.1f",
+            e.uiAnchorX, e.uiAnchorY, e.uiLayout, e.uiGap, e.uiPad, e.uiLayAlign, e.uiCols, e.uiFill, e.uiScroll,
+            engine_ui_rect(s, 0), engine_ui_rect(s, 1), engine_ui_rect(s, 2), engine_ui_rect(s, 3),
+            engine_ui_rect(s, 8) > 0.5f ? "true" : "false", e.uiScrollY);
+        o += buf;
+    }
 
     o += "}";
     return o;
@@ -786,6 +798,13 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "ui_radius", iv))      engine_entity_set_ui_radius(s, iv);
     if (jget_int(req, "ui_border", iv))      engine_entity_set_ui_border(s, iv);
     if (jget_int(req, "ui_align", iv))       engine_entity_set_ui_align(s, iv);
+    {
+        static const char* layKeys[] = { "ui_anchor_x", "ui_anchor_y", "ui_layout", "ui_gap", "ui_pad",
+                                         "ui_layout_align", "ui_columns", "ui_fill", "ui_scroll" };
+        for (int k = 0; k < 9; ++k)
+            if (jget_int(req, layKeys[k], iv)) engine_entity_set_ui_layout(s, k, iv);
+        if (jget_num(req, "ui_scroll_y", dv)) engine_ui_set_scroll(s, 1, (float)dv);
+    }
     if (jget_int(req, "ui_shadow", iv))      engine_entity_set_ui_shadow(s, iv);
     if (jget_int(req, "btn_toggle", iv))     engine_entity_set_button_toggle(s, iv);
     if (jget_int(req, "btn_toggled", iv))    engine_entity_set_button_toggled(s, iv);

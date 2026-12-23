@@ -386,6 +386,24 @@ struct Entity {
     int         senseNotice  = 500;
     int         senseSearch  = 6;
     std::string senseWatch   = "Player";
+    /* Game UI layout (ui_layout.inl). uiAnchorX 0 left / 1 center / 2 right
+       / 3 stretch, uiAnchorY 0 top / 1 middle / 2 bottom / 3 stretch, -1 =
+       worked out from where it sits. On a panel: uiLayout 0 none / 1 row /
+       2 column / 3 grid, uiGap, uiPad (canvas px), uiLayAlign 0 start /
+       1 center / 2 end, uiCols (grid), uiFill (children stretch across),
+       uiScroll (clips and scrolls its children). Scene fields 218..226.
+       uiScrollX/Y: how far it is scrolled, not saved. */
+    int         uiAnchorX    = -1;
+    int         uiAnchorY    = -1;
+    int         uiLayout     = 0;
+    int         uiGap        = 8;
+    int         uiPad        = 8;
+    int         uiLayAlign   = 0;
+    int         uiCols       = 3;
+    int         uiFill       = 0;
+    int         uiScroll     = 0;
+    float       uiScrollX    = 0.f;
+    float       uiScrollY    = 0.f;
     /* Scatter (Filament): grass and rocks on the top of a cube or cylinder.
        0..100 each. scatterMask is kScatterMask^2 pairs (grass, rock) 0..255,
        rows along +z (into the scene); empty means everywhere. scatterRev
@@ -620,6 +638,8 @@ static int* sense_field(int s, int which, int* lo, int* hi);
 static void sense_step_hook(float dt);
 static void sense_begin_hook();
 static void sense_end_hook();
+/* host/ui_layout.inl: anchors and panel layouts of game UI. */
+static int* ui_layout_field(int s, int which, int* lo, int* hi);
 
 /* Scatter paint mask: kScatterMask x kScatterMask cells of (grass, rock). */
 constexpr int kScatterMask = 128;
@@ -7953,7 +7973,9 @@ extern "C" int engine_scene_save(const char* path) {
           << pipe_esc(e.navRoute) << "|" << pipe_esc(e.navFollow) << "|"
           << e.senseOn << "|" << e.senseView << "|" << e.senseRange << "|" << e.senseHear << "|"
           << e.senseReact << "|" << e.senseNotice << "|" << e.senseSearch << "|"
-          << pipe_esc(e.senseWatch) << "\n";
+          << pipe_esc(e.senseWatch) << "|"
+          << e.uiAnchorX << "|" << e.uiAnchorY << "|" << e.uiLayout << "|" << e.uiGap << "|"
+          << e.uiPad << "|" << e.uiLayAlign << "|" << e.uiCols << "|" << e.uiFill << "|" << e.uiScroll << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -8312,6 +8334,11 @@ extern "C" int engine_scene_load(const char* path) {
                         if (f) ival(210 + t, *f, lo, hi);
                     }
                     if (parts.size() > 217) e.senseWatch = parts[217];
+                    for (int t = 0; t < 9; ++t) {
+                        int lo = 0, hi = 0;
+                        int* f = ui_layout_field(si, t, &lo, &hi);
+                        if (f) ival(218 + t, *f, lo, hi);
+                    }
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -14379,4 +14406,5 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "render3d.inl"
 #include "nav.inl"
 #include "senses.inl"
+#include "ui_layout.inl"
 #include "mcp_bridge.inl"

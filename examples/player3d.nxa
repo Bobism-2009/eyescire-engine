@@ -244,16 +244,19 @@ fn draw_ui_layer() {
     let i: int = ent_next_by_depth(-1);
     while (i >= 0) {
         if (ent_is_ui(i) == 1 && ent_shown(i) == 1) {
-            let sx: int = ui_to_screen_x(ent_x(i));
-            let sy: int = ui_to_screen_y(ent_y(i));
-            let sw: int = ui_len_w(ent_w(i));
-            let sh: int = ui_len_h(ent_h(i));
-            if (ent_kind(i) == "sprite2d") {
-                if (ent_blit_sprite(i, sx, sy, sw, sh) == 0) eng_fill_rect_a(sx, sy, sw, sh, ent_r(i), ent_g(i), ent_b(i), ent_a(i));
-                i = ent_next_by_depth(i);
-                continue;
+            let sx: int = ui_to_screen_x(ui_rx(i));
+            let sy: int = ui_to_screen_y(ui_ry(i));
+            let sw: int = ui_len_w(ui_rw(i));
+            let sh: int = ui_len_h(ui_rh(i));
+            let clip: int = ui_clip_begin(i);
+            if (clip >= 0) {
+                if (ent_kind(i) == "sprite2d") {
+                    if (ent_blit_sprite(i, sx, sy, sw, sh) == 0) eng_fill_rect_a(sx, sy, sw, sh, ent_r(i), ent_g(i), ent_b(i), ent_a(i));
+                } else {
+                    ui_draw_widget(i, sx, sy, sw, sh);
+                }
             }
-            ui_draw_widget(i, sx, sy, sw, sh);
+            ui_clip_end(clip);
         }
         i = ent_next_by_depth(i);
     }

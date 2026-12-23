@@ -603,14 +603,48 @@ fn viewport_rect(): Rect {
 }
 
 /* Largest 16:9 (1280x720) rect centered inside the viewport — matches export aspect. */
+/* UI tab: the screen shape to preview the UI on (anchors and layouts
+   follow it). 0 16:9, 1 16:10, 2 4:3, 3 21:9, 4 9:16 (phone, upright). */
+let ui_aspect_i: int = 0;
+fn ui_aspect_w(): int {
+    let a: int = ui_aspect_i;
+    if (a == 1) return 1600;
+    if (a == 2) return 1200;
+    if (a == 3) return 2100;
+    if (a == 4) return 900;
+    return 1600;
+}
+fn ui_aspect_h(): int {
+    let a: int = ui_aspect_i;
+    if (a == 1) return 1000;
+    if (a == 2) return 900;
+    if (a == 3) return 900;
+    if (a == 4) return 1600;
+    return 900;
+}
+fn ui_aspect_name(): string {
+    let a: int = ui_aspect_i;
+    if (a == 1) return "16:10";
+    if (a == 2) return "4:3";
+    if (a == 3) return "21:9";
+    if (a == 4) return "9:16 phone";
+    return "16:9";
+}
+
 fn game_view_rect(): Rect {
     let v: Rect = viewport_rect();
     let gw: int = v.w;
     let gh: int = v.h;
-    if (v.w * 720 <= v.h * 1280) {
-        gh = v.w * 720 / 1280;
+    let aw: int = 1280;
+    let ah: int = 720;
+    if (viewport_mode == "ui") {
+        aw = ui_aspect_w();
+        ah = ui_aspect_h();
+    }
+    if (v.w * ah <= v.h * aw) {
+        gh = v.w * ah / aw;
     } else {
-        gw = v.h * 1280 / 720;
+        gw = v.h * aw / ah;
     }
     let gx: int = v.x + (v.w - gw) / 2;
     let gy: int = v.y + (v.h - gh) / 2;
@@ -5902,6 +5936,137 @@ fn insp_choice_row(label: string, x: int, yy: int, w: int, a: string, b: string,
     return picked;
 }
 
+/* A row of four buttons; returns the one clicked (or cur). */
+fn insp_choice4(label: string, x: int, yy: int, w: int, a: string, b: string, c: string, d: string, cur: int): int {
+    draw_text(x, th_text_y(yy, 26), label, col_text_main());
+    let bx: int = x + 72;
+    let bw: int = (w - 72 - 3 * 4) / 4;
+    let picked: int = cur;
+    let i: int = 0;
+    while (i < 4) {
+        let k: string = "secondary";
+        if (i == cur) k = "primary";
+        let t: string = a;
+        if (i == 1) t = b;
+        if (i == 2) t = c;
+        if (i == 3) t = d;
+        if (ui_button_kind(rect(bx + i * (bw + 4), yy, bw, 26), t, k) == 1) picked = i;
+        i = i + 1;
+    }
+    return picked;
+}
+
+/* One UI layout setting as a slider; undo is saved when a drag starts. */
+fn insp_uilay_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int, lo: int, hi: int, def: int, unit: string): int {
+    let v: int = ent_ui_layout(s, which);
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = insp_plain_row(id, label, x, yy, w, v, lo, hi, def, unit);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_set_ui_layout(s, which, nv);
+    }
+    return yy + 34;
+}
+
+fn ui_layout_name(k: int): string {
+    if (k == 1) return "Row";
+    if (k == 2) return "Column";
+    if (k == 3) return "Grid";
+    return "None";
+}
+
+/* Inspector > Layout (game UI): where it is pinned on other screen shapes,
+   and for a panel how it places its children. */
+fn insp_ui_layout(s: int, x: int, yy: int, w: int): int {
+    let p: int = ent_parent(s);
+    if (ui_rect_info(s, 8) == 1.0 && p >= 0) {
+        yy = nav_hint(x, yy + 4, "Placed by " + ent_name(p) + "'s layout");
+        yy = nav_hint(x, yy, "(" + ui_layout_name(ent_ui_layout(p, 2)) + "). Change the order with Depth.");
+        yy = yy + 4;
+    } else {
+        let ax: int = ent_ui_layout(s, 0);
+        let ay: int = ent_ui_layout(s, 1);
+        if (ax < 0) ax = 1;
+        if (ay < 0) ay = 1;
+        let nax: int = insp_choice4("Across", x, yy, w, "Left", "Center", "Right", "Stretch", ax);
+        if (nax != ax) {
+            undo_save_modify(s);
+            ent_set_ui_layout(s, 0, nax);
+        }
+        yy = yy + 32;
+        let nay: int = insp_choice4("Down", x, yy, w, "Top", "Middle", "Bottom", "Stretch", ay);
+        if (nay != ay) {
+            undo_save_modify(s);
+            ent_set_ui_layout(s, 1, nay);
+        }
+        yy = yy + 32;
+        let into: string = "the screen";
+        if (p >= 0 && ent_is_ui(p) == 1) into = ent_name(p);
+        yy = nav_hint(x, yy, "Pins it to " + into + " on screens that are");
+        yy = nav_hint(x, yy, "not 16:9 (try Screen in the UI tab).");
+        yy = nav_hint(x, yy, "Stretch grows it with " + into + ".");
+        yy = yy + 4;
+    }
+    if (ui_named(s, "panel") == 0) return yy;
+
+    /* a panel: arrange its children */
+    let lay: int = ent_ui_layout(s, 2);
+    let nl: int = insp_choice4("Children", x, yy, w, "Free", "Row", "Column", "Grid", lay);
+    if (nl != lay) {
+        undo_save_modify(s);
+        ent_set_ui_layout(s, 2, nl);
+        lay = nl;
+    }
+    yy = yy + 34;
+    if (lay != 0) {
+        yy = insp_uilay_row(s, 3, "uilay_gap", "Spacing", x, yy, w, 0, 100, 8, " px");
+        yy = insp_uilay_row(s, 4, "uilay_pad", "Padding", x, yy, w, 0, 100, 8, " px");
+        if (lay == 3) yy = insp_uilay_row(s, 6, "uilay_cols", "Columns", x, yy, w, 1, 12, 3, "");
+        let al: int = ent_ui_layout(s, 5);
+        let nal: int = insp_choice_row("Align", x, yy, w, "Start", "Center", "End", al);
+        if (nal != al) {
+            undo_save_modify(s);
+            ent_set_ui_layout(s, 5, nal);
+        }
+        yy = yy + 34;
+        let fill: int = ent_ui_layout(s, 7);
+        let fk: string = "secondary";
+        let fl: string = "Fill across: Off";
+        if (fill == 1) {
+            fk = "primary";
+            fl = "Fill across: On";
+        }
+        if (ui_button_kind(rect(x, yy, w, 26), fl, fk) == 1) {
+            undo_save_modify(s);
+            ent_set_ui_layout(s, 7, 1 - fill);
+        }
+        yy = yy + 32;
+    }
+    let sc: int = ent_ui_layout(s, 8);
+    let sk: string = "secondary";
+    let sl: string = "Scroll: Off";
+    if (sc == 1) {
+        sk = "primary";
+        sl = "Scroll: On";
+    }
+    if (ui_button_kind(rect(x, yy, w, 26), sl, sk) == 1) {
+        undo_save_modify(s);
+        ent_set_ui_layout(s, 8, 1 - sc);
+    }
+    yy = yy + 32;
+    if (lay == 1) {
+        yy = nav_hint(x, yy, "Children sit side by side, in Depth order.");
+    } else if (lay == 2) {
+        yy = nav_hint(x, yy, "Children stack top to bottom, in Depth order.");
+    } else if (lay == 3) {
+        yy = nav_hint(x, yy, "Children fill rows of " + ent_ui_layout(s, 6) + ", in Depth order.");
+    } else {
+        yy = nav_hint(x, yy, "Children stay where you put them.");
+    }
+    if (sc == 1) yy = nav_hint(x, yy, "Scroll: shows only what fits; the wheel scrolls.");
+    return yy + 4;
+}
+
 /* Inspector > Bounce Light: strength, baked or live, probe detail, probes
    shown in the editor, and Bake. */
 fn insp_gi(s: int, x: int, yy: int, w: int): int {
@@ -9565,6 +9730,15 @@ fn inspector_draw_one(s: int) {
     yy = yy + 8;
     }
 
+    /* Game UI: anchors, and a panel's layout of its children */
+    if (ent_is_ui(s) == 1) {
+        yy = insp_module(x, yy, w, "uilay", "Layout");
+        if (insp_mod_open == 1) {
+            yy = insp_ui_layout(s, x, yy, w);
+            yy = yy + 8;
+        }
+    }
+
     /* 3D: shown for 3D scenes and 3D shapes (see engine/shape3d.nxa) */
     if (scene_render3d() == 1 || ent_is_3d_kind(s) == 1) {
         yy = insp_module(x, yy, w, "d3", "3D");
@@ -11209,8 +11383,8 @@ fn scale_local_press_ui(mx: int, my: int): int {
         if (ent_is_ui(s) == 1) {
             let px: int = ui_ent_pivot_screen_x(s);
             let py: int = ui_ent_pivot_screen_y(s);
-            let inset_w: float = ui_len_w(ent_w(s));
-            let inset_h: float = ui_len_h(ent_h(s));
+            let inset_w: float = ui_len_w(ui_rw(s));
+            let inset_h: float = ui_len_h(ui_rh(s));
             let lx: float = inset_w / 2.0 + 18.0;
             let ly: float = inset_h / 2.0 + 18.0;
             let ax: int = scale_axis_hit(mx, my, px, py, lx, ly, gizmo_rot(s));
@@ -11617,10 +11791,11 @@ fn resize_begin(slot: int, handle: int) {
     else resize_anchor_wy = ay;
     if (ent_is_ui(slot) == 1) {
         ui_canvas_layout_game_view(game_view_rect());
-        resize_fix_l = ui_to_screen_x(ax);
-        resize_fix_t = ui_to_screen_y(ay);
-        resize_fix_r = resize_fix_l + ui_len_w(aw);
-        resize_fix_b = resize_fix_t + ui_len_h(ah);
+        resize_fix_l = ui_to_screen_x(ui_rx(slot));
+        resize_fix_t = ui_to_screen_y(ui_ry(slot));
+        resize_fix_r = resize_fix_l + ui_len_w(ui_rw(slot));
+        resize_fix_b = resize_fix_t + ui_len_h(ui_rh(slot));
+        ui_note_offsets(slot);
     }
 }
 
@@ -11984,22 +12159,22 @@ fn viewport_draw_overlay_info() {
 }
 
 fn ui_sel_inset_screen(slot: int): Rect {
-    let sx: int = ui_to_screen_x(ent_x(slot));
-    let sy: int = ui_to_screen_y(ent_y(slot));
-    let sw: int = ui_len_w(ent_w(slot));
-    let sh: int = ui_len_h(ent_h(slot));
+    let sx: int = ui_to_screen_x(ui_rx(slot));
+    let sy: int = ui_to_screen_y(ui_ry(slot));
+    let sw: int = ui_len_w(ui_rw(slot));
+    let sh: int = ui_len_h(ui_rh(slot));
     return rect(sx - 2, sy - 2, sw + 4, sh + 4);
 }
 
 fn ui_ent_pivot_screen_x(slot: int): int {
-    if (ent_is_empty(slot) == 1) return ui_to_screen_x(ent_x(slot));
-    let px: float = ent_x(slot) + ent_w(slot) / 2;
+    if (ent_is_empty(slot) == 1) return ui_to_screen_x(ui_rx(slot));
+    let px: float = ui_rx(slot) + ui_rw(slot) / 2.0;
     return ui_to_screen_x(px);
 }
 
 fn ui_ent_pivot_screen_y(slot: int): int {
-    if (ent_is_empty(slot) == 1) return ui_to_screen_y(ent_y(slot));
-    let py: float = ent_y(slot) + ent_h(slot) / 2;
+    if (ent_is_empty(slot) == 1) return ui_to_screen_y(ui_ry(slot));
+    let py: float = ui_ry(slot) + ui_rh(slot) / 2.0;
     return ui_to_screen_y(py);
 }
 
@@ -12030,10 +12205,7 @@ fn ui_viewport_hit_at(mx: int, my: int): int {
         if (ent_active(s) == 1 && ent_is_ui(s) == 1 && ent_shown(s) == 1) {
             let uxf: float = screen_to_ui_x(mx);
             let uyf: float = screen_to_ui_y(my);
-            let uxi: int = uxf;
-            let uyi: int = uyf;
-            if (uxi >= ent_x(s) && uyi >= ent_y(s) &&
-                uxi < ent_x(s) + ent_w(s) && uyi < ent_y(s) + ent_h(s)) {
+            if (ui_canvas_point_in(s, uxf, uyf) == 1) {
                 let z: int = ent_z(s);
                 if (best < 0 || z > best_z || (z == best_z && s > best)) {
                     best = s;
@@ -12226,10 +12398,14 @@ fn ui_resize_apply(mx: int, my: int) {
         if (move_t == 1) t = b - min_py;
         else b = t + min_py;
     }
-    let nw: int = ui_len_for_screen(r - l, 0);
-    let nh: int = ui_len_for_screen(b - t, 1);
-    let nx: int = ui_origin_for_x(l);
-    let ny: int = ui_origin_for_y(t);
+    /* screen box -> the element's own (design) numbers: anchors and
+       stretching put it elsewhere on screens that are not 16:9 */
+    let nw: int = ui_len_for_screen(r - l, 0) - ui_off_w;
+    let nh: int = ui_len_for_screen(b - t, 1) - ui_off_h;
+    if (nw < 4) nw = 4;
+    if (nh < 4) nh = 4;
+    let nx: int = ui_origin_for_x(l) - ui_off_x;
+    let ny: int = ui_origin_for_y(t) - ui_off_y;
     if (resize_recorded == 0) {
         undo_save_modify(resize_slot);
         resize_recorded = 1;
@@ -12274,13 +12450,15 @@ fn ui_viewport_draw_background() {
         if (step < 1) step = 1;
         let line_c: Color = rgb(52, 56, 64);
         let gx: int = 0;
-        while (gx <= UI_CANVAS_W) {
+        let vw_i: int = ui_view_w();
+        let vh_i: int = ui_view_h();
+        while (gx <= vw_i) {
             let sx: int = ui_to_screen_x(gx);
             eng_line(sx, c.y, sx, c.y + c.h, line_c.r, line_c.g, line_c.b);
             gx = gx + step;
         }
         let gy: int = 0;
-        while (gy <= UI_CANVAS_H) {
+        while (gy <= vh_i) {
             let sy: int = ui_to_screen_y(gy);
             eng_line(c.x, sy, c.x + c.w, sy, line_c.r, line_c.g, line_c.b);
             gy = gy + step;
@@ -12300,11 +12478,13 @@ fn ui_viewport_draw_entities() {
             i = ent_next_by_depth(i);
             continue;
         }
-        let sx: int = ui_to_screen_x(ent_x(i));
-        let sy: int = ui_to_screen_y(ent_y(i));
-        let sw: int = ui_len_w(ent_w(i));
-        let sh: int = ui_len_h(ent_h(i));
-        draw_entity_body(i, sx, sy, sw, sh);
+        let sx: int = ui_to_screen_x(ui_rx(i));
+        let sy: int = ui_to_screen_y(ui_ry(i));
+        let sw: int = ui_len_w(ui_rw(i));
+        let sh: int = ui_len_h(ui_rh(i));
+        let clip: int = ui_clip_begin(i);
+        if (clip >= 0) draw_entity_body(i, sx, sy, sw, sh);
+        ui_clip_end(clip);
         let sc: string = ent_script(i);
         if (sc.len() > 0 && sw > 12) {
             let dot: Rect = rect(sx + sw - 8, sy + 2, 6, 6);
@@ -12339,9 +12519,9 @@ fn ui_viewport_draw_selection() {
             draw_outline_rect(inset, 2, col_accent());
             draw_move_gizmo_at(ui_ent_pivot_screen_x(i), ui_ent_pivot_screen_y(i), gizmo_rot(i));
         } else {
-            let sx: int = ui_to_screen_x(ent_x(i));
-            let sy: int = ui_to_screen_y(ent_y(i));
-            ui_selected_outline(i, sx, sy, ui_len_w(ent_w(i)), ui_len_h(ent_h(i)));
+            let sx: int = ui_to_screen_x(ui_rx(i));
+            let sy: int = ui_to_screen_y(ui_ry(i));
+            ui_selected_outline(i, sx, sy, ui_len_w(ui_rw(i)), ui_len_h(ui_rh(i)));
         }
         i = sel_iter_next(i + 1);
     }
@@ -12353,7 +12533,10 @@ fn ui_viewport_draw_overlay_info() {
     let c: Rect = ui_canvas_area();
     th_font(11);
     /* resolution tag in the margin above the canvas — never on the canvas itself */
+    let vw_c: int = ui_round_f(ui_view_w());
+    let vh_c: int = ui_round_f(ui_view_h());
     let cap: string = "UI Canvas  " + UI_CANVAS_W + " x " + UI_CANVAS_H;
+    if (vw_c != UI_CANVAS_W || vh_c != UI_CANVAS_H) cap = "Screen " + ui_aspect_name() + ": canvas " + vw_c + " x " + vh_c + " (designed at 1280 x 720)";
     let cap_w: int = eng_text_width(cap);
     let cap_x: int = c.x + (c.w - cap_w) / 2;
     let cap_y: int = c.y - 17;
@@ -12378,9 +12561,75 @@ fn ui_viewport_draw() {
     ui_canvas_layout_update();
     ui_viewport_draw_background();
     ui_viewport_draw_entities();
+    ui_viewport_draw_anchors();
     ui_viewport_draw_selection();
     viewport_draw_box_select();
     ui_viewport_draw_overlay_info();
+    ui_aspect_toggle_draw();
+}
+
+/* Right of the tab bar in the UI tab: which screen shape to preview on. */
+fn ui_aspect_toggle_draw() {
+    th_font(12);
+    let r: Rect = view3d_toggle_rect();
+    let st: int = mouse_hover_held(r);
+    let hover: int = 0;
+    let held: int = 0;
+    if (st >= 1) hover = 1;
+    if (st == 2) held = 1;
+    th_button(r, "Screen " + ui_aspect_name(), "secondary", hover, held);
+    if (hover == 1) tooltip_request("Preview the UI on another screen shape: anchors and layouts follow it", r);
+    th_font(14);
+}
+fn ui_aspect_toggle_input(): int {
+    if (mouse_pressed(MOUSE_LEFT) == false) return 0;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), view3d_toggle_rect()) == false) return 0;
+    ui_aspect_i = (ui_aspect_i + 1) % 5;
+    return 1;
+}
+
+/* The selected element's anchors: small marks on its parent (or the screen)
+   where it is pinned, so it is clear which way it moves on other screens. */
+fn ui_viewport_draw_anchors() {
+    let s: int = sel_first();
+    if (s < 0 || ent_is_ui(s) == 0) return;
+    if (ui_rect_info(s, 8) == 1.0) return;
+    let p: int = ent_parent(s);
+    let px: float = 0.0;
+    let py: float = 0.0;
+    let pw: float = ui_view_w();
+    let ph: float = ui_view_h();
+    if (p >= 0 && ent_is_ui(p) == 1) {
+        px = ui_rx(p);
+        py = ui_ry(p);
+        pw = ui_rw(p);
+        ph = ui_rh(p);
+    }
+    let ax: int = ent_ui_layout(s, 0);
+    let ay: int = ent_ui_layout(s, 1);
+    let c: Color = rgb(240, 200, 90);
+    let x0: float = px;
+    let x1: float = px;
+    if (ax == 1) { x0 = px + pw / 2.0; x1 = x0; }
+    if (ax == 2) { x0 = px + pw; x1 = x0; }
+    if (ax == 3) { x1 = px + pw; }
+    let y0: float = py;
+    let y1: float = py;
+    if (ay == 1) { y0 = py + ph / 2.0; y1 = y0; }
+    if (ay == 2) { y0 = py + ph; y1 = y0; }
+    if (ay == 3) { y1 = py + ph; }
+    ui_anchor_mark(ui_to_screen_x(x0), ui_to_screen_y(y0), -1, -1, c);
+    ui_anchor_mark(ui_to_screen_x(x1), ui_to_screen_y(y0), 1, -1, c);
+    ui_anchor_mark(ui_to_screen_x(x0), ui_to_screen_y(y1), -1, 1, c);
+    ui_anchor_mark(ui_to_screen_x(x1), ui_to_screen_y(y1), 1, 1, c);
+}
+/* A small triangle pointing in at (x, y), out toward (dx, dy). */
+fn ui_anchor_mark(x: int, y: int, dx: int, dy: int, c: Color) {
+    let k: int = 0;
+    while (k < 7) {
+        eng_line(x + dx * k, y, x, y + dy * k, c.r, c.g, c.b);
+        k = k + 1;
+    }
 }
 
 /* A ring just outside a GUI element, so a hierarchy click shows which one it is. */
@@ -12445,11 +12694,13 @@ fn viewport_draw_ui_overlay() {
             i = ent_next_by_depth(i);
             continue;
         }
-        let sx: int = ui_to_screen_x(ent_x(i));
-        let sy: int = ui_to_screen_y(ent_y(i));
-        let sw: int = ui_len_w(ent_w(i));
-        let sh: int = ui_len_h(ent_h(i));
-        draw_entity_body(i, sx, sy, sw, sh);
+        let sx: int = ui_to_screen_x(ui_rx(i));
+        let sy: int = ui_to_screen_y(ui_ry(i));
+        let sw: int = ui_len_w(ui_rw(i));
+        let sh: int = ui_len_h(ui_rh(i));
+        let clip: int = ui_clip_begin(i);
+        if (clip >= 0) draw_entity_body(i, sx, sy, sw, sh);
+        ui_clip_end(clip);
         i = ent_next_by_depth(i);
     }
     eng_clear_clip();
@@ -12460,13 +12711,13 @@ fn viewport_draw_ui_overlay() {
             i = ent_iter_next(i + 1);
             continue;
         }
-        let sx: int = ui_to_screen_x(ent_x(i));
-        let sy: int = ui_to_screen_y(ent_y(i));
+        let sx: int = ui_to_screen_x(ui_rx(i));
+        let sy: int = ui_to_screen_y(ui_ry(i));
         if (ent_selected(i) == 0) {
             i = ent_iter_next(i + 1);
             continue;
         }
-        let box: Rect = ui_box_on_game(sx, sy, ui_len_w(ent_w(i)), ui_len_h(ent_h(i)));
+        let box: Rect = ui_box_on_game(sx, sy, ui_len_w(ui_rw(i)), ui_len_h(ui_rh(i)));
         if (edit_tool == "rotate") {
             draw_outline_rect(box, 2, col_accent());
             let px: int = ui_ent_pivot_screen_x(i);
@@ -12493,6 +12744,7 @@ fn ui_viewport_input() {
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
     let inside: bool = point_in_rect(mx, my, v);
+    if (ui_aspect_toggle_input() == 1) return;
 
     if (mouse_released(MOUSE_LEFT)) {
         if (resize_active == 1 || rotate_active == 1 || scale_uniform_active == 1) {
@@ -12594,7 +12846,8 @@ fn ui_viewport_input() {
                 undo_begin_group();
                 let s: int = sel_first();
                 while (s >= 0) {
-                    if (ent_is_ui(s) == 1) undo_save_modify_tree(s);
+                    /* elements a panel's layout places do not move: nothing to undo */
+                    if (ent_is_ui(s) == 1 && ui_rect_info(s, 8) == 0.0) undo_save_modify_tree(s);
                     s = sel_iter_next(s + 1);
                 }
                 undo_end_group();
@@ -12619,7 +12872,7 @@ fn ui_viewport_input() {
                 if (adx != 0 || ady != 0) {
                     let s2: int = sel_first();
                     while (s2 >= 0) {
-                        if (ent_is_ui(s2) == 1 && sel_is_carried(s2) == 0) {
+                        if (ent_is_ui(s2) == 1 && sel_is_carried(s2) == 0 && ui_rect_info(s2, 8) == 0.0) {
                             if (adx != 0) ent_set_x(s2, ent_x(s2) + adx);
                             if (ady != 0) ent_set_y(s2, ent_y(s2) + ady);
                         }
@@ -12644,10 +12897,10 @@ fn ui_viewport_input() {
         let i: int = ent_iter_next(0);
         while (i >= 0) {
             if (ent_is_ui(i) == 1) {
-                let ex0: int = ent_x(i);
-                let ey0: int = ent_y(i);
-                let ex1: int = ex0 + ent_w(i);
-                let ey1: int = ey0 + ent_h(i);
+                let ex0: float = ui_rx(i);
+                let ey0: float = ui_ry(i);
+                let ex1: float = ex0 + ui_rw(i);
+                let ey1: float = ey0 + ui_rh(i);
                 let overlap: int = 1;
                 if (ex1 < ux0) overlap = 0;
                 if (ex0 > ux1) overlap = 0;
@@ -12672,16 +12925,17 @@ fn scale_begin_uniform_ui(slot: int, mx: int, my: int) {
     scale_start_y = ent_y(slot);
     scale_pivot_wx = ent_x(slot) + scale_start_w / 2.0;
     scale_pivot_wy = ent_y(slot) + scale_start_h / 2.0;
-    let mxu: float = screen_to_ui_x(mx);
-    let myu: float = screen_to_ui_y(my);
+    ui_note_offsets(slot);
+    let mxu: float = screen_to_ui_x(mx) - ui_off_x;
+    let myu: float = screen_to_ui_y(my) - ui_off_y;
     scale_start_dist = dist_world(scale_pivot_wx, scale_pivot_wy, mxu, myu);
     if (scale_start_dist < 4.0) scale_start_dist = 4.0;
 }
 
 fn scale_apply_uniform_ui(mx: int, my: int) {
     if (scale_uniform_active == 0 || scale_uniform_slot < 0) return;
-    let mxu: float = screen_to_ui_x(mx);
-    let myu: float = screen_to_ui_y(my);
+    let mxu: float = screen_to_ui_x(mx) - ui_off_x;
+    let myu: float = screen_to_ui_y(my) - ui_off_y;
     let dist: float = dist_world(scale_pivot_wx, scale_pivot_wy, mxu, myu);
     if (dist < 4.0) dist = 4.0;
     let factor: float = dist / scale_start_dist;
@@ -13280,10 +13534,10 @@ fn view3d_sprite_at(mx: int, my: int): int {
     let i: int = ent_iter_next(0);
     while (i >= 0) {
         if (ent_kind(i) == "sprite2d" && ent_shown(i) == 1) {
-            let sx: int = ui_to_screen_x(ent_x(i));
-            let sy: int = ui_to_screen_y(ent_y(i));
-            let sw: int = ui_len_w(ent_w(i));
-            let sh: int = ui_len_h(ent_h(i));
+            let sx: int = ui_to_screen_x(ui_rx(i));
+            let sy: int = ui_to_screen_y(ui_ry(i));
+            let sw: int = ui_len_w(ui_rw(i));
+            let sh: int = ui_len_h(ui_rh(i));
             if (point_in_rect(mx, my, rect(sx, sy, sw, sh))) hit = i;
         }
         i = ent_iter_next(i + 1);
@@ -14518,10 +14772,10 @@ fn view3d_box_select_finish(mx: int, my: int) {
         if (ent_shown(i) == 1) {
             let hit: int = 0;
             if (ent_is_ui(i) == 1) {
-                let ex0: int = ui_to_screen_x(ent_x(i));
-                let ey0: int = ui_to_screen_y(ent_y(i));
-                let ex1: int = ex0 + ui_len_w(ent_w(i));
-                let ey1: int = ey0 + ui_len_h(ent_h(i));
+                let ex0: int = ui_to_screen_x(ui_rx(i));
+                let ey0: int = ui_to_screen_y(ui_ry(i));
+                let ex1: int = ex0 + ui_len_w(ui_rw(i));
+                let ey1: int = ey0 + ui_len_h(ui_rh(i));
                 hit = view3d_rects_hit(ex0, ey0, ex1, ey1, x0, y0, x1, y1);
             } else if (ent_is_light(i) == 1) {
                 hit = view3d_pad_hits(light_wx(i), light_wy(i), light_wz(i), 14, x0, y0, x1, y1);
@@ -15505,7 +15759,7 @@ fn cm_spawn_x(): int {
     if (context_menu_target >= 0) {
         if (ent_is_ui(context_menu_target) == 1) {
             ui_canvas_layout_update();
-            let px: float = ent_x(context_menu_target) + ent_w(context_menu_target) / 2;
+            let px: float = ui_rx(context_menu_target) + ui_rw(context_menu_target) / 2.0;
             return ui_to_screen_x(px);
         }
         let px: int = ent_x(context_menu_target);
@@ -15527,7 +15781,7 @@ fn cm_spawn_y(): int {
     if (context_menu_target >= 0) {
         if (ent_is_ui(context_menu_target) == 1) {
             ui_canvas_layout_update();
-            let py: float = ent_y(context_menu_target) + ent_h(context_menu_target) / 2;
+            let py: float = ui_ry(context_menu_target) + ui_rh(context_menu_target) / 2.0;
             return ui_to_screen_y(py);
         }
         let py: int = ent_y(context_menu_target);
@@ -18432,6 +18686,18 @@ fn web_entity_json_from_line(line: string, escaped: int): string {
     let ahov: string = "";
     if (nparts > 93) ahov = parts[93];
     js = js + ",\"animHover\":" + web_json_escape(ahov);
+    /* UI layout: anchors (-1 = from where it sits), panel layout, scroll */
+    let lay_keys: string = "uiAnchorX,uiAnchorY,uiLayout,uiGap,uiPad,uiLayAlign,uiCols,uiFill,uiScroll";
+    let lay_defs: string = "-1,-1,0,8,8,0,3,0,0";
+    let kparts = lay_keys.split(",");
+    let dparts = lay_defs.split(",");
+    let li: int = 0;
+    while (li < 9) {
+        let lv: int = parse_int_or(dparts[li], 0);
+        if (nparts > 218 + li) lv = parse_int_or(parts[218 + li], lv);
+        js = js + ",\"" + kparts[li] + "\":" + lv;
+        li = li + 1;
+    }
     js = js + "}";
     return js;
 }

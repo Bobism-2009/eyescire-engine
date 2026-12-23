@@ -199,6 +199,24 @@ EYESCIRE_API int engine_mouse_x();
 EYESCIRE_API int engine_mouse_y();
 /* Canvas-to-window map, set whenever the UI layout runs. Scales are thousandths. */
 EYESCIRE_API void engine_ui_set_map(int ox, int oy, int sx_milli, int sy_milli);
+/* Game UI layout: anchors, panel layouts and scrolling (ui_layout.inl).
+   set_view lays out every element for a view of pw x ph screen px and
+   returns the canvas scale in thousandths. ui_rect: 0 x, 1 y, 2 w, 3 h on the
+   screen canvas, 4..7 the clip rect, 8 placed by a layout, 9 clipped. */
+EYESCIRE_API int   engine_ui_set_view(int pw, int ph);
+EYESCIRE_API void  engine_ui_relayout(void);
+EYESCIRE_API float engine_ui_view(int which);
+EYESCIRE_API float engine_ui_rect(int slot, int which);
+/* which: 0 anchor x (0 left, 1 center, 2 right, 3 stretch, -1 auto),
+   1 anchor y (0 top, 1 middle, 2 bottom, 3 stretch, -1 auto), 2 layout
+   (0 none, 1 row, 2 column, 3 grid), 3 gap, 4 padding, 5 align (0 start,
+   1 center, 2 end), 6 grid columns, 7 fill, 8 scroll. */
+EYESCIRE_API int   engine_entity_ui_layout(int slot, int which);
+EYESCIRE_API void  engine_entity_set_ui_layout(int slot, int which, int v);
+EYESCIRE_API float engine_ui_scroll(int slot, int axis);
+EYESCIRE_API void  engine_ui_set_scroll(int slot, int axis, float v);
+EYESCIRE_API float engine_ui_scroll_max(int slot, int axis);
+EYESCIRE_API int   engine_ui_scroll_at(float x, float y, int notches);
 EYESCIRE_API int engine_ui_screen_x(int x);
 EYESCIRE_API int engine_ui_screen_y(int y);
 EYESCIRE_API int engine_ui_screen_w(int w);

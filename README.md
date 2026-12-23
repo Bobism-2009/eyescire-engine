@@ -684,6 +684,36 @@ the Inspector.
     lost, heard, who), Senses and Make Noise. MCP: `update_entity` with
     the `sense_*` fields, and `eyescire_navigation` actions `senses` and
     `noise`.
+- **Game UI layout**, 2D and 3D. UI is designed on a 1280 x 720 canvas. On
+  screen the canvas always stays 720 units tall, so text keeps its size:
+  wider screens get more room across, narrower ones less.
+  - **Anchors** (Inspector > Layout): **Across** Left / Center / Right /
+    Stretch and **Down** Top / Middle / Bottom / Stretch say where an
+    element stays when the screen (or its parent panel) is wider or
+    narrower than designed. Stretch grows it with the parent. Older
+    scenes and new elements get anchors from where they sit (by thirds;
+    an element spanning most of its parent stretches).
+  - **Screen preview:** the button at the top right of the UI tab previews
+    16:9, 16:10, 4:3, 21:9 and a 9:16 phone. Yellow marks show each
+    selected element's anchor.
+  - **Panel layouts:** a panel's **Children** can be **Free** (placed by
+    hand), **Row**, **Column** or **Grid** (**Columns**), with
+    **Spacing**, **Padding**, **Align** start / center / end and **Fill
+    across**. Children are placed in depth order; hidden ones leave no gap.
+    Elements a layout places can't be dragged; change the panel instead.
+  - **Scroll:** a panel with **Scroll** on clips its children and scrolls
+    them with the mouse wheel (a Row panel scrolls sideways), with a thin
+    scrollbar.
+  - The desktop 2D player and web exports show the game at 16:9 with bars,
+    so anchors only change things in the 3D player, which fills the
+    window. Layouts and scrolling work everywhere.
+  - Scripts: `ui_rx/ry/rw/rh(slot)` (the rect on screen, in canvas units),
+    `ent_ui_layout` / `ent_set_ui_layout(slot, which, v)` (0 anchor across,
+    1 anchor down, 2 layout, 3 spacing, 4 padding, 5 align, 6 columns,
+    7 fill, 8 scroll), `ui_scroll_y` / `ui_set_scroll_y` / `ui_scroll_max_y` (and `_x`).
+    MCP: `update_entity` with `ui_anchor_x/y`, `ui_layout`, `ui_gap`,
+    `ui_pad`, `ui_layout_align`, `ui_columns`, `ui_fill`, `ui_scroll` and
+    `ui_scroll_y`; `get_entity` also returns `ui_rect`.
 
 ## Scripting
 

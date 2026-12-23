@@ -152,6 +152,16 @@ extern "C" void   engine_image_free(int);
 extern "C" int    engine_mouse_x();
 extern "C" int    engine_mouse_y();
 extern "C" void   engine_ui_set_map(int, int, int, int);
+extern "C" int    engine_ui_set_view(int, int);
+extern "C" void   engine_ui_relayout();
+extern "C" float  engine_ui_view(int);
+extern "C" float  engine_ui_rect(int, int);
+extern "C" int    engine_entity_ui_layout(int, int);
+extern "C" void   engine_entity_set_ui_layout(int, int, int);
+extern "C" float  engine_ui_scroll(int, int);
+extern "C" void   engine_ui_set_scroll(int, int, float);
+extern "C" float  engine_ui_scroll_max(int, int);
+extern "C" int    engine_ui_scroll_at(float, float, int);
 extern "C" int    engine_ui_screen_x(int);
 extern "C" int    engine_ui_screen_y(int);
 extern "C" int    engine_ui_screen_w(int);
@@ -1353,6 +1363,34 @@ fn eng_image_free(id: int) { inline_cpp! { engine_image_free(id); } }
 
 fn eng_mouse_x(): int { let r: int = 0; inline_cpp! { r = engine_mouse_x(); } return r; }
 fn eng_mouse_y(): int { let r: int = 0; inline_cpp! { r = engine_mouse_y(); } return r; }
+/* ---- Game UI layout: anchors, panel layouts, scrolling ----
+   Lays out every UI element for a view of pw x ph screen px; returns the
+   canvas scale (screen px per canvas unit). */
+fn eng_ui_set_view(pw: int, ph: int): float { let r: int = 1000; inline_cpp! { r = engine_ui_set_view(pw, ph); } let f: float = r; return f / 1000.0; }
+fn ui_relayout() { inline_cpp! { engine_ui_relayout(); } }
+/* The screen's canvas size (canvas units; 1280x720 on a 16:9 screen). */
+fn ui_view_w(): float { let r: float = 1280.0; inline_cpp! { r = engine_ui_view(0); } return r; }
+fn ui_view_h(): float { let r: float = 720.0; inline_cpp! { r = engine_ui_view(1); } return r; }
+/* Where a UI element really is on the screen canvas, after anchors and layouts. */
+fn ui_rx(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_ui_rect(slot, 0); } return r; }
+fn ui_ry(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_ui_rect(slot, 1); } return r; }
+fn ui_rw(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_ui_rect(slot, 2); } return r; }
+fn ui_rh(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_ui_rect(slot, 3); } return r; }
+fn ui_rect_info(slot: int, which: int): float { let r: float = 0.0; inline_cpp! { r = engine_ui_rect(slot, which); } return r; }
+/* which: 0 anchor x (0 left, 1 center, 2 right, 3 stretch), 1 anchor y
+   (0 top, 1 middle, 2 bottom, 3 stretch), 2 layout (0 none, 1 row,
+   2 column, 3 grid), 3 gap, 4 padding, 5 align (0 start, 1 center, 2 end),
+   6 grid columns, 7 fill, 8 scroll. */
+fn ent_ui_layout(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_ui_layout(slot, which); } return r; }
+fn ent_set_ui_layout(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_ui_layout(slot, which, v); } }
+fn ui_scroll_y(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_ui_scroll(slot, 1); } return r; }
+fn ui_set_scroll_y(slot: int, v: float) { inline_cpp! { engine_ui_set_scroll(slot, 1, v); } }
+fn ui_scroll_x(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_ui_scroll(slot, 0); } return r; }
+fn ui_set_scroll_x(slot: int, v: float) { inline_cpp! { engine_ui_set_scroll(slot, 0, v); } }
+fn ui_scroll_max_y(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_ui_scroll_max(slot, 1); } return r; }
+fn ui_scroll_max_x(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_ui_scroll_max(slot, 0); } return r; }
+fn ui_scroll_at(x: float, y: float, notches: int): int { let r: int = -1; inline_cpp! { r = engine_ui_scroll_at(x, y, notches); } return r; }
+
 fn eng_ui_set_map(ox: int, oy: int, sx: float, sy: float) {
     let mx: int = sx * 1000.0;
     let my: int = sy * 1000.0;

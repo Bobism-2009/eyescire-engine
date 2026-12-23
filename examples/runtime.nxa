@@ -150,11 +150,13 @@ fn draw_ui_overlay() {
             i = ent_next_by_depth(i);
             continue;
         }
-        let sx: int = ui_to_screen_x(ent_x(i));
-        let sy: int = ui_to_screen_y(ent_y(i));
-        let sw: int = ui_len_w(ent_w(i));
-        let sh: int = ui_len_h(ent_h(i));
-        draw_entity_at(i, sx, sy, sw, sh);
+        let sx: int = ui_to_screen_x(ui_rx(i));
+        let sy: int = ui_to_screen_y(ui_ry(i));
+        let sw: int = ui_len_w(ui_rw(i));
+        let sh: int = ui_len_h(ui_rh(i));
+        let clip: int = ui_clip_begin(i);
+        if (clip >= 0) draw_entity_at(i, sx, sy, sw, sh);
+        ui_clip_end(clip);
         i = ent_next_by_depth(i);
     }
 }

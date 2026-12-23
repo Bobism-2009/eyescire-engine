@@ -37,16 +37,22 @@ fn ui_canvas_layout_letterbox(v: Rect) {
     eng_ui_set_map(ui_cx, ui_cy, ui_scale_x, ui_scale_y);
 }
 
+/* The canvas scales evenly with the view height (720 units tall) and every element is
+   laid out by its anchors and its panel's layout (ui_rx/ry/rw/rh). Scripts
+   drawing with eng_ui_screen_x/y still get a 1280x720 canvas, centered. */
 fn ui_canvas_layout_game_view(v: Rect) {
+    let s: float = eng_ui_set_view(v.w, v.h);
     ui_cx = v.x;
     ui_cy = v.y;
     ui_cw = v.w;
     ui_ch = v.h;
-    ui_scale_x = v.w;
-    ui_scale_x = ui_scale_x / UI_CANVAS_W;
-    ui_scale_y = v.h;
-    ui_scale_y = ui_scale_y / UI_CANVAS_H;
-    eng_ui_set_map(ui_cx, ui_cy, ui_scale_x, ui_scale_y);
+    ui_scale_x = s;
+    ui_scale_y = s;
+    let dw: float = UI_CANVAS_W * s;
+    let dh: float = UI_CANVAS_H * s;
+    let ox: int = v.x + (v.w - dw) / 2.0;
+    let oy: int = v.y + (v.h - dh) / 2.0;
+    eng_ui_set_map(ox, oy, s, s);
 }
 
 fn ui_canvas_area(): Rect { return rect(ui_cx, ui_cy, ui_cw, ui_ch); }
@@ -255,11 +261,11 @@ fn ui_poll_buttons() {
     let i: int = ent_next_by_depth(-1);
     while (i >= 0) {
         if (ui_ent_is_button(i) == 1 && ent_shown(i) == 1) {
-            let sx: int = ui_to_screen_x(ent_x(i));
-            let sy: int = ui_to_screen_y(ent_y(i));
-            let sw: int = ui_len_w(ent_w(i));
-            let sh: int = ui_len_h(ent_h(i));
-            if (ui_point_in(sx, sy, sw, sh) == 1) hit = i;
+            let sx: int = ui_to_screen_x(ui_rx(i));
+            let sy: int = ui_to_screen_y(ui_ry(i));
+            let sw: int = ui_len_w(ui_rw(i));
+            let sh: int = ui_len_h(ui_rh(i));
+            if (ui_point_in(sx, sy, sw, sh) == 1 && ui_clip_has_mouse(i) == 1) hit = i;
         }
         i = ent_next_by_depth(i);
     }
@@ -575,6 +581,7 @@ fn ui_draw_widget(slot: int, sx: int, sy: int, sw: int, sh: int) {
         ui_draw_label(sx, sy, sw, sh, cap, ent_r(slot), ent_g(slot), ent_b(slot), ent_sprite(slot), ent_font_px(slot), ent_font_ox(slot), ent_font_oy(slot), ui_ha(slot), ui_va(slot));
     } else if (ent_is_ui(slot) == 1 && kind != "sprite2d") {
         ui_draw_box(slot, sx, sy, sw, sh);
+        ui_draw_scrollbar(slot, sx, sy, sw, sh);
         let txt: string = ent_text(slot);
         if (txt.len() > 0 && sw > 10 && sh > 8 && ui_ent_owns_caption(slot) == 0) {
             let ha: int = ui_ha(slot);
@@ -592,6 +599,37 @@ fn ui_draw_widget(slot: int, sx: int, sy: int, sw: int, sh: int) {
     if (on == 1) {
         eng_spin_set(0, 0, 0.0);
         ui_spin_on = 0;
+    }
+}
+
+/* A scroll panel with more inside than fits: a thin bar on its right edge
+   (bottom edge for a row) showing where it is. */
+fn ui_draw_scrollbar(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    if (ent_ui_layout(slot, 8) == 0) return;
+    let across: int = 0;
+    if (ent_ui_layout(slot, 2) == 1) across = 1;
+    let mx: float = ui_scroll_max_y(slot);
+    let cur: float = ui_scroll_y(slot);
+    let view: float = ui_rh(slot);
+    if (across == 1) {
+        mx = ui_scroll_max_x(slot);
+        cur = ui_scroll_x(slot);
+        view = ui_rw(slot);
+    }
+    if (mx < 1.0 || view < 1.0) return;
+    let total: float = view + mx;
+    let th: int = ui_len_h(3.0);
+    if (th < 3) th = 3;
+    if (across == 1) {
+        let len: int = sw * view / total;
+        if (len < 16) len = 16;
+        let pos: int = (sw - len) * cur / mx;
+        eng_fill_round_a(sx + pos, sy + sh - th - 2, len, th, th / 2, 255, 255, 255, 90);
+    } else {
+        let len2: int = sh * view / total;
+        if (len2 < 16) len2 = 16;
+        let pos2: int = (sh - len2) * cur / mx;
+        eng_fill_round_a(sx + sw - th - 2, sy + pos2, th, len2, th / 2, 255, 255, 255, 90);
     }
 }
 
@@ -615,11 +653,73 @@ fn ui_text_y(sy: int, sh: int, px: int): int {
 }
 
 fn ui_hit_slot(slot: int): int {
-    let sx: int = ui_to_screen_x(ent_x(slot));
-    let sy: int = ui_to_screen_y(ent_y(slot));
-    let sw: int = ui_len_w(ent_w(slot));
-    let sh: int = ui_len_h(ent_h(slot));
-    return ui_point_in(sx, sy, sw, sh);
+    let sx: int = ui_to_screen_x(ui_rx(slot));
+    let sy: int = ui_to_screen_y(ui_ry(slot));
+    let sw: int = ui_len_w(ui_rw(slot));
+    let sh: int = ui_len_h(ui_rh(slot));
+    if (ui_point_in(sx, sy, sw, sh) == 0) return 0;
+    return ui_clip_has_mouse(slot);
+}
+
+/* Inside a scroll panel, only the part showing in it can be clicked. */
+fn ui_clip_has_mouse(slot: int): int {
+    if (ui_rect_info(slot, 9) == 0.0) return 1;
+    let cx: int = ui_to_screen_x(ui_rect_info(slot, 4));
+    let cy: int = ui_to_screen_y(ui_rect_info(slot, 5));
+    let cw: int = ui_len_w(ui_rect_info(slot, 6));
+    let ch: int = ui_len_h(ui_rect_info(slot, 7));
+    return ui_point_in(cx, cy, cw, ch);
+}
+
+/* Is canvas point (x, y) on this element (and not scrolled out of view)? */
+fn ui_canvas_point_in(slot: int, x: float, y: float): int {
+    let rx: float = ui_rx(slot);
+    let ry: float = ui_ry(slot);
+    if (x < rx || y < ry || x >= rx + ui_rw(slot) || y >= ry + ui_rh(slot)) return 0;
+    if (ui_rect_info(slot, 9) == 0.0) return 1;
+    let cx: float = ui_rect_info(slot, 4);
+    let cy: float = ui_rect_info(slot, 5);
+    if (x < cx || y < cy || x >= cx + ui_rect_info(slot, 6) || y >= cy + ui_rect_info(slot, 7)) return 0;
+    return 1;
+}
+
+/* Draw clipped to the scroll panel an element sits in. Returns 1 when a clip
+   was pushed (pop it with ui_clip_end). */
+fn ui_clip_begin(slot: int): int {
+    if (ui_rect_info(slot, 9) == 0.0) return 0;
+    let cx: int = ui_to_screen_x(ui_rect_info(slot, 4));
+    let cy: int = ui_to_screen_y(ui_rect_info(slot, 5));
+    let cw: int = ui_len_w(ui_rect_info(slot, 6));
+    let ch: int = ui_len_h(ui_rect_info(slot, 7));
+    if (cw < 1 || ch < 1) return -1;   /* scrolled right out of view */
+    eng_clip_push_rect(cx, cy, cw, ch);
+    return 1;
+}
+fn ui_clip_end(pushed: int) { if (pushed == 1) eng_clip_pop(); }
+
+/* Editing: how far anchors and layouts move an element from its own
+   numbers (screen canvas minus design). */
+let ui_off_x: int = 0;
+let ui_off_y: int = 0;
+let ui_off_w: int = 0;
+let ui_off_h: int = 0;
+fn ui_note_offsets(slot: int) {
+    ui_off_x = ui_round_f(ui_rx(slot)) - ent_x(slot);
+    ui_off_y = ui_round_f(ui_ry(slot)) - ent_y(slot);
+    ui_off_w = ui_round_f(ui_rw(slot)) - ent_w(slot);
+    ui_off_h = ui_round_f(ui_rh(slot)) - ent_h(slot);
+}
+fn ui_round_f(v: float): int {
+    if (v >= 0.0) { let r: int = v + 0.5; return r; }
+    let r2: int = v - 0.5;
+    return r2;
+}
+
+/* The wheel scrolls the scroll panel under the pointer. */
+fn ui_poll_scroll() {
+    let wh: int = eng_mouse_wheel();
+    if (wh == 0) return;
+    ui_scroll_at(screen_to_ui_x(eng_mouse_x()), screen_to_ui_y(eng_mouse_y()), wh);
 }
 
 fn ui_react_one(slot: int, dt: float) {
@@ -675,8 +775,8 @@ fn ui_slider_layout(slot: int, sx: int, sy: int, sw: int, sh: int) {
 }
 
 fn ui_slider_from_mouse(slot: int) {
-    ui_slider_layout(slot, ui_to_screen_x(ent_x(slot)), ui_to_screen_y(ent_y(slot)),
-                     ui_len_w(ent_w(slot)), ui_len_h(ent_h(slot)));
+    ui_slider_layout(slot, ui_to_screen_x(ui_rx(slot)), ui_to_screen_y(ui_ry(slot)),
+                     ui_len_w(ui_rw(slot)), ui_len_h(ui_rh(slot)));
     let rel: float = eng_mouse_x() - ui_tx;
     let span: float = ui_tw;
     if (span < 1.0) span = 1.0;
@@ -846,6 +946,7 @@ fn ui_type_into(slot: int, code: int) {
 }
 
 fn ui_poll_widgets() {
+    ui_poll_scroll();
     if (ui_drag >= 0) {
         if (eng_mouse_down(0) == 1 && ent_active(ui_drag) == 1) {
             ui_slider_from_mouse(ui_drag);

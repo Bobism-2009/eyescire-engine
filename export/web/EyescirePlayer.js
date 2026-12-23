@@ -102,12 +102,236 @@
     if (camZoom < 0.05) camZoom = 0.05;
   }
 
+  // UI layout (same rules as host/ui_layout.inl): the canvas scales evenly
+  // with the view's height (720 units tall); anchors say where extra width
+  // goes; panels with a layout place their children; scroll panels clip.
+  let uiVW = UI_CANVAS_W, uiVH = UI_CANVAS_H;
+
   function uiLayoutGameView() {
     const gv = gameViewRect();
+    const s = Math.max(1e-4, gv.h / UI_CANVAS_H);
     uiCx = gv.x;
     uiCy = gv.y;
-    uiScaleX = gv.w / UI_CANVAS_W;
-    uiScaleY = gv.h / UI_CANVAS_H;
+    uiScaleX = s;
+    uiScaleY = s;
+    uiVW = gv.w / s;
+    uiVH = gv.h / s;
+    uiLayoutAll();
+  }
+
+  function uiSlotOk(s) {
+    return s >= 0 && s < entities.length && entities[s] && entities[s].active && entIsUi(entities[s]);
+  }
+
+  function uiInferAnchor(e, px, py, pw, ph) {
+    const pick = (a, len, plen) => {
+      if (plen <= 1) return 1;
+      if (len >= plen * 0.9) return 3;
+      const t = (a + len * 0.5) / plen;
+      return t < 1 / 3 ? 0 : t > 2 / 3 ? 2 : 1;
+    };
+    if (e.uiAnchorX < 0) e.uiAnchorX = pick(e.x - px, e.w, pw);
+    if (e.uiAnchorY < 0) e.uiAnchorY = pick(e.y - py, e.h, ph);
+  }
+
+  function uiAnchorAxis(anchor, a, n, P, PL, Q, QL) {
+    const d = QL - PL;
+    let oa = Q + (a - P), on = n;
+    if (anchor === 1) oa += d * 0.5;
+    else if (anchor === 2) oa += d;
+    else if (anchor === 3) on = Math.max(0, n + d);
+    return [oa, on];
+  }
+
+  function uiClipFromParent(e, p) {
+    const r = e.ur, pr = p.ur;
+    r.clipped = pr.clipped;
+    r.cx = pr.cx; r.cy = pr.cy; r.cw = pr.cw; r.ch = pr.ch;
+    if (p.uiScroll) {
+      const x0 = Math.max(r.cx, pr.x), y0 = Math.max(r.cy, pr.y);
+      const x1 = Math.min(r.cx + r.cw, pr.x + pr.w), y1 = Math.min(r.cy + r.ch, pr.y + pr.h);
+      r.cx = x0; r.cy = y0; r.cw = Math.max(0, x1 - x0); r.ch = Math.max(0, y1 - y0);
+      r.clipped = true;
+    }
+  }
+
+  function uiChildren(p) {
+    const out = [];
+    for (let c = 0; c < entities.length; c++)
+      if (uiSlotOk(c) && entities[c].parentSlot === p.slot) out.push(entities[c]);
+    out.sort((a, b) => (a.z - b.z) || (a.slot - b.slot));
+    return out;
+  }
+
+  function uiLayoutChildren(P) {
+    const pr = P.ur;
+    const kids = uiChildren(P);
+    const pad = P.uiPad, gap = P.uiGap;
+    const ix = pr.x + pad, iy = pr.y + pad;
+    const iw = Math.max(0, pr.w - pad * 2), ih = Math.max(0, pr.h - pad * 2);
+    const vis = kids.filter((c) => c.visible);
+    const align = Math.max(0, Math.min(2, P.uiLayAlign));
+    const placeCross = (start, avail, n) =>
+      align === 0 ? start : align === 1 ? start + (avail - n) * 0.5 : start + avail - n;
+    const boxes = [];
+    if (P.uiLayout === 1 || P.uiLayout === 2) {
+      const row = P.uiLayout === 1;
+      let total = 0;
+      vis.forEach((c, i) => { total += (row ? c.w : c.h) + (i ? gap : 0); });
+      const mainAvail = row ? iw : ih;
+      let cur = row ? ix : iy;
+      if (!P.uiScroll && total < mainAvail)
+        cur += align === 0 ? 0 : align === 1 ? (mainAvail - total) * 0.5 : mainAvail - total;
+      for (const c of vis) {
+        const b = {};
+        if (row) {
+          b.w = c.w; b.h = P.uiFill ? ih : c.h;
+          b.x = cur; b.y = placeCross(iy, ih, b.h);
+          cur += b.w + gap;
+        } else {
+          b.h = c.h; b.w = P.uiFill ? iw : c.w;
+          b.y = cur; b.x = placeCross(ix, iw, b.w);
+          cur += b.h + gap;
+        }
+        boxes.push(b);
+      }
+    } else {
+      const cols = Math.max(1, P.uiCols);
+      const cellW = (iw - gap * (cols - 1)) / cols;
+      let y = iy;
+      for (let i0 = 0; i0 < vis.length; i0 += cols) {
+        const end = Math.min(vis.length, i0 + cols);
+        let rowH = 0;
+        for (let i = i0; i < end; i++) rowH = Math.max(rowH, vis[i].h);
+        for (let i = i0; i < end; i++) {
+          const c = vis[i];
+          const b = {};
+          b.w = P.uiFill ? cellW : Math.min(c.w, Math.max(cellW, 1));
+          b.h = c.h;
+          b.x = placeCross(ix + (i - i0) * (cellW + gap), cellW, b.w);
+          b.y = y;
+          boxes[i] = b;
+        }
+        y += rowH + gap;
+      }
+    }
+    vis.forEach((c, i) => {
+      const r = c.ur;
+      r.x = boxes[i].x - P.scrollX; r.y = boxes[i].y - P.scrollY;
+      r.w = boxes[i].w; r.h = boxes[i].h;
+      r.laid = true;
+      uiClipFromParent(c, P);
+      r.state = 2;
+    });
+    for (const c of kids) {
+      if (c.visible) continue;
+      const r = c.ur;
+      r.x = c.x; r.y = c.y; r.w = c.w; r.h = c.h;
+      r.laid = true;
+      uiClipFromParent(c, P);
+      r.state = 2;
+    }
+  }
+
+  function uiResolve(e) {
+    const r = e.ur;
+    if (r.state === 2) return;
+    if (r.state === 1) {
+      r.x = e.x; r.y = e.y; r.w = e.w; r.h = e.h; r.state = 2;
+      return;
+    }
+    r.state = 1;
+    let PX = 0, PY = 0, PW = UI_CANVAS_W, PH = UI_CANVAS_H;
+    let QX = 0, QY = 0, QW = uiVW, QH = uiVH;
+    const p = e.parentSlot;
+    if (uiSlotOk(p) && p !== e.slot) {
+      const pe = entities[p];
+      uiResolve(pe);
+      if (pe.uiLayout !== 0) {
+        uiLayoutChildren(pe);
+        if (r.state === 2) return;
+      }
+      PX = pe.x; PY = pe.y; PW = pe.w; PH = pe.h;
+      QX = pe.ur.x - pe.scrollX; QY = pe.ur.y - pe.scrollY; QW = pe.ur.w; QH = pe.ur.h;
+      uiClipFromParent(e, pe);
+    } else {
+      r.clipped = false;
+      r.cx = -1e6; r.cy = -1e6; r.cw = 2e6; r.ch = 2e6;
+    }
+    if (e.uiAnchorX < 0 || e.uiAnchorY < 0) uiInferAnchor(e, PX, PY, PW, PH);
+    [r.x, r.w] = uiAnchorAxis(e.uiAnchorX, e.x, e.w, PX, PW, QX, QW);
+    [r.y, r.h] = uiAnchorAxis(e.uiAnchorY, e.y, e.h, PY, PH, QY, QH);
+    r.laid = false;
+    r.state = 2;
+  }
+
+  function uiScrollLimits(P) {
+    const pr = P.ur;
+    const pad = P.uiLayout ? P.uiPad : 0;
+    let right = pr.x, bottom = pr.y;
+    for (const c of entities) {
+      if (!c || !uiSlotOk(c.slot) || c.parentSlot !== P.slot || !c.visible) continue;
+      right = Math.max(right, c.ur.x + c.ur.w + P.scrollX);
+      bottom = Math.max(bottom, c.ur.y + c.ur.h + P.scrollY);
+    }
+    return [Math.max(0, right + pad - (pr.x + pr.w)), Math.max(0, bottom + pad - (pr.y + pr.h))];
+  }
+
+  function uiResolveAll() {
+    for (const e of entities)
+      if (e) e.ur = { x: e.x, y: e.y, w: e.w, h: e.h, cx: -1e6, cy: -1e6, cw: 2e6, ch: 2e6, clipped: false, laid: false, state: 0 };
+    for (const e of entities) if (e && uiSlotOk(e.slot)) uiResolve(e);
+  }
+
+  function uiLayoutAll() {
+    uiResolveAll();
+    for (const e of entities) {
+      if (!e || !uiSlotOk(e.slot) || !e.uiScroll) continue;
+      const [mx, my] = uiScrollLimits(e);
+      const nx = Math.max(0, Math.min(mx, e.scrollX)), ny = Math.max(0, Math.min(my, e.scrollY));
+      if (nx !== e.scrollX || ny !== e.scrollY) {
+        e.scrollX = nx; e.scrollY = ny;
+        uiResolveAll();
+      }
+    }
+  }
+
+  // The wheel turned over screen point (x, y): scroll the top scroll panel there.
+  function uiScrollAt(x, y, notches) {
+    const ux = (x - uiCx) / uiScaleX, uy = (y - uiCy) / uiScaleY;
+    let best = null;
+    for (const e of entities) {
+      if (!e || !uiSlotOk(e.slot) || !e.uiScroll || !entShown(e) || !e.ur) continue;
+      const r = e.ur;
+      if (ux < r.x || uy < r.y || ux >= r.x + r.w || uy >= r.y + r.h) continue;
+      if (r.clipped && (ux < r.cx || uy < r.cy || ux >= r.cx + r.cw || uy >= r.cy + r.ch)) continue;
+      if (!best || e.z >= best.z) best = e;
+    }
+    if (!best) return false;
+    const [mx, my] = uiScrollLimits(best);
+    const step = 48 * -notches;
+    if (best.uiLayout === 1 || (my <= 0 && mx > 0)) best.scrollX = Math.max(0, Math.min(mx, best.scrollX + step));
+    else best.scrollY = Math.max(0, Math.min(my, best.scrollY + step));
+    uiLayoutAll();
+    return true;
+  }
+
+  // An element's rect on screen (resolved by the layout).
+  function uiScreenRect(e) {
+    const r = e.ur || { x: e.x, y: e.y, w: e.w, h: e.h };
+    return { x: uiCx + r.x * uiScaleX, y: uiCy + r.y * uiScaleY, w: r.w * uiScaleX, h: r.h * uiScaleY };
+  }
+  // Its clip on screen, or null when it is not inside a scroll panel.
+  function uiScreenClip(e) {
+    const r = e.ur;
+    if (!r || !r.clipped) return null;
+    return { x: uiCx + r.cx * uiScaleX, y: uiCy + r.cy * uiScaleY, w: r.cw * uiScaleX, h: r.ch * uiScaleY };
+  }
+  function uiMouseIn(e) {
+    const q = uiScreenRect(e);
+    if (!(mouseX >= q.x && mouseY >= q.y && mouseX < q.x + q.w && mouseY < q.y + q.h)) return false;
+    const c = uiScreenClip(e);
+    return !c || (mouseX >= c.x && mouseY >= c.y && mouseX < c.x + c.w && mouseY < c.y + c.h);
   }
 
   function worldToScreenX(wx) {
@@ -159,6 +383,23 @@
         onHoverCustom: raw.onHoverCustom | 0,
         onHoverR: raw.onHoverR | 0, onHoverG: raw.onHoverG | 0, onHoverB: raw.onHoverB | 0,
         uiValue: Math.max(0, Math.min(100, raw.uiValue | 0)),
+        fontPx: raw.fontPx | 0,
+        fontOx: raw.fontOx | 0, fontOy: raw.fontOy | 0,
+        uiRadius: raw.uiRadius === undefined ? -1 : (raw.uiRadius | 0),
+        uiBorder: raw.uiBorder === undefined ? -1 : (raw.uiBorder | 0),
+        uiAlign: Math.max(0, Math.min(8, raw.uiAlign | 0)),
+        uiShadow: raw.uiShadow | 0,
+        uiText: raw.uiText === undefined ? -1 : (raw.uiText | 0),
+        uiAnchorX: raw.uiAnchorX === undefined ? -1 : Math.max(-1, Math.min(3, raw.uiAnchorX | 0)),
+        uiAnchorY: raw.uiAnchorY === undefined ? -1 : Math.max(-1, Math.min(3, raw.uiAnchorY | 0)),
+        uiLayout: Math.max(0, Math.min(3, raw.uiLayout | 0)),
+        uiGap: raw.uiGap === undefined ? 8 : Math.max(0, raw.uiGap | 0),
+        uiPad: raw.uiPad === undefined ? 8 : Math.max(0, raw.uiPad | 0),
+        uiLayAlign: Math.max(0, Math.min(2, raw.uiLayAlign | 0)),
+        uiCols: raw.uiCols === undefined ? 3 : Math.max(1, raw.uiCols | 0),
+        uiFill: raw.uiFill ? 1 : 0,
+        uiScroll: raw.uiScroll ? 1 : 0,
+        scrollX: 0, scrollY: 0, ur: null,
         z: raw.z | 0,
         sound: raw.sound || '',
         soundLoop: raw.soundLoop ? 1 : 0,
@@ -438,23 +679,18 @@
     let hit = null;
     for (const e of entitiesByDepth()) {
       if (!e || !e.active || !entShown(e) || !entIsButton(e) || !e.btnToggle) continue;
-      const sx = uiToScreenX(e.x), sy = uiToScreenY(e.y);
-      const sw = uiLenW(e.w), sh = uiLenH(e.h);
-      if (mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh) hit = e;
+      if (uiMouseIn(e)) hit = e;
     }
     if (hit) hit.btnToggled = hit.btnToggled ? 0 : 1;
   }
 
   function overUi(e) {
-    const sx = uiToScreenX(e.x), sy = uiToScreenY(e.y);
-    const sw = uiLenW(e.w), sh = uiLenH(e.h);
-    return mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh;
+    return uiMouseIn(e);
   }
 
   function setSliderFromMouse(e) {
-    const sx = uiToScreenX(e.x), sy = uiToScreenY(e.y);
-    const sw = uiLenW(e.w), sh = uiLenH(e.h);
-    const L = sliderLayout(e, sx, sy, sw, sh);
+    const q = uiScreenRect(e);
+    const L = sliderLayout(e, q.x, q.y, q.w, q.h);
     let t = (mouseX - L.tx) / Math.max(1, L.tw);
     if (t < 0) t = 0;
     if (t > 1) t = 1;
@@ -697,11 +933,10 @@
       let ms = parseInt(parts[1], 10) || 180;
       if (!turn) { e.react = 0; continue; }
       if (ms < 40) ms = 180;
-      const sx = entIsUi(e) ? uiToScreenX(e.x) : worldToScreenX(e.x);
-      const sy = entIsUi(e) ? uiToScreenY(e.y) : worldToScreenY(e.y);
-      const sw = entIsUi(e) ? uiLenW(e.w) : worldLen(e.w);
-      const sh = entIsUi(e) ? uiLenH(e.h) : worldLen(e.h);
-      const goal = hoverOver(e, sx, sy, sw, sh) ? turn : 0;
+      let over;
+      if (entIsUi(e)) over = uiMouseIn(e);
+      else over = hoverOver(e, worldToScreenX(e.x), worldToScreenY(e.y), worldLen(e.w), worldLen(e.h));
+      const goal = over ? turn : 0;
       const step = Math.min(1, Math.max(0, dt * 1000 / ms));
       e.react = (e.react || 0) + (goal - (e.react || 0)) * step;
     }
@@ -759,8 +994,11 @@
     }
     if (e.text && sw > 10 && sh > 8 && !e.rot && !ownsCaption(e)) {
       const tc = uiTextRgb(e, [240, 240, 240]);
+      let ha = uiHa(e), va = uiVa(e);
+      // like the desktop runtime: a button left at the default alignment centers its caption
+      if (entIsButton(e) && ha === 0 && va === 0 && !e.fontOx && !e.fontOy) { ha = 1; va = 1; }
       fillTextBox(e.text, sx, sy, sw, sh, textFontPx(e, sh, false), rgb(tc[0], tc[1], tc[2]),
-        uiLenW(e.fontOx || 0), uiLenH(e.fontOy || 0), uiHa(e), uiVa(e));
+        uiLenW(e.fontOx || 0), uiLenH(e.fontOy || 0), ha, va);
     }
   }
 
@@ -906,10 +1144,41 @@
     uiLayoutGameView();
     for (const e of entitiesByDepth()) {
       if (!e || !e.active || !entShown(e) || !entIsUi(e)) continue;
-      drawEntity(e,
-        uiToScreenX(e.x), uiToScreenY(e.y),
-        uiLenW(e.w), uiLenH(e.h));
+      const q = uiScreenRect(e);
+      const c = uiScreenClip(e);
+      if (c) {
+        if (c.w <= 0 || c.h <= 0 || q.x >= c.x + c.w || q.y >= c.y + c.h || q.x + q.w <= c.x || q.y + q.h <= c.y) continue;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(c.x, c.y, c.w, c.h);
+        ctx.clip();
+      }
+      drawEntity(e, q.x, q.y, q.w, q.h);
+      if (c) ctx.restore();
+      if (e.uiScroll) drawScrollbar(e, q);
     }
+  }
+
+  // A thin bar along a scroll panel's right (or bottom) edge.
+  function drawScrollbar(e, q) {
+    const [mx, my] = uiScrollLimits(e);
+    const across = e.uiLayout === 1 || (my <= 0 && mx > 0);
+    const max = across ? mx : my;
+    if (max <= 0) return;
+    const len = across ? q.w : q.h;
+    const view = across ? e.ur.w : e.ur.h;
+    const t = Math.max(4, 3 * uiScaleY);
+    const knob = Math.max(t * 4, len * view / (view + max));
+    const pos = (len - knob) * ((across ? e.scrollX : e.scrollY) / max);
+    const c = uiScreenClip(e);
+    if (c) { ctx.save(); ctx.beginPath(); ctx.rect(c.x, c.y, c.w, c.h); ctx.clip(); }
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    if (across) ctx.fillRect(q.x + 2, q.y + q.h - t - 2, q.w - 4, t);
+    else ctx.fillRect(q.x + q.w - t - 2, q.y + 2, t, q.h - 4);
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    if (across) ctx.fillRect(q.x + 2 + pos * (q.w - 4) / len, q.y + q.h - t - 2, knob * (q.w - 4) / len, t);
+    else ctx.fillRect(q.x + q.w - t - 2, q.y + 2 + pos * (q.h - 4) / len, t, knob * (q.h - 4) / len);
+    if (c) ctx.restore();
   }
 
   function drawScene() {
@@ -1237,6 +1506,15 @@
       if (ev.button !== 0) return;
       mouseDown = false;
     });
+    canvas.addEventListener('wheel', (ev) => {
+      const box = canvas.getBoundingClientRect();
+      const sx = box.width > 0 ? canvas.width / box.width : 1;
+      const sy = box.height > 0 ? canvas.height / box.height : 1;
+      const x = (ev.clientX - box.left) * sx, y = (ev.clientY - box.top) * sy;
+      if (ev.deltaY === 0 && ev.deltaX === 0) return;
+      const d = ev.deltaY !== 0 ? ev.deltaY : ev.deltaX;
+      if (uiScrollAt(x, y, d > 0 ? -1 : 1)) ev.preventDefault();
+    }, { passive: false });
     canvas.addEventListener('mouseleave', () => { mouseX = -1; mouseY = -1; mouseDown = false; });
   }
 
