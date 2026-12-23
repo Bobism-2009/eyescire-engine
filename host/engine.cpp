@@ -11564,9 +11564,21 @@ extern "C" const char* engine_open_folder_dialog(const char* title, const char* 
             dlg->SetTitle(wt.c_str());
         }
         if (initial_dir && *initial_dir) {
-            int n = MultiByteToWideChar(CP_ACP, 0, initial_dir, -1, nullptr, 0);
+            /* Start in the nearest folder that exists (an export folder is
+               only made on the first export): a missing one makes Windows
+               fall back to Documents. Backslashes only. */
+            std::string start_dir = initial_dir;
+            for (char& c : start_dir) if (c == '/') c = '\\';
+            std::error_code ec;
+            while (!start_dir.empty() && !fs::is_directory(fs::path(start_dir), ec)) {
+                size_t cut = start_dir.find_last_of('\\');
+                if (cut == std::string::npos || cut < 2) { start_dir.clear(); break; }
+                start_dir.resize(cut);
+            }
+            if (start_dir.size() == 2 && start_dir[1] == ':') start_dir += '\\';
+            int n = MultiByteToWideChar(CP_ACP, 0, start_dir.c_str(), -1, nullptr, 0);
             std::wstring wd((size_t)n, L'\0');
-            MultiByteToWideChar(CP_ACP, 0, initial_dir, -1, &wd[0], n);
+            MultiByteToWideChar(CP_ACP, 0, start_dir.c_str(), -1, &wd[0], n);
             IShellItem* start = nullptr;
             if (SUCCEEDED(SHCreateItemFromParsingName(wd.c_str(), nullptr, IID_IShellItem, (void**)&start))) {
                 dlg->SetFolder(start);

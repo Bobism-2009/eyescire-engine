@@ -1793,7 +1793,7 @@ fn welcome_recent_card(rx: int, ry: int, rw: int, rh: int, idx: int, path: strin
         let by: int = card.y + (rh - 28) / 2;
         let bx: int = card.x + rw - 16 - 76 - 8 - 96;
         if (exists == 1 && ui_pill(rect(bx, by, 96, 28), "Show folder", 0) == 1) {
-            eng_run_command("explorer \"" + path + "\"");
+            open_folder(path);
             result = -2;
         }
         if (ui_button_kind(rect(bx + 104, by, 76, 28), "Remove", "ghost") == 1) {
@@ -3481,7 +3481,7 @@ fn assets_grid_assets(b: Rect) {
         if (proj_loaded() == 1) {
             let dir: string = browse_abs("assets", browse_assets);
             eng_fs_make_dir(dir);
-            eng_run_command("explorer \"" + dir + "\"");
+            open_folder(dir);
         }
     }
     sy = sy + 32;
@@ -16214,7 +16214,7 @@ fn menu_dropdown_project(rx: int, ry: int) {
     yy = yy + 22;
     if (menu_item(rx + 2, yy, dw - 4, "Open Project Folder", "")          == 1) {
         menu_open = "";
-        eng_run_command("explorer \"" + proj_root() + "\"");
+        open_folder(proj_root());
     }
 }
 
@@ -17914,7 +17914,7 @@ fn do_export_web() {
 
     eng_log("[web] DONE -> " + proj_path_join(web_dir, "index.html"));
     eng_log("[web] Tip: run a local server in the web folder (e.g. npx serve .)");
-    if (mcp_export_pending == 0 && pref_int("export_open_folder", 1) == 1) eng_run_command("explorer \"" + web_dir + "\"");
+    if (mcp_export_pending == 0 && pref_int("export_open_folder", 1) == 1) open_folder(web_dir);
     export_dest = "";
     export_modal_done(web_dir);
     mcp_export_finish(1, "exported web build to " + web_dir);
@@ -18266,8 +18266,7 @@ fn export_modal_draw() {
         draw_text(mx + 24, my + mh - 32, shown, col_text_dim());
         eng_clear_clip();
         if (ui_button_primary(rect(mx + mw - 196, my + mh - 40, 100, 28), "Open Folder") == 1) {
-            if (is_linux_host() == 1) eng_run_command("xdg-open \"" + export_modal_dest + "\" &");
-            else                      eng_run_command("explorer \"" + export_modal_dest + "\"");
+            open_folder(export_modal_dest);
             export_modal_close();
         }
         if (ui_button(rect(mx + mw - 88, my + mh - 40, 64, 28), "Done") == 1) export_modal_close();
@@ -19207,7 +19206,7 @@ fn extdev_draw() {
         draw_text(x, y + 26, meta, col_text_dim());
         th_font(14);
         if (ui_button(rect(x + w - 140, y, 140, 32), "Open folder") == 1) {
-            eng_run_command("explorer \"" + eng_ext_folder(idx) + "\"");
+            open_folder(eng_ext_folder(idx));
         }
         y = y + 52;
         let is_cpp: int = 0;
@@ -19405,6 +19404,21 @@ fn is_linux_host(): int {
     }
     return lin;
 }
+
+/* Open a folder in the system file browser. Explorer opens Documents
+   instead when the path has forward slashes or ends in a slash, so the
+   path is turned into a plain Windows one first. */
+fn open_folder(path: string) {
+    if (path.len() == 0) return;
+    if (is_linux_host() == 1) {
+        eng_run_command("xdg-open \"" + path + "\" &");
+        return;
+    }
+    let p: string = path.replace("/", "\\");
+    while (p.len() > 3 && p.substring(p.len() - 1, 1) == "\\") p = p.substring(0, p.len() - 1);
+    eng_run_command("explorer \"" + p + "\"");
+}
+
 
 fn export_chmod_exec(path: string) {
     if (is_linux_host() == 1) eng_run_command("chmod +x \"" + path + "\"");
@@ -19710,8 +19724,7 @@ fn do_export_linux() {
 
     eng_log("[export] DONE (Linux) -> " + runtime_dst);
     if (mcp_export_pending == 0 && pref_int("export_open_folder", 1) == 1) {
-        if (is_linux_host() == 1) eng_run_command("xdg-open \"" + dist_dir + "\"");
-        else                      eng_run_command("explorer \"" + dist_dir + "\"");
+        open_folder(dist_dir);
     }
     export_dest = "";
     export_modal_done(dist_dir);
@@ -19868,7 +19881,7 @@ fn do_export() {
     if (eng_fs_exists(logo_src) == 1) eng_fs_copy_file(logo_src, proj_path_join(icons_dst, "eyescire.png"));
 
     eng_log("[export] DONE -> " + runtime_dst);
-    if (mcp_export_pending == 0 && pref_int("export_open_folder", 1) == 1) eng_run_command("explorer \"" + dist_dir + "\"");
+    if (mcp_export_pending == 0 && pref_int("export_open_folder", 1) == 1) open_folder(dist_dir);
     export_dest = "";
     export_modal_done(dist_dir);
     mcp_export_finish(1, "exported desktop build to " + runtime_dst);
@@ -20706,7 +20719,7 @@ fn settings_page_project(x: int, y: int, w: int) {
     draw_text(x, y, proj_root(), col_text_main());
     y = y + 28;
     if (ui_button(rect(x, y, 160, 28), "Open folder") == 1) {
-        eng_run_command("explorer \"" + proj_root() + "\"");
+        open_folder(proj_root());
     }
     y = y + 44;
     y = chrome_section(x, y, w, "OPENS ON LAUNCH");
