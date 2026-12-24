@@ -806,6 +806,17 @@ EYESCIRE_API int         engine_te_undo();
 EYESCIRE_API int         engine_te_redo();
 EYESCIRE_API int         engine_te_can_undo();
 EYESCIRE_API int         engine_te_can_redo();
+EYESCIRE_API void        engine_te_indent(int dir);   /* selected lines in (1) or out (-1) by 4 spaces */
+EYESCIRE_API void        engine_te_toggle_comment();
+/* Find works on the text given to find_set. find: 1 next, -1 previous, 0 from
+   the selection's start; it selects the match and goes round at the end. */
+EYESCIRE_API void        engine_te_find_set(const char* text, int match_case, int whole_word);
+EYESCIRE_API int         engine_te_find(int dir);
+EYESCIRE_API int         engine_te_find_count();
+EYESCIRE_API int         engine_te_find_index();   /* the selected match, from 1; 0 none */
+EYESCIRE_API int         engine_te_find_on_line(int line, int from);
+EYESCIRE_API int         engine_te_replace(const char* with);
+EYESCIRE_API int         engine_te_replace_all(const char* with);
 EYESCIRE_API int         engine_te_text_width(const char* s);
 EYESCIRE_API int         engine_te_col_at(int line, int px);
 EYESCIRE_API int         engine_te_scroll_y();

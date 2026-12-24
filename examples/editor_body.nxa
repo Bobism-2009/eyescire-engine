@@ -1122,6 +1122,15 @@ fn char_to_str(c: int): string {
     return "";
 }
 
+/* Ctrl+H, Ctrl+I and Ctrl+M arrive as the same characters as Backspace, Tab
+   and Enter. 1 when a typed character came from such a shortcut. */
+fn typed_by_ctrl(c: int): int {
+    if (c >= 32 || ctrl_held() == false || alt_held()) return 0;
+    if ((c == 8 || c == 13) && key_down(c)) return 0;
+    if (c == 8 || c == 9 || c == 13) return 1;
+    return 0;
+}
+
 fn ui_field(target_id: string, r: Rect, value: string): string {
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
@@ -1176,7 +1185,9 @@ fn ui_field(target_id: string, r: Rect, value: string): string {
         }
         let c: int = typed_pop();
         while (c != 0) {
-            if (c == 1) {
+            if (typed_by_ctrl(c) == 1) {
+                /* not text */
+            } else if (c == 1) {
                 edit_select_all();
             } else if (c == 3) {
                 edit_copy_range();
@@ -1701,7 +1712,7 @@ let welcome_action: string = "recent";  /* recent | new | open | about */
 let welcome_recent_scroll: int = 0;
 let welcome_search: string = "";
 
-let EYESCIRE_VERSION: string = "0.9.0";
+let EYESCIRE_VERSION: string = "0.10.0";
 
 fn welcome_bg() {
     draw_fill_rect(rect(0, 0, WIN_W, WIN_H), col_ui_bg());
@@ -11936,9 +11947,16 @@ fn draw_script_line(x_start: int, y: int, line: string, max_w: int) {
 }
 
 /* ----- text editing shared by the script view and the Extension Developer -----
-   r is the whole editor; the text starts TEXT_TOP below its top, after the
-   strip with the file name and buttons. */
-let TEXT_TOP: int = 30;
+   r is the whole editor. The strip with the file name and buttons takes
+   TEXT_STRIP of it, then comes the find bar when it is open, then the text
+   (text_top() below r's top). */
+let TEXT_STRIP: int = 30;
+let find_open: int = 0;            /* 0 closed, 1 find, 2 find and replace */
+let find_text: string = "";
+let find_with: string = "";
+let find_case: int = 0;
+let find_word: int = 0;
+let find_note: string = "";        /* "3 replaced", until the next search */
 let text_drag: int = 0;            /* 1 while the mouse is selecting */
 let text_click_n: int = 0;         /* 1 single, 2 double, 3 triple click */
 let text_click_ms: float = 0.0;
@@ -11986,7 +12004,12 @@ fn edit_redo() {
     else redo();
 }
 
-fn text_visible(r: Rect): int { return (r.h - TEXT_TOP) / SCRIPT_LINE_H; }
+fn text_top(): int {
+    if (find_open == 1) return TEXT_STRIP + 34;
+    if (find_open == 2) return TEXT_STRIP + 64;
+    return TEXT_STRIP;
+}
+fn text_visible(r: Rect): int { return (r.h - text_top()) / SCRIPT_LINE_H; }
 
 fn text_scroll_to_cursor(visible: int) {
     let cl: int = te_cursor_line();
@@ -11997,12 +12020,176 @@ fn text_scroll_to_cursor(visible: int) {
 }
 fn text_show_cursor() { text_scroll_to_cursor(text_visible(viewport_rect())); }
 
+/* ----- find and replace bar ----- */
+
+fn find_focus(id: string) {
+    edit_target = id;
+    if (id == "txt_with") edit_buf = find_with;
+    else                  edit_buf = find_text;
+    edit_select_all();
+}
+fn find_is_focused(): int {
+    if (edit_target == "txt_find" || edit_target == "txt_with") return 1;
+    return 0;
+}
+
+/* mode 1 find, 2 find and replace. Selected text on one line becomes the
+   search. */
+fn find_show(mode: int) {
+    find_open = mode;
+    find_note = "";
+    let l: int = te_cursor_line();
+    let a: int = te_sel_span(l, 0);
+    let b: int = te_sel_span(l, 1);
+    if (find_is_focused() == 0 && a >= 0 && b > a && b <= te_line(l).len()) {
+        if (l == 0 || te_sel_span(l - 1, 0) < 0) {
+            if (l + 1 >= te_line_count() || te_sel_span(l + 1, 0) < 0) find_text = te_line(l).substring(a, b - a);
+        }
+    }
+    te_find_set(find_text, find_case, find_word);
+    find_focus("txt_find");
+}
+fn find_close() {
+    find_open = 0;
+    if (find_is_focused() == 1) edit_target = "";
+}
+fn find_go(dir: int) {
+    find_note = "";
+    te_find_set(find_text, find_case, find_word);
+    if (te_find(dir) == 1) text_find_moved = 1;
+}
+let text_find_moved: int = 0;      /* scroll to the match on the next frame's input */
+
+fn find_replace_one() {
+    find_note = "";
+    te_find_set(find_text, find_case, find_word);
+    te_replace(find_with);
+    text_find_moved = 1;
+}
+fn find_replace_all() {
+    te_find_set(find_text, find_case, find_word);
+    let n: int = te_replace_all(find_with);
+    find_note = "" + n + " replaced";
+    text_find_moved = 1;
+}
+
+/* Leaving the script while typing in the bar must not keep the keyboard. */
+fn find_release() {
+    if (find_is_focused() == 0) return;
+    if (extdev_open == 1 && te_path().len() > 0) return;
+    if (text_is_target() == 0 || extbuild_open == 1 || export_open == 1) edit_target = "";
+}
+
+/* Keys that work both in the text and in the bar's fields. */
+fn text_find_keys() {
+    if (edit_target.len() > 0 && find_is_focused() == 0) return;
+    if (text_shortcut() == 1) {
+        if (key_pressed(VK_F)) {
+            typed_discard();
+            if (find_open == 2) find_show(2);
+            else                find_show(1);
+        }
+        /* Ctrl+H also types a backspace, which must not reach the text */
+        if (key_pressed(VK_H)) { typed_discard(); find_show(2); }
+    }
+    if (key_pressed(VK_F3)) {
+        if (find_text.len() == 0) find_show(1);
+        else if (shift_held())    find_go(-1);
+        else                      find_go(1);
+    }
+    if (find_open == 0) return;
+    if (key_pressed(VK_ESCAPE)) { typed_discard(); find_close(); return; }
+    if (key_pressed(VK_TAB) && find_open == 2 && find_is_focused() == 1) {
+        typed_discard();
+        if (edit_target == "txt_find") find_focus("txt_with");
+        else                           find_focus("txt_find");
+    }
+}
+
+fn find_toggle(x: int, y: int, label: string, tip: string, on: int): int {
+    let r: Rect = rect(x, y, 30, 24);
+    let kind: string = "secondary";
+    if (on == 1) kind = "primary";
+    let hit: int = ui_button_kind(r, label, kind);
+    if (mouse_hover_held(r) >= 1) tooltip_request(tip, r);
+    return hit;
+}
+
+fn find_bar_draw(r: Rect) {
+    if (find_open == 0) return;
+    let y: int = r.y + TEXT_STRIP - 4;
+    let h: int = text_top() - TEXT_STRIP + 2;
+    draw_fill_rect(rect(r.x, y, r.w, h), col_panel_dark());
+    draw_fill_rect(rect(r.x, y + h - 1, r.w, 1), col_border_soft());
+    let x: int = r.x + 12;
+    let fw: int = r.w - 354;
+    if (fw > 300) fw = 300;
+    if (fw < 80) fw = 80;
+    let yy: int = y + 5;
+    th_font(12);
+
+    /* Enter in a field searches or replaces and stays in the field */
+    let was: string = edit_target;
+    let fr: Rect = rect(x, yy, fw, 24);
+    let before: string = find_text;
+    find_text = ui_field("txt_find", fr, find_text);
+    let foc: int = 0;
+    if (edit_target == "txt_find") foc = 1;
+    ui_field_placeholder(fr, find_text, foc, "Find");
+    if (find_text != before) find_go(0);
+    if (was == "txt_find" && edit_target.len() == 0) {
+        edit_target = "txt_find";
+        if (shift_held()) find_go(-1);
+        else              find_go(1);
+    }
+    let bx: int = x + fw + 8;
+    if (find_toggle(bx, yy, "Aa", "Match case", find_case) == 1) { find_case = 1 - find_case; find_go(0); }
+    if (find_toggle(bx + 34, yy, "W", "Whole words only", find_word) == 1) { find_word = 1 - find_word; find_go(0); }
+    if (find_toggle(bx + 74, yy, "<", "Previous (Shift+F3)", 0) == 1) find_go(-1);
+    if (find_toggle(bx + 108, yy, ">", "Next (F3)", 0) == 1) find_go(1);
+    te_find_set(find_text, find_case, find_word);
+    let n: int = te_find_count();
+    let at: int = te_find_index();
+    let info: string = "";
+    if (find_note.len() > 0)       info = find_note;
+    else if (find_text.len() == 0) info = "";
+    else if (n == 0)               info = "No results";
+    else if (at > 0)               info = "" + at + " of " + n;
+    else                           info = "" + n + " found";
+    th_font(12);
+    draw_text(bx + 148, th_text_y(yy, 24), info, col_text_dim());
+    if (ui_chrome_icon(rect(r.x + r.w - 36, yy, 24, 24), "close", "Close (Esc)", "ghost") == 1) find_close();
+
+    if (find_open == 2) {
+        yy = yy + 30;
+        let wr: Rect = rect(x, yy, fw, 24);
+        was = edit_target;
+        find_with = ui_field("txt_with", wr, find_with);
+        foc = 0;
+        if (edit_target == "txt_with") foc = 1;
+        ui_field_placeholder(wr, find_with, foc, "Replace with");
+        if (was == "txt_with" && edit_target.len() == 0) {
+            edit_target = "txt_with";
+            find_replace_one();
+        }
+        if (ui_button_kind(rect(bx, yy, 64, 24), "Replace", "secondary") == 1) find_replace_one();
+        if (ui_button_kind(rect(bx + 70, yy, 84, 24), "Replace All", "secondary") == 1) find_replace_all();
+    }
+    th_font(14);
+}
+
 fn text_editor_keys(visible: int) {
     let c: int = typed_pop();
     while (c != 0) {
-        if (c == 8) te_backspace();
+        if (typed_by_ctrl(c) == 1) { }
+        else if (c == 8) te_backspace();
         else if (c == 13) te_newline();
-        else if (c == 9) te_insert_text("    ");
+        else if (c == 9) {
+            if (shift_held() == false) {
+                if (te_has_sel() == 1) te_indent(1);
+                else                   te_insert_text("    ");
+            }
+        }
         else if (c >= 32 && c < 127) te_insert_char(c);
         c = typed_pop();
     }
@@ -12031,7 +12218,9 @@ fn text_editor_keys(visible: int) {
         if (key_pressed(VK_C)) text_copy();
         if (key_pressed(VK_X)) text_cut();
         if (key_pressed(VK_V)) te_paste();
+        if (key_pressed(VK_SLASH)) te_toggle_comment();
     }
+    if (key_pressed(VK_TAB) && shift_held() && ctrl_held() == false) te_indent(-1);
 }
 
 /* Click puts the cursor, Shift+click and dragging select, double-click takes
@@ -12039,10 +12228,10 @@ fn text_editor_keys(visible: int) {
 fn text_editor_mouse(r: Rect) {
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
-    let top: int = r.y + TEXT_TOP;
+    let top: int = r.y + text_top();
     let press: int = 0;
     if (point_in_rect(mx, my, r) && mouse_pressed(MOUSE_LEFT)) {
-        edit_target = "";
+        if (my >= top || my < r.y + TEXT_STRIP) edit_target = "";   /* the find bar keeps its focus */
         if (my >= top) press = 1;
     }
     if (mouse_down(MOUSE_LEFT) == false && press == 0) text_drag = 0;
@@ -12088,11 +12277,16 @@ fn text_editor_input(r: Rect) {
     let was_line: int = te_cursor_line();
     let was_col: int = te_cursor_col();
 
+    text_find_keys();
     if (edit_target.len() == 0) text_editor_keys(visible);
     text_editor_mouse(r);
 
-    /* follow the cursor only when it moved this frame */
-    if (te_cursor_line() != was_line || te_cursor_col() != was_col) text_scroll_to_cursor(visible);
+    /* follow the cursor only when it moved (a match found while drawing the
+       bar counts too) */
+    if (te_cursor_line() != was_line || te_cursor_col() != was_col || text_find_moved == 1) {
+        text_scroll_to_cursor(text_visible(r));
+        text_find_moved = 0;
+    }
 
     /* the wheel comes after that so it is not undone */
     if (point_in_rect(eng_mouse_x(), eng_mouse_y(), r)) {
@@ -12110,9 +12304,10 @@ fn text_editor_input(r: Rect) {
 
 fn text_editor_draw(r: Rect) {
     if (te_line_count() == 0) return;
+    find_bar_draw(r);
 
-    let body_y: int = r.y + TEXT_TOP;
-    let body_h: int = r.h - TEXT_TOP;
+    let body_y: int = r.y + text_top();
+    let body_h: int = r.h - text_top();
     eng_set_clip(r.x, body_y, r.w, body_h);
 
     th_font_mono(13);
@@ -12138,6 +12333,15 @@ fn text_editor_draw(r: Rect) {
     let yy: int = body_y + 2;
     while (i < total && i - sy < visible) {
         let line_text: string = te_line(i);
+        if (find_open > 0 && find_text.len() > 0) {
+            let hit: int = te_find_on_line(i, 0);
+            while (hit >= 0) {
+                let hx: int = te_text_width(line_text.substring(0, hit));
+                let hw: int = te_text_width(line_text.substring(hit, find_text.len()));
+                if (hw > 0) eng_fill_rect(r.x + SCRIPT_GUTTER + hx, yy - 1, hw, SCRIPT_LINE_H - 2, 86, 70, 34);
+                hit = te_find_on_line(i, hit + find_text.len());
+            }
+        }
         let a: int = te_sel_span(i, 0);
         if (a >= 0) {
             let b: int = te_sel_span(i, 1);
@@ -18503,7 +18707,7 @@ fn menu_dropdown_file(rx: int, ry: int) {
 
 fn menu_dropdown_edit_text(rx: int, ry: int) {
     let dw: int = 200;
-    let dh: int = 8 + 22 * 6 + 8;              /* 6 items, 1 separator */
+    let dh: int = 8 + 22 * 11 + 8 * 3;         /* 11 items, 3 separators */
     chrome_popup(rect(rx, ry, dw, dh));
     let yy: int = ry + 4;
     if (menu_item(rx + 2, yy, dw - 4, "Undo", "Ctrl+Z") == 1) { menu_open = ""; edit_undo(); }
@@ -18518,6 +18722,18 @@ fn menu_dropdown_edit_text(rx: int, ry: int) {
     if (menu_item(rx + 2, yy, dw - 4, "Paste", "Ctrl+V") == 1) { menu_open = ""; te_paste(); text_show_cursor(); }
     yy = yy + 22;
     if (menu_item(rx + 2, yy, dw - 4, "Select All", "Ctrl+A") == 1) { menu_open = ""; te_select_all(); }
+    yy = yy + 22;
+    menu_separator(rx, yy + 4, dw); yy = yy + 8;
+    if (menu_item(rx + 2, yy, dw - 4, "Find", "Ctrl+F") == 1) { menu_open = ""; find_show(1); }
+    yy = yy + 22;
+    if (menu_item(rx + 2, yy, dw - 4, "Replace", "Ctrl+H") == 1) { menu_open = ""; find_show(2); }
+    yy = yy + 22;
+    menu_separator(rx, yy + 4, dw); yy = yy + 8;
+    if (menu_item(rx + 2, yy, dw - 4, "Indent", "Tab") == 1) { menu_open = ""; te_indent(1); }
+    yy = yy + 22;
+    if (menu_item(rx + 2, yy, dw - 4, "Unindent", "Shift+Tab") == 1) { menu_open = ""; te_indent(-1); }
+    yy = yy + 22;
+    if (menu_item(rx + 2, yy, dw - 4, "Comment", "Ctrl+/") == 1) { menu_open = ""; te_toggle_comment(); }
 }
 
 fn menu_dropdown_edit(rx: int, ry: int) {
@@ -22786,8 +23002,9 @@ fn toolbar_draw() {
 // =============================================================================
 
 fn edit_hotkeys() {
+    find_release();
     if (extdev_open == 1) {
-        if (edit_target.len() == 0 && key_pressed(VK_ESCAPE)) extdev_close();
+        if (edit_target.len() == 0 && (find_open == 0 || te_path().len() == 0) && key_pressed(VK_ESCAPE)) extdev_close();
         return;
     }
     if (extbuild_open == 1) {
@@ -24541,6 +24758,11 @@ fn typed_keep_for_script(): int {
     if (app_state != "edit" && app_state != "play") return 0;
     if (compile_active == 1) return 0;
     if (ext_rebuild_active == 1) return 0;
+    if (extdev_open == 1) {
+        /* the code view of an extension types the same way */
+        if (extdev_view == 1 && te_path().len() > 0 && edit_target.len() == 0) return 1;
+        return 0;
+    }
     if (viewport_mode != "script") return 0;
     if (bp_is_open() == 1) return 0;
     if (edit_target.len() > 0) return 0;

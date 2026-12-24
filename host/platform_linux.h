@@ -102,7 +102,9 @@ inline int keysym_to_vk(KeySym ks) {
     if (ks >= XK_F1 && ks <= XK_F12) return 0x70 + (int)(ks - XK_F1);
     switch (ks) {
         case XK_BackSpace: return 0x08;
-        case XK_Tab:       return 0x09;
+        case XK_Tab:
+        case XK_ISO_Left_Tab: return 0x09;   /* Shift+Tab */
+        case XK_slash:     return 0xBF;
         case XK_Return:    return 0x0D;
         case XK_Shift_L:
         case XK_Shift_R:   return 0x10;

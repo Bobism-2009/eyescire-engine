@@ -79,6 +79,7 @@ let VK_PLUS:   int = 187;
 let VK_COMMA:  int = 188;
 let VK_MINUS:  int = 189;
 let VK_PERIOD: int = 190;
+let VK_SLASH:  int = 191;
 
 let MOUSE_LEFT:   int = 0;
 let MOUSE_RIGHT:  int = 1;

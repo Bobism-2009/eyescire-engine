@@ -26,6 +26,9 @@ struct TeStep {
     bool sel = false;
     int kind = TE_OTHER;
     uint64_t id = 0;
+    bool keep = false;            /* redo puts the cursor and selection here */
+    TePos to, toAnchor;           /* instead of after the added text */
+    bool toSel = false;
 };
 
 static std::deque<TeStep> g_teUndo;
@@ -38,6 +41,7 @@ static uint64_t g_teSaved = 0;    /* the state last saved or loaded */
 static bool g_teMerge = false;    /* the next key may join the last step */
 static bool g_teSel = false;
 static TePos g_teAnchor;
+static uint64_t g_teRev = 1;      /* goes up with every change to the lines */
 static int g_teWantCol = -1;      /* column to return to while moving up and down */
 
 static bool te_is_cont(char c) { return ((unsigned char)c & 0xC0) == 0x80; }
@@ -114,6 +118,7 @@ static TePos te_end_of(TePos p, const std::string& text) {
 }
 
 static void te_splice(TePos a, TePos b, const std::string& text) {
+    ++g_teRev;
     std::string tail = g.teLines[b.line].substr(b.col);
     std::vector<std::string> add;
     size_t from = 0;
@@ -138,6 +143,7 @@ static void te_dirty_update() { g.teDirty = te_state() != g_teSaved; }
 static void te_mark_saved() { g_teSaved = te_state(); g_teMerge = false; g.teDirty = false; }
 
 static void te_history_reset() {
+    ++g_teRev;
     g_teUndo.clear();
     g_teRedo.clear();
     g_teUndoBytes = 0;
@@ -206,6 +212,58 @@ static void te_replace_sel(const std::string& text, int kind) {
     TePos a, b;
     if (!te_sel_range(a, b)) a = b = te_cursor();
     te_edit(a, b, text, kind);
+}
+
+/* Replaces whole lines as one step, then puts the cursor and selection where
+   they belong in the new text (undo and redo do too). */
+static void te_edit_lines(int l0, int l1, const std::string& text, TePos cursor, TePos anchor, bool sel) {
+    TePos a{ l0, 0 }, b{ l1, (int)g.teLines[l1].size() };
+    if (te_text(a, b) == text) return;
+    te_edit(a, b, text, TE_OTHER);
+    TeStep& s = g_teUndo.back();
+    s.keep = true;
+    s.to = te_clamp(cursor);
+    s.toAnchor = te_clamp(anchor);
+    s.toSel = sel;
+    te_put_cursor(s.to);
+    g_teAnchor = s.toAnchor;
+    g_teSel = sel;
+}
+
+/* The lines the selection touches (or the cursor's). A selection that ends
+   at the very start of a line leaves that line out. */
+static void te_sel_lines(int& l0, int& l1) {
+    TePos a, b;
+    if (!te_sel_range(a, b)) a = b = te_cursor();
+    l0 = a.line;
+    l1 = b.line > a.line && b.col == 0 ? b.line - 1 : b.line;
+}
+
+struct TeLineFix { int at = 0, cut = 0; std::string add; };   /* at a column: drop cut bytes, put add */
+
+static void te_fix_lines(int l0, const std::vector<TeLineFix>& fix) {
+    TePos p[2] = { te_cursor(), g_teAnchor };
+    bool sel = engine_te_has_sel() != 0;
+    std::string text;
+    for (size_t i = 0; i < fix.size(); ++i) {
+        std::string s = g.teLines[l0 + i];
+        s.replace(fix[i].at, fix[i].cut, fix[i].add);
+        if (i) text += '\n';
+        text += s;
+    }
+    for (TePos& q : p) {
+        if (q.line < l0 || q.line >= l0 + (int)fix.size()) continue;
+        const TeLineFix& f = fix[q.line - l0];
+        if (q.col < f.at || (sel && q.col == 0)) continue;   /* a selection from the line's start keeps it */
+        q.col = std::max(f.at, q.col - f.cut) + (int)f.add.size();
+    }
+    te_edit_lines(l0, l0 + (int)fix.size() - 1, text, p[0], p[1], sel);
+}
+
+static int te_lead(const std::string& s) {   /* leading spaces */
+    int n = 0;
+    while (n < (int)s.size() && (s[n] == ' ' || s[n] == '\t')) ++n;
+    return n;
 }
 
 static void te_moved() { g_teMerge = false; g_teWantCol = -1; }
@@ -562,13 +620,181 @@ extern "C" int engine_te_redo() {
     TeStep s = std::move(g_teRedo.back());
     g_teRedo.pop_back();
     te_splice(s.at, te_end_of(s.at, s.removed), s.added);
-    te_put_cursor(te_end_of(s.at, s.added));
+    te_put_cursor(s.keep ? s.to : te_end_of(s.at, s.added));
     te_moved();
-    g_teSel = false;
+    g_teSel = s.keep && s.toSel;
+    if (g_teSel) g_teAnchor = s.toAnchor;
     g_teUndoBytes += s.removed.size() + s.added.size();
     g_teUndo.push_back(std::move(s));
     te_dirty_update();
     return 1;
+}
+
+/* ---- indent and comment ---- */
+
+/* 1 moves the selected lines (or the cursor's line) in by 4 spaces, -1 back out. */
+extern "C" void engine_te_indent(int dir) {
+    te_clamp_cursor();
+    int l0, l1;
+    te_sel_lines(l0, l1);
+    std::vector<TeLineFix> fix;
+    for (int i = l0; i <= l1; ++i) {
+        const std::string& s = g.teLines[i];
+        TeLineFix f;
+        if (dir > 0) {
+            if (!s.empty() || l0 == l1) f.add = "    ";
+        } else if (!s.empty() && s[0] == '\t') {
+            f.cut = 1;
+        } else {
+            while (f.cut < 4 && f.cut < (int)s.size() && s[f.cut] == ' ') ++f.cut;
+        }
+        fix.push_back(f);
+    }
+    te_fix_lines(l0, fix);
+}
+
+/* Turns the selected lines (or the cursor's line) into // comments, or back
+   when all of them already are. */
+extern "C" void engine_te_toggle_comment() {
+    te_clamp_cursor();
+    int l0, l1;
+    te_sel_lines(l0, l1);
+    bool all = true, any = false;
+    int col = 1 << 30;
+    for (int i = l0; i <= l1; ++i) {
+        const std::string& s = g.teLines[i];
+        int n = te_lead(s);
+        if (n == (int)s.size()) continue;
+        any = true;
+        col = std::min(col, n);
+        if (s.compare(n, 2, "//") != 0) all = false;
+    }
+    std::vector<TeLineFix> fix;
+    for (int i = l0; i <= l1; ++i) {
+        const std::string& s = g.teLines[i];
+        int n = te_lead(s);
+        TeLineFix f;
+        if (!any) {                          /* only empty lines: start a comment on a single one */
+            f.at = n;
+            if (l0 == l1) f.add = "// ";
+        } else if (n < (int)s.size()) {
+            f.at = all ? n : col;
+            if (all) f.cut = s.compare(n, 3, "// ") == 0 ? 3 : 2;
+            else f.add = "// ";
+        }
+        fix.push_back(f);
+    }
+    te_fix_lines(l0, fix);
+}
+
+/* ---- find and replace ---- */
+
+namespace {
+static std::string g_teFind;
+static bool g_teFindCase = false, g_teFindWord = false;
+static std::vector<TePos> g_teHits;   /* every match, in order */
+static uint64_t g_teHitsRev = 0;      /* the text they belong to; 0 = look again */
+
+static bool te_same(char a, char b) {
+    if (a == b) return true;
+    return !g_teFindCase && (unsigned char)a < 128 && (unsigned char)b < 128 && tolower(a) == tolower(b);
+}
+static const std::vector<TePos>& te_hits() {
+    if (g_teHitsRev == g_teRev) return g_teHits;
+    g_teHitsRev = g_teRev;
+    g_teHits.clear();
+    int n = (int)g_teFind.size();
+    if (!n) return g_teHits;
+    for (int l = 0; l < (int)g.teLines.size(); ++l) {
+        const std::string& s = g.teLines[l];
+        for (int i = 0; i + n <= (int)s.size();) {
+            int k = 0;
+            while (k < n && te_same(s[i + k], g_teFind[k])) ++k;
+            bool hit = k == n;
+            if (hit && g_teFindWord) {
+                if (i > 0 && te_class(s[i - 1]) == 1 && te_class(s[i]) == 1) hit = false;
+                if (i + n < (int)s.size() && te_class(s[i + n]) == 1 && te_class(s[i + n - 1]) == 1) hit = false;
+            }
+            if (hit) g_teHits.push_back({ l, i });
+            i += hit ? n : 1;
+        }
+    }
+    return g_teHits;
+}
+/* The match that is selected right now, or -1. */
+static int te_hit_selected() {
+    TePos a, b;
+    if (!te_sel_range(a, b) || a.line != b.line || b.col - a.col != (int)g_teFind.size()) return -1;
+    const auto& h = te_hits();
+    auto it = std::lower_bound(h.begin(), h.end(), a);
+    return it != h.end() && *it == a ? (int)(it - h.begin()) : -1;
+}
+} // namespace
+
+extern "C" void engine_te_find_set(const char* text, int match_case, int whole_word) {
+    std::string t = text ? text : "";
+    if (t == g_teFind && g_teFindCase == (match_case != 0) && g_teFindWord == (whole_word != 0)) return;
+    g_teFind = t;
+    g_teFindCase = match_case != 0;
+    g_teFindWord = whole_word != 0;
+    g_teHitsRev = 0;
+}
+extern "C" int engine_te_find_count() { return (int)te_hits().size(); }
+/* Which match is selected, counting from 1; 0 when none is. */
+extern "C" int engine_te_find_index() { return te_hit_selected() + 1; }
+/* Selects the next match (1), the previous one (-1) or the first one from the
+   selection's start on (0). Goes round at the end. 0 when there is none. */
+extern "C" int engine_te_find(int dir) {
+    const auto& h = te_hits();
+    if (h.empty()) return 0;
+    TePos a, b;
+    if (!te_sel_range(a, b)) a = b = te_cursor();
+    int i;
+    if (dir < 0) i = (int)(std::lower_bound(h.begin(), h.end(), a) - h.begin()) - 1;
+    else i = (int)(std::lower_bound(h.begin(), h.end(), dir ? b : a) - h.begin());
+    if (i < 0) i = (int)h.size() - 1;
+    if (i >= (int)h.size()) i = 0;
+    g_teAnchor = h[i];
+    g_teSel = true;
+    te_put_cursor({ h[i].line, h[i].col + (int)g_teFind.size() });
+    te_moved();
+    return 1;
+}
+/* For drawing: where the first match at or after a column of a line starts, or -1. */
+extern "C" int engine_te_find_on_line(int line, int from) {
+    const auto& h = te_hits();
+    auto it = std::lower_bound(h.begin(), h.end(), TePos{ line, from });
+    return it != h.end() && it->line == line ? it->col : -1;
+}
+/* Replaces the selected match and goes to the next one; with none selected it
+   only goes there. 1 when something was replaced. */
+extern "C" int engine_te_replace(const char* with) {
+    bool had = te_hit_selected() >= 0;
+    if (had) engine_te_insert_text(with ? with : "");
+    engine_te_find(1);
+    return had ? 1 : 0;
+}
+/* Replaces every match as one undo step. Returns how many. */
+extern "C" int engine_te_replace_all(const char* with) {
+    std::vector<TePos> h = te_hits();
+    if (h.empty()) return 0;
+    std::string w = with ? with : "", text;
+    int l0 = h.front().line, l1 = h.back().line, n = (int)g_teFind.size();
+    size_t k = 0;
+    for (int l = l0; l <= l1; ++l) {
+        const std::string& s = g.teLines[l];
+        int at = 0;
+        if (l > l0) text += '\n';
+        for (; k < h.size() && h[k].line == l; ++k) {
+            text.append(s, at, h[k].col - at);
+            text += w;
+            at = h[k].col + n;
+        }
+        text.append(s, at, std::string::npos);
+    }
+    TePos p = te_cursor();
+    te_edit_lines(l0, l1, text, p, p, false);
+    return (int)h.size();
 }
 
 /* ---- drawing and mouse ---- */

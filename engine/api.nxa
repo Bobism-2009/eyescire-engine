@@ -876,6 +876,15 @@ extern "C" int         engine_te_can_undo();
 extern "C" int         engine_te_can_redo();
 extern "C" int         engine_te_col_at(int, int);
 extern "C" int         engine_te_text_width(const char*);
+extern "C" void        engine_te_indent(int);
+extern "C" void        engine_te_toggle_comment();
+extern "C" void        engine_te_find_set(const char*, int, int);
+extern "C" int         engine_te_find(int);
+extern "C" int         engine_te_find_count();
+extern "C" int         engine_te_find_index();
+extern "C" int         engine_te_find_on_line(int, int);
+extern "C" int         engine_te_replace(const char*);
+extern "C" int         engine_te_replace_all(const char*);
 extern "C" int         engine_te_scroll_y();
 extern "C" void        engine_te_set_scroll_y(int);
 
@@ -3305,6 +3314,15 @@ fn te_redo(): int { let r: int = 0; inline_cpp! { r = engine_te_redo(); } return
 fn te_can_undo(): int { let r: int = 0; inline_cpp! { r = engine_te_can_undo(); } return r; }
 fn te_can_redo(): int { let r: int = 0; inline_cpp! { r = engine_te_can_redo(); } return r; }
 fn te_col_at(a: int, b: int): int { let r: int = 0; inline_cpp! { r = engine_te_col_at(a, b); } return r; }
+fn te_indent(dir: int) { inline_cpp! { engine_te_indent(dir); } }
+fn te_toggle_comment() { inline_cpp! { engine_te_toggle_comment(); } }
+fn te_find_set(text: string, match_case: int, whole_word: int) { inline_cpp! { engine_te_find_set(text.c_str(), match_case, whole_word); } }
+fn te_find(dir: int): int { let r: int = 0; inline_cpp! { r = engine_te_find(dir); } return r; }
+fn te_find_count(): int { let r: int = 0; inline_cpp! { r = engine_te_find_count(); } return r; }
+fn te_find_index(): int { let r: int = 0; inline_cpp! { r = engine_te_find_index(); } return r; }
+fn te_find_on_line(line: int, from: int): int { let r: int = 0; inline_cpp! { r = engine_te_find_on_line(line, from); } return r; }
+fn te_replace(with: string): int { let r: int = 0; inline_cpp! { r = engine_te_replace(with.c_str()); } return r; }
+fn te_replace_all(with: string): int { let r: int = 0; inline_cpp! { r = engine_te_replace_all(with.c_str()); } return r; }
 fn te_text_width(s: string): int { let r: int = 0; inline_cpp! { r = engine_te_text_width(s.c_str()); } return r; }
 fn te_scroll_y(): int { let r: int = 0; inline_cpp! { r = engine_te_scroll_y(); } return r; }
 fn te_set_scroll_y(v: int) { inline_cpp! { engine_te_set_scroll_y(v); } }
