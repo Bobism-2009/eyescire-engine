@@ -1536,8 +1536,7 @@ bool read_links_into(Rdr& r, std::vector<BpNode>& nodes, std::vector<BpLink>& li
 bool save_doc(BpDoc& d) {
     if (d.path.empty()) return 0;
     flush_active(d);
-    std::ofstream o(d.path, std::ios::binary | std::ios::trunc);
-    if (!o) return 0;
+    std::ostringstream o;
     o.write("EBP1", 4);
     w_u32(o, 1);
     w_i32(o, d.event.pan_x);
@@ -1561,7 +1560,7 @@ bool save_doc(BpDoc& d) {
         w_f32(o, v.num);
         w_str(o, v.text);
     }
-    if (!o) return 0;
+    if (!write_file_safe(d.path, o.str())) return 0;
     d.dirty = false;
     return 1;
 }
@@ -3057,14 +3056,11 @@ int translate_doc(const BpDoc& d, bool force = false) {
         return 0;
     }
     if (old == fresh) return 1;
-    std::ofstream o(nxa, std::ios::binary | std::ios::trunc);
-    if (!o) {
+    if (!write_file_safe(nxa, fresh)) {
         std::string msg = "[blueprint] could not write " + nxa;
         engine_log(msg.c_str());
         return 0;
     }
-    o << fresh;
-    if (!o) return 0;
     std::string msg = "[blueprint] wrote " + file_name_of(nxa);
     engine_log(msg.c_str());
     return 1;

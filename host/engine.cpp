@@ -3624,8 +3624,10 @@ static void gi_load_sidecar(const std::string& scenePath) {
 /* Replaces a file without ever leaving a half-written one behind. The data
    goes to "<path>.tmp" and is forced to disk; only a complete file is then
    swapped in with one rename. If anything fails (or the PC dies midway) the
-   old file is still there, untouched. Failures are logged; returns false. */
-static bool write_file_safe(const std::string& path, const std::string& data) {
+   old file is still there, untouched. Failures are logged; returns false.
+   durable false skips forcing it to disk: for settings that save on every
+   step of a slider drag. A crash still can't harm those, only a power cut. */
+static bool write_file_safe(const std::string& path, const std::string& data, bool durable = true) {
     std::error_code ec;
     fs::path dst(path);
     if (fs::is_symlink(dst, ec)) {   /* keep the link, replace what it points to */
@@ -3648,16 +3650,17 @@ static bool write_file_safe(const std::string& path, const std::string& data) {
         ok = WriteFile(h, data.data() + at, n, &put, nullptr) && put > 0;
         at += put;
     }
-    if (ok) ok = FlushFileBuffers(h) != 0;
+    if (ok && durable) ok = FlushFileBuffers(h) != 0;
     if (!ok) why = std::system_category().message((int)GetLastError());
     CloseHandle(h);
     if (ok) {
         /* a virus scanner, backup or sync tool can hold the file for a moment */
+        DWORD how = MOVEFILE_REPLACE_EXISTING | (durable ? MOVEFILE_WRITE_THROUGH : 0);
         for (int attempt = 0;; ++attempt) {
-            if (MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+            if (MoveFileExW(tmp.c_str(), dst.c_str(), how)) return true;
             DWORD err = GetLastError();
             why = std::system_category().message((int)err);
-            if (attempt >= 9 || (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION)) break;
+            if (attempt >= (durable ? 9 : 2) || (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION)) break;
             Sleep(20);
         }
     }
@@ -3677,7 +3680,7 @@ static bool write_file_safe(const std::string& path, const std::string& data) {
         ok = put > 0;
         if (ok) at += (size_t)put;
     }
-    if (ok) ok = ::fsync(fd) == 0;
+    if (ok && durable) ok = ::fsync(fd) == 0;
     if (!ok) why = std::strerror(errno);
     if (::close(fd) != 0 && ok) { ok = false; why = std::strerror(errno); }
     if (ok) {
@@ -6590,12 +6593,12 @@ extern "C" int engine_te_load(const char* path) {
 
 extern "C" int engine_te_save() {
     if (g.tePath.empty()) return 0;
-    std::ofstream f(g.tePath, std::ios::binary);
-    if (!f) return 0;
+    std::ostringstream f;
     for (size_t i = 0; i < g.teLines.size(); ++i) {
         f << g.teLines[i];
         if (i + 1 < g.teLines.size()) f << "\n";
     }
+    if (!write_file_safe(g.tePath, f.str())) return 0;
     g.teDirty = false;
     return 1;
 }
@@ -9346,8 +9349,7 @@ extern "C" void engine_settings_save(int res, int fullscreen, int music, int sfx
     g.settingsUiScale = uiscale;
 
     std::string path = settings_file_path();
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return;
+    std::ostringstream f;
     f << "res=" << res << "\n"
       << "fullscreen=" << fullscreen << "\n"
       << "music=" << music << "\n"
@@ -9355,6 +9357,7 @@ extern "C" void engine_settings_save(int res, int fullscreen, int music, int sfx
       << "parallax=" << parallax << "\n"
       << "autosave=" << autosave << "\n"
       << "uiscale=" << uiscale << "\n";
+    write_file_safe(path, f.str(), false);
 }
 
 extern "C" int engine_settings_res() { return g.settingsRes; }
@@ -10306,12 +10309,12 @@ static void ext_load_cfg_into(std::unordered_map<std::string, std::pair<int, int
 
 extern "C" void engine_ext_save_cfg() {
     if (!g.projLoaded) return;
-    std::ofstream f(ext_join(g.projRoot, "extensions.cfg"), std::ios::binary | std::ios::trunc);
-    if (!f) return;
+    std::ostringstream f;
     f << "# Eyescire extensions.cfg — EXT <id> <enabled 0/1> <full 0/1>\n";
     for (const auto& e : g.exts) {
         f << "EXT " << e.id << " " << (e.enabled ? 1 : 0) << " " << (e.full ? 1 : 0) << "\n";
     }
+    write_file_safe(ext_join(g.projRoot, "extensions.cfg"), f.str());
 }
 
 extern "C" void engine_ext_rescan() {
@@ -10574,13 +10577,11 @@ extern "C" int engine_ext_create(const char* id_in, const char* name_in, const c
         std::unordered_map<std::string, std::pair<int, int>> cfg;
         ext_load_cfg_into(cfg);
         cfg[id] = { 1, full_permission ? 1 : 0 };
-        std::ofstream f(ext_join(g.projRoot, "extensions.cfg"), std::ios::binary | std::ios::trunc);
-        if (f) {
-            f << "# Eyescire extensions.cfg - EXT <id> <enabled 0/1> <full 0/1>\n";
-            for (const auto& kv : cfg) {
-                f << "EXT " << kv.first << " " << kv.second.first << " " << kv.second.second << "\n";
-            }
-        }
+        std::ostringstream f;
+        f << "# Eyescire extensions.cfg - EXT <id> <enabled 0/1> <full 0/1>\n";
+        for (const auto& kv : cfg)
+            f << "EXT " << kv.first << " " << kv.second.first << " " << kv.second.second << "\n";
+        write_file_safe(ext_join(g.projRoot, "extensions.cfg"), f.str());
     }
 
     engine_ext_rescan();
@@ -11023,8 +11024,7 @@ static void pref_apply_key(const std::string& key, int v) {
 
 static void pref_write() {
     if (!g.projLoaded) return;
-    std::ofstream f(proj_join(g.projRoot, "editor.cfg"), std::ios::binary);
-    if (!f) return;
+    std::ostringstream f;
     f << "EYESCIRE_EDITOR 1\n";
     for (int i = 0; i < kPrefCount; ++i) {
         int v = kPrefDef[i];
@@ -11032,6 +11032,7 @@ static void pref_write() {
         if (it != g.prefs.end()) v = it->second;
         f << kPrefKey[i] << "=" << v << "\n";
     }
+    write_file_safe(proj_join(g.projRoot, "editor.cfg"), f.str(), false);
 }
 
 static void pref_load_file(const std::string& path) {
@@ -11272,8 +11273,7 @@ static std::string splash_fmt_ms(int ms) {
 }
 static void splash_save() {
     if (!g.projLoaded) return;
-    std::ofstream f(proj_join(g.projRoot, "splash.cfg"), std::ios::binary);
-    if (!f) return;
+    std::ostringstream f;
     f << "EYESCIRE_SPLASH 1\n";
     f << "brand=" << (g_splashBrand ? 1 : 0) << "\n";
     f << "keys=" << (g_splashKeys ? 1 : 0) << "\n";
@@ -11282,6 +11282,7 @@ static void splash_save() {
         for (char& c : image) if (c == '|' || c == '\n' || c == '\r') c = '_';
         f << "screen " << image << "|" << s.hold << "|" << s.fade << "\n";
     }
+    write_file_safe(proj_join(g.projRoot, "splash.cfg"), f.str(), false);
 }
 static void splash_reset() {
     g_splashBrand = 1;
@@ -11631,13 +11632,13 @@ extern "C" int engine_splash_run() {
 
 extern "C" void engine_project_save_manifest() {
     if (!g.projLoaded) return;
-    std::ofstream f(g.projManifest, std::ios::binary);
-    if (!f) return;
+    std::ostringstream f;
     f << "EYESCIRE_PROJECT 1\n";
     f << "NAME " << g.projName << "\n";
     if (!g.projStart.empty()) f << "START " << g.projStart << "\n";
     for (auto& s : g.projScenes)  f << "SCENE " << s << "\n";
     for (auto& p : g.projPrefabs) f << "PREFAB " << p << "\n";
+    write_file_safe(g.projManifest, f.str());
 }
 
 static void proj_write_template_topdown(const std::string& root) {
@@ -11953,8 +11954,7 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
     std::string dir = proj_join(g.projRoot, "prefabs");
     std::string full = proj_join(dir, fname);
     fs::create_directories(fs::path(full).parent_path());
-    std::ofstream f(full, std::ios::binary);
-    if (!f) return 0;
+    std::ostringstream f;
     const Entity& e = g.entities[slot];
     f << "EYESCIRE_PREFAB 2\n";
     f << "PREFAB " << pipe_esc(e.kind) << "|" << pipe_esc(e.name) << "|"
@@ -11970,6 +11970,7 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
       << e.animFps << "|" << (e.animLoop ? 1 : 0) << "|"
       << e.animCols << "|" << e.animRows << "|" << pipe_esc(e.animFrames) << "|"
       << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "\n";
+    if (!write_file_safe(full, f.str())) return 0;
 
     auto it = std::find(g.projPrefabs.begin(), g.projPrefabs.end(), fname);
     if (it == g.projPrefabs.end()) {
@@ -12804,9 +12805,9 @@ extern "C" void engine_project_recent_load() {
 }
 extern "C" void engine_project_recent_save() {
     if (g.projRecentFile.empty()) return;
-    std::ofstream f(g.projRecentFile, std::ios::binary);
-    if (!f) return;
+    std::ostringstream f;
     for (auto& p : g.projRecent) f << p << "\n";
+    write_file_safe(g.projRecentFile, f.str(), false);
 }
 extern "C" void engine_project_recent_push(const char* path) {
     if (!path) return;
@@ -13789,15 +13790,14 @@ extern "C" void engine_tilemap_draw(int fill_sky) {
 
 extern "C" int engine_tilemap_save(const char* path) {
     if (!path || g_tiles.w <= 0) return 0;
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return 0;
+    std::ostringstream f;
     f << "EYESCIRE_TILEMAP 1\n";
     f << "SIZE " << g_tiles.w << " " << g_tiles.h << " " << g_tiles.tile << "\n";
     f << "SKY " << g_tiles.skyR << " " << g_tiles.skyG << " " << g_tiles.skyB << "\n";
     f << "DATA\n";
     f.write(reinterpret_cast<const char*>(g_tiles.cells.data()),
             (std::streamsize)g_tiles.cells.size());
-    return f.good() ? 1 : 0;
+    return write_file_safe(path, f.str()) ? 1 : 0;
 }
 
 extern "C" int engine_tilemap_load(const char* path) {

@@ -1084,6 +1084,28 @@ TOOLS: List[Dict[str, Any]] = [
 ]
 
 
+def _write_text_safe(p: pathlib.Path, text: str) -> None:
+    """Write a temp file, then swap it in, so a failure keeps the old file."""
+    p = p.resolve()
+    tmp = p.with_name(p.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        for attempt in range(10):
+            try:
+                os.replace(tmp, p)
+                return
+            except PermissionError:  # a scanner or sync tool can hold it briefly
+                if attempt == 9:
+                    raise
+                time.sleep(0.02)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _resolve_script_path(script_name: str) -> Optional[pathlib.Path]:
     st = engine_rpc({"cmd": "get_state"})
     if not st.get("ok") or not st.get("project_root"):
@@ -1234,7 +1256,7 @@ def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if not p:
             return {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": "No project open or invalid script path"})}], "isError": True}
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(args.get("content", ""), encoding="utf-8")
+        _write_text_safe(p, args.get("content", ""))
         out: Dict[str, Any] = {"ok": True, "path": str(p)}
         if args.get("check", True):
             out["compile"] = check_script_file(p)

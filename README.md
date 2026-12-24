@@ -5,7 +5,7 @@ in [Nexa](https://github.com/bobism-2009/Nexa-Lang) on top of a native C++
 engine. You build scenes in the editor, write game logic as Nexa scripts or
 visual blueprints, press Play, and export to Windows, Linux or the web.
 
-Current version: **0.8.1** (`installer/VERSION`).
+Current version: **0.8.2** (`installer/VERSION`).
 
 ## How it fits together
 
@@ -224,6 +224,9 @@ Older versions still load.
 - **Undo:** Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) cover objects and the scene
   settings (sky, clouds, weather, fog, wind, shadows, gravity, day and
   night). A slider drag or a typed value is one step.
+- **Safe saving:** scenes, scripts, blueprints, prefabs and project files are
+  written to a temporary file and swapped in whole, so a crash or a full disk
+  keeps the last good copy. A save that fails says why in the console.
 - **Project panel:** scenes, prefabs, assets, scripts and blueprints, with a
   built-in script editor.
 - **Settings:** display, VSync, anti-aliasing, renderer, post-processing,

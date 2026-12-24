@@ -52,9 +52,7 @@ static std::string ui_themes_text() {
 
 static void ui_theme_save() {
     if (!g.projLoaded) return;
-    std::ofstream f(proj_join(g.projRoot, "ui_themes.cfg"), std::ios::binary);
-    if (!f) return;
-    f << ui_themes_text();
+    write_file_safe(proj_join(g.projRoot, "ui_themes.cfg"), ui_themes_text(), false);
 }
 
 static void ui_themes_reset() { g_uiThemes.clear(); }
