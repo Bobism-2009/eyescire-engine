@@ -567,6 +567,21 @@ EYESCIRE_API void        engine_log_clear();
 EYESCIRE_API const char* engine_build_errors(const char* output, const char* script);
 EYESCIRE_API const char* engine_log_link(int i);
 EYESCIRE_API int         engine_log_link_line(int i);
+/* The same errors in the open script: a line's message ("" when it has none)
+   and the columns to underline (what: 0 from, 1 to). */
+EYESCIRE_API const char* engine_te_error(int line);
+EYESCIRE_API int         engine_te_error_span(int line, int what);
+/* Search in files: begin, then file for each one, then read the rows. A row
+   is a file or a line in it; row's what: 0 line from 1 (0: a file), 1 column
+   (a file: its matches), 2 where the match starts in the row's text. */
+EYESCIRE_API void        engine_search_begin(const char* text, int match_case, int whole_word);
+EYESCIRE_API void        engine_search_file(const char* path);
+EYESCIRE_API int         engine_search_hits();
+EYESCIRE_API int         engine_search_files();
+EYESCIRE_API int         engine_search_rows();
+EYESCIRE_API int         engine_search_row(int i, int what);
+EYESCIRE_API const char* engine_search_row_path(int i);
+EYESCIRE_API const char* engine_search_row_text(int i);
 
 /* ======================================================================== */
 /*  Physics (Box2D rigidbodies)                                             */

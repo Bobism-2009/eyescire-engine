@@ -5,7 +5,7 @@ in [Nexa](https://github.com/bobism-2009/Nexa-Lang) on top of a native C++
 engine. You build scenes in the editor, write game logic as Nexa scripts or
 visual blueprints, press Play, and export to Windows, Linux or the web.
 
-Current version: **0.11.0** (`installer/VERSION`).
+Current version: **0.12.0** (`installer/VERSION`).
 
 ## How it fits together
 
@@ -49,7 +49,8 @@ host/                       native engine (C++17)
   nav.inl                   navigation: nav area baking, A* paths, agents
   mcp_bridge.inl            localhost JSON bridge for AI agents
   text_edit.inl             script text buffer: selection, undo, clipboard, find
-  build_errors.inl          compiler errors as script lines, and console links
+  build_errors.inl          compiler errors as script lines, marks and links
+  script_search.inl         search through every script
   sfx.inl, sky.inl, environ.inl, particles.inl
   engine_linux_2d.inl, platform_linux.h, win32_compat_linux.h,
   player_launcher_linux.cpp Linux (X11 + Cairo + GLX) port
@@ -240,7 +241,9 @@ Older versions still load.
   lines, and Ctrl+/ comments them in or out. Ctrl+G goes to a line, and the
   bracket at the cursor is highlighted with its partner (red when it has
   none). When a build fails, click an error in the console to open the
-  script on that line. The Edit menu and the toolbar
+  script on that line; the error is underlined there until the line changes,
+  with its message on hover. Ctrl+Shift+F searches every script and
+  extension of the project in the Search tab. The Edit menu and the toolbar
   arrows act on the script while one is open.
 - **Settings:** display, VSync, anti-aliasing, renderer, post-processing,
   reflections, UI scale, autosave, extensions.

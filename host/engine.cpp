@@ -15173,4 +15173,5 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "ui_widgets.inl"
 #include "ui_richtext.inl"
 #include "build_errors.inl"
+#include "script_search.inl"
 #include "mcp_bridge.inl"

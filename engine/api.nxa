@@ -700,6 +700,16 @@ extern "C" const char* engine_log_get(int);
 extern "C" const char* engine_build_errors(const char*, const char*);
 extern "C" const char* engine_log_link(int);
 extern "C" int         engine_log_link_line(int);
+extern "C" const char* engine_te_error(int);
+extern "C" int         engine_te_error_span(int, int);
+extern "C" void        engine_search_begin(const char*, int, int);
+extern "C" void        engine_search_file(const char*);
+extern "C" int         engine_search_hits();
+extern "C" int         engine_search_files();
+extern "C" int         engine_search_rows();
+extern "C" int         engine_search_row(int, int);
+extern "C" const char* engine_search_row_path(int);
+extern "C" const char* engine_search_row_text(int);
 extern "C" void        engine_log_clear();
 
 extern "C" int    engine_scene_save(const char*);
@@ -2833,6 +2843,16 @@ fn eng_log(msg: string) { inline_cpp! { engine_log(msg.c_str()); } }
 fn eng_log_count(): int { let r: int = 0; inline_cpp! { r = engine_log_count(); } return r; }
 fn eng_build_errors(output: string, script: string): string { let s: string = ""; inline_cpp! { s = engine_build_errors(output.c_str(), script.c_str()); } return s; }
 fn eng_log_link(i: int): string { let s: string = ""; inline_cpp! { s = engine_log_link(i); } return s; }
+fn te_error(line: int): string { let s: string = ""; inline_cpp! { s = engine_te_error(line); } return s; }
+fn te_error_span(line: int, what: int): int { let r: int = 0; inline_cpp! { r = engine_te_error_span(line, what); } return r; }
+fn eng_search_begin(text: string, match_case: int, whole_word: int) { inline_cpp! { engine_search_begin(text.c_str(), match_case, whole_word); } }
+fn eng_search_file(path: string) { inline_cpp! { engine_search_file(path.c_str()); } }
+fn eng_search_hits(): int { let r: int = 0; inline_cpp! { r = engine_search_hits(); } return r; }
+fn eng_search_files(): int { let r: int = 0; inline_cpp! { r = engine_search_files(); } return r; }
+fn eng_search_rows(): int { let r: int = 0; inline_cpp! { r = engine_search_rows(); } return r; }
+fn eng_search_row(i: int, what: int): int { let r: int = 0; inline_cpp! { r = engine_search_row(i, what); } return r; }
+fn eng_search_row_path(i: int): string { let s: string = ""; inline_cpp! { s = engine_search_row_path(i); } return s; }
+fn eng_search_row_text(i: int): string { let s: string = ""; inline_cpp! { s = engine_search_row_text(i); } return s; }
 fn eng_log_link_line(i: int): int { let r: int = 0; inline_cpp! { r = engine_log_link_line(i); } return r; }
 fn eng_log_get(i: int): string {
     let s: string = "";

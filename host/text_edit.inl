@@ -117,6 +117,10 @@ static TePos te_end_of(TePos p, const std::string& text) {
     return p;
 }
 
+/* build_errors.inl: keeps error marks on their lines */
+static void be_marks_edit(int l0, int l1, int now);
+static uint64_t g_teLoads = 1;    /* goes up when other text is loaded */
+
 static void te_splice(TePos a, TePos b, const std::string& text) {
     ++g_teRev;
     std::string tail = g.teLines[b.line].substr(b.col);
@@ -136,6 +140,7 @@ static void te_splice(TePos a, TePos b, const std::string& text) {
     if (had > both) g.teLines.erase(at, at + (had - both));
     else if (now > both)
         g.teLines.insert(at, std::make_move_iterator(add.begin() + both), std::make_move_iterator(add.end()));
+    be_marks_edit(a.line, b.line, now);
 }
 
 static uint64_t te_state() { return g_teUndo.empty() ? g_teBase : g_teUndo.back().id; }
@@ -143,6 +148,7 @@ static void te_dirty_update() { g.teDirty = te_state() != g_teSaved; }
 static void te_mark_saved() { g_teSaved = te_state(); g_teMerge = false; g.teDirty = false; }
 
 static void te_history_reset() {
+    ++g_teLoads;
     ++g_teRev;
     g_teUndo.clear();
     g_teRedo.clear();
@@ -695,29 +701,34 @@ static bool g_teFindCase = false, g_teFindWord = false;
 static std::vector<TePos> g_teHits;   /* every match, in order */
 static uint64_t g_teHitsRev = 0;      /* the text they belong to; 0 = look again */
 
-static bool te_same(char a, char b) {
+static bool te_same(char a, char b, bool match_case) {
     if (a == b) return true;
-    return !g_teFindCase && (unsigned char)a < 128 && (unsigned char)b < 128 && tolower(a) == tolower(b);
+    return !match_case && (unsigned char)a < 128 && (unsigned char)b < 128 && tolower(a) == tolower(b);
+}
+/* The columns where text is found in a line, without overlaps. */
+static void te_line_hits(const std::string& s, const std::string& text, bool match_case, bool word, std::vector<int>& out) {
+    int n = (int)text.size(), size = (int)s.size();
+    for (int i = 0; n && i + n <= size;) {
+        int k = 0;
+        while (k < n && te_same(s[i + k], text[k], match_case)) ++k;
+        bool hit = k == n;
+        if (hit && word) {
+            if (i > 0 && te_class(s[i - 1]) == 1 && te_class(s[i]) == 1) hit = false;
+            if (i + n < size && te_class(s[i + n]) == 1 && te_class(s[i + n - 1]) == 1) hit = false;
+        }
+        if (hit) out.push_back(i);
+        i += hit ? n : 1;
+    }
 }
 static const std::vector<TePos>& te_hits() {
     if (g_teHitsRev == g_teRev) return g_teHits;
     g_teHitsRev = g_teRev;
     g_teHits.clear();
-    int n = (int)g_teFind.size();
-    if (!n) return g_teHits;
+    std::vector<int> cols;
     for (int l = 0; l < (int)g.teLines.size(); ++l) {
-        const std::string& s = g.teLines[l];
-        for (int i = 0; i + n <= (int)s.size();) {
-            int k = 0;
-            while (k < n && te_same(s[i + k], g_teFind[k])) ++k;
-            bool hit = k == n;
-            if (hit && g_teFindWord) {
-                if (i > 0 && te_class(s[i - 1]) == 1 && te_class(s[i]) == 1) hit = false;
-                if (i + n < (int)s.size() && te_class(s[i + n]) == 1 && te_class(s[i + n - 1]) == 1) hit = false;
-            }
-            if (hit) g_teHits.push_back({ l, i });
-            i += hit ? n : 1;
-        }
+        cols.clear();
+        te_line_hits(g.teLines[l], g_teFind, g_teFindCase, g_teFindWord, cols);
+        for (int c : cols) g_teHits.push_back({ l, c });
     }
     return g_teHits;
 }
