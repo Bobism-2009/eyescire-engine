@@ -1712,7 +1712,7 @@ let welcome_action: string = "recent";  /* recent | new | open | about */
 let welcome_recent_scroll: int = 0;
 let welcome_search: string = "";
 
-let EYESCIRE_VERSION: string = "0.10.0";
+let EYESCIRE_VERSION: string = "0.11.0";
 
 fn welcome_bg() {
     draw_fill_rect(rect(0, 0, WIN_W, WIN_H), col_ui_bg());
@@ -2414,6 +2414,37 @@ fn welcome_frame() {
 // Script compile pipeline (only fires on Play / Build All)
 // =============================================================================
 
+/* NexaC on one script. When the generated C++ does not compile, its errors name
+   lines of that C++, so it is checked once more with the script's own line
+   numbers in it. */
+fn build_check_file(target: string): string { return target + ".check.cpp"; }
+fn build_check_remove(target: string) {
+    let f: string = build_check_file(target);
+    if (eng_fs_exists(f) == 1) eng_fs_remove_file(f);
+}
+fn nexac_command(src: string, target: string): string {
+    let check: string = build_check_file(target);
+    let cmd: string = "cmd /c NexaC \"" + src + "\" --dll --link \"" + eng_engine_lib() + "\" -p -o \"" + target + "\"";
+    cmd = cmd + " || (NexaC \"" + src + "\" --dll -p -g --source \"" + check + "\"";
+    cmd = cmd + " && clang++ -std=c++17 -fsyntax-only -w \"" + check + "\" & exit 1)";
+    return cmd;
+}
+
+/* Puts the errors of a failed build in the console. Returns the first one. */
+fn build_errors_log(out: string, src: string): string {
+    let errs: string = eng_build_errors(out, src);
+    if (errs.len() == 0) return "";
+    let lines = errs.split("\n");
+    let k: int = 0;
+    while (k < len(lines)) {
+        let ln: string = lines[k];
+        eng_log("    " + ln);
+        k = k + 1;
+    }
+    let first: string = lines[0];
+    return first;
+}
+
 /* Starts building script i. 1: up to date (loaded), 2: NexaC is running on a
    worker (compile_step polls it), 0: could not start. */
 fn compile_script_start(i: int): int {
@@ -2437,7 +2468,7 @@ fn compile_script_start(i: int): int {
         }
     }
 
-    let cmd: string = "cmd /c NexaC \"" + src + "\" --dll --link \"" + lib + "\" -p -o \"" + dll + "\"";
+    let cmd: string = nexac_command(src, dll);
     eng_log("[build] " + proj_script_name(i));
     compile_last_job = eng_run_command_async(cmd);
     if (compile_last_job > 0) return 2;
@@ -2450,7 +2481,14 @@ fn compile_script_finish(i: int, code: int): int {
     let dll: string = proj_script_dll(i);
     let out: string = eng_last_command_output();
     if (code != 0) {
+        build_check_remove(dll);
         eng_log("[build] FAILED " + proj_script_name(i));
+        let traced: string = build_errors_log(out, proj_script_path(i));
+        if (traced.len() > 0) {
+            mcp_last_build_error = traced;
+            eng_mcp_set_build_state(compile_active, mcp_last_build_error);
+            return 0;
+        }
         /* show the error lines, not NexaC's "Parsing... / Transpiling..." preamble */
         let lines = out.split("\n");
         let nlines: int = len(lines);
@@ -2678,29 +2716,84 @@ fn compile_frame() {
 // Console panel
 // =============================================================================
 
+let CONSOLE_LINE_H: int = 16;
+
+fn console_first(b: Rect): int {
+    let start: int = eng_log_count() - b.h / CONSOLE_LINE_H - console_scroll;
+    if (start < 0) start = 0;
+    return start;
+}
+
+/* The console line under the mouse when it is an error that can be opened, or -1. */
+fn console_link_hover(b: Rect): int {
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), b) == false) return 0 - 1;
+    if (eng_mouse_y() < b.y + 4) return 0 - 1;
+    let i: int = console_first(b) + (eng_mouse_y() - b.y - 4) / CONSOLE_LINE_H;
+    if (eng_log_link(i).len() == 0) return 0 - 1;
+    return i;
+}
+
 fn console_body_draw(b: Rect) {
     draw_fill_rect(b, col_panel_dark());
-    let line_h: int = 16;
     eng_set_clip(b.x, b.y, b.w, b.h);
     let total: int = eng_log_count();
-    let visible: int = b.h / line_h;
-    let start: int = total - visible - console_scroll;
-    if (start < 0) start = 0;
-    let i: int = start;
+    let i: int = console_first(b);
     let yy: int = b.y + 4;
+    let link: int = console_link_hover(b);
     th_font_mono(12);
-    while (i < total && yy + line_h < b.y + b.h) {
+    while (i < total && yy + CONSOLE_LINE_H < b.y + b.h) {
         let line: string = eng_log_get(i);
         let lc: Color = rgb(200, 206, 218);
         if (match_substr(line, "fail") == 1 || match_substr(line, "FAIL") == 1
             || match_substr(line, "error") == 1) lc = col_danger();
         else if (match_substr(line, "missing") == 1 || match_substr(line, "warn") == 1) lc = col_warn();
+        if (i == link) {
+            let row: Rect = rect(b.x, yy - 1, b.w, CONSOLE_LINE_H);
+            draw_fill_rect(row, col_ui_input());
+            let x0: int = eng_text_width("    ");
+            draw_fill_rect(rect(b.x + 12 + x0, yy + CONSOLE_LINE_H - 3, eng_text_width(line) - x0, 1), lc);
+            tooltip_request("Click to open the script here", row);
+            th_font_mono(12);
+        }
         eng_text(b.x + 12, yy, line, lc.r, lc.g, lc.b);
-        yy = yy + line_h;
+        yy = yy + CONSOLE_LINE_H;
         i = i + 1;
     }
     th_font(14);
     eng_clear_clip();
+}
+
+/* Opens a script or an extension's code at a line (from 1; 0: just open it). */
+fn open_code_at(path: string, line: int) {
+    let i: int = 0;
+    while (i < proj_script_count()) {
+        if (paths_same(proj_script_path(i), path) == 1) {
+            if (bp_is_open() == 0 && te_path().len() > 0 && paths_same(te_path(), path) == 1) {
+                /* already open: loading it again would lose its undo steps */
+                viewport_show("script");
+                sel_clear();
+                edit_target = "";
+            } else {
+                open_script_in_editor(i);
+            }
+            if (text_is_target() == 1 && paths_same(te_path(), path) == 1) text_goto_line(line);
+            return;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < eng_ext_count()) {
+        if (paths_same(eng_ext_source(i), path) == 1) {
+            extdev_show_id(eng_ext_id(i));
+            /* one made from Blocks opens there first, but the error is in its code */
+            if (extdev_open == 1 && extdev_view == 0) extdev_open_code(1);
+            if (te_path().len() > 0 && paths_same(te_path(), path) == 1) text_goto_line(line);
+            eng_mouse_block(1);   /* the code opens under the mouse: this click is not for it */
+            return;
+        }
+        i = i + 1;
+    }
+    eng_log("[editor] " + path + " is not a script of this project");
 }
 
 fn console_input() {
@@ -2711,6 +2804,10 @@ fn console_input() {
         let w: int = eng_mouse_wheel();
         if (w != 0) console_scroll = console_scroll + w;
         if (console_scroll < 0) console_scroll = 0;
+        if (mouse_pressed(MOUSE_LEFT)) {
+            let i: int = console_link_hover(r);
+            if (i >= 0) open_code_at(eng_log_link(i), eng_log_link_line(i));
+        }
     }
 }
 
@@ -11951,7 +12048,7 @@ fn draw_script_line(x_start: int, y: int, line: string, max_w: int) {
    TEXT_STRIP of it, then comes the find bar when it is open, then the text
    (text_top() below r's top). */
 let TEXT_STRIP: int = 30;
-let find_open: int = 0;            /* 0 closed, 1 find, 2 find and replace */
+let find_open: int = 0;            /* 0 closed, 1 find, 2 find and replace, 3 go to line */
 let find_text: string = "";
 let find_with: string = "";
 let find_case: int = 0;
@@ -12005,7 +12102,7 @@ fn edit_redo() {
 }
 
 fn text_top(): int {
-    if (find_open == 1) return TEXT_STRIP + 34;
+    if (find_open == 1 || find_open == 3) return TEXT_STRIP + 34;
     if (find_open == 2) return TEXT_STRIP + 64;
     return TEXT_STRIP;
 }
@@ -12029,7 +12126,7 @@ fn find_focus(id: string) {
     edit_select_all();
 }
 fn find_is_focused(): int {
-    if (edit_target == "txt_find" || edit_target == "txt_with") return 1;
+    if (edit_target == "txt_find" || edit_target == "txt_with" || edit_target == "txt_line") return 1;
     return 0;
 }
 
@@ -12073,6 +12170,43 @@ fn find_replace_all() {
     text_find_moved = 1;
 }
 
+/* Puts the cursor on a line (from 1), after its spaces, with room around it. */
+fn text_goto_line(line: int) {
+    if (te_line_count() == 0 || line < 1) return;
+    if (line > te_line_count()) line = te_line_count();
+    let l: string = te_line(line - 1);
+    let col: int = 0;
+    while (col < l.len() && (l.substring(col, 1) == " " || l.substring(col, 1) == "\t")) col = col + 1;
+    te_sel_extend(0);
+    te_set_cursor(line - 1, col);
+    let top: int = line - 1 - text_visible(viewport_rect()) / 2;
+    if (top < 0) top = 0;
+    te_set_scroll_y(top);
+    text_find_moved = 1;
+}
+
+fn goto_show() {
+    typed_discard();
+    find_open = 3;
+    edit_target = "txt_line";
+    edit_buf = "" + (te_cursor_line() + 1);
+    edit_select_all();
+}
+
+fn goto_bar_draw(r: Rect, y: int) {
+    let fr: Rect = rect(r.x + 12, y, 120, 24);
+    let was: string = edit_target;
+    let typed: string = ui_field("txt_line", fr, "" + (te_cursor_line() + 1));
+    if (was == "txt_line" && edit_target.len() == 0) {
+        find_close();
+        if (typed.len() > 0) text_goto_line(parse_int_or(typed, 0));
+    }
+    th_font(12);
+    draw_text(fr.x + fr.w + 12, th_text_y(y, 24), "Go to line, 1 to " + te_line_count() + ". Enter goes there.", col_text_dim());
+    if (ui_chrome_icon(rect(r.x + r.w - 36, y, 24, 24), "close", "Close (Esc)", "ghost") == 1) find_close();
+    th_font(14);
+}
+
 /* Leaving the script while typing in the bar must not keep the keyboard. */
 fn find_release() {
     if (find_is_focused() == 0) return;
@@ -12091,6 +12225,7 @@ fn text_find_keys() {
         }
         /* Ctrl+H also types a backspace, which must not reach the text */
         if (key_pressed(VK_H)) { typed_discard(); find_show(2); }
+        if (key_pressed(VK_G)) goto_show();
     }
     if (key_pressed(VK_F3)) {
         if (find_text.len() == 0) find_show(1);
@@ -12126,6 +12261,7 @@ fn find_bar_draw(r: Rect) {
     if (fw > 300) fw = 300;
     if (fw < 80) fw = 80;
     let yy: int = y + 5;
+    if (find_open == 3) { goto_bar_draw(r, yy); return; }
     th_font(12);
 
     /* Enter in a field searches or replaces and stays in the field */
@@ -12329,11 +12465,13 @@ fn text_editor_draw(r: Rect) {
         eng_fill_rect(r.x + SCRIPT_GUTTER - 4, hy, r.w - SCRIPT_GUTTER + 4, SCRIPT_LINE_H, 37, 39, 46);
     }
 
+    let br_line: int = te_bracket(0);
+    let br_to: int = te_bracket(2);
     let i: int = sy;
     let yy: int = body_y + 2;
     while (i < total && i - sy < visible) {
         let line_text: string = te_line(i);
-        if (find_open > 0 && find_text.len() > 0) {
+        if ((find_open == 1 || find_open == 2) && find_text.len() > 0) {
             let hit: int = te_find_on_line(i, 0);
             while (hit >= 0) {
                 let hx: int = te_text_width(line_text.substring(0, hit));
@@ -12341,6 +12479,21 @@ fn text_editor_draw(r: Rect) {
                 if (hw > 0) eng_fill_rect(r.x + SCRIPT_GUTTER + hx, yy - 1, hw, SCRIPT_LINE_H - 2, 86, 70, 34);
                 hit = te_find_on_line(i, hit + find_text.len());
             }
+        }
+        /* the bracket at the cursor and its partner; red when it has none */
+        let k: int = 0;
+        while (k < 2) {
+            if (br_line >= 0 && te_bracket(k * 2) == i) {
+                let bc: int = te_bracket(k * 2 + 1);
+                let bx: int = r.x + SCRIPT_GUTTER + te_text_width(line_text.substring(0, bc));
+                let bw: int = te_text_width(line_text.substring(bc, 1));
+                if (br_to < 0) eng_fill_rect(bx - 1, yy - 1, bw + 2, SCRIPT_LINE_H - 2, 130, 44, 52);
+                else {
+                    eng_fill_rect(bx - 1, yy - 1, bw + 2, SCRIPT_LINE_H - 2, 110, 122, 150);
+                    eng_fill_rect(bx, yy, bw, SCRIPT_LINE_H - 4, 52, 60, 78);
+                }
+            }
+            k = k + 1;
         }
         let a: int = te_sel_span(i, 0);
         if (a >= 0) {
@@ -18707,7 +18860,7 @@ fn menu_dropdown_file(rx: int, ry: int) {
 
 fn menu_dropdown_edit_text(rx: int, ry: int) {
     let dw: int = 200;
-    let dh: int = 8 + 22 * 11 + 8 * 3;         /* 11 items, 3 separators */
+    let dh: int = 8 + 22 * 12 + 8 * 3;         /* 12 items, 3 separators */
     chrome_popup(rect(rx, ry, dw, dh));
     let yy: int = ry + 4;
     if (menu_item(rx + 2, yy, dw - 4, "Undo", "Ctrl+Z") == 1) { menu_open = ""; edit_undo(); }
@@ -18727,6 +18880,8 @@ fn menu_dropdown_edit_text(rx: int, ry: int) {
     if (menu_item(rx + 2, yy, dw - 4, "Find", "Ctrl+F") == 1) { menu_open = ""; find_show(1); }
     yy = yy + 22;
     if (menu_item(rx + 2, yy, dw - 4, "Replace", "Ctrl+H") == 1) { menu_open = ""; find_show(2); }
+    yy = yy + 22;
+    if (menu_item(rx + 2, yy, dw - 4, "Go to Line", "Ctrl+G") == 1) { menu_open = ""; goto_show(); }
     yy = yy + 22;
     menu_separator(rx, yy + 4, dw); yy = yy + 8;
     if (menu_item(rx + 2, yy, dw - 4, "Indent", "Tab") == 1) { menu_open = ""; te_indent(1); }
@@ -18844,6 +18999,7 @@ fn menubar_draw() {
 }
 
 fn menu_draw_dropdown_overlay() {
+    eng_mouse_block(0);
     if (menu_open.len() == 0) return;
     let labels = ["File", "Edit", "View", "Project", "Help"];
     let ids    = ["file", "edit", "view", "project", "help"];
@@ -18868,6 +19024,7 @@ fn menu_draw_dropdown_overlay() {
 }
 
 fn menu_dismiss_if_outside_click() {
+    eng_mouse_block(0);
     if (menu_open.len() == 0) return;
     if (menu_just_opened == 1) { menu_just_opened = 0; return; }
     if (mouse_pressed(MOUSE_LEFT) == false) return;
@@ -18882,7 +19039,13 @@ fn menu_dismiss_if_outside_click() {
     let i: int = 0;
     while (i < 5) {
         if (ids[i] == menu_open) {
-            if (my < MENUBAR_H + 270 && mx >= xx && mx < xx + 240) return;
+            let bottom: int = MENUBAR_H + 270;
+            if (menu_open == "edit" && text_is_target() == 1) bottom = MENUBAR_H + 304;   /* the script's longer menu */
+            if (my < bottom && mx >= xx && mx < xx + 240) {
+                /* the panels under the menu must not see this click */
+                eng_mouse_block(1);
+                return;
+            }
         }
         xx = xx + menu_label_w(labels[i]) + 2;
         i = i + 1;
@@ -21527,16 +21690,18 @@ fn extbuild_compile_index(i: int): int {
     if (lang == 1) {
         cmd = "cmd /c clang++ -std=c++17 -O2 -femulated-tls -shared \"" + src + "\" \"" + lib + "\" -o \"" + tmp + "\"";
     } else {
-        cmd = "cmd /c NexaC \"" + src + "\" --dll --link \"" + lib + "\" -p -o \"" + tmp + "\"";
+        cmd = nexac_command(src, tmp);
     }
     eng_log("[ext] building " + id);
     let code: int = eng_run_command(cmd);
     let out: string = eng_last_command_output();
     if (code != 0) {
         eng_log("[ext] build FAILED " + id);
+        build_check_remove(tmp);
         let lines = out.split("\n");
         let nlines: int = len(lines);
         let shown: int = 0;
+        if (build_errors_log(out, src).len() > 0) { shown = 1; nlines = 0; }
         let k: int = 0;
         while (k < nlines && shown < 12) {
             let ln: string = lines[k];

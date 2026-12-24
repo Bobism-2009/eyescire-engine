@@ -797,6 +797,70 @@ extern "C" int engine_te_replace_all(const char* with) {
     return (int)h.size();
 }
 
+/* ---- matching brackets ---- */
+
+namespace {
+struct TePair { TePos at, to; };      /* to.line -1: nothing matches it */
+static std::vector<TePair> g_tePairs; /* every bracket outside strings and comments, in order */
+static uint64_t g_tePairsRev = 0;
+
+static void te_pairs_build() {
+    if (g_tePairsRev == g_teRev) return;
+    g_tePairsRev = g_teRev;
+    g_tePairs.clear();
+    std::vector<std::pair<char, int>> open;   /* the bracket that would close it, its index */
+    bool block = false;                       /* inside a block comment */
+    for (int l = 0; l < (int)g.teLines.size(); ++l) {
+        const std::string& s = g.teLines[l];
+        int n = (int)s.size();
+        for (int i = 0; i < n; ++i) {
+            char c = s[i], d = i + 1 < n ? s[i + 1] : 0;
+            if (block) {
+                if (c == '*' && d == '/') { block = false; ++i; }
+            } else if (c == '/' && d == '/') {
+                break;
+            } else if (c == '/' && d == '*') {
+                block = true;
+                ++i;
+            } else if (c == '"') {
+                for (++i; i < n && s[i] != '"'; ++i) if (s[i] == '\\') ++i;
+            } else if (c == '\'') {            /* a character such as '{' in inline C++ */
+                if (d == '\\' && i + 3 < n && s[i + 3] == '\'') i += 3;
+                else if (i + 2 < n && s[i + 2] == '\'') i += 2;
+            } else if (c == '(' || c == '[' || c == '{') {
+                open.push_back({ c == '(' ? ')' : c == '[' ? ']' : '}', (int)g_tePairs.size() });
+                g_tePairs.push_back({ { l, i }, { -1, -1 } });
+            } else if (c == ')' || c == ']' || c == '}') {
+                TePair p{ { l, i }, { -1, -1 } };
+                int k = (int)open.size() - 1;
+                while (k >= 0 && open[k].first != c) --k;
+                if (k >= 0) {                 /* the ones skipped were never closed */
+                    TePair& o = g_tePairs[open[k].second];
+                    p.to = o.at;
+                    o.to = p.at;
+                    open.resize(k);
+                }
+                g_tePairs.push_back(p);
+            }
+        }
+    }
+}
+} // namespace
+
+/* The bracket at the cursor (after it, or else before it) and its partner.
+   what: 0 its line, 1 its column, 2 and 3 the partner's. -1 when there is none. */
+extern "C" int engine_te_bracket(int what) {
+    te_pairs_build();
+    TePos c = te_cursor();
+    for (int back = 0; back < 2; ++back) {
+        TePos p{ c.line, c.col - back };
+        auto it = std::lower_bound(g_tePairs.begin(), g_tePairs.end(), p, [](const TePair& a, const TePos& b) { return a.at < b; });
+        if (it == g_tePairs.end() || !(it->at == p)) continue;
+        return what == 0 ? it->at.line : what == 1 ? it->at.col : what == 2 ? it->to.line : it->to.col;
+    }
+    return -1;
+}
+
 /* ---- drawing and mouse ---- */
 
 /* Width of a piece of a line in the current font, counting whole characters. */

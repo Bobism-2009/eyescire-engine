@@ -4025,7 +4025,11 @@ extern "C" int engine_ui_hover(int x, int y, int w, int h) {
     return g.mouseX >= sx && g.mouseY >= sy && g.mouseX < sx + sw && g.mouseY < sy + sh ? 1 : 0;
 }
 extern "C" int engine_mouse_down(int btn) { return (btn >= 0 && btn < 3 && g.mouseDown[btn]) ? 1 : 0; }
-extern "C" int engine_mouse_pressed(int btn) { return (btn >= 0 && btn < 3 && g.mousePressed[btn]) ? 1 : 0; }
+/* 1: clicks are not reported until it is set back to 0, so what lies under an
+   open menu does not see a click meant for the menu. */
+static bool g_mouseBlock = false;
+extern "C" void engine_mouse_block(int on) { g_mouseBlock = on != 0; }
+extern "C" int engine_mouse_pressed(int btn) { return (btn >= 0 && btn < 3 && !g_mouseBlock && g.mousePressed[btn]) ? 1 : 0; }
 extern "C" int engine_mouse_released(int btn) { return (btn >= 0 && btn < 3 && g.mouseReleased[btn]) ? 1 : 0; }
 extern "C" int engine_mouse_wheel() { return g.mouseWheelAccum; }
 extern "C" int engine_key_down(int vk) { return (vk >= 0 && vk < 256 && g.keyDown[vk]) ? 1 : 0; }
@@ -15168,4 +15172,5 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "ui_behave.inl"
 #include "ui_widgets.inl"
 #include "ui_richtext.inl"
+#include "build_errors.inl"
 #include "mcp_bridge.inl"

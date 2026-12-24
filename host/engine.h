@@ -325,6 +325,7 @@ EYESCIRE_API void engine_draw_sprite(int id, int x, int y, int w, int h, int deg
 EYESCIRE_API int engine_ui_hover(int x, int y, int w, int h);
 EYESCIRE_API int engine_mouse_down(int btn);
 EYESCIRE_API int engine_mouse_pressed(int btn);
+EYESCIRE_API void        engine_mouse_block(int on);   /* 1 hides clicks until 0 */
 EYESCIRE_API int engine_mouse_released(int btn);
 EYESCIRE_API int engine_mouse_wheel();
 EYESCIRE_API int engine_key_down(int vk);
@@ -561,6 +562,11 @@ EYESCIRE_API void        engine_mcp_edit_done(int ok, const char* message);
 EYESCIRE_API int         engine_log_count();
 EYESCIRE_API const char* engine_log_get(int i);  /* i == 0 is oldest in window */
 EYESCIRE_API void        engine_log_clear();
+/* Compiler output as "player.nxa:12: error: ..." lines, and the file and line
+   such a console line points to ("" and 0 when it does not). */
+EYESCIRE_API const char* engine_build_errors(const char* output, const char* script);
+EYESCIRE_API const char* engine_log_link(int i);
+EYESCIRE_API int         engine_log_link_line(int i);
 
 /* ======================================================================== */
 /*  Physics (Box2D rigidbodies)                                             */
@@ -817,6 +823,9 @@ EYESCIRE_API int         engine_te_find_index();   /* the selected match, from 1
 EYESCIRE_API int         engine_te_find_on_line(int line, int from);
 EYESCIRE_API int         engine_te_replace(const char* with);
 EYESCIRE_API int         engine_te_replace_all(const char* with);
+/* The bracket at the cursor and its partner: 0 line, 1 column, 2 and 3 the
+   partner's. -1 when there is none. */
+EYESCIRE_API int         engine_te_bracket(int what);
 EYESCIRE_API int         engine_te_text_width(const char* s);
 EYESCIRE_API int         engine_te_col_at(int line, int px);
 EYESCIRE_API int         engine_te_scroll_y();

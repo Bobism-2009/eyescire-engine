@@ -263,6 +263,7 @@ extern "C" int    engine_ui_screen_h(int);
 extern "C" int    engine_ui_hover(int, int, int, int);
 extern "C" int    engine_mouse_down(int);
 extern "C" int    engine_mouse_pressed(int);
+extern "C" void        engine_mouse_block(int);
 extern "C" int    engine_mouse_released(int);
 extern "C" int    engine_mouse_wheel();
 extern "C" int    engine_key_down(int);
@@ -696,6 +697,9 @@ extern "C" const char* engine_mcp_edit_arg(int);
 extern "C" void        engine_mcp_edit_done(int, const char*);
 extern "C" int         engine_log_count();
 extern "C" const char* engine_log_get(int);
+extern "C" const char* engine_build_errors(const char*, const char*);
+extern "C" const char* engine_log_link(int);
+extern "C" int         engine_log_link_line(int);
 extern "C" void        engine_log_clear();
 
 extern "C" int    engine_scene_save(const char*);
@@ -876,6 +880,7 @@ extern "C" int         engine_te_can_undo();
 extern "C" int         engine_te_can_redo();
 extern "C" int         engine_te_col_at(int, int);
 extern "C" int         engine_te_text_width(const char*);
+extern "C" int         engine_te_bracket(int);
 extern "C" void        engine_te_indent(int);
 extern "C" void        engine_te_toggle_comment();
 extern "C" void        engine_te_find_set(const char*, int, int);
@@ -1720,6 +1725,7 @@ fn eng_ui_screen_w(w: int): int { let r: int = 0; inline_cpp! { r = engine_ui_sc
 fn eng_ui_screen_h(h: int): int { let r: int = 0; inline_cpp! { r = engine_ui_screen_h(h); } return r; }
 fn eng_ui_hover(x: int, y: int, w: int, h: int): int { let r: int = 0; inline_cpp! { r = engine_ui_hover(x, y, w, h); } return r; }
 fn eng_mouse_down(btn: int): int { let r: int = 0; inline_cpp! { r = engine_mouse_down(btn); } return r; }
+fn eng_mouse_block(on: int) { inline_cpp! { engine_mouse_block(on); } }
 fn eng_mouse_pressed(btn: int): int { let r: int = 0; inline_cpp! { r = engine_mouse_pressed(btn); } return r; }
 fn eng_mouse_released(btn: int): int { let r: int = 0; inline_cpp! { r = engine_mouse_released(btn); } return r; }
 fn eng_mouse_wheel(): int { let r: int = 0; inline_cpp! { r = engine_mouse_wheel(); } return r; }
@@ -2825,6 +2831,9 @@ fn ent_hit_at(x: int, y: int): int {
 
 fn eng_log(msg: string) { inline_cpp! { engine_log(msg.c_str()); } }
 fn eng_log_count(): int { let r: int = 0; inline_cpp! { r = engine_log_count(); } return r; }
+fn eng_build_errors(output: string, script: string): string { let s: string = ""; inline_cpp! { s = engine_build_errors(output.c_str(), script.c_str()); } return s; }
+fn eng_log_link(i: int): string { let s: string = ""; inline_cpp! { s = engine_log_link(i); } return s; }
+fn eng_log_link_line(i: int): int { let r: int = 0; inline_cpp! { r = engine_log_link_line(i); } return r; }
 fn eng_log_get(i: int): string {
     let s: string = "";
     inline_cpp! { s = engine_log_get(i); }
@@ -3323,6 +3332,7 @@ fn te_find_index(): int { let r: int = 0; inline_cpp! { r = engine_te_find_index
 fn te_find_on_line(line: int, from: int): int { let r: int = 0; inline_cpp! { r = engine_te_find_on_line(line, from); } return r; }
 fn te_replace(with: string): int { let r: int = 0; inline_cpp! { r = engine_te_replace(with.c_str()); } return r; }
 fn te_replace_all(with: string): int { let r: int = 0; inline_cpp! { r = engine_te_replace_all(with.c_str()); } return r; }
+fn te_bracket(what: int): int { let r: int = 0; inline_cpp! { r = engine_te_bracket(what); } return r; }
 fn te_text_width(s: string): int { let r: int = 0; inline_cpp! { r = engine_te_text_width(s.c_str()); } return r; }
 fn te_scroll_y(): int { let r: int = 0; inline_cpp! { r = engine_te_scroll_y(); } return r; }
 fn te_set_scroll_y(v: int) { inline_cpp! { engine_te_set_scroll_y(v); } }
