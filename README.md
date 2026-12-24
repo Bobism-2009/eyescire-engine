@@ -5,7 +5,7 @@ in [Nexa](https://github.com/bobism-2009/Nexa-Lang) on top of a native C++
 engine. You build scenes in the editor, write game logic as Nexa scripts or
 visual blueprints, press Play, and export to Windows, Linux or the web.
 
-Current version: **0.4.0** (`installer/VERSION`).
+Current version: **0.8.1** (`installer/VERSION`).
 
 ## How it fits together
 

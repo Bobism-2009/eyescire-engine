@@ -20,6 +20,10 @@
 #include <dwmapi.h>
 #else
 #include "win32_compat_linux.h"
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #include "engine.h"
@@ -43,6 +47,7 @@
 #include <unordered_set>
 #include <fstream>
 #include <sstream>
+#include <system_error>
 #include <iomanip>
 #include <filesystem>
 #include <cstdlib>
@@ -3616,14 +3621,82 @@ static void gi_load_sidecar(const std::string& scenePath) {
     }
 }
 
+/* Replaces a file without ever leaving a half-written one behind. The data
+   goes to "<path>.tmp" and is forced to disk; only a complete file is then
+   swapped in with one rename. If anything fails (or the PC dies midway) the
+   old file is still there, untouched. Failures are logged; returns false. */
+static bool write_file_safe(const std::string& path, const std::string& data) {
+    std::error_code ec;
+    fs::path dst(path);
+    if (fs::is_symlink(dst, ec)) {   /* keep the link, replace what it points to */
+        fs::path real = fs::canonical(dst, ec);
+        if (!ec) dst = real;
+    }
+    fs::path tmp = dst;
+    tmp += ".tmp";
+    std::string why;
+#ifdef _WIN32
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        why = std::system_category().message((int)GetLastError());
+        engine_log(("[fs] could not save " + path + ": " + why).c_str());
+        return false;
+    }
+    bool ok = true;
+    for (size_t at = 0; ok && at < data.size();) {
+        DWORD n = (DWORD)std::min<size_t>(data.size() - at, 1u << 24), put = 0;
+        ok = WriteFile(h, data.data() + at, n, &put, nullptr) && put > 0;
+        at += put;
+    }
+    if (ok) ok = FlushFileBuffers(h) != 0;
+    if (!ok) why = std::system_category().message((int)GetLastError());
+    CloseHandle(h);
+    if (ok) {
+        /* a virus scanner, backup or sync tool can hold the file for a moment */
+        for (int attempt = 0;; ++attempt) {
+            if (MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+            DWORD err = GetLastError();
+            why = std::system_category().message((int)err);
+            if (attempt >= 9 || (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION)) break;
+            Sleep(20);
+        }
+    }
+#else
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    if (fd < 0) {
+        why = std::strerror(errno);
+        engine_log(("[fs] could not save " + path + ": " + why).c_str());
+        return false;
+    }
+    struct stat st;
+    if (::stat(dst.c_str(), &st) == 0) (void)!::fchmod(fd, st.st_mode & 07777);
+    bool ok = true;
+    for (size_t at = 0; ok && at < data.size();) {
+        ssize_t put = ::write(fd, data.data() + at, data.size() - at);
+        if (put < 0 && errno == EINTR) continue;
+        ok = put > 0;
+        if (ok) at += (size_t)put;
+    }
+    if (ok) ok = ::fsync(fd) == 0;
+    if (!ok) why = std::strerror(errno);
+    if (::close(fd) != 0 && ok) { ok = false; why = std::strerror(errno); }
+    if (ok) {
+        if (::rename(tmp.c_str(), dst.c_str()) == 0) return true;
+        why = std::strerror(errno);
+    }
+#endif
+    fs::remove(tmp, ec);
+    engine_log(("[fs] could not save " + path + " (the old file is kept): " + why).c_str());
+    return false;
+}
+
 static void gi_save_sidecar(const std::string& scenePath) {
     std::vector<std::pair<int, GiSavedBake>> out;
     r3d::fil_gi_save(out);
     std::string path = scenePath + ".light";
     std::error_code ec;
     if (out.empty()) { fs::remove(path, ec); return; }
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return;
+    std::ostringstream f(std::ios::binary);
     int ver = 1, count = (int)out.size();
     f.write("EGIL", 4);
     f.write((const char*)&ver, 4);
@@ -3636,6 +3709,7 @@ static void gi_save_sidecar(const std::string& scenePath) {
         f.write((const char*)&floats, 4);
         f.write((const char*)b.data.data(), (std::streamsize)floats * 4);
     }
+    write_file_safe(path, f.str());
 }
 
 static void pp_reset() {
@@ -8490,8 +8564,7 @@ static void scene_settings_apply(const std::string& text) {
 
 extern "C" int engine_scene_save(const char* path) {
     if (!path) return 0;
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return 0;
+    std::ostringstream f;
     f << "EYESCIRE_SCENE 9\n";
     f << "NEXT_ID " << g.nextEntityId << "\n";
     scene_settings_write(f);
@@ -8593,7 +8666,7 @@ extern "C" int engine_scene_save(const char* path) {
           << e.uiItemCount << "|" << e.uiStackMax << "|" << e.uiRadialKey << "|" << e.uiRadialPad << "|"
           << pipe_esc(e.uiItem) << "|" << pipe_esc(e.uiItemImg) << "|" << pipe_esc(e.uiItemName) << "\n";
     }
-    f.close();
+    if (!write_file_safe(path, f.str())) return 0;
     gi_save_sidecar(path);
     return 1;
 }

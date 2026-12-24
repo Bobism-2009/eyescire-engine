@@ -663,7 +663,7 @@ EYESCIRE_API int engine_fs_remove_file(const char* path);
 /* Copy src over dst with short retries (for replacing a just-unloaded DLL). */
 EYESCIRE_API int engine_fs_replace_file(const char* src, const char* dst);
 
-/* Shipped content encryption (ChaCha20). The random key is generated at export
+/* Shipped content encryption (AES-256-GCM). The random key is generated at export
    and embedded in the game .exe (no loose .key file). ship_* encrypts
    project.eye / scenes / prefabs / assets / script+extension DLLs when
    encrypt!=0 and a key is loaded; otherwise plain copy. */
