@@ -1712,7 +1712,7 @@ let welcome_action: string = "recent";  /* recent | new | open | about */
 let welcome_recent_scroll: int = 0;
 let welcome_search: string = "";
 
-let EYESCIRE_VERSION: string = "0.12.0";
+let EYESCIRE_VERSION: string = "0.13.0";
 
 fn welcome_bg() {
     draw_fill_rect(rect(0, 0, WIN_W, WIN_H), col_ui_bg());
@@ -12253,10 +12253,13 @@ fn edit_redo() {
     else redo();
 }
 
+fn text_bars_y(): int {   /* where the find bar goes: below the notice about outside changes */
+    return TEXT_STRIP + te_conflict() * 34;
+}
 fn text_top(): int {
-    if (find_open == 1 || find_open == 3) return TEXT_STRIP + 34;
-    if (find_open == 2) return TEXT_STRIP + 64;
-    return TEXT_STRIP;
+    if (find_open == 1 || find_open == 3) return text_bars_y() + 34;
+    if (find_open == 2) return text_bars_y() + 64;
+    return text_bars_y();
 }
 fn text_visible(r: Rect): int { return (r.h - text_top()) / SCRIPT_LINE_H; }
 
@@ -12408,10 +12411,71 @@ fn find_toggle(x: int, y: int, label: string, tip: string, on: int): int {
     return hit;
 }
 
+let text_watch_ms: float = 0.0;
+
+/* Twice a second: did VS Code or another program change the open script? */
+fn text_watch() {
+    if (te_path().len() == 0) return;
+    if (eng_now_ms() - text_watch_ms < 500.0) return;
+    text_watch_ms = eng_now_ms();
+    if (te_watch() == 1) eng_log("[script] " + path_basename(te_path()) + " was changed by another program and loaded again");
+}
+
+/* Both were changed: the person picks. Taking the other version is an undo
+   step, so Ctrl+Z still brings this one back. */
+fn text_conflict_draw(r: Rect) {
+    if (te_conflict() == 0) return;
+    let y: int = r.y + TEXT_STRIP - 4;
+    draw_fill_rect(rect(r.x, y, r.w, 36), col_panel_dark());
+    draw_fill_rect(rect(r.x, y + 35, r.w, 1), col_border_soft());
+    draw_fill_rect(rect(r.x, y, 3, 35), col_warn());
+    th_font(12);
+    let bx: int = r.x + r.w - 212;
+    eng_clip_push_rect(r.x, y, r.w - 220, 36);
+    draw_text(r.x + 14, th_text_y(y + 5, 24), "Another program changed this script, and you have unsaved changes.", col_text_main());
+    eng_clip_pop();
+    if (ui_button_kind(rect(bx, y + 5, 106, 24), "Load theirs", "secondary") == 1) te_take_outside();
+    if (ui_button_kind(rect(bx + 112, y + 5, 90, 24), "Keep mine", "secondary") == 1) te_keep_mine();
+    th_font(14);
+}
+
+/* "Open in VS Code" and "Open in Cursor", for the ones that are installed,
+   to the left of right and as far as there is room after left. */
+fn code_app_buttons(left: int, right: int, y: int, h: int) {
+    if (te_path().len() == 0) return;
+    let names = ["VS Code", "Cursor"];
+    let i: int = 1;
+    while (i >= 0) {
+        let name: string = names[i];
+        let r: Rect = rect(right - 122, y, 116, h);
+        if (eng_code_app(i) == 1 && r.x >= left) {
+            if (ui_pill(r, "Open in " + name, 0) == 1) {
+                let ok: int = 1;
+                if (te_dirty() == 1) ok = te_save();
+                if (ok == 1) ok = eng_code_open(i, proj_root(), te_path(), te_cursor_line() + 1, te_cursor_col() + 1);
+                if (ok == 1) eng_log("[script] opened " + path_basename(te_path()) + " in " + name);
+                else         eng_log("[script] could not open " + te_path() + " in " + name);
+            }
+            if (mouse_hover_held(r) >= 1) tooltip_request("Opens it at this line. What you save there shows up here.", r);
+            right = r.x;
+        }
+        i = i - 1;
+    }
+}
+
+/* Where the free part of the strip starts, after the name and UNSAVED. */
+fn text_strip_left(r: Rect, title: string): int {
+    th_font_semi(12);
+    let x: int = r.x + 12 + eng_text_width(title) + 16;
+    th_font(14);
+    if (te_dirty() == 1) x = x + 74;
+    return x;
+}
+
 fn find_bar_draw(r: Rect) {
     if (find_open == 0) return;
-    let y: int = r.y + TEXT_STRIP - 4;
-    let h: int = text_top() - TEXT_STRIP + 2;
+    let y: int = r.y + text_bars_y() - 4;
+    let h: int = text_top() - text_bars_y() + 2;
     draw_fill_rect(rect(r.x, y, r.w, h), col_panel_dark());
     draw_fill_rect(rect(r.x, y + h - 1, r.w, 1), col_border_soft());
     let x: int = r.x + 12;
@@ -12623,6 +12687,7 @@ fn text_error_draw(r: Rect, line: int, y: int, text: string, a: int, b: int) {
 
 fn text_editor_draw(r: Rect) {
     if (te_line_count() == 0) return;
+    text_conflict_draw(r);
     find_bar_draw(r);
 
     let body_y: int = r.y + text_top();
@@ -12750,6 +12815,7 @@ fn script_editor_draw() {
     th_font(14);
 
     let bx: int = r.x + r.w - 190;
+    code_app_buttons(text_strip_left(r, title), bx, r.y + 3, strip.h - 6);
     if (ui_pill(rect(bx, r.y + 3, 80, strip.h - 6), "Save",  0) == 1) {
         let ok: int = te_save();
         if (ok == 1) eng_log("[script] saved " + te_path());
@@ -22355,6 +22421,7 @@ fn extdev_editor_draw(r: Rect) {
     th_font(14);
 
     let bx: int = r.x + r.w - 200;
+    code_app_buttons(text_strip_left(r, title), bx, r.y + 3, strip.h - 6);
     if (ui_pill(rect(bx, r.y + 3, 88, strip.h - 6), "Save", 0) == 1) extdev_save_and_rebuild();
     if (ui_pill(rect(bx + 96, r.y + 3, 96, strip.h - 6), "Rebuild", 1) == 1) {
         if (te_dirty() == 1) te_save();
@@ -24970,6 +25037,7 @@ fn edit_frame() {
         if (mouse_down(MOUSE_LEFT) || edit_target.len() > 0) idle = 0;
         undo_settings_poll(idle);
     }
+    text_watch();
     edit_hotkeys();
     menu_dismiss_if_outside_click();
     drag_update();

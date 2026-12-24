@@ -841,6 +841,17 @@ EYESCIRE_API int         engine_te_replace_all(const char* with);
 /* The bracket at the cursor and its partner: 0 line, 1 column, 2 and 3 the
    partner's. -1 when there is none. */
 EYESCIRE_API int         engine_te_bracket(int what);
+/* Another program changed the open file: watch looks, and takes the new text
+   over (1) unless there are unsaved changes too (2, conflict stays 1 until
+   take_outside, keep_mine or a save). */
+EYESCIRE_API int         engine_te_watch();
+EYESCIRE_API int         engine_te_conflict();
+EYESCIRE_API void        engine_te_take_outside();
+EYESCIRE_API void        engine_te_keep_mine();
+/* VS Code (app 0) and Cursor (1): whether it is installed, and opening a file
+   there with its project folder. */
+EYESCIRE_API int         engine_code_app(int app);
+EYESCIRE_API int         engine_code_open(int app, const char* folder, const char* file, int line, int col);
 EYESCIRE_API int         engine_te_text_width(const char* s);
 EYESCIRE_API int         engine_te_col_at(int line, int px);
 EYESCIRE_API int         engine_te_scroll_y();

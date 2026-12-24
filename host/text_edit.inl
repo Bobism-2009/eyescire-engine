@@ -360,11 +360,24 @@ static std::string te_clip_get() {
 
 /* ---- file ---- */
 
-/* Loading the open file again keeps the cursor and undo steps when the text
-   on disk is what the buffer already holds. */
-extern "C" int engine_te_load(const char* path) {
-    if (!path) return 0;
-    std::vector<std::string> lines;
+namespace {
+/* What the file held when it was last loaded or saved here, to notice when
+   another program changed it. */
+static fs::file_time_type g_teDiskTime{};
+static uintmax_t g_teDiskSize = 0;
+static size_t g_teDiskHash = 0;
+static bool g_teConflict = false;   /* it changed while there were unsaved changes here */
+
+static std::string te_lines_text(const std::vector<std::string>& lines) {
+    std::string out;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (i) out += '\n';
+        out += lines[i];
+    }
+    return out;
+}
+static bool te_read(const std::string& path, std::vector<std::string>& lines) {
+    lines.clear();
     std::ifstream f(path, std::ios::binary);
     bool found = (bool)f;
     std::string line;
@@ -380,8 +393,58 @@ extern "C" int engine_te_load(const char* path) {
         if (f.get() == '\n') lines.push_back("");
     }
     if (lines.empty()) lines.push_back("");
+    return found;
+}
+/* 1 when the file's time or size is new since the last look, -1 when it is gone. */
+static int te_disk_look() {
+    std::error_code e1, e2;
+    auto time = fs::last_write_time(g.tePath, e1);
+    auto size = fs::file_size(g.tePath, e2);
+    if (e1 || e2) return -1;
+    if (time == g_teDiskTime && size == g_teDiskSize) return 0;
+    g_teDiskTime = time;
+    g_teDiskSize = size;
+    return 1;
+}
+static void te_disk_same() {   /* the file holds the text that is here */
+    g_teDiskHash = std::hash<std::string>()(te_lines_text(g.teLines));
+    g_teConflict = false;
+    te_disk_look();
+}
+
+/* Takes over the file's text as one undo step. Only the lines that differ
+   change, so the cursor, scrolling and error marks stay where they were. */
+static void te_take(const std::vector<std::string>& lines) {
+    te_clamp_cursor();
+    int had = (int)g.teLines.size(), now = (int)lines.size(), a = 0, z = 0;
+    while (a < had && a < now && g.teLines[a] == lines[a]) ++a;
+    while (z < had - a && z < now - a && g.teLines[had - 1 - z] == lines[now - 1 - z]) ++z;
+    if (a < had || a < now) {
+        if (had - a - z == 0 || now - a - z == 0) { if (a > 0) --a; else --z; }   /* whole lines on both sides */
+        int from = had - z, to = now - z;
+        TePos p[2] = { te_cursor(), g_teAnchor };
+        bool sel = engine_te_has_sel() != 0;
+        for (TePos& q : p) {
+            if (q.line >= from) q.line += to - from;
+            else if (q.line >= a) { q.line = std::min(q.line, to - 1); sel = false; }
+        }
+        if (g.teScrollY >= from) g.teScrollY += to - from;
+        te_edit_lines(a, from - 1, te_lines_text(std::vector<std::string>(lines.begin() + a, lines.begin() + to)), p[0], p[1], sel);
+    }
+    te_mark_saved();
+    te_disk_same();
+}
+} // namespace
+
+/* Loading the open file again keeps the cursor and undo steps when the text
+   on disk is what the buffer already holds. */
+extern "C" int engine_te_load(const char* path) {
+    if (!path) return 0;
+    std::vector<std::string> lines;
+    bool found = te_read(path, lines);
     if (found && g.tePath == path && lines == g.teLines) {
         te_mark_saved();
+        te_disk_same();
         return 1;
     }
     g.teLines = std::move(lines);
@@ -391,24 +454,67 @@ extern "C" int engine_te_load(const char* path) {
     g.teDirty      = false;
     g.tePath       = path;
     te_history_reset();
+    te_disk_same();
     return found ? 1 : 0;
 }
 
+/* Looks whether another program changed the open file. 0: no, 1: it did and
+   the new text was taken over, 2: it did, but there are unsaved changes here
+   too, so one of the two below has to be called. */
+extern "C" int engine_te_watch() {
+    if (g.tePath.empty()) return 0;
+    int look = te_disk_look();
+    if (look < 0 || (look == 0 && !g_teConflict)) return 0;
+    if (look == 0 && g.teDirty) return 2;
+    std::vector<std::string> lines;
+    if (!te_read(g.tePath, lines)) return 0;
+    if (std::hash<std::string>()(te_lines_text(lines)) == g_teDiskHash) { g_teConflict = false; return 0; }
+    if (g.teDirty && lines != g.teLines) { g_teConflict = true; return 2; }
+    bool same = lines == g.teLines;
+    te_take(lines);
+    return same ? 0 : 1;
+}
+extern "C" int  engine_te_conflict() { return g_teConflict && !g.tePath.empty() ? 1 : 0; }
+extern "C" void engine_te_take_outside() {
+    std::vector<std::string> lines;
+    if (!g.tePath.empty() && te_read(g.tePath, lines)) te_take(lines);
+    g_teConflict = false;
+}
+extern "C" void engine_te_keep_mine() {
+    std::vector<std::string> lines;
+    if (!g.tePath.empty() && te_read(g.tePath, lines)) g_teDiskHash = std::hash<std::string>()(te_lines_text(lines));
+    g_teConflict = false;
+}
+
+/* When the file was changed by another program too, that version is kept next
+   to it first, as <name>.outside. */
 extern "C" int engine_te_save() {
     if (g.tePath.empty()) return 0;
-    std::string out;
-    for (size_t i = 0; i < g.teLines.size(); ++i) {
-        if (i) out += '\n';
-        out += g.teLines[i];
+    if (g_teConflict || te_disk_look() == 1) {
+        std::vector<std::string> lines;
+        if (te_read(g.tePath, lines) && lines != g.teLines && std::hash<std::string>()(te_lines_text(lines)) != g_teDiskHash) {
+            std::error_code ec;
+            fs::path keep = g.tePath + ".outside";
+            fs::copy_file(g.tePath, keep, fs::copy_options::overwrite_existing, ec);
+            if (ec) {
+                log_push("[script] not saved: " + g.tePath + " was changed by another program, and that version could not be kept");
+                g_teConflict = true;
+                return 0;
+            }
+            log_push("[script] " + fs::path(g.tePath).filename().string() + " was changed by another program too; that version is in " + keep.filename().string());
+        }
     }
-    if (!write_file_safe(g.tePath, out)) return 0;
+    if (!write_file_safe(g.tePath, te_lines_text(g.teLines))) return 0;
     te_mark_saved();
+    te_disk_same();
     return 1;
 }
 
 extern "C" int engine_te_save_as(const char* path) {
     if (!path) return 0;
     g.tePath = path;
+    g_teConflict = false;
+    te_disk_look();
     return engine_te_save();
 }
 
