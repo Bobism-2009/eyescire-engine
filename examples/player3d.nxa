@@ -262,6 +262,7 @@ fn draw_ui_layer() {
         }
         i = ent_next_by_depth(i);
     }
+    ui_overlays_draw();
 }
 
 // ----- problems are shown in the window, not a console -------------------------------

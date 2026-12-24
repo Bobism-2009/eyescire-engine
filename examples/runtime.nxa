@@ -162,6 +162,7 @@ fn draw_ui_overlay() {
         ui_clip_end(clip);
         i = ent_next_by_depth(i);
     }
+    ui_overlays_draw();
 }
 
 fn apply_engine_view() {

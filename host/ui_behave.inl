@@ -384,7 +384,7 @@ static int ui_screen_top() {
 
 static bool ui_focus_kind(const Entity& e) {
     const std::string& k = e.kind;
-    static const char* w[] = { "button", "checkbox", "toggle", "slider", "field" };
+    static const char* w[] = { "button", "checkbox", "toggle", "slider", "field", "dropdown", "tabs" };
     for (const char* n : w)
         if (k == n || k == std::string("ui_") + n) return true;
     return false;
@@ -392,6 +392,7 @@ static bool ui_focus_kind(const Entity& e) {
 
 static bool ui_focusable(int s, int scope) {
     if (!ui_slot(s) || !ui_focus_kind(g.entities[s]) || !ui_shown(s) || ui_leaving(s)) return false;
+    if (g.entities[s].uiDisabled) return false;
     if (scope >= 0 && !ui_is_under(s, scope)) return false;
     if (s >= (int)g_uiR.size()) return false;
     const UiR& r = g_uiR[s];
@@ -405,7 +406,11 @@ static bool ui_focusable(int s, int scope) {
     return true;
 }
 
-static int ui_nav_scope() { return ui_screen_top(); }
+/* An open dialog keeps focus inside it; otherwise the screen on top. */
+static int ui_nav_scope() {
+    int d = ui_dialog_top();
+    return d >= 0 ? d : ui_screen_top();
+}
 
 /* The element focused first: the screen's choice, else the top-left one. */
 static int ui_nav_first(int scope) {
@@ -522,6 +527,7 @@ static void ui_behave_tick(float dt) {
             if (!in && !keep) e.visible = false;
         }
     }
+    ui_widgets_tick();
     ui_nav_drop_hidden();
     /* keyboard / gamepad in use: a newly opened screen gets its first focus */
     if (g_uiNavShow && g_uiNav < 0 && g_uiR.size() == g.entities.size()) {
@@ -589,6 +595,7 @@ static void ui_motion_apply() {
 }
 
 static void ui_behave_reset() {
+    ui_widgets_reset();
     g_uiScreenFocus.clear();
     g_uiMo.clear();
     g_uiTweens.clear();
@@ -635,7 +642,7 @@ static std::vector<UiLayer> g_uiLayers;
 }  // namespace
 
 #ifdef _WIN32
-extern "C" void engine_r3d_overlay_fade(int x, int y, int w, int h, int alpha);
+extern "C" void engine_r3d_overlay_layer(int x0, int y0, int w, int h, int a, const uint32_t* under);
 #endif
 
 /* Begin drawing an element at opacity a (0..255) around back-buffer rect
@@ -647,11 +654,8 @@ extern "C" void engine_ui_layer_begin(int x, int y, int w, int h, int a) {
     const int pad = 48;
     L.x0 = x - pad; L.y0 = y - pad; L.x1 = x + w + pad; L.y1 = y + h + pad;
 #ifdef _WIN32
-    if (g_glFrame) {
-        L.overlay = true;   /* over a 3D view: the overlay fades this area */
-        g_uiLayers.push_back(std::move(L));
-        return;
-    }
+    /* over a 3D view the overlay fades just the pixels this element changes */
+    if (g_glFrame) L.overlay = true;
     if (!g.backBits) { g_uiLayers.push_back(std::move(L)); return; }
     L.x0 = std::max(0, L.x0); L.y0 = std::max(0, L.y0);
     L.x1 = std::min(g.backW, L.x1); L.y1 = std::min(g.backH, L.y1);
@@ -675,13 +679,13 @@ extern "C" void engine_ui_layer_end() {
     UiLayer L = std::move(g_uiLayers.back());
     g_uiLayers.pop_back();
 #ifdef _WIN32
-    if (L.overlay) {
-        engine_r3d_overlay_fade(L.x0, L.y0, L.x1 - L.x0, L.y1 - L.y0, L.a);
-        return;
-    }
     if (!g.backBits || L.under.empty() || L.a >= 255) return;
     gdip_flush();
     GdiFlush();
+    if (L.overlay) {
+        engine_r3d_overlay_layer(L.x0, L.y0, L.x1 - L.x0, L.y1 - L.y0, L.a, L.under.data());
+        return;
+    }
     const uint32_t a = (uint32_t)L.a, ia = 255u - a;
     int rw = L.x1 - L.x0;
     for (int yy = L.y0; yy < L.y1; ++yy) {

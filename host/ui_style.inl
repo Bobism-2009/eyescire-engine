@@ -117,6 +117,8 @@ static int ui_style_role(const Entity& e) {
     if (k == "label" || k == "ui_label") return 4;
     if (is("panel")) return 1;
     if (is("button")) return 2;
+    if (is("dropdown")) return 2;
+    if (is("tabs")) return 1;
     if (is("bar") || is("slider") || is("checkbox") || is("toggle") || is("field")) return 3;
     return 0;
 }

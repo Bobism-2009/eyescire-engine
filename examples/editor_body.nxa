@@ -1701,7 +1701,7 @@ let welcome_action: string = "recent";  /* recent | new | open | about */
 let welcome_recent_scroll: int = 0;
 let welcome_search: string = "";
 
-let EYESCIRE_VERSION: string = "0.6.0";
+let EYESCIRE_VERSION: string = "0.7.0";
 
 fn welcome_bg() {
     draw_fill_rect(rect(0, 0, WIN_W, WIN_H), col_ui_bg());
@@ -5093,6 +5093,22 @@ fn insp_ui_widget(s: int, x: int, yy: int, w: int): int {
     let slider: int = ui_ent_is_slider(s);
     let bar: int = ui_ent_is_bar(s);
     let field: int = ui_ent_is_field(s);
+    let dd: int = ui_ent_is_dropdown(s);
+    let tabs: int = ui_ent_is_tabs(s);
+    if (dd == 1 || tabs == 1) {
+        yy = insp_ui_options(s, x, yy, w);
+        yy = insp_button_action(s, x, yy, w);
+        th_font(11);
+        if (tabs == 1) {
+            draw_text(x, yy, "Each tab shows one child panel, in order, and", col_text_dim());
+            draw_text(x, yy + 14, "hides the rest. Picking a tab runs On click.", col_text_dim());
+            yy = yy + 14;
+        } else {
+            draw_text(x, yy, "Play and pick one. Picking runs On click.", col_text_dim());
+        }
+        th_font(14);
+        return yy + 18;
+    }
     if (check == 0 && tog == 0 && slider == 0 && bar == 0 && field == 0) return yy;
     if (check == 1 || tog == 1) {
         let lab: string = "Checked: off";
@@ -5122,6 +5138,150 @@ fn insp_ui_widget(s: int, x: int, yy: int, w: int): int {
     else draw_text(x, yy, "Play and click. On click runs after it flips.", col_text_dim());
     th_font(14);
     return yy + 18;
+}
+
+/* ---- Inspector: dropdown choices / tab names, one row each ---- */
+/* The list is one string, a line per choice. Rebuild it with line `skip`
+   left out, line `at` replaced by `v`, and `extra` added at the end. */
+fn wd_rebuild(raw: string, skip: int, at: int, v: string, extra: string): string {
+    let out: string = "";
+    let first: int = 1;
+    if (raw.len() > 0) {
+        let lines = raw.split("\n");
+        let i: int = 0;
+        while (i < len(lines)) {
+            if (i != skip) {
+                if (first == 0) out = out + "\n";
+                if (i == at) out = out + v;
+                else out = out + lines[i];
+                first = 0;
+            }
+            i = i + 1;
+        }
+    }
+    if (extra.len() > 0) {
+        if (first == 0) out = out + "\n";
+        out = out + extra;
+    }
+    return out;
+}
+fn wd_count(raw: string): int {
+    if (raw.len() == 0) return 0;
+    return len(raw.split("\n"));
+}
+fn wd_line(raw: string, i: int): string {
+    let lines = raw.split("\n");
+    if (i < 0 || i >= len(lines)) return "";
+    return lines[i];
+}
+fn insp_ui_options(s: int, x: int, yy: int, w: int): int {
+    let tabs: int = ui_ent_is_tabs(s);
+    let what: string = "OPTIONS";
+    let one: string = "Option ";
+    let add: string = "+ Add option";
+    if (tabs == 1) { what = "TABS"; one = "Tab "; add = "+ Add tab"; }
+    chrome_field_label(x, yy, what);
+    yy = yy + 18;
+    let raw: string = ent_ui_widget_text(s, 0);
+    let n: int = wd_count(raw);
+    let sel: int = ent_ui_value(s);
+    let drop: int = -1;
+    let i: int = 0;
+    while (i < n) {
+        /* the dot picks it; the field renames it; x removes it */
+        let dot: Rect = rect(x, yy, 24, 24);
+        let on: int = 0;
+        if (i == sel) on = 1;
+        if (ui_pill(dot, "", on) == 1 && i != sel) {
+            undo_save_modify(s);
+            ui_select(s, i);
+        }
+        if (on == 1) th_fill(rect(dot.x + 8, dot.y + 8, 8, 8), 4, rgb(250, 250, 252));
+        let line: string = wd_line(raw, i);
+        let got: string = ui_field("insp_opt" + i, rect(x + 28, yy, w - 58, 24), line);
+        if (got != line) {
+            undo_save_modify(s);
+            raw = wd_rebuild(raw, -1, i, got, "");
+            ent_set_ui_widget_text(s, 0, raw);
+        }
+        if (ui_button(rect(x + w - 26, yy, 26, 24), "x") == 1) drop = i;
+        yy = yy + 28;
+        i = i + 1;
+    }
+    if (drop >= 0) {
+        undo_save_modify(s);
+        ent_set_ui_widget_text(s, 0, wd_rebuild(raw, drop, -1, "", ""));
+        edit_target = "";
+        if (sel > drop || sel >= n - 1) sel = sel - 1;
+        if (sel < 0) sel = 0;
+        ui_select(s, sel);
+    }
+    if (ui_button(rect(x, yy, w, 24), add) == 1) {
+        undo_save_modify(s);
+        ent_set_ui_widget_text(s, 0, wd_rebuild(raw, -1, -1, "", one + (n + 1)));
+        if (tabs == 1) ui_select(s, ent_ui_value(s));
+    }
+    yy = yy + 30;
+    if (n == 0) yy = nav_hint(x, yy + 4, "Add at least one.");
+    else yy = nav_hint(x, yy + 4, "The dot marks the one chosen at the start.");
+    return yy;
+}
+
+/* A picture setting: what is set, Browse to pick one, x to clear it. */
+fn insp_ui_image_row(s: int, which: int, label: string, x: int, yy: int, w: int): int {
+    let cur: string = ent_ui_widget_text(s, which);
+    draw_text(x, th_text_y(yy, 24), label, col_text_main());
+    let shown: string = "None";
+    if (cur.len() > 0) shown = path_basename(cur);
+    let bx: int = x + 92;
+    let bw: int = w - 92;
+    if (cur.len() > 0) bw = bw - 30;
+    if (ui_button(rect(bx, yy, bw, 24), shown) == 1) {
+        let filter: string = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif|All files|*.*";
+        let initial: string = "";
+        if (proj_loaded() == 1) initial = proj_path_join(proj_root(), "assets");
+        let chosen: string = eng_open_file_dialog("Choose a picture", filter, initial);
+        if (chosen.len() > 0) {
+            undo_save_modify(s);
+            ent_set_ui_widget_text(s, which, chosen);
+        }
+    }
+    if (cur.len() > 0) {
+        if (ui_button(rect(x + w - 26, yy, 26, 24), "x") == 1) {
+            undo_save_modify(s);
+            ent_set_ui_widget_text(s, which, "");
+        }
+    }
+    return yy + 30;
+}
+
+/* Inspector > Looks for buttons: pictures for each state and an icon. */
+fn insp_ui_state_images(s: int, x: int, yy: int, w: int): int {
+    chrome_field_label(x, yy, "PICTURES FOR EACH STATE");
+    yy = yy + 18;
+    yy = insp_ui_image_row(s, 2, "Hover", x, yy, w);
+    yy = insp_ui_image_row(s, 3, "Pressed", x, yy, w);
+    yy = insp_ui_image_row(s, 4, "Disabled", x, yy, w);
+    yy = nav_hint(x, yy, "The Sprite is the normal picture. Pressed falls back");
+    yy = nav_hint(x, yy, "to Hover. Nine-slice applies to all of them.");
+    yy = yy + 4;
+    yy = insp_ui_image_row(s, 5, "Icon", x, yy, w);
+    yy = nav_hint(x, yy, "A small picture beside the text.");
+    return yy + 2;
+}
+
+/* Inspector > Behavior: tooltip and disabled, for any element. */
+fn insp_ui_tip_row(s: int, x: int, yy: int, w: int): int {
+    chrome_field_label(x, yy, "Tooltip");
+    let cur: string = ent_ui_widget_text(s, 1);
+    let got: string = ui_field("insp_tip", rect(x, yy + 16, w, 24), cur);
+    if (got != cur) {
+        undo_save_modify(s);
+        ent_set_ui_widget_text(s, 1, got);
+    }
+    yy = yy + 46;
+    yy = nav_hint(x, yy, "Shown when the mouse rests on it, or it has focus.");
+    return yy + 2;
 }
 
 fn pick_checker(x: int, y: int, w: int, h: int) {
@@ -6664,6 +6824,7 @@ fn insp_ui_looks(s: int, x: int, yy: int, w: int): int {
         if (ent_ui_style(s, 0) == 1) yy = lk_nine_editor(s, x, yy, w);
         else yy = nav_hint(x, yy, "On: the picture's corners keep their size when it stretches.");
     }
+    if (ui_ent_is_button(s) == 1) yy = insp_ui_state_images(s, x, yy + 6, w);
     return yy;
 }
 
@@ -6740,6 +6901,7 @@ fn bh_list(x: int, yy: int, w: int, names: string, cur: int): int {
 fn bh_is_focusable(slot: int): int {
     if (ui_ent_is_button(slot) == 1 || ui_ent_is_check(slot) == 1 || ui_ent_is_toggle(slot) == 1) return 1;
     if (ui_ent_is_slider(slot) == 1 || ui_ent_is_field(slot) == 1) return 1;
+    if (ui_ent_is_dropdown(slot) == 1 || ui_ent_is_tabs(slot) == 1) return 1;
     return 0;
 }
 
@@ -6917,6 +7079,42 @@ fn insp_ui_behave(s: int, x: int, yy: int, w: int): int {
         }
         yy = yy + 6;
     }
+
+    /* ---- dialog: a top-level panel that dims and blocks what is behind it ---- */
+    if (top_level == 1 && ui_named(s, "panel") == 1 && ent_ui_behave(s, 7) == 0) {
+        let dl: int = ent_ui_widget(s, 0);
+        let dpick: int = lk_choice2("Dialog", x, yy, w, "No", "Yes", dl);
+        if (dpick != dl) {
+            undo_save_modify(s);
+            ent_set_ui_widget(s, 0, dpick);
+            /* a dialog with no animation yet grows in */
+            if (dpick == 1 && ent_ui_behave(s, 0) == 0) ent_set_ui_behave(s, 0, 6);
+        }
+        yy = yy + 32;
+        if (dl == 1) {
+            yy = nav_hint(x, yy, "When shown it dims everything behind it and takes");
+            yy = nav_hint(x, yy, "the clicks and focus. Escape or B closes it.");
+        } else {
+            yy = nav_hint(x, yy, "A dialog is a popup: confirm, warning, reward.");
+        }
+        yy = yy + 6;
+    }
+
+    /* ---- disabled: greyed out, can't be clicked or focused ---- */
+    if (bh_is_focusable(s) == 1 || ui_ent_is_button(s) == 1) {
+        let dis: int = ent_ui_widget(s, 1);
+        let xpick: int = lk_choice2("Disabled", x, yy, w, "No", "Yes", dis);
+        if (xpick != dis) {
+            undo_save_modify(s);
+            ent_set_ui_widget(s, 1, xpick);
+        }
+        yy = yy + 32;
+        yy = nav_hint(x, yy, "Greyed out; clicks and focus skip it. Scripts use");
+        yy = nav_hint(x, yy, "ui_set_disabled(name, 1).");
+        yy = yy + 6;
+    }
+    yy = insp_ui_tip_row(s, x, yy, w);
+    yy = yy + 4;
 
     /* ---- what a button does ---- */
     if (ui_ent_is_button(s) == 1) {
@@ -11108,6 +11306,8 @@ fn inspector_draw_one(s: int) {
         if (ui_ent_is_slider(s) == 1) show_ctrl = 1;
         if (ui_ent_is_bar(s) == 1) show_ctrl = 1;
         if (ui_ent_is_field(s) == 1) show_ctrl = 1;
+        if (ui_ent_is_dropdown(s) == 1) show_ctrl = 1;
+        if (ui_ent_is_tabs(s) == 1) show_ctrl = 1;
         if (show_ctrl == 1) {
             yy = insp_module(x, yy, w, "ctrl", "Control");
             if (insp_mod_open == 1) {
@@ -13518,6 +13718,7 @@ fn ui_viewport_draw_entities() {
         }
         i = ent_next_by_depth(i);
     }
+    ui_overlays_draw();
     eng_clear_clip();
 }
 
@@ -13732,6 +13933,7 @@ fn viewport_draw_ui_overlay() {
         ui_clip_end(clip);
         i = ent_next_by_depth(i);
     }
+    ui_overlays_draw();
     eng_clear_clip();
     if (app_state == "play") return;
     i = ent_iter_next(0);
@@ -17277,8 +17479,8 @@ fn cm_draw_ui_submenu(): int {
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
 
-    let labels = ["Label", "Panel", "Button", "Checkbox", "Toggle", "Slider", "Progress bar", "Text field"];
-    let n: int = 8;
+    let labels = ["Label", "Panel", "Button", "Checkbox", "Toggle", "Slider", "Progress bar", "Text field", "Dropdown", "Tabs"];
+    let n: int = 10;
     let dw: int = 180;
     let item_h: int = 22;
     let dh: int = 6 + item_h * n + 6;
@@ -17315,8 +17517,20 @@ fn cm_draw_ui_submenu(): int {
             else if (i == 4) made = spawn_ui_toggle_at(cx, cy);
             else if (i == 5) made = spawn_ui_slider_at(cx, cy);
             else if (i == 6) made = spawn_ui_bar_at(cx, cy);
-            else made = spawn_ui_field_at(cx, cy);
-            cm_finish_create(made);
+            else if (i == 7) made = spawn_ui_field_at(cx, cy);
+            else if (i == 8) made = spawn_ui_dropdown_at(cx, cy);
+            else made = spawn_ui_tabs_at(cx, cy);
+            if (i == 9 && made >= 0) {
+                /* the bar and its pages undo as one step */
+                undo_begin_group();
+                cm_finish_create(made);
+                let k: int = 0;
+                while (k < ent_child_count(made)) {
+                    undo_save_create(ent_child(made, k));
+                    k = k + 1;
+                }
+                undo_end_group();
+            } else cm_finish_create(made);
             return 1;
         }
         yy = yy + item_h;
@@ -19362,6 +19576,28 @@ fn spawn_ui_bar_at(x_screen: int, y_screen: int): int {
 fn spawn_ui_field_at(x_screen: int, y_screen: int): int {
     return spawn_ui_at(x_screen, y_screen, "field", "Text field", 200, 28, 91, 140, 255, "", 0);
 }
+fn spawn_ui_dropdown_at(x_screen: int, y_screen: int): int {
+    let s: int = spawn_ui_at(x_screen, y_screen, "dropdown", "Dropdown", 200, 32, 91, 140, 255, "", 0);
+    if (s >= 0) ent_set_ui_widget_text(s, 0, "Option 1\nOption 2\nOption 3");
+    return s;
+}
+/* A tab bar with one panel per tab under it. The panels are its children:
+   the bar shows the one whose tab is selected and hides the rest. */
+fn spawn_ui_tabs_at(x_screen: int, y_screen: int): int {
+    let s: int = spawn_ui_at(x_screen, y_screen, "tabs", "Tabs", 360, 36, 91, 140, 255, "", 0);
+    if (s < 0) return s;
+    ent_set_ui_widget_text(s, 0, "Tab 1\nTab 2\nTab 3");
+    let i: int = 0;
+    while (i < 3) {
+        let p: int = ent_create("panel", "Tab " + (i + 1) + " page", ent_x(s), ent_y(s) + 40, 360, 200, 38, 42, 52);
+        if (p >= 0) {
+            ent_set_parent(p, s);
+            if (i > 0) ent_set_visible(p, 0);
+        }
+        i = i + 1;
+    }
+    return s;
+}
 
 fn add_ui_label_at_center() {
     viewport_show("ui");
@@ -19478,6 +19714,9 @@ fn web_json_escape(s: string): string {
         let c: string = s.substring(i, 1);
         if (c == "\\") out = out + "\\\\";
         else if (c == "\"") out = out + "\\\"";
+        else if (c == "\n") out = out + "\\n";
+        else if (c == "\r") out = out + "\\r";
+        else if (c == "\t") out = out + "\\t";
         else out = out + c;
         i = i + 1;
     }
@@ -19807,6 +20046,24 @@ fn web_entity_json_from_line(line: string, escaped: int): string {
         if (escaped == 1) bt = web_scene_unescape(bt);
         js = js + ",\"" + btk[bti] + "\":" + web_json_escape(bt);
         bti = bti + 1;
+    }
+    /* widgets: dialog, disabled, then options, tooltip and pictures */
+    let wdi: int = 0;
+    if (nparts > 259) wdi = parse_int_or(parts[259], 0);
+    js = js + ",\"uiDialog\":" + wdi;
+    wdi = 0;
+    if (nparts > 260) wdi = parse_int_or(parts[260], 0);
+    js = js + ",\"uiDisabled\":" + wdi;
+    let wdk_s: string = "uiOptions,uiTooltip,uiImgHover,uiImgPress,uiImgOff,uiIcon";
+    let wdk = wdk_s.split(",");
+    let wti: int = 0;
+    while (wti < 6) {
+        let wt: string = "";
+        if (nparts > 261 + wti) wt = parts[261 + wti];
+        if (escaped == 1) wt = web_scene_unescape(wt);
+        if (wti >= 2) wt = wt.replace("\\", "/");
+        js = js + ",\"" + wdk[wti] + "\":" + web_json_escape(wt);
+        wti = wti + 1;
     }
     js = js + "}";
     return js;

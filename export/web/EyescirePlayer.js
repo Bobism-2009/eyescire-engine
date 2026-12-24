@@ -54,7 +54,8 @@
     if (e.kind === 'label' || e.kind === 'ui_label') return true;
     if (e.kind === 'ui_panel' || e.kind === 'ui_button') return true;
     return uiName(e, 'panel') || uiName(e, 'button') || uiName(e, 'checkbox')
-        || uiName(e, 'toggle') || uiName(e, 'slider') || uiName(e, 'bar') || uiName(e, 'field');
+        || uiName(e, 'toggle') || uiName(e, 'slider') || uiName(e, 'bar') || uiName(e, 'field')
+        || uiName(e, 'dropdown') || uiName(e, 'tabs');
   }
 
   function uiName(e, want) {
@@ -63,7 +64,8 @@
   }
 
   function ownsCaption(e) {
-    return uiName(e, 'checkbox') || uiName(e, 'toggle') || uiName(e, 'slider') || uiName(e, 'field');
+    return uiName(e, 'checkbox') || uiName(e, 'toggle') || uiName(e, 'slider') || uiName(e, 'field')
+        || uiName(e, 'dropdown') || uiName(e, 'tabs');
   }
 
   function gameViewRect() {
@@ -431,6 +433,12 @@
         uiClickArg: raw.uiClickArg || '',
         uiFirstFocus: raw.uiFirstFocus || '',
         uiNav: [raw.uiNavU || '', raw.uiNavD || '', raw.uiNavL || '', raw.uiNavR || ''],
+        uiDialog: raw.uiDialog ? 1 : 0,
+        uiDisabled: raw.uiDisabled ? 1 : 0,
+        uiOptions: raw.uiOptions || '',
+        uiTooltip: raw.uiTooltip || '',
+        uiImgHover: raw.uiImgHover || '', uiImgPress: raw.uiImgPress || '', uiImgOff: raw.uiImgOff || '',
+        uiIcon: raw.uiIcon || '',
         mo: null,
         z: raw.z | 0,
         sound: raw.sound || '',
@@ -478,6 +486,7 @@
     const list = [];
     if (!e) return list;
     if (e.sprite) list.push(String(e.sprite).replace(/\\/g, '/'));
+    for (const p of [e.uiImgHover, e.uiImgPress, e.uiImgOff, e.uiIcon]) if (p) list.push(String(p).replace(/\\/g, '/'));
     for (const part of animSequence(e)) {
       if (part.charAt(0) === '#') continue;
       list.push(part.replace(/\\/g, '/'));
@@ -603,8 +612,8 @@
     const k = e.kind;
     const is = (n) => k === n || k === 'ui_' + n;
     if (k === 'label' || k === 'ui_label') return 4;
-    if (is('panel')) return 1;
-    if (is('button')) return 2;
+    if (is('panel') || is('tabs')) return 1;
+    if (is('button') || is('dropdown')) return 2;
     if (is('bar') || is('slider') || is('checkbox') || is('toggle') || is('field')) return 3;
     return 0;
   }
@@ -919,7 +928,7 @@
     let c = base;
     if (!entIsButton(e)) return c;
     if (base[0] !== e.r || base[1] !== e.g || base[2] !== e.b) e = Object.assign({}, e, { r: base[0], g: base[1], b: base[2] });
-    const over = (mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh) || (navShown && navFocus === e.slot);
+    const over = (mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh && !uiBlocked(e)) || (navShown && navFocus === e.slot);
     if (e.btnToggle && e.btnToggled) c = resolvedTint(e, 2);
     if (over && mouseDown) {
       if (e.pressCustom) c = [e.pressR, e.pressG, e.pressB];
@@ -931,14 +940,19 @@
   }
 
   function pollButtons() {
+    clickEaten = false;
+    widgetsTick();
+    if (qdPoll(padNavPeek())) return;
     navTick();
+    if (ddPoll()) return;
     if (!mousePressed) return;
+    if (widgetClick()) { clickEaten = true; return; }
     let hit = null;
     for (const e of entitiesByDepth()) {
       if (!e || !e.active || !entShown(e) || !entIsButton(e)) continue;
       if (uiMouseIn(e)) hit = e;
     }
-    if (hit) pressButton(hit);
+    if (hit && !uiBlocked(hit)) pressButton(hit);
   }
   function pressButton(e) {
     if (e.btnToggle) e.btnToggled = e.btnToggled ? 0 : 1;
@@ -964,11 +978,11 @@
       if (mouseDown && e && e.active) setSliderFromMouse(e);
       else uiDrag = -1;
     }
-    if (!mousePressed) return;
+    if (!mousePressed || clickEaten || qd) return;
     let field = -1, flip = -1, slider = -1;
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
-      if (!e || !e.active || !entShown(e) || !overUi(e)) continue;
+      if (!e || !e.active || !entShown(e) || !overUi(e) || uiBlocked(e)) continue;
       if (uiName(e, 'field')) field = i;
       if (uiName(e, 'checkbox') || uiName(e, 'toggle')) flip = i;
       if (uiName(e, 'slider')) slider = i;
@@ -1101,6 +1115,25 @@
     if (uiName(e, 'slider')) { drawSlider(e, sx, sy, sw, sh); return; }
     if (uiName(e, 'bar')) { drawBar(e, sx, sy, sw, sh); return; }
     if (uiName(e, 'field')) { drawField(e, sx, sy, sw, sh); return; }
+    if (uiName(e, 'dropdown')) { drawDropdown(e, sx, sy, sw, sh); return; }
+    if (uiName(e, 'tabs')) { drawTabs(e, sx, sy, sw, sh); return; }
+    if (entIsButton(e)) {
+      // a picture for the state swaps in for the normal one
+      const st = buttonState(e, sx, sy, sw, sh);
+      const p = st === 1 ? e.uiImgHover : st === 2 ? (e.uiImgPress || e.uiImgHover) : st === 3 ? e.uiImgOff : '';
+      const img = p ? images.get(relImg(p)) : null;
+      if (img) {
+        const keep = [e.sprite, e.img];
+        e.sprite = relImg(p); e.img = img;
+        drawUiBoxBody(e, sx, sy, sw, sh);
+        e.sprite = keep[0]; e.img = keep[1];
+        return;
+      }
+    }
+    drawUiBoxBody(e, sx, sy, sw, sh);
+  }
+
+  function drawUiBoxBody(e, sx, sy, sw, sh) {
     const button = entIsButton(e);
     let autoRad = Math.trunc((button ? 6 : 10) * uiScaleY);
     if (autoRad < 2 && !(uiStyle(e, 2) >= 0)) autoRad = 2;
@@ -1110,6 +1143,16 @@
     const fill = buttonFill(e, sx, sy, sw, sh);
     drawGlow(e, sx, sy, sw, sh, rad);
     if (e.uiNine && e.sprite && drawNine(e, sx, sy, sw, sh)) return;
+    // An image button (state pictures or an icon): the picture is the face.
+    if (button && e.sprite && (e.uiImgHover || e.uiImgPress || e.uiImgOff || e.uiIcon)) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(sx, sy, sw, sh);
+      ctx.clip();
+      drawAnimSprite(e, sx, sy, sw, sh);
+      ctx.restore();
+      return;
+    }
     const shadow = e.uiShadow | 0;
     if (shadow === 0 || shadow === 2) {
       // soft elevation: a blurred dark halo, a little below the box
@@ -1286,7 +1329,14 @@
     } else {
       ctx.fillRect(sx, sy, sw, sh);
     }
-    if (e.text && sw > 10 && sh > 8 && !e.rot && !ownsCaption(e)) {
+    // disabled with its own picture: the picture stays, the words fade
+    const dimCap = !!(e.uiDisabled && e.uiImgOff);
+    if (dimCap) { ctx.save(); ctx.globalAlpha *= 0.43; }
+    if (e.uiIcon && entIsButton(e) && sw > 10 && sh > 8 && !e.rot) {
+      let ha = uiHa(e);
+      if (ha === 0 && uiVa(e) === 0 && !e.fontOx && !e.fontOy) ha = 1;
+      drawIconCaption(e, sx, sy, sw, sh, e.text || '', ha);
+    } else if (e.text && sw > 10 && sh > 8 && !e.rot && !ownsCaption(e)) {
       const tc = uiTextRgb(e, [240, 240, 240]);
       let ha = uiHa(e), va = uiVa(e);
       // like the desktop runtime: a button left at the default alignment centers its caption
@@ -1294,6 +1344,7 @@
       fillTextBox(e.text, sx, sy, sw, sh, textFontPx(e, sh, false), rgb(tc[0], tc[1], tc[2]),
         uiLenW(e.fontOx || 0), uiLenH(e.fontOy || 0), ha, va, true);
     }
+    if (dimCap) ctx.restore();
   }
 
   function entShown(e) {
@@ -1447,8 +1498,17 @@
         ctx.rect(c.x, c.y, c.w, c.h);
         ctx.clip();
       }
-      const op = e.ur && e.ur.op !== undefined ? e.ur.op : 1;
+      let op = e.ur && e.ur.op !== undefined ? e.ur.op : 1;
       const sc = e.ur && e.ur.sc !== undefined ? e.ur.sc : 1;
+      if (e.uiDisabled && !e.uiImgOff) op *= 0.45;
+      if (e.uiDialog && op >= 0.004) {
+        // a dialog dims what is behind it
+        const gv = gameViewRect();
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,' + (op * 150 / 255) + ')';
+        ctx.fillRect(gv.x, gv.y, gv.w, gv.h);
+        ctx.restore();
+      }
       if (op >= 0.004) {
         const savedScale = uiScaleY;
         if (Math.abs(sc - 1) > 0.001) uiScaleY = uiScaleY * sc;
@@ -1464,6 +1524,7 @@
       }
       if (c) ctx.restore();
     }
+    overlaysDraw();
   }
 
   // A thin bar along a scroll panel's right (or bottom) edge.
@@ -1793,6 +1854,7 @@
 
   function behaveBegin() {
     tweens = []; screenStack = []; screenFocus.clear(); navFocus = -1; navShown = false;
+    dialogOrder = []; dialogFocusFrom = 0; dialogSeen = 0; ddOpen = -1; qd = null; qdAnswer = null; tipSlot = -1;
     const open = entities.filter((e) => e && e.active && e.uiScreen && entIsUi(e) && entShown(e));
     open.sort((a, b) => (a.z | 0) - (b.z | 0));
     for (const e of open) screenStack.push(e.id);
@@ -1807,10 +1869,11 @@
 
   // ---- focus ----
   function focusKind(e) {
-    return uiName(e, 'button') || uiName(e, 'checkbox') || uiName(e, 'toggle') || uiName(e, 'slider') || uiName(e, 'field');
+    return uiName(e, 'button') || uiName(e, 'checkbox') || uiName(e, 'toggle') || uiName(e, 'slider') || uiName(e, 'field')
+        || uiName(e, 'dropdown') || uiName(e, 'tabs');
   }
   function focusable(e, scope) {
-    if (!e || !e.active || !entIsUi(e) || !focusKind(e) || !entShown(e) || leaving(e) || !e.ur) return false;
+    if (!e || !e.active || !entIsUi(e) || !focusKind(e) || !entShown(e) || leaving(e) || !e.ur || e.uiDisabled) return false;
     if (scope && !isUnder(e, scope)) return false;
     const r = e.ur;
     if (r.w < 1 || r.h < 1) return false;
@@ -1881,7 +1944,8 @@
     if (!e || !e.active) return;
     if (uiName(e, 'field')) { uiFocus = e.slot; return; }
     if (uiName(e, 'checkbox') || uiName(e, 'toggle')) { e.btnToggled = e.btnToggled ? 0 : 1; return; }
-    if (uiName(e, 'slider')) return;
+    if (uiName(e, 'slider') || uiName(e, 'tabs')) return;
+    if (uiName(e, 'dropdown')) { ddOpenOn(e); return; }
     if (entIsButton(e)) pressButton(e);
   }
   function drawFocusRing(e, q) {
@@ -1941,17 +2005,26 @@
     return -1;
   }
 
+  // The quick dialog reads the pad before navTick does.
+  let padPeeked = null;
+  function padNavPeek() {
+    padPoll();
+    padPeeked = padNavDir(dtSeconds);
+    return padPeeked;
+  }
   function navTick() {
     escUsed = false;
-    padPoll();
-    const pd = padNavDir(dtSeconds);
+    let pd;
+    if (padPeeked !== null) { pd = padPeeked; padPeeked = null; }
+    else { padPoll(); pd = padNavDir(dtSeconds); }
     if (navMouseX > -1e9 && (Math.abs(mouseX - navMouseX) > 3 || Math.abs(mouseY - navMouseY) > 3)) navShown = false;
     if (mousePressed) navShown = false;
     navMouseX = mouseX; navMouseY = mouseY;
-    if (navFocus >= 0 && !focusable(entities[navFocus], screenTop())) navFocus = -1;
-    if (navShown && navFocus < 0) navFocus = navFirst(screenTop());
+    if (navFocus >= 0 && !focusable(entities[navFocus], navScope())) navFocus = -1;
+    if (navShown && navFocus < 0) navFocus = navFirst(navScope());
     if (uiFocus >= 0) return;   // typing into a field
-    const scope = screenTop();
+    if (ddOpen >= 0) { ddKeys(pd); return; }
+    const scope = navScope();
     let dir = -1;
     if (scope) {
       if (keysPressed.has(VK.UP) || keysPressed.has(VK.W)) dir = 0;
@@ -1961,12 +2034,19 @@
       if (pd >= 0) dir = pd;
     }
     if (keysPressed.has(VK.TAB)) dir = keysDown.has(VK.SHIFT) ? 5 : 4;
-    if ((keysPressed.has(VK.ESCAPE) || padPressed(-1, 1)) && screenBack()) escUsed = true;
-    const reveal = () => { if (navFocus < 0) navFocus = navFirst(screenTop()); navShown = true; };
+    if (keysPressed.has(VK.ESCAPE) || padPressed(-1, 1)) {
+      // Back closes the dialog on top first, then goes back a screen
+      const d = dialogTop();
+      if (d) { showEnt(d, false); escUsed = true; } else if (screenBack()) escUsed = true;
+    }
+    const reveal = () => { if (navFocus < 0) navFocus = navFirst(navScope()); navShown = true; };
     if (dir >= 0) {
       const cur = entities[navFocus];
       if (!navShown || !cur) reveal();
-      else if (uiName(cur, 'slider') && (dir === 2 || dir === 3)) {
+      else if (uiName(cur, 'tabs') && (dir === 2 || dir === 3)) {
+        const tv = cur.uiValue + (dir === 2 ? -1 : 1);
+        if (tv >= 0 && tv < optionList(cur).length) uiSelect(cur, tv);
+      } else if (uiName(cur, 'slider') && (dir === 2 || dir === 3)) {
         cur.uiValue = Math.max(0, Math.min(100, cur.uiValue + (dir === 2 ? -5 : 5)));
       } else if (dir >= 4) navFocus = navStep(navFocus, dir === 4 ? 1 : -1, scope);
       else navFocus = navPick(navFocus, dir, scope);
@@ -1976,6 +2056,586 @@
       if (!navShown || navFocus < 0) reveal();
       else activate(entities[navFocus]);
     }
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // Widgets (same rules as host/ui_widgets.inl and engine/ui_canvas.nxa):
+  // dropdowns, tabs, tooltips, dialogs, disabled elements, button pictures.
+  // ---------------------------------------------------------------------------
+  let dialogOrder = [];             // dialog ids in the order they opened; last on top
+  let dialogFocusFrom = 0, dialogSeen = 0;
+  let ddOpen = -1, ddHi = 0, ddFirst = 0, ddT = 0, ddMx = -1, ddMy = -1;
+  let tipSlot = -1, tipTime = 0;
+  let qd = null, qdAnswer = null, qdT = 0, qdHi = 0;   // the quick dialog a script opens
+  let clickEaten = false;
+
+  function optionList(e) {
+    const out = String((e && e.uiOptions) || '').replace(/\r/g, '').split('\n');
+    while (out.length && out[out.length - 1] === '') out.pop();
+    return out;
+  }
+  function tabKids(e) { return entities.filter((c) => c && c.active && c !== e && c.parentSlot === e.slot); }
+  function tabsApply(e, instant) {
+    if (!e || !uiName(e, 'tabs')) return;
+    tabKids(e).forEach((c, i) => {
+      const on = i === e.uiValue;
+      if (instant) c.visible = on; else showEnt(c, on);
+    });
+  }
+  function uiSelect(e, i) {
+    if (!e || !e.active) return;
+    const n = optionList(e).length;
+    i = n > 0 ? Math.max(0, Math.min(n - 1, i | 0)) : Math.max(0, i | 0);
+    e.uiValue = Math.max(0, Math.min(100, i));
+    tabsApply(e, false);
+  }
+  function themeAccent(e) {
+    const t = themeOf(e);
+    return t >= 0 ? uiThemes[t].v[2] : 0x5B8CFF;
+  }
+  const acCss = (c, a) => 'rgba(' + ((c >> 16) & 255) + ',' + ((c >> 8) & 255) + ',' + (c & 255) + ',' + (a === undefined ? 1 : a) + ')';
+  const lt = (v, d) => Math.min(255, v + d);
+
+  function dialogOpenEnt(e) { return !!(e && e.active && e.uiDialog && entShown(e) && !leaving(e)); }
+  function dialogTop() {
+    dialogOrder = dialogOrder.filter((id) => dialogOpenEnt(entById(id)));
+    for (const e of entities) if (dialogOpenEnt(e) && !dialogOrder.includes(e.id)) dialogOrder.push(e.id);
+    return dialogOrder.length ? entById(dialogOrder[dialogOrder.length - 1]) : null;
+  }
+  function navScope() { return dialogTop() || screenTop(); }
+  // Focus moves into a dialog when it opens and back where it was when it closes.
+  function widgetsTick() {
+    const top = dialogTop();
+    const id = top ? top.id : 0;
+    if (id === dialogSeen) return;
+    if (id) {
+      if (!dialogSeen) dialogFocusFrom = navFocus >= 0 && entities[navFocus] ? entities[navFocus].id : 0;
+      if (navFocus >= 0 && !isUnder(entities[navFocus], top)) navFocus = -1;
+    } else {
+      const back = entById(dialogFocusFrom);
+      navFocus = back && navShown ? back.slot : -1;
+      dialogFocusFrom = 0;
+    }
+    dialogSeen = id;
+  }
+  // Disabled, or behind a dialog: no hover, no clicks.
+  function uiBlocked(e) {
+    if (e.uiDisabled) return true;
+    if (qd) return true;
+    const d = dialogTop();
+    return !!(d && !isUnder(e, d));
+  }
+  function uiHits(e) { return uiMouseIn(e) && !uiBlocked(e); }
+  // 0 normal, 1 hover (or focused), 2 pressed, 3 disabled
+  function buttonState(e, sx, sy, sw, sh) {
+    if (e.uiDisabled) return 3;
+    const over = mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh && !uiBlocked(e);
+    if (over && mouseDown) return 2;
+    if (over || (navShown && navFocus === e.slot)) return 1;
+    return 0;
+  }
+  const relImg = (p) => String(p || '').replace(/\\/g, '/');
+
+  function drawChevron(cx, cy, size, up, color) {
+    const s2 = Math.max(3, Math.trunc(size / 2)), dy = Math.max(2, Math.trunc(s2 / 2));
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1, Math.min(3, Math.trunc(2 * uiScaleY)));
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    if (up) { ctx.moveTo(cx - s2, cy + dy); ctx.lineTo(cx, cy - dy); ctx.lineTo(cx + s2, cy + dy); }
+    else { ctx.moveTo(cx - s2, cy - dy); ctx.lineTo(cx, cy + dy); ctx.lineTo(cx + s2, cy - dy); }
+    ctx.stroke();
+    ctx.restore();
+  }
+  // Widget surfaces sit on the track color (the theme's, or a dark default);
+  // the element's own color is the accent.
+  function widgetSurface(e) {
+    const c = uiStyle(e, 5);
+    return c < 0 ? [24, 28, 36] : unpackRgb(c);
+  }
+  const lumOf = (c) => (c[0] * 3 + c[1] * 6 + c[2]) / 10;
+  // A step lighter on dark surfaces, darker on light ones.
+  const stepC = (v, lum, amt) => lum > 150 ? Math.max(0, v - amt) : Math.min(255, v + amt);
+  const stepRgb = (c, lum, a) => [stepC(c[0], lum, a), stepC(c[1], lum, a), stepC(c[2], lum, a + Math.trunc(a / 4))];
+  const mixRgb = (a, b, f) => [a[0] + (b[0] - a[0]) * f | 0, a[1] + (b[1] - a[1]) * f | 0, a[2] + (b[2] - a[2]) * f | 0];
+  const rgbaA = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+  function widgetText(e, lum) {
+    return uiTextRgb(e, lum > 150 ? [24, 28, 36] : [236, 238, 242]);
+  }
+  function ddInset() { return Math.max(2, Math.trunc(4 * uiScaleY)); }
+  function softShadow(x, y, w, h, rad, size, alpha) {
+    ctx.save();
+    ctx.globalAlpha = uiAlphaMul * alpha;
+    ctx.shadowColor = 'rgba(0,0,0,0.5)';
+    ctx.shadowBlur = size * 1.6;
+    ctx.shadowOffsetY = Math.trunc(size / 3);
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    roundRectPath(x, y, w, h, rad);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawDropdown(e, sx, sy, sw, sh) {
+    const rad = uiRadius(e, sw, sh, Math.max(2, Math.trunc(7 * uiScaleY)));
+    const st = buttonState(e, sx, sy, sw, sh);
+    const open = ddOpen === e.slot;
+    const surf = widgetSurface(e), lum = lumOf(surf);
+    const ea = Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255));
+    const fill = (st === 1 || st === 2 || open) ? stepRgb(surf, lum, 8) : surf;
+    roundFill(sx, sy, sw, sh, rad, rgbaA(fill, ea));
+    let edge = stepRgb(surf, lum, 34);
+    if (st === 1 || st === 2) edge = stepRgb(edge, lum, 18);
+    const bc = uiStyle(e, 4);
+    if (bc >= 0) edge = unpackRgb(bc);
+    if (open) edge = baseRgb(e);
+    ctx.strokeStyle = rgbaA(edge, ea);
+    ctx.lineWidth = 1;
+    roundRectPath(sx + 0.5, sy + 0.5, sw - 1, sh - 1, rad);
+    ctx.stroke();
+    const pad = Math.max(6, uiLenW(12));
+    const chev = Math.max(7, Math.trunc(sh * 26 / 100));
+    const opts = optionList(e);
+    const txt = opts[e.uiValue] || '';
+    const tc = widgetText(e, lum);
+    const muted = mixRgb(surf, tc, 0.55);
+    widgetFont(e, sh);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(sx, sy, sw - chev - pad * 2, sh);
+    ctx.clip();
+    if (!txt) fxText(e.text || 'Choose...', sx + pad, sy + sh / 2, rgb(muted[0], muted[1], muted[2]));
+    else fxText(txt, sx + pad, sy + sh / 2, rgb(tc[0], tc[1], tc[2]));
+    ctx.restore();
+    const cc = (open || st === 1) ? tc : muted;
+    drawChevron(sx + sw - pad - chev / 2, sy + sh / 2, chev, open, rgb(cc[0], cc[1], cc[2]));
+  }
+  function ddOpenOn(e) {
+    if (!optionList(e).length) return;
+    ddOpen = e.slot; ddHi = e.uiValue; ddFirst = 0; ddT = 0;
+  }
+  // Where the open list sits: below the box, or above when there is no room.
+  function ddLayout(e) {
+    const q = uiScreenRect(e);
+    const n = optionList(e).length;
+    const rows = Math.min(8, n);
+    const rh = Math.max(16, q.h);
+    const gap = uiLenH(6) + ddInset();
+    let y = q.y + q.h + gap;
+    const gv = gameViewRect();
+    if (y + rh * rows + gap > gv.y + gv.h && q.y - rh * rows - gap * 2 >= gv.y) y = q.y - gap - rh * rows;
+    if (ddFirst > n - rows) ddFirst = n - rows;
+    if (ddFirst < 0) ddFirst = 0;
+    if (ddHi < ddFirst) ddFirst = ddHi;
+    if (ddHi >= ddFirst + rows) ddFirst = ddHi - rows + 1;
+    return { x: q.x, y, w: q.w, rh, rows, n };
+  }
+  function ddPick(i) {
+    const e = entities[ddOpen];
+    ddOpen = -1;
+    if (!e || !e.active) return;
+    if (i >= 0 && i !== e.uiValue) uiSelect(e, i);
+  }
+  // The list takes the wheel and every click while it is open.
+  function ddPoll() {
+    if (ddOpen < 0) return false;
+    const e = entities[ddOpen];
+    if (!e || !e.active || !entShown(e) || uiBlocked(e)) { ddOpen = -1; return false; }
+    const L = ddLayout(e);
+    const inside = mouseX >= L.x && mouseX < L.x + L.w && mouseY >= L.y && mouseY < L.y + L.rh * L.rows;
+    if (inside && (mouseX !== ddMx || mouseY !== ddMy)) ddHi = Math.floor((mouseY - L.y) / L.rh) + ddFirst;
+    ddMx = mouseX; ddMy = mouseY;
+    if (mousePressed) {
+      clickEaten = true;
+      if (inside) ddPick(Math.floor((mouseY - L.y) / L.rh) + ddFirst);
+      else ddOpen = -1;
+    }
+    return true;
+  }
+  function ddWheel(x, y, dir) {
+    if (ddOpen < 0) return false;
+    const e = entities[ddOpen];
+    if (!e) return false;
+    const L = ddLayout(e);
+    ddFirst = Math.max(0, Math.min(L.n - L.rows, ddFirst - dir));
+    return true;
+  }
+  function ddKeys(pd) {
+    const e = entities[ddOpen];
+    const n = optionList(e).length;
+    if (keysPressed.has(VK.UP) || keysPressed.has(VK.W) || pd === 0) ddHi--;
+    if (keysPressed.has(VK.DOWN) || keysPressed.has(VK.S) || pd === 1) ddHi++;
+    ddHi = Math.max(0, Math.min(n - 1, ddHi));
+    if (keysPressed.has(VK.RETURN) || keysPressed.has(VK.SPACE) || padPressed(-1, 0)) { ddPick(ddHi); return; }
+    if (keysPressed.has(VK.ESCAPE) || padPressed(-1, 1)) { ddOpen = -1; escUsed = true; }
+  }
+  function drawDropdownList() {
+    if (ddOpen < 0) return;
+    const e = entities[ddOpen];
+    if (!e || !e.active || !entShown(e)) { ddOpen = -1; return; }
+    ddT = Math.min(1, ddT + dtSeconds / 0.14);
+    const u = 1 - ddT, k = 1 - u * u * u;
+    const L = ddLayout(e);
+    const ip = ddInset();
+    const lh = L.rh * L.rows + ip * 2;
+    const ly = L.y - ip - (1 - k) * uiLenH(6);
+    const rad = Math.max(3, Math.trunc(8 * uiScaleY));
+    const surf = widgetSurface(e), lum = lumOf(surf);
+    const bg = stepRgb(surf, lum, 12);
+    textStyleBegin(e);
+    ctx.save();
+    ctx.globalAlpha = k;
+    softShadow(L.x, ly, L.w, lh, rad, Math.max(4, Math.trunc(14 * uiScaleY)), 0.75);
+    roundFill(L.x, ly, L.w, lh, rad, rgb(bg[0], bg[1], bg[2]));
+    const be = stepRgb(bg, lum, 26);
+    ctx.strokeStyle = rgb(be[0], be[1], be[2]);
+    ctx.lineWidth = 1;
+    roundRectPath(L.x + 0.5, ly + 0.5, L.w - 1, lh - 1, rad);
+    ctx.stroke();
+    const ac = baseRgb(e);
+    const tc = widgetText(e, lum);
+    const soft = mixRgb(bg, tc, 0.8);
+    const hi = stepRgb(bg, lum, 14);
+    const pad = Math.max(6, uiLenW(12));
+    const opts = optionList(e);
+    ctx.beginPath();
+    ctx.rect(L.x, ly + 1, L.w, lh - 2);
+    ctx.clip();
+    widgetFont(e, L.rh);
+    for (let i = 0; i < L.rows; i++) {
+      const oi = ddFirst + i, ry = ly + ip + i * L.rh;
+      if (oi === ddHi) roundFill(L.x + ip, ry, L.w - ip * 2, L.rh, Math.max(2, rad - 3), rgb(hi[0], hi[1], hi[2]));
+      let c = soft;
+      if (oi === ddHi || oi === e.uiValue) c = tc;
+      if (oi === e.uiValue) {
+        // a check mark on the right
+        const cs = Math.max(4, Math.trunc(L.rh * 22 / 100));
+        const cx = L.x + L.w - pad - cs, cy = ry + L.rh / 2;
+        ctx.save();
+        ctx.strokeStyle = rgb(ac[0], ac[1], ac[2]);
+        ctx.lineWidth = Math.max(1, Math.min(3, Math.trunc(2 * uiScaleY)));
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx - cs, cy);
+        ctx.lineTo(cx - cs / 3, cy + cs * 2 / 3);
+        ctx.lineTo(cx + cs, cy - cs * 2 / 3);
+        ctx.stroke();
+        ctx.restore();
+      }
+      fxText(opts[oi] || '', L.x + pad, ry + L.rh / 2, rgb(c[0], c[1], c[2]));
+    }
+    if (L.n > L.rows) {
+      const inner = L.rh * L.rows;
+      const th = inner * L.rows / L.n;
+      const ty = ly + ip + (inner - th) * ddFirst / (L.n - L.rows);
+      roundFill(L.x + L.w - 5, ty + 2, 3, th - 4, 1, rgbaA(tc, 0.25));
+    }
+    ctx.restore();
+    textStyleEnd();
+  }
+
+  function drawTabs(e, sx, sy, sw, sh) {
+    const opts = optionList(e);
+    const n = opts.length;
+    const rad = uiRadius(e, sw, sh, Math.max(3, Math.trunc(9 * uiScaleY)));
+    const ea = Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255));
+    const trk = widgetSurface(e), lum = lumOf(trk);
+    roundFill(sx, sy, sw, sh, rad, rgbaA(trk, ea));
+    const te = stepRgb(trk, lum, 20);
+    ctx.strokeStyle = rgbaA(te, ea);
+    ctx.lineWidth = 1;
+    roundRectPath(sx + 0.5, sy + 0.5, sw - 1, sh - 1, rad);
+    ctx.stroke();
+    const tc = widgetText(e, lum);
+    widgetFont(e, sh);
+    if (n <= 0) {
+      const m = mixRgb(trk, tc, 0.5);
+      fxText('Add tabs in the Inspector', sx + uiLenW(12), sy + sh / 2, rgb(m[0], m[1], m[2]));
+      return;
+    }
+    const inset = Math.max(2, Math.trunc(3 * uiScaleY));
+    const ir = Math.max(2, rad - inset);
+    const v = e.uiValue;
+    const over = mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh && !uiBlocked(e);
+    const pill = stepRgb(trk, lum, 22);
+    for (let i = 0; i < n; i++) {
+      const tx = sx + Math.floor(sw * i / n);
+      const tw = sx + Math.floor(sw * (i + 1) / n) - tx;
+      const hov = over && mouseX >= tx && mouseX < tx + tw;
+      if (i === v) {
+        softShadow(tx + inset, sy + inset, tw - inset * 2, sh - inset * 2, ir, Math.max(2, Math.trunc(3 * uiScaleY)), 0.5 * ea);
+        roundFill(tx + inset, sy + inset, tw - inset * 2, sh - inset * 2, ir, rgbaA(pill, ea));
+        const hl = stepRgb(pill, lum, 14);
+        ctx.fillStyle = rgbaA(hl, ea / 2);
+        ctx.fillRect(tx + inset + ir, sy + inset, tw - inset * 2 - ir * 2, 1);
+      } else if (hov) {
+        roundFill(tx + inset, sy + inset, tw - inset * 2, sh - inset * 2, ir, rgbaA(stepRgb(trk, lum, 9), ea));
+      }
+      const c = i === v ? tc : mixRgb(trk, tc, hov ? 0.8 : 0.55);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(tx, sy, tw, sh);
+      ctx.clip();
+      const nw = ctx.measureText(opts[i]).width;
+      fxText(opts[i], tx + (tw - nw) / 2, sy + sh / 2, rgb(c[0], c[1], c[2]));
+      ctx.restore();
+    }
+    if (navShown && navFocus === e.slot && v >= 0 && v < n) {
+      const ftx = sx + Math.floor(sw * v / n), ftw = sx + Math.floor(sw * (v + 1) / n) - ftx;
+      const ac = baseRgb(e);
+      ctx.strokeStyle = rgbaA(ac, 0.86);
+      ctx.lineWidth = 1;
+      roundRectPath(ftx + inset + 0.5, sy + inset + 0.5, ftw - inset * 2 - 1, sh - inset * 2 - 1, ir);
+      ctx.stroke();
+    }
+  }
+  function tabAt(e) {
+    const q = uiScreenRect(e);
+    const n = optionList(e).length;
+    if (n <= 0 || q.w <= 0) return -1;
+    return Math.max(0, Math.min(n - 1, Math.floor((mouseX - q.x) * n / q.w)));
+  }
+  // A click on a dropdown (opens it) or a tab (picks it). True when used.
+  function widgetClick() {
+    let hit = null;
+    for (const e of entitiesByDepth()) {
+      if (!entShown(e) || !uiHits(e)) continue;
+      if (uiName(e, 'dropdown') || uiName(e, 'tabs')) hit = e;
+      else if (entIsUi(e) && !uiName(e, 'panel') && e.kind !== 'label' && e.kind !== 'ui_label') hit = null;
+    }
+    if (!hit) return false;
+    if (uiName(hit, 'dropdown')) { ddOpenOn(hit); return true; }
+    const t = tabAt(hit);
+    if (t >= 0 && t !== hit.uiValue) uiSelect(hit, t);
+    return true;
+  }
+
+  // An icon beside a button's text (or alone, centered).
+  function drawIconCaption(e, sx, sy, sw, sh, txt, ha) {
+    const img = images.get(relImg(e.uiIcon));
+    const px = textFontPx(e, sh, false);
+    let isz = px * 5 / 4;
+    if (!txt) isz = Math.min(sh * 0.6, sw * 0.6);
+    isz = Math.max(4, Math.min(sh - 4, isz));
+    let gap = txt ? px * 2 / 5 : 0;
+    ctx.font = (tStyle.face === FONT_FACE ? '600 ' : '') + px + 'px ' + tStyle.face;
+    const tw = txt ? ctx.measureText(txt).width : 0;
+    const group = isz + gap + tw;
+    let gx = sx + (sw - group) / 2;
+    if (ha === 0) gx = sx + uiLenW(10);
+    if (ha === 2) gx = sx + sw - group - uiLenW(10);
+    if (gx < sx + 2) gx = sx + 2;
+    if (img && img.width) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = !e.pixel;
+      ctx.drawImage(img, gx, sy + (sh - isz) / 2, isz, isz);
+      ctx.restore();
+    }
+    if (txt) {
+      const tc = uiTextRgb(e, [240, 240, 240]);
+      const tx = gx + isz + gap;
+      fillTextBox(txt, tx, sy, Math.max(4, sx + sw - tx), sh, px, rgb(tc[0], tc[1], tc[2]), 0, 0, 0, 1, true);
+    }
+  }
+
+  // The tooltip of what the mouse rests on (or what has focus).
+  function tipTarget() {
+    if (navShown) {
+      const f = entities[navFocus];
+      return f && f.uiTooltip ? f : null;
+    }
+    let hit = null;
+    for (const e of entitiesByDepth()) {
+      if (!entIsUi(e) || !entShown(e) || (e.ur && e.ur.op !== undefined && e.ur.op <= 0.05)) continue;
+      if (uiMouseIn(e)) hit = e;
+    }
+    let guard = 0;
+    while (hit && guard++ < 32) {
+      if (hit.uiTooltip) {
+        if (qd) return null;
+        const d = dialogTop();
+        if (d && !isUnder(hit, d)) return null;
+        return hit;
+      }
+      hit = hit.parentSlot >= 0 ? entities[hit.parentSlot] : null;
+    }
+    return null;
+  }
+  function wrapLines(text, maxw) {
+    const words = String(text || '').split(' ');
+    const lines = [];
+    let line = '';
+    for (const w of words) {
+      const test = line ? line + ' ' + w : w;
+      if (line && ctx.measureText(test).width > maxw) { lines.push(line); line = w; } else line = test;
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+  function drawTooltip() {
+    if (ddOpen >= 0) { tipSlot = -1; return; }
+    const t = tipTarget();
+    const slot = t ? t.slot : -1;
+    if (slot !== tipSlot || mouseDown) { tipSlot = slot; tipTime = 0; } else tipTime += dtSeconds;
+    if (!t || tipTime < 0.5) return;
+    const k = Math.min(1, (tipTime - 0.5) / 0.12);
+    const px = Math.max(11, Math.round(13 * uiScaleY));
+    ctx.save();
+    ctx.font = px + 'px ' + FONT_FACE;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    const pad = px * 2 / 3;
+    const maxw = Math.max(160, 300 * uiScaleY);
+    const lines = wrapLines(t.uiTooltip, maxw);
+    let bw = 0;
+    for (const l of lines) bw = Math.max(bw, ctx.measureText(l).width);
+    const lh = px + 4;
+    const w = bw + pad * 2, h = lh * lines.length + pad * 2 - 4;
+    let x = mouseX + 14, y = mouseY + 22;
+    if (navShown) { const q = uiScreenRect(t); x = q.x; y = q.y + q.h + uiLenH(6); }
+    const gv = gameViewRect();
+    if (x + w > gv.x + gv.w - 4) x = gv.x + gv.w - 4 - w;
+    if (y + h > gv.y + gv.h - 4) y = mouseY - h - 10;
+    if (x < gv.x + 4) x = gv.x + 4;
+    if (y < gv.y + 4) y = gv.y + 4;
+    ctx.globalAlpha = 0.94 * k;
+    const rad = px / 2;
+    softShadow(x, y, w, h, rad, px / 2 + 2, 0.5);
+    roundFill(x, y, w, h, rad, 'rgb(20,22,28)');
+    ctx.strokeStyle = 'rgb(64,68,82)';
+    ctx.lineWidth = 1;
+    roundRectPath(x + 0.5, y + 0.5, w - 1, h - 1, rad);
+    ctx.stroke();
+    ctx.fillStyle = 'rgb(232,234,240)';
+    lines.forEach((l, i) => ctx.fillText(l, x + pad, y + pad - 1 + i * lh));
+    ctx.restore();
+  }
+
+  // ---- the quick dialog: dialog(title, text, buttons) ----
+  function qdLabels() { return String(qd.buttons || 'OK').split(',').map((s) => s.trim()); }
+  function qdClose(answer) { qdAnswer = answer; qd = null; }
+  function qdLayout() {
+    const gv = gameViewRect();
+    const s = uiScaleY;
+    const w = Math.min(460 * s, gv.w - 24);
+    const pad = 24 * s;
+    ctx.font = Math.max(11, Math.round(15 * s)) + 'px ' + FONT_FACE;
+    const lines = qd.text ? wrapLines(qd.text, Math.max(40, w - pad * 2)) : [];
+    const lh = Math.max(11, Math.round(15 * s)) + 5;
+    const bh = Math.max(22, 34 * s);
+    const titleH = 34 * s;
+    const h = pad + titleH + lines.length * lh + pad + bh + pad;
+    const x = gv.x + (gv.w - w) / 2, y = gv.y + (gv.h - h) / 2;
+    return { x, y, w, h, pad, lines, lh, bh, titleH, by: y + h - pad - bh };
+  }
+  // Button k's box: right-aligned, the first one on the right.
+  function qdButtonBox(L, k) {
+    const s = uiScaleY, gap = 10 * s, px = Math.max(10, Math.round(14 * s));
+    ctx.font = (600) + ' ' + px + 'px ' + FONT_FACE;
+    let right = L.x + L.w - L.pad, bx = 0, bw = 0;
+    const labs = qdLabels();
+    for (let j = 0; j <= k; j++) {
+      bw = Math.max(90 * s, ctx.measureText(labs[j]).width + px * 2);
+      bx = right - bw;
+      right = bx - gap;
+    }
+    return { x: bx, w: bw };
+  }
+  // Mouse and keys go to the quick dialog while it is up. True when it is.
+  function qdPoll(pd) {
+    if (!qd) return false;
+    escUsed = false;
+    const labs = qdLabels(), n = labs.length;
+    const L = qdLayout();
+    if (mousePressed && qdT > 0.3) {
+      for (let k = 0; k < n; k++) {
+        const b = qdButtonBox(L, k);
+        if (mouseX >= b.x && mouseX < b.x + b.w && mouseY >= L.by && mouseY < L.by + L.bh) { qdClose(labs[k]); return true; }
+      }
+    }
+    // buttons run right to left, so Left goes to the next one; arrows stop at the ends
+    if (keysPressed.has(VK.LEFT) || keysPressed.has(VK.A) || pd === 2) { if (qdHi < n - 1) qdHi++; }
+    if (keysPressed.has(VK.RIGHT) || keysPressed.has(VK.D) || pd === 3) { if (qdHi > 0) qdHi--; }
+    if (keysPressed.has(VK.TAB)) qdHi = (qdHi + 1) % n;
+    if (keysPressed.has(VK.RETURN) || keysPressed.has(VK.SPACE) || padPressed(-1, 0)) { qdClose(labs[qdHi]); return true; }
+    if (keysPressed.has(VK.ESCAPE) || padPressed(-1, 1)) { qdClose(labs[n - 1]); escUsed = true; }
+    return true;
+  }
+  function drawQDialog() {
+    if (!qd) return;
+    qdT = Math.min(1, qdT + dtSeconds / 0.24);
+    const u = 1 - qdT, k = 1 - u * u * u;
+    const c1 = 1.6, v = qdT - 1, pop = 1 + (c1 + 1) * v * v * v + c1 * v * v;
+    const L = qdLayout();
+    const gv = gameViewRect();
+    const s = uiScaleY;
+    ctx.save();
+    ctx.fillStyle = 'rgba(4,6,10,' + (160 / 255 * k) + ')';
+    ctx.fillRect(gv.x, gv.y, gv.w, gv.h);
+    let pc = 0x1A1E25, bc = 0x2C313B, ac = 0x5B8CFF, tc = 0xE7EAEE;
+    if (uiThemes.length) { const tv = uiThemes[0].v; pc = tv[0]; bc = tv[1]; ac = tv[2]; tc = tv[4]; }
+    const sc = 0.94 + 0.06 * pop;
+    const cw = L.w * sc, ch = L.h * sc;
+    const rise = (1 - pop) * 16 * s;
+    const cx = L.x + (L.w - cw) / 2, cy = L.y + (L.h - ch) / 2 + rise;
+    const rad = Math.max(4, 12 * s);
+    const [pr, pg, pb] = unpackRgb(pc);
+    ctx.globalAlpha = k;
+    softShadow(cx, cy, cw, ch, rad, Math.max(4, 18 * s), 1);
+    roundFill(cx, cy, cw, ch, rad, rgb(pr, pg, pb));
+    ctx.strokeStyle = rgb(lt(pr, 26), lt(pg, 26), lt(pb, 28));
+    ctx.lineWidth = 1;
+    roundRectPath(cx + 0.5, cy + 0.5, cw - 1, ch - 1, rad);
+    ctx.stroke();
+    const ox = (cw - L.w) / 2, oy = cy - L.y - (ch - L.h) / 2;
+    const [tr, tg, tb] = unpackRgb(tc);
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.font = '600 ' + Math.max(13, Math.round(20 * s)) + 'px ' + FONT_FACE;
+    ctx.fillStyle = rgb(tr, tg, tb);
+    ctx.fillText(qd.title || '', L.x + L.pad + ox, L.y + L.pad + oy);
+    ctx.font = Math.max(11, Math.round(15 * s)) + 'px ' + FONT_FACE;
+    ctx.fillStyle = rgb(tr * 3 >> 2, tg * 3 >> 2, tb * 3 >> 2);
+    L.lines.forEach((l, i) => ctx.fillText(l, L.x + L.pad + ox, L.y + L.pad + L.titleH + oy + i * L.lh));
+    const labs = qdLabels();
+    for (let j = 0; j < labs.length; j++) {
+      const b = qdButtonBox(L, j);
+      const bx = b.x + ox, by = L.by + oy;
+      const hov = mouseX >= b.x && mouseX < b.x + b.w && mouseY >= L.by && mouseY < L.by + L.bh;
+      let [fr, fg, fb] = unpackRgb(j === 0 ? ac : bc);
+      if (hov) { fr = lt(fr, 16); fg = lt(fg, 16); fb = lt(fb, 16); }
+      const brad = Math.max(3, 7 * s);
+      roundFill(bx, by, b.w, L.bh, brad, rgb(fr, fg, fb));
+      if (j !== 0) {
+        ctx.strokeStyle = rgb(lt(fr, 24), lt(fg, 24), lt(fb, 26));
+        roundRectPath(bx + 0.5, by + 0.5, b.w - 1, L.bh - 1, brad);
+        ctx.stroke();
+      }
+      if (j === qdHi && qdT >= 1) {
+        const rp = 3 * s;
+        ctx.strokeStyle = acCss(ac, 0.8);
+        ctx.lineWidth = 2;
+        roundRectPath(bx - rp, by - rp, b.w + rp * 2, L.bh + rp * 2, brad + rp);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+      const px = Math.max(10, Math.round(14 * s));
+      ctx.font = '600 ' + px + 'px ' + FONT_FACE;
+      ctx.fillStyle = 'rgb(255,255,255)';
+      ctx.textBaseline = 'middle';
+      const lw = ctx.measureText(labs[j]).width;
+      ctx.fillText(labs[j], bx + (b.w - lw) / 2, by + L.bh / 2);
+      ctx.textBaseline = 'top';
+    }
+    ctx.restore();
+  }
+  function overlaysDraw() {
+    drawDropdownList();
+    drawTooltip();
+    drawQDialog();
   }
 
   const api = {
@@ -2052,6 +2712,20 @@
     tween: (s, what, to, secs, easeName) => tweenStart(entities[s], String(what), to, secs, easeName),
     tween_stop: (s, what) => { tweens = tweens.filter((t) => !(t.e === entities[s] && (!what || t.prop === what))); },
     tweening: (s) => tweens.some((t) => t.e === entities[s]) ? 1 : 0,
+    ui_selected: (s) => entities[s]?.uiValue ?? 0,
+    ui_select: (s, i) => uiSelect(entities[s], i),
+    ui_selected_text: (s) => { const e = entities[s]; return e ? (optionList(e)[e.uiValue] || '') : ''; },
+    ui_options: (s) => entities[s]?.uiOptions ?? '',
+    ui_set_options: (s, v) => { const e = entities[s]; if (e) { e.uiOptions = String(v ?? ''); if (uiName(e, 'tabs')) tabsApply(e, false); } },
+    ui_set_disabled: (s, on) => { if (entities[s]) entities[s].uiDisabled = on ? 1 : 0; },
+    ui_disabled: (s) => entities[s]?.uiDisabled ?? 0,
+    ui_set_tooltip: (s, v) => { if (entities[s]) entities[s].uiTooltip = String(v ?? ''); },
+    dialog: (title, text, buttons) => {
+      qd = { title: String(title ?? ''), text: String(text ?? ''), buttons: String(buttons || 'OK') };
+      qdAnswer = null; qdT = 0; qdHi = 0; ddOpen = -1;
+    },
+    dialog_open: () => qd ? 1 : 0,
+    dialog_answer: () => { const a = qdAnswer; qdAnswer = null; return a == null ? '' : a; },
     ui_focused: () => navFocus,
     ui_focus_on: (s) => { navFocus = s; navShown = true; },
     pad_connected: (i) => { const p = (navigator.getGamepads && navigator.getGamepads()) || []; return !!(p[i] && p[i].connected); },
@@ -2288,7 +2962,7 @@
       const x = (ev.clientX - box.left) * sx, y = (ev.clientY - box.top) * sy;
       if (ev.deltaY === 0 && ev.deltaX === 0) return;
       const d = ev.deltaY !== 0 ? ev.deltaY : ev.deltaX;
-      if (uiScrollAt(x, y, d > 0 ? -1 : 1)) ev.preventDefault();
+      if (ddWheel(x, y, d > 0 ? -1 : 1) || uiScrollAt(x, y, d > 0 ? -1 : 1)) ev.preventDefault();
     }, { passive: false });
     canvas.addEventListener('mouseleave', () => { mouseX = -1; mouseY = -1; mouseDown = false; });
   }
@@ -2324,9 +2998,13 @@
       focus: navFocus >= 0 && entities[navFocus] ? entities[navFocus].name : '', focusShown: navShown,
       shown: entities.filter((e) => e && e.active && entIsUi(e) && entShown(e)).map((e) => e.name),
       values: entities.filter((e) => e && e.active && (uiName(e, 'slider') || uiName(e, 'toggle')))
-        .map((e) => [e.name, e.uiValue, e.btnToggled])
+        .map((e) => [e.name, e.uiValue, e.btnToggled]),
+      selected: entities.filter((e) => e && e.active && (uiName(e, 'dropdown') || uiName(e, 'tabs')))
+        .map((e) => [e.name, e.uiValue, optionList(e)[e.uiValue] || '']),
+      dialog: (dialogTop() || {}).name || '', quickDialog: qd ? qd.title : '', dropdownOpen: ddOpen >= 0 ? entities[ddOpen].name : '',
+      tooltip: tipSlot >= 0 && tipTime >= 0.5 && entities[tipSlot] ? entities[tipSlot].uiTooltip : ''
     };
   }
 
-  global.EyescirePlayer = { start, VK, UI_CANVAS_W, UI_CANVAS_H, inspect };
+  global.EyescirePlayer = { start, VK, UI_CANVAS_W, UI_CANVAS_H, inspect, api };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -796,6 +796,44 @@ the Inspector.
     `ui_screen`, `ui_click_action`, `ui_click_target`, `ui_first_focus`,
     `ui_focus_up/down/left/right`; `get_entity` also returns `ui_opacity`,
     `ui_scale`, `ui_animating` and `ui_focused`.
+- **Game UI widgets**, 2D and 3D, desktop and web.
+  - **Dropdown** (Add > UI > Dropdown): the choices are typed in the
+    Inspector one per row; the dot marks the one chosen at the start.
+    In Play it opens a list (above the box when there is no room below)
+    that takes the mouse, the wheel and the arrow keys; picking runs
+    On click.
+  - **Tabs** (Add > UI > Tabs): a tab bar that comes with one page panel
+    per tab as its children. Each tab shows its own page and hides the
+    others; Left/Right switch tabs when the bar has focus.
+  - Dropdowns and tabs sit on the theme's track color (dark by default);
+    the element's own color is the accent (the open edge and the check
+    mark beside the chosen option).
+  - **Dialogs:** set Dialog to Yes on a top-level panel (Inspector >
+    Behavior). When shown it dims everything behind it, takes the clicks
+    and the keyboard / gamepad focus, and Escape or B closes it. New
+    dialogs grow in. Scripts can also pop up a ready-made one:
+    `dialog("Quit?", "Your progress is saved.", "Quit,Stay")`, then
+    `dialog_answer()` gives the button pressed (once).
+  - **Tooltips:** any element can have one; it shows after half a second
+    of the mouse resting on it, or under the element that has focus.
+  - **Disabled:** a button or control can be greyed out; clicks and focus
+    skip it.
+  - **Button pictures per state:** Hover, Pressed and Disabled pictures
+    swap in for the Sprite (Pressed falls back to Hover), nine-slice
+    included, plus an optional **Icon** beside the text. Once a button
+    has any of these, its picture is the whole face: no colored box is
+    drawn behind it, so rounded or see-through edges stay clean. A
+    disabled button with a Disabled picture keeps the picture and fades
+    its words and icon.
+  - Scripts: `ui_selected(slot)`, `ui_select(slot, i)`,
+    `ui_selected_text(slot)`, `ui_options` / `ui_set_options(slot,
+    "Easy\nNormal\nHard")`, `ui_set_disabled(slot, on)` / `ui_disabled`,
+    `ui_set_tooltip(slot, text)`, `dialog`, `dialog_open()`,
+    `dialog_answer()`. MCP: `update_entity` with `ui_options`,
+    `ui_selected`, `ui_tooltip`, `ui_disabled`, `ui_dialog`,
+    `ui_image_hover`, `ui_image_pressed`, `ui_image_disabled` and
+    `ui_icon`; `get_entity` also returns `ui_selected_text` and
+    `ui_dialog_open`.
 
 ## Scripting
 

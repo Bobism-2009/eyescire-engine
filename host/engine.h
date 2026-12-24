@@ -275,6 +275,26 @@ EYESCIRE_API void engine_ui_nav_set_shown(int on);
 EYESCIRE_API int engine_ui_nav_move(int dir);
 EYESCIRE_API int engine_ui_nav_first();
 EYESCIRE_API int engine_ui_nav_scope();
+/* Game UI widgets (host/ui_widgets.inl). which 0 dialog, 1 disabled;
+   text which 0 options (one per line), 1 tooltip, 2 hover picture,
+   3 pressed picture, 4 disabled picture, 5 icon. */
+EYESCIRE_API int         engine_entity_ui_widget(int s, int which);
+EYESCIRE_API void        engine_entity_set_ui_widget(int s, int which, int v);
+EYESCIRE_API const char* engine_entity_ui_widget_text(int s, int which);
+EYESCIRE_API void        engine_entity_set_ui_widget_text(int s, int which, const char* v);
+EYESCIRE_API int         engine_ui_option_count(int s);
+EYESCIRE_API const char* engine_ui_option(int s, int i);
+EYESCIRE_API void        engine_ui_select(int s, int i);      /* dropdown choice / tab (shows its child) */
+EYESCIRE_API void        engine_ui_tabs_apply(int s);
+EYESCIRE_API int         engine_ui_dialog_top();             /* open dialog on top, -1 none */
+EYESCIRE_API int         engine_entity_is_under(int s, int top);
+EYESCIRE_API int         engine_ui_state_image_begin(int s, int state);   /* 1 hover, 2 pressed, 3 disabled */
+EYESCIRE_API void        engine_ui_state_image_end();
+EYESCIRE_API void        engine_ui_qdialog(const char* title, const char* text, const char* buttons);
+EYESCIRE_API int         engine_ui_qdialog_open();
+EYESCIRE_API const char* engine_ui_qdialog_text(int which);   /* 0 title, 1 text, 2 buttons */
+EYESCIRE_API void        engine_ui_qdialog_close(const char* answer);
+EYESCIRE_API const char* engine_ui_qdialog_answer();
 EYESCIRE_API int engine_pad_connected(int pad);
 EYESCIRE_API int engine_pad_down(int pad, int button);
 EYESCIRE_API int engine_pad_pressed(int pad, int button);

@@ -198,6 +198,23 @@ extern "C" int engine_ui_open_screen(int);
 extern "C" int engine_ui_open_screen_named(const char*);
 extern "C" int engine_ui_screen_back();
 extern "C" int engine_ui_screen_top();
+extern "C" int engine_entity_ui_widget(int, int);
+extern "C" void engine_entity_set_ui_widget(int, int, int);
+extern "C" const char* engine_entity_ui_widget_text(int, int);
+extern "C" void engine_entity_set_ui_widget_text(int, int, const char*);
+extern "C" int engine_ui_option_count(int);
+extern "C" const char* engine_ui_option(int, int);
+extern "C" void engine_ui_select(int, int);
+extern "C" void engine_ui_tabs_apply(int);
+extern "C" int engine_ui_dialog_top();
+extern "C" int engine_entity_is_under(int, int);
+extern "C" int engine_ui_state_image_begin(int, int);
+extern "C" void engine_ui_state_image_end();
+extern "C" void engine_ui_qdialog(const char*, const char*, const char*);
+extern "C" int engine_ui_qdialog_open();
+extern "C" const char* engine_ui_qdialog_text(int);
+extern "C" void engine_ui_qdialog_close(const char*);
+extern "C" const char* engine_ui_qdialog_answer();
 extern "C" int engine_ui_screen_depth();
 extern "C" int engine_ui_show_named(const char*, int);
 extern "C" int engine_ui_nav_focus();
@@ -1491,6 +1508,21 @@ fn ent_set_ui_behave(slot: int, which: int, v: int) { inline_cpp! { engine_entit
 /* which: 0 click target name, 1 first focus, 2 focus up, 3 down, 4 left, 5 right */
 fn ent_ui_behave_text(slot: int, which: int): string { let s: string = ""; inline_cpp! { s = engine_entity_ui_behave_text(slot, which); } return s; }
 fn ent_set_ui_behave_text(slot: int, which: int, v: string) { inline_cpp! { engine_entity_set_ui_behave_text(slot, which, v.c_str()); } }
+/* Game UI widgets. which: 0 is a dialog, 1 disabled */
+fn ent_ui_widget(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_ui_widget(slot, which); } return r; }
+fn ent_set_ui_widget(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_ui_widget(slot, which, v); } }
+/* which: 0 options (one per line), 1 tooltip, 2 hover picture, 3 pressed picture, 4 disabled picture, 5 icon */
+fn ent_ui_widget_text(slot: int, which: int): string { let s: string = ""; inline_cpp! { s = engine_entity_ui_widget_text(slot, which); } return s; }
+fn ent_set_ui_widget_text(slot: int, which: int, v: string) { inline_cpp! { engine_entity_set_ui_widget_text(slot, which, v.c_str()); } }
+fn ui_option_count(slot: int): int { let r: int = 0; inline_cpp! { r = engine_ui_option_count(slot); } return r; }
+fn ui_option(slot: int, i: int): string { let s: string = ""; inline_cpp! { s = engine_ui_option(slot, i); } return s; }
+fn eng_ui_playing(): int { let r: int = 0; inline_cpp! { r = engine_ui_playing(); } return r; }
+fn ui_dialog_top(): int { let r: int = -1; inline_cpp! { r = engine_ui_dialog_top(); } return r; }
+fn ent_is_under(slot: int, top: int): int { let r: int = 0; inline_cpp! { r = engine_entity_is_under(slot, top); } return r; }
+fn eng_ui_state_image_begin(slot: int, state: int): int { let r: int = 0; inline_cpp! { r = engine_ui_state_image_begin(slot, state); } return r; }
+fn eng_ui_state_image_end() { inline_cpp! { engine_ui_state_image_end(); } }
+fn eng_qdialog_text(which: int): string { let s: string = ""; inline_cpp! { s = engine_ui_qdialog_text(which); } return s; }
+fn eng_qdialog_close(answer: string) { inline_cpp! { engine_ui_qdialog_close(answer.c_str()); } }
 fn eng_ui_layer_begin(x: int, y: int, w: int, h: int, a: int) { inline_cpp! { engine_ui_layer_begin(x, y, w, h, a); } }
 fn eng_ui_layer_end() { inline_cpp! { engine_ui_layer_end(); } }
 fn eng_ui_play(on: int) { inline_cpp! { engine_ui_play(on); } }
@@ -1542,6 +1574,23 @@ fn tweening(slot: int): int { let r: int = 0; inline_cpp! { r = engine_ui_tweeni
 /* The element the keyboard / gamepad has focused (-1 none), and focusing one. */
 fn ui_focused(): int { let r: int = -1; inline_cpp! { r = engine_ui_nav_focus(); } return r; }
 fn ui_focus_on(slot: int) { inline_cpp! { engine_ui_nav_set(slot); engine_ui_nav_set_shown(1); } }
+/* Dropdowns and tabs: the chosen option / tab (0 = first), and choosing one
+   (a tab shows its own panel). ui_selected_text gives the option's words. */
+fn ui_selected(slot: int): int { return ent_ui_value(slot); }
+fn ui_select(slot: int, i: int) { inline_cpp! { engine_ui_select(slot, i); } }
+fn ui_selected_text(slot: int): string { let s: string = ""; inline_cpp! { s = engine_ui_option(slot, engine_entity_ui_value(slot)); } return s; }
+/* The choices, one per line: ui_set_options(slot, "Easy\nNormal\nHard"). */
+fn ui_options(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_ui_widget_text(slot, 0); } return s; }
+fn ui_set_options(slot: int, lines: string) { inline_cpp! { engine_entity_set_ui_widget_text(slot, 0, lines.c_str()); } }
+/* Turn an element off (dimmed, cannot be pressed or focused) or back on. */
+fn ui_set_disabled(slot: int, on: int) { inline_cpp! { engine_entity_set_ui_widget(slot, 1, on); } }
+fn ui_disabled(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_ui_widget(slot, 1); } return r; }
+fn ui_set_tooltip(slot: int, text: string) { inline_cpp! { engine_entity_set_ui_widget_text(slot, 1, text.c_str()); } }
+/* A quick message box: dialog("Quit?", "Your progress is saved.", "Quit,Stay").
+   dialog_answer() gives the button pressed, once ("" until then). */
+fn dialog(title: string, text: string, buttons: string) { inline_cpp! { engine_ui_qdialog(title.c_str(), text.c_str(), buttons.c_str()); } }
+fn dialog_open(): int { let r: int = 0; inline_cpp! { r = engine_ui_qdialog_open(); } return r; }
+fn dialog_answer(): string { let s: string = ""; inline_cpp! { s = engine_ui_qdialog_answer(); } return s; }
 /* resolved: 0 fill, 1 text color, 2 radius, 3 border, 4 border color, 5 track, 6 gradient dir,
    7 gradient color, 8 outline, 9 outline color, 10 effect, 11 effect color, 12 effect size,
    13 box glow, 14 glow color, 15 theme index */

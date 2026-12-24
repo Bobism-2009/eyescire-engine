@@ -1700,7 +1700,7 @@ static bool aa_kind(const Entity& e) {
     const std::string& k = e.kind;
     if (k == "empty" || k == "emitter" || k == "sprite2d" || k == "label" || k == "ui_label") return false;
     if (k == "panel" || k == "button" || k == "checkbox" || k == "toggle" ||
-        k == "slider" || k == "bar" || k == "field") return false;
+        k == "slider" || k == "bar" || k == "field" || k == "dropdown" || k == "tabs") return false;
     if (k.size() >= 6 && k.compare(0, 6, "light_") == 0) return false;
     if (k.size() >= 3 && k.compare(0, 3, "ui_") == 0) return false;
     if (k == "rect") {
@@ -3644,6 +3644,86 @@ extern "C" void engine_r3d_overlay_fade(int x, int y, int w, int h, int alpha) {
 }
 
 #ifdef _WIN32
+/* Opacity of HUD pixels that a see-through element drew straight over the
+   3D view (back-buffer sized, 255 = solid). g_ovAlphaBox is the dirty area;
+   overlay_present() applies and clears it. */
+static std::vector<uint8_t> g_ovAlpha;
+static std::vector<uint32_t> g_ovAlphaCol;   /* the color it had then: drawn over later, it is solid again */
+static int g_ovAlphaW = 0, g_ovAlphaH = 0;
+static RECT g_ovAlphaBox{ 0, 0, 0, 0 };
+
+/* An element drawn at opacity a: `under` is what the back buffer held in
+   (x0, y0, w, h) before it was drawn. Only the pixels it changed fade: over
+   other HUD pixels they are blended in place; over the 3D view they keep
+   their color and get alpha a when the overlay is presented. */
+extern "C" void engine_r3d_overlay_layer(int x0, int y0, int w, int h, int a, const uint32_t* under) {
+    if (!g.backBits || !under || w <= 0 || h <= 0 || a >= 255) return;
+    if (x0 < 0 || y0 < 0 || x0 + w > g.backW || y0 + h > g.backH) return;
+    if (g_ovAlphaW != g.backW || g_ovAlphaH != g.backH) {
+        g_ovAlpha.assign((size_t)g.backW * g.backH, 255);
+        g_ovAlphaCol.assign((size_t)g.backW * g.backH, 0);
+        g_ovAlphaW = g.backW;
+        g_ovAlphaH = g.backH;
+        g_ovAlphaBox = RECT{ 0, 0, 0, 0 };
+    }
+    const uint32_t key = ((uint32_t)g_frameClearR << 16) | ((uint32_t)g_frameClearG << 8) | (uint32_t)g_frameClearB;
+    const uint32_t ua = (uint32_t)std::max(0, a), ia = 255u - ua;
+    bool touched = false;
+    for (int yy = 0; yy < h; ++yy) {
+        uint32_t* row = g.backBits + (size_t)(yy + y0) * g.backW + x0;
+        const uint32_t* und = under + (size_t)yy * w;
+        uint8_t* m = &g_ovAlpha[(size_t)(yy + y0) * g_ovAlphaW + x0];
+        uint32_t* mc = &g_ovAlphaCol[(size_t)(yy + y0) * g_ovAlphaW + x0];
+        for (int xx = 0; xx < w; ++xx) {
+            uint32_t n = row[xx] & 0x00FFFFFFu, o = und[xx] & 0x00FFFFFFu;
+            if (n == o) continue;
+            if (o == key) {
+                m[xx] = (uint8_t)ua;
+                mc[xx] = n;
+                touched = true;
+                continue;
+            }
+            uint32_t v;
+            if (m[xx] < 255 && mc[xx] == o) {
+                /* over a see-through pixel: the two alphas stack */
+                uint32_t oa = m[xx] * ia / 255, ta = ua + oa;
+                if (ta < 1) ta = 1;
+                uint32_t r = (((n >> 16) & 255) * ua + ((o >> 16) & 255) * oa) / ta;
+                uint32_t gg = (((n >> 8) & 255) * ua + ((o >> 8) & 255) * oa) / ta;
+                uint32_t b = ((n & 255) * ua + (o & 255) * oa) / ta;
+                v = (r << 16) | (gg << 8) | b;
+                if (v == key) v ^= 1u;
+                m[xx] = (uint8_t)std::min<uint32_t>(255, ta);
+                mc[xx] = v;
+                touched = true;
+            } else {
+                uint32_t rb = ((n & 0xFF00FFu) * ua + (o & 0xFF00FFu) * ia) >> 8 & 0xFF00FFu;
+                uint32_t gg = ((n & 0x00FF00u) * ua + (o & 0x00FF00u) * ia) >> 8 & 0x00FF00u;
+                v = rb | gg;
+                if (v == key) v ^= 1u;   /* never turn into the see-through color */
+            }
+            row[xx] = v;
+        }
+    }
+    if (!touched) return;
+    if (g_ovAlphaBox.right <= g_ovAlphaBox.left) g_ovAlphaBox = RECT{ x0, y0, x0 + w, y0 + h };
+    else {
+        g_ovAlphaBox.left = std::min<LONG>(g_ovAlphaBox.left, x0);
+        g_ovAlphaBox.top = std::min<LONG>(g_ovAlphaBox.top, y0);
+        g_ovAlphaBox.right = std::max<LONG>(g_ovAlphaBox.right, x0 + w);
+        g_ovAlphaBox.bottom = std::max<LONG>(g_ovAlphaBox.bottom, y0 + h);
+    }
+}
+static void ov_alpha_clear() {
+    if (g_ovAlphaBox.right <= g_ovAlphaBox.left) return;
+    for (int y = g_ovAlphaBox.top; y < g_ovAlphaBox.bottom; ++y)
+        std::fill(g_ovAlpha.begin() + (size_t)y * g_ovAlphaW + g_ovAlphaBox.left,
+                  g_ovAlpha.begin() + (size_t)y * g_ovAlphaW + g_ovAlphaBox.right, (uint8_t)255);
+    g_ovAlphaBox = RECT{ 0, 0, 0, 0 };
+}
+#endif
+
+#ifdef _WIN32
 static HDC g_ovDC = nullptr;
 static HBITMAP g_ovBmp = nullptr;
 static HGDIOBJ g_ovOld = nullptr;
@@ -3698,7 +3778,7 @@ extern "C" void r3d_overlay_sync_pos() {
 }
 
 void r3d::overlay_present() {
-    struct SoftClear { ~SoftClear() { ov_soft_clear(); } } softClear;
+    struct SoftClear { ~SoftClear() { ov_soft_clear(); ov_alpha_clear(); } } softClear;
     if (!g_glFrame) {
         g_ovFades.clear();
         glb::hide_view();
@@ -3765,7 +3845,7 @@ void r3d::overlay_present() {
         }
         /* Soft pixels and fades rewrite the keyed picture, so the next
            frame cannot compare against it: present this one and the next. */
-        const bool partial = g_ovSoftBox.right > g_ovSoftBox.left || !g_ovFades.empty();
+        const bool partial = g_ovSoftBox.right > g_ovSoftBox.left || !g_ovFades.empty() || g_ovAlphaBox.right > g_ovAlphaBox.left;
         if (partial || lastPartial) changed = true;
         lastPartial = partial;
         if (g_ovSoftBox.right > g_ovSoftBox.left) {
@@ -3776,6 +3856,22 @@ void r3d::overlay_present() {
                     uint32_t sp = g_ovSoft[(size_t)y * g_ovSoftW + x];
                     uint32_t& q = px[(size_t)(y - C.sy) * T.w + (x - C.sx)];
                     if (sp && q == 0) { q = sp; any = true; }
+                }
+        }
+        /* see-through elements over the 3D view: their own pixels only */
+        if (g_ovAlphaBox.right > g_ovAlphaBox.left && g.backBits && g_ovAlphaW == g.backW && g_ovAlphaH == g.backH) {
+            int x0 = std::max<int>(g_ovAlphaBox.left, C.sx), x1 = std::min<int>(g_ovAlphaBox.right, C.sx + T.w);
+            int y0 = std::max<int>(g_ovAlphaBox.top, C.sy), y1 = std::min<int>(g_ovAlphaBox.bottom, C.sy + T.h);
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) {
+                    uint32_t ma = g_ovAlpha[(size_t)y * g_ovAlphaW + x];
+                    if (ma >= 255) continue;
+                    if ((g.backBits[(size_t)y * g.backW + x] & 0x00FFFFFFu) != g_ovAlphaCol[(size_t)y * g_ovAlphaW + x]) continue;
+                    uint32_t& q = px[(size_t)(y - C.sy) * T.w + (x - C.sx)];
+                    if ((q >> 24) == 0) continue;
+                    uint32_t qa = (q >> 24) * ma / 255;
+                    uint32_t r = ((q >> 16) & 255) * ma / 255, gg = ((q >> 8) & 255) * ma / 255, b = (q & 255) * ma / 255;
+                    q = (qa << 24) | (r << 16) | (gg << 8) | b;
                 }
         }
         /* see-through areas: premultiplied, as UpdateLayeredWindow wants */

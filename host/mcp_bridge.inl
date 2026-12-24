@@ -596,6 +596,15 @@ static std::string entity_to_json(int s, bool full = false) {
         o += ",\"ui_first_focus\":" + jesc(e.uiFirstFocus);
         o += ",\"ui_focus_up\":" + jesc(e.uiNavU) + ",\"ui_focus_down\":" + jesc(e.uiNavD);
         o += ",\"ui_focus_left\":" + jesc(e.uiNavL) + ",\"ui_focus_right\":" + jesc(e.uiNavR);
+        /* widgets: dropdown / tabs, tooltip, dialog, disabled, pictures */
+        std::snprintf(buf, sizeof(buf), ",\"ui_dialog\":%d,\"ui_disabled\":%d,\"ui_selected\":%d,\"ui_dialog_open\":%s",
+                      e.uiDialog, e.uiDisabled, e.uiValue, engine_ui_dialog_top() == s ? "true" : "false");
+        o += buf;
+        o += ",\"ui_options\":" + jesc(e.uiOptions);
+        o += ",\"ui_selected_text\":" + jesc(engine_ui_option(s, e.uiValue));
+        o += ",\"ui_tooltip\":" + jesc(e.uiTooltip);
+        o += ",\"ui_image_hover\":" + jesc(e.uiImgHover) + ",\"ui_image_pressed\":" + jesc(e.uiImgPress);
+        o += ",\"ui_image_disabled\":" + jesc(e.uiImgOff) + ",\"ui_icon\":" + jesc(e.uiIcon);
     }
 
     o += "}";
@@ -870,6 +879,13 @@ static void apply_entity_props(int s, const std::string& req) {
                                          "ui_focus_left", "ui_focus_right" };
         for (int k = 0; k < 6; ++k)
             if (jget_str(req, behText[k], sv)) engine_entity_set_ui_behave_text(s, k, sv.c_str());
+        if (jget_int(req, "ui_dialog", iv)) engine_entity_set_ui_widget(s, 0, iv);
+        if (jget_int(req, "ui_disabled", iv)) engine_entity_set_ui_widget(s, 1, iv);
+        static const char* widText[] = { "ui_options", "ui_tooltip", "ui_image_hover", "ui_image_pressed",
+                                         "ui_image_disabled", "ui_icon" };
+        for (int k = 0; k < 6; ++k)
+            if (jget_str(req, widText[k], sv)) engine_entity_set_ui_widget_text(s, k, sv.c_str());
+        if (jget_int(req, "ui_selected", iv)) engine_ui_select(s, iv);
     }
     if (jget_int(req, "ui_shadow", iv))      engine_entity_set_ui_shadow(s, iv);
     if (jget_int(req, "btn_toggle", iv))     engine_entity_set_button_toggle(s, iv);

@@ -476,6 +476,19 @@ struct Entity {
     std::string uiClickArg;
     std::string uiFirstFocus;
     std::string uiNavU, uiNavD, uiNavL, uiNavR;
+    /* Game UI widgets (host/ui_widgets.inl). uiDialog: a panel that is a
+       dialog (dims and blocks what is behind it while shown; Escape closes
+       it). uiDisabled: cannot be used, drawn dimmed. uiOptions: dropdown
+       choices or tab names, one per line (uiValue is the chosen one).
+       uiTooltip: shown on hover / focus. uiImgHover / uiImgPress / uiImgOff:
+       button pictures for those states ("" = the normal one). uiIcon: a
+       picture beside the caption. Scene fields 259..266. */
+    int         uiDialog     = 0;
+    int         uiDisabled   = 0;
+    std::string uiOptions;
+    std::string uiTooltip;
+    std::string uiImgHover, uiImgPress, uiImgOff;
+    std::string uiIcon;
     /* Scatter (Filament): grass and rocks on the top of a cube or cylinder.
        0..100 each. scatterMask is kScatterMask^2 pairs (grass, rock) 0..255,
        rows along +z (into the scene); empty means everywhere. scatterRev
@@ -716,6 +729,11 @@ static int* ui_layout_field(int s, int which, int* lo, int* hi);
 static int* ui_style_field(int s, int which, int* lo, int* hi);
 static int* ui_behave_field(int s, int which, int* lo, int* hi);
 static std::string* ui_behave_text(int s, int which);
+static int* ui_widget_field(int s, int which, int* lo, int* hi);
+static std::string* ui_widget_text(int s, int which);
+static int ui_dialog_top();
+static void ui_widgets_tick();
+static void ui_widgets_reset();
 static void ui_behave_scene_loaded();
 static void ui_style_base_rgb(int s, int& r, int& g_, int& b);
 static bool tfx_wants();
@@ -3895,7 +3913,8 @@ extern "C" int engine_entity_is_ui(int s) {
     if (std::strcmp(k, "sprite2d") == 0) return 1;   /* no "ui_" form */
     if (k[0] == 'u' && k[1] == 'i' && k[2] == '_') k += 3;
     static const char* const kinds[] = {"label", "panel", "button", "checkbox",
-                                        "toggle", "slider", "bar", "field"};
+                                        "toggle", "slider", "bar", "field",
+                                        "dropdown", "tabs"};
     for (const char* n : kinds)
         if (std::strcmp(k, n) == 0) return 1;
     return 0;
@@ -5938,7 +5957,7 @@ static int seed_font_px(const std::string& kind, int h) {
         "button", "ui_button", "panel", "ui_panel",
         "checkbox", "ui_checkbox", "toggle", "ui_toggle",
         "slider", "ui_slider", "bar", "ui_bar",
-        "field", "ui_field", nullptr
+        "field", "ui_field", "dropdown", "ui_dropdown", "tabs", "ui_tabs", nullptr
     };
     for (int i = 0; widgets[i]; ++i) {
         if (kind == widgets[i]) {
@@ -8462,7 +8481,10 @@ extern "C" int engine_scene_save(const char* path) {
           << e.uiInFx << "|" << e.uiInMs << "|" << e.uiInEase << "|" << e.uiOutFx << "|" << e.uiOutMs << "|"
           << e.uiOutEase << "|" << e.uiAnimDist << "|" << e.uiScreen << "|" << e.uiClickAct << "|"
           << pipe_esc(e.uiClickArg) << "|" << pipe_esc(e.uiFirstFocus) << "|" << pipe_esc(e.uiNavU) << "|"
-          << pipe_esc(e.uiNavD) << "|" << pipe_esc(e.uiNavL) << "|" << pipe_esc(e.uiNavR) << "\n";
+          << pipe_esc(e.uiNavD) << "|" << pipe_esc(e.uiNavL) << "|" << pipe_esc(e.uiNavR) << "|"
+          << e.uiDialog << "|" << e.uiDisabled << "|" << pipe_esc(e.uiOptions) << "|"
+          << pipe_esc(e.uiTooltip) << "|" << pipe_esc(e.uiImgHover) << "|" << pipe_esc(e.uiImgPress) << "|"
+          << pipe_esc(e.uiImgOff) << "|" << pipe_esc(e.uiIcon) << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -8842,6 +8864,16 @@ extern "C" int engine_scene_load(const char* path) {
                         if ((int)parts.size() > 253 + t) {
                             std::string* sf = ui_behave_text(si, t);
                             if (sf) *sf = parts[253 + t];
+                        }
+                    for (int t = 0; t < 2; ++t) {
+                        int lo = 0, hi = 0;
+                        int* f = ui_widget_field(si, t, &lo, &hi);
+                        if (f) ival(259 + t, *f, lo, hi);
+                    }
+                    for (int t = 0; t < 6; ++t)
+                        if ((int)parts.size() > 261 + t) {
+                            std::string* sf = ui_widget_text(si, t);
+                            if (sf) *sf = parts[261 + t];
                         }
                 }
                 /* Older files stored the label size in the box height, and
@@ -15112,4 +15144,5 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "ui_layout.inl"
 #include "ui_style.inl"
 #include "ui_behave.inl"
+#include "ui_widgets.inl"
 #include "mcp_bridge.inl"
