@@ -179,6 +179,40 @@ extern "C" const char* engine_entity_ui_theme(int);
 extern "C" void engine_entity_set_ui_theme(int, const char*);
 extern "C" const char* engine_entity_ui_font(int);
 extern "C" void engine_entity_set_ui_font(int, const char*);
+extern "C" int engine_entity_ui_behave(int, int);
+extern "C" void engine_entity_set_ui_behave(int, int, int);
+extern "C" const char* engine_entity_ui_behave_text(int, int);
+extern "C" void engine_entity_set_ui_behave_text(int, int, const char*);
+extern "C" void engine_ui_layer_begin(int, int, int, int, int);
+extern "C" void engine_ui_layer_end();
+extern "C" void engine_ui_play(int);
+extern "C" int engine_ui_playing();
+extern "C" void engine_ui_behave_tick(float);
+extern "C" void engine_ui_show(int, int);
+extern "C" int engine_ui_animating(int);
+extern "C" void engine_ui_preview(int, int);
+extern "C" void engine_ui_tween(int, const char*, float, float, const char*);
+extern "C" void engine_ui_tween_stop(int, const char*);
+extern "C" int engine_ui_tweening(int);
+extern "C" int engine_ui_open_screen(int);
+extern "C" int engine_ui_open_screen_named(const char*);
+extern "C" int engine_ui_screen_back();
+extern "C" int engine_ui_screen_top();
+extern "C" int engine_ui_screen_depth();
+extern "C" int engine_ui_show_named(const char*, int);
+extern "C" int engine_ui_nav_focus();
+extern "C" void engine_ui_nav_set(int);
+extern "C" int engine_ui_nav_shown();
+extern "C" void engine_ui_nav_set_shown(int);
+extern "C" int engine_ui_nav_move(int);
+extern "C" int engine_ui_nav_first();
+extern "C" int engine_ui_nav_scope();
+extern "C" int engine_pad_connected(int);
+extern "C" int engine_pad_down(int, int);
+extern "C" int engine_pad_pressed(int, int);
+extern "C" int engine_pad_released(int, int);
+extern "C" float engine_pad_axis(int, int);
+extern "C" int engine_pad_nav_dir();
 extern "C" int engine_ui_style(int, int);
 extern "C" const char* engine_ui_style_font(int);
 extern "C" void engine_ui_font_use(const char*);
@@ -1448,6 +1482,66 @@ fn ent_ui_theme(slot: int): string { let s: string = ""; inline_cpp! { s = engin
 fn ent_set_ui_theme(slot: int, name: string) { inline_cpp! { engine_entity_set_ui_theme(slot, name.c_str()); } }
 fn ent_ui_font(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_ui_font(slot); } return s; }
 fn ent_set_ui_font(slot: int, path: string) { inline_cpp! { engine_entity_set_ui_font(slot, path.c_str()); } }
+/* Game UI behavior. which: 0 show animation (0 none, 1 fade, 2 slide from left, 3 right, 4 top,
+   5 bottom, 6 grow, 7 shrink), 1 show ms, 2 show easing (0 even, 1 smooth, 2 smooth both ends,
+   3 overshoot, 4 bounce, 5 speed up), 3 hide animation (-1 like showing), 4 hide ms, 5 hide easing,
+   6 slide distance, 7 is a screen, 8 click action (0 nothing, 1 open screen, 2 back, 3 show/hide) */
+fn ent_ui_behave(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_ui_behave(slot, which); } return r; }
+fn ent_set_ui_behave(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_ui_behave(slot, which, v); } }
+/* which: 0 click target name, 1 first focus, 2 focus up, 3 down, 4 left, 5 right */
+fn ent_ui_behave_text(slot: int, which: int): string { let s: string = ""; inline_cpp! { s = engine_entity_ui_behave_text(slot, which); } return s; }
+fn ent_set_ui_behave_text(slot: int, which: int, v: string) { inline_cpp! { engine_entity_set_ui_behave_text(slot, which, v.c_str()); } }
+fn eng_ui_layer_begin(x: int, y: int, w: int, h: int, a: int) { inline_cpp! { engine_ui_layer_begin(x, y, w, h, a); } }
+fn eng_ui_layer_end() { inline_cpp! { engine_ui_layer_end(); } }
+fn eng_ui_play(on: int) { inline_cpp! { engine_ui_play(on); } }
+fn eng_ui_preview(slot: int, hide: int) { inline_cpp! { engine_ui_preview(slot, hide); } }
+fn eng_ui_behave_tick(dt: float) { inline_cpp! { engine_ui_behave_tick(dt); } }
+fn ui_nav_focus(): int { let r: int = -1; inline_cpp! { r = engine_ui_nav_focus(); } return r; }
+fn ui_nav_set(slot: int) { inline_cpp! { engine_ui_nav_set(slot); } }
+fn ui_nav_shown(): int { let r: int = 0; inline_cpp! { r = engine_ui_nav_shown(); } return r; }
+fn ui_nav_set_shown(on: int) { inline_cpp! { engine_ui_nav_set_shown(on); } }
+fn ui_nav_move(dir: int): int { let r: int = -1; inline_cpp! { r = engine_ui_nav_move(dir); } return r; }
+fn ui_nav_first(): int { let r: int = -1; inline_cpp! { r = engine_ui_nav_first(); } return r; }
+fn ui_nav_scope(): int { let r: int = -1; inline_cpp! { r = engine_ui_nav_scope(); } return r; }
+fn pad_nav_dir(): int { let r: int = -1; inline_cpp! { r = engine_pad_nav_dir(); } return r; }
+
+/* ---- for game scripts: show and hide UI, screens, tweens ---- */
+/* Show or hide an element with its Show / Hide animation. */
+fn ui_show(slot: int) { inline_cpp! { engine_ui_show(slot, 1); } }
+fn ui_hide(slot: int) { inline_cpp! { engine_ui_show(slot, 0); } }
+fn ui_toggle(slot: int) {
+    let on: int = 1;
+    if (ent_visible(slot) == 1) on = 0;
+    inline_cpp! { engine_ui_show(slot, on); }
+}
+/* By name: ui_show_named("Pause menu"). */
+fn ui_show_named(name: string) { inline_cpp! { engine_ui_show_named(name.c_str(), 1); } }
+fn ui_hide_named(name: string) { inline_cpp! { engine_ui_show_named(name.c_str(), 0); } }
+fn ui_toggle_named(name: string) { inline_cpp! { engine_ui_show_named(name.c_str(), -1); } }
+/* 1 while it is playing its Show or Hide animation. */
+fn ui_animating(slot: int): int { let r: int = 0; inline_cpp! { r = engine_ui_animating(slot); } return r; }
+/* Open a screen by name: the other screens hide, Back returns here. 1 if found. */
+fn open_screen(name: string): int { let r: int = 0; inline_cpp! { r = engine_ui_open_screen_named(name.c_str()); } return r; }
+fn open_screen_slot(slot: int): int { let r: int = 0; inline_cpp! { r = engine_ui_open_screen(slot); } return r; }
+/* Back to the screen opened before. 0 when there is none to go back to. */
+fn screen_back(): int { let r: int = 0; inline_cpp! { r = engine_ui_screen_back(); } return r; }
+/* The screen on top (slot), or -1. */
+fn current_screen(): int { let r: int = -1; inline_cpp! { r = engine_ui_screen_top(); } return r; }
+fn screen_depth(): int { let r: int = 0; inline_cpp! { r = engine_ui_screen_depth(); } return r; }
+/* Change something smoothly over time:
+   tween(slot, "x", 400.0, 0.5, "smooth")
+   what: x, y, w, h, rot, alpha (0..255), color (0xRRGGBB), value (bars 0..100),
+         offset_x, offset_y, scale, opacity (0..1), text_size
+   ease: linear, smooth, in_out, overshoot, bounce, speed_up */
+fn tween(slot: int, what: string, to: float, seconds: float, ease: string) {
+    inline_cpp! { engine_ui_tween(slot, what.c_str(), to, seconds, ease.c_str()); }
+}
+/* Stop tweening (what "" = everything), leaving it where it got to. */
+fn tween_stop(slot: int, what: string) { inline_cpp! { engine_ui_tween_stop(slot, what.c_str()); } }
+fn tweening(slot: int): int { let r: int = 0; inline_cpp! { r = engine_ui_tweening(slot); } return r; }
+/* The element the keyboard / gamepad has focused (-1 none), and focusing one. */
+fn ui_focused(): int { let r: int = -1; inline_cpp! { r = engine_ui_nav_focus(); } return r; }
+fn ui_focus_on(slot: int) { inline_cpp! { engine_ui_nav_set(slot); engine_ui_nav_set_shown(1); } }
 /* resolved: 0 fill, 1 text color, 2 radius, 3 border, 4 border color, 5 track, 6 gradient dir,
    7 gradient color, 8 outline, 9 outline color, 10 effect, 11 effect color, 12 effect size,
    13 box glow, 14 glow color, 15 theme index */

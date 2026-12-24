@@ -1701,7 +1701,7 @@ let welcome_action: string = "recent";  /* recent | new | open | about */
 let welcome_recent_scroll: int = 0;
 let welcome_search: string = "";
 
-let EYESCIRE_VERSION: string = "0.5.0";
+let EYESCIRE_VERSION: string = "0.6.0";
 
 fn welcome_bg() {
     draw_fill_rect(rect(0, 0, WIN_W, WIN_H), col_ui_bg());
@@ -6667,6 +6667,299 @@ fn insp_ui_looks(s: int, x: int, yy: int, w: int): int {
     return yy;
 }
 
+// -----------------------------------------------------------------------------
+// Inspector > Behavior (game UI): show / hide animations, screens, what a
+// button does when clicked, and where keyboard / gamepad focus goes.
+// Pick lists share lk_menu ("bh_in", "bh_out", ...).
+// -----------------------------------------------------------------------------
+fn bh_fx_name(k: int): string {
+    if (k == 1) return "Fade";
+    if (k == 2) return "Slide from left";
+    if (k == 3) return "Slide from right";
+    if (k == 4) return "Slide from top";
+    if (k == 5) return "Slide from bottom";
+    if (k == 6) return "Grow";
+    if (k == 7) return "Shrink";
+    return "None";
+}
+fn bh_fx_out_name(k: int): string {
+    if (k < 0) return "Like showing";
+    if (k == 2) return "Slide to left";
+    if (k == 3) return "Slide to right";
+    if (k == 4) return "Slide to top";
+    if (k == 5) return "Slide to bottom";
+    return bh_fx_name(k);
+}
+fn bh_ease_name(k: int): string {
+    if (k == 0) return "Even";
+    if (k == 2) return "Smooth both ends";
+    if (k == 3) return "Overshoot";
+    if (k == 4) return "Bounce";
+    if (k == 5) return "Speed up";
+    return "Smooth";
+}
+fn bh_act_name(k: int): string {
+    if (k == 1) return "Open a screen";
+    if (k == 2) return "Go back";
+    if (k == 3) return "Show / hide";
+    return "Nothing";
+}
+
+/* A labelled button showing the current choice; clicking opens (or closes)
+   pick list id. */
+fn bh_menu_row(id: string, label: string, x: int, yy: int, w: int, shown: string): int {
+    draw_text(x, th_text_y(yy, 24), label, col_text_main());
+    if (ui_button(rect(x + 92, yy, w - 92, 24), shown + "  v") == 1) {
+        if (lk_menu == id) lk_menu = "";
+        else lk_menu = id;
+    }
+    return yy + 30;
+}
+
+let bh_pick: int = -2;   /* what the open pick list chose this frame (-2 nothing) */
+/* A pick list of n names (from names, comma separated), cur highlighted.
+   Sets bh_pick to the index chosen. */
+fn bh_list(x: int, yy: int, w: int, names: string, cur: int): int {
+    bh_pick = -2;
+    let parts = names.split(",");
+    let n: int = len(parts);
+    let i: int = 0;
+    while (i < n) {
+        let on: int = 0;
+        if (i == cur) on = 1;
+        if (ui_pill(rect(x + 12, yy, w - 12, 24), parts[i], on) == 1) {
+            bh_pick = i;
+            lk_menu = "";
+        }
+        yy = yy + 26;
+        i = i + 1;
+    }
+    return yy + 4;
+}
+
+fn bh_is_focusable(slot: int): int {
+    if (ui_ent_is_button(slot) == 1 || ui_ent_is_check(slot) == 1 || ui_ent_is_toggle(slot) == 1) return 1;
+    if (ui_ent_is_slider(slot) == 1 || ui_ent_is_field(slot) == 1) return 1;
+    return 0;
+}
+
+/* Names of elements for a pick list. kind: 0 screens, 1 any UI element,
+   2 focusable inside top (or anywhere when top < 0). */
+let bh_names_list: string = "";
+fn bh_names(kind: int, top: int, skip: int): string {
+    let out: string = "";
+    let count: int = 0;
+    let i: int = ent_iter_next(0);
+    while (i >= 0 && count < 40) {
+        let take: int = 0;
+        if (ent_is_ui(i) == 1 && i != skip) {
+            if (kind == 0 && ent_ui_behave(i, 7) == 1) take = 1;
+            if (kind == 1) take = 1;
+            if (kind == 2 && bh_is_focusable(i) == 1 && (top < 0 || lk_under(i, top) == 1)) take = 1;
+        }
+        let nm: string = ent_name(i);
+        if (take == 1 && nm.len() > 0 && bh_has_comma(nm) == 0) {
+            if (out.len() > 0) out = out + ",";
+            out = out + nm;
+            count = count + 1;
+        }
+        i = ent_iter_next(i + 1);
+    }
+    return out;
+}
+
+fn bh_has_comma(t: string): int {
+    let i: int = 0;
+    while (i < t.len()) {
+        if (t.substring(i, 1) == ",") return 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+/* Index of name in a comma list, or -1. */
+fn bh_index(list: string, name: string): int {
+    if (list.len() == 0 || name.len() == 0) return -1;
+    let parts = list.split(",");
+    let i: int = 0;
+    while (i < len(parts)) {
+        if (parts[i] == name) return i;
+        i = i + 1;
+    }
+    return -1;
+}
+
+/* A name setting chosen from a list (first entry = "" meaning first_label). */
+fn bh_name_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int, first_label: string, list: string): int {
+    let cur: string = ent_ui_behave_text(s, which);
+    let shown: string = first_label;
+    if (cur.len() > 0) {
+        shown = cur;
+        if (bh_index(list, cur) < 0) shown = cur + " (missing)";
+    }
+    yy = bh_menu_row(id, label, x, yy, w, shown);
+    if (lk_menu == id) {
+        let all: string = first_label;
+        if (list.len() > 0) all = all + "," + list;
+        let ci: int = 0;
+        if (cur.len() > 0) ci = bh_index(list, cur) + 1;
+        yy = bh_list(x, yy, w, all, ci);
+        if (bh_pick >= 0) {
+            undo_save_modify(s);
+            if (bh_pick == 0) ent_set_ui_behave_text(s, which, "");
+            else {
+                let parts = list.split(",");
+                ent_set_ui_behave_text(s, which, parts[bh_pick - 1]);
+            }
+        }
+    }
+    return yy;
+}
+
+fn bh_slider(s: int, which: int, id: string, label: string, x: int, yy: int, w: int, lo: int, hi: int, def: int, unit: string): int {
+    let v: int = ent_ui_behave(s, which);
+    let held_before: int = ui_hslider_held(id);
+    let nv: int = insp_plain_row(id, label, x, yy, w, v, lo, hi, def, unit);
+    if (nv != v) {
+        if (held_before == 0) undo_save_modify(s);
+        ent_set_ui_behave(s, which, nv);
+    }
+    return yy + 34;
+}
+
+/* An int setting chosen from a list of names; offset is added to the index
+   (the hide list starts at -1 "Like showing"). */
+fn bh_choice_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int, names: string, offset: int, shown: string): int {
+    yy = bh_menu_row(id, label, x, yy, w, shown);
+    if (lk_menu == id) {
+        yy = bh_list(x, yy, w, names, ent_ui_behave(s, which) - offset);
+        if (bh_pick >= 0) {
+            undo_save_modify(s);
+            ent_set_ui_behave(s, which, bh_pick + offset);
+        }
+    }
+    return yy;
+}
+
+fn insp_ui_behave(s: int, x: int, yy: int, w: int): int {
+    let fx_names: string = "None,Fade,Slide from left,Slide from right,Slide from top,Slide from bottom,Grow,Shrink";
+    let out_names: string = "Like showing,None,Fade,Slide to left,Slide to right,Slide to top,Slide to bottom,Grow,Shrink";
+    let ease_names: string = "Even,Smooth,Smooth both ends,Overshoot,Bounce,Speed up";
+
+    /* ---- showing ---- */
+    chrome_field_label(x, yy, "WHEN IT APPEARS");
+    yy = yy + 18;
+    let fin: int = ent_ui_behave(s, 0);
+    yy = bh_choice_row(s, 0, "bh_in", "Animation", x, yy, w, fx_names, 0, bh_fx_name(fin));
+    fin = ent_ui_behave(s, 0);
+    if (fin > 0) {
+        yy = bh_slider(s, 1, "bh_inms", "Time", x, yy, w, 50, 2000, 250, " ms");
+        yy = bh_choice_row(s, 2, "bh_ine", "Easing", x, yy, w, ease_names, 0, bh_ease_name(ent_ui_behave(s, 2)));
+    }
+
+    /* ---- hiding ---- */
+    chrome_field_label(x, yy, "WHEN IT HIDES");
+    yy = yy + 18;
+    let fout: int = ent_ui_behave(s, 3);
+    let fout_shown: string = bh_fx_out_name(fout);
+    if (fout < 0) fout_shown = "Like showing (" + bh_fx_out_name(fin) + ")";
+    yy = bh_choice_row(s, 3, "bh_out", "Animation", x, yy, w, out_names, -1, fout_shown);
+    fout = ent_ui_behave(s, 3);
+    let fout_real: int = fout;
+    if (fout_real < 0) fout_real = fin;
+    if (fout_real > 0) {
+        yy = bh_slider(s, 4, "bh_outms", "Time", x, yy, w, 50, 2000, 200, " ms");
+        yy = bh_choice_row(s, 5, "bh_oute", "Easing", x, yy, w, ease_names, 0, bh_ease_name(ent_ui_behave(s, 5)));
+    }
+    let slides: int = 0;
+    if (fin >= 2 && fin <= 5) slides = 1;
+    if (fout_real >= 2 && fout_real <= 5) slides = 1;
+    if (slides == 1) yy = bh_slider(s, 6, "bh_dist", "Slide by", x, yy, w, 0, 1280, 60, " px");
+    if (fin > 0 || fout_real > 0) {
+        let half: int = (w - 6) / 2;
+        if (fin > 0) {
+            if (ui_button(rect(x, yy, half, 24), "Preview appear") == 1) eng_ui_preview(s, 0);
+        }
+        if (fout_real > 0) {
+            if (ui_button(rect(x + half + 6, yy, half, 24), "Preview hide") == 1) eng_ui_preview(s, 1);
+        }
+        yy = yy + 30;
+        yy = nav_hint(x, yy, "Plays at the start of Play when it is shown, and");
+        yy = nav_hint(x, yy, "whenever a screen, button or ui_show() shows it.");
+    } else {
+        yy = nav_hint(x, yy, "Fade, slide or grow it in and out when it is shown");
+        yy = nav_hint(x, yy, "or hidden. Children move along with it.");
+    }
+    yy = yy + 6;
+
+    /* ---- screen: a top-level panel ---- */
+    let p: int = ent_parent(s);
+    let top_level: int = 0;
+    if (p < 0) top_level = 1;
+    else if (ent_is_ui(p) == 0) top_level = 1;
+    if (top_level == 1 && ui_named(s, "panel") == 1) {
+        let scr: int = ent_ui_behave(s, 7);
+        let npick: int = lk_choice2("Screen", x, yy, w, "No", "Yes", scr);
+        if (npick != scr) {
+            undo_save_modify(s);
+            ent_set_ui_behave(s, 7, npick);
+            /* a screen with no animation yet gets a quick fade */
+            if (npick == 1 && ent_ui_behave(s, 0) == 0) ent_set_ui_behave(s, 0, 1);
+        }
+        yy = yy + 32;
+        if (ent_ui_behave(s, 7) == 1) {
+            yy = bh_name_row(s, 1, "bh_first", "First focus", x, yy, w, "Top-left", bh_names(2, s, -1));
+            yy = nav_hint(x, yy, "Opening a screen hides the other screens. Escape or");
+            yy = nav_hint(x, yy, "the gamepad's B goes back to the one before. Hide");
+            yy = nav_hint(x, yy, "screens you don't want at the start.");
+        } else {
+            yy = nav_hint(x, yy, "A screen is a menu: main menu, pause, settings.");
+        }
+        yy = yy + 6;
+    }
+
+    /* ---- what a button does ---- */
+    if (ui_ent_is_button(s) == 1) {
+        let act: int = ent_ui_behave(s, 8);
+        yy = bh_choice_row(s, 8, "bh_act", "On click", x, yy, w, "Nothing,Open a screen,Go back,Show / hide", 0, bh_act_name(act));
+        act = ent_ui_behave(s, 8);
+        if (act == 1) {
+            yy = bh_name_row(s, 0, "bh_arg", "Screen", x, yy, w, "(pick one)", bh_names(0, -1, s));
+            if (bh_names(0, -1, s).len() == 0) yy = nav_hint(x, yy, "No screens yet: set Screen to Yes on a panel.");
+        } else if (act == 3) {
+            yy = bh_name_row(s, 0, "bh_arg2", "Element", x, yy, w, "(pick one)", bh_names(1, -1, s));
+        }
+        if (act != 0) yy = nav_hint(x, yy, "Happens before the On click function runs.");
+        yy = yy + 6;
+    }
+
+    /* ---- keyboard / gamepad focus ---- */
+    if (bh_is_focusable(s) == 1) {
+        chrome_field_label(x, yy, "FOCUS MOVES TO (KEYBOARD / GAMEPAD)");
+        yy = yy + 18;
+        let scope: int = -1;
+        let a: int = s;
+        let guard: int = 0;
+        while (a >= 0 && guard < 64) {
+            if (ent_ui_behave(a, 7) == 1) {
+                scope = a;
+                guard = 64;
+            } else {
+                a = ent_parent(a);
+                guard = guard + 1;
+            }
+        }
+        let list: string = bh_names(2, scope, s);
+        yy = bh_name_row(s, 2, "bh_nu", "Up", x, yy, w, "Nearest", list);
+        yy = bh_name_row(s, 3, "bh_nd", "Down", x, yy, w, "Nearest", list);
+        yy = bh_name_row(s, 4, "bh_nl", "Left", x, yy, w, "Nearest", list);
+        yy = bh_name_row(s, 5, "bh_nr", "Right", x, yy, w, "Nearest", list);
+        yy = nav_hint(x, yy, "In a screen, arrows / WASD / d-pad move focus and");
+        yy = nav_hint(x, yy, "Enter / Space / A choose. Tab works anywhere.");
+    }
+    return yy + 4;
+}
+
 /* One UI layout setting as a slider; undo is saved when a drag starts. */
 fn insp_uilay_row(s: int, which: int, id: string, label: string, x: int, yy: int, w: int, lo: int, hi: int, def: int, unit: string): int {
     let v: int = ent_ui_layout(s, which);
@@ -10462,6 +10755,11 @@ fn inspector_draw_one(s: int) {
                 yy = yy + 8;
             }
         }
+        yy = insp_module(x, yy, w, "uibeh", "Behavior");
+        if (insp_mod_open == 1) {
+            yy = insp_ui_behave(s, x, yy, w);
+            yy = yy + 8;
+        }
     }
 
     /* 3D: shown for 3D scenes and 3D shapes (see engine/shape3d.nxa) */
@@ -13208,7 +13506,10 @@ fn ui_viewport_draw_entities() {
         let sw: int = ui_len_w(ui_rw(i));
         let sh: int = ui_len_h(ui_rh(i));
         let clip: int = ui_clip_begin(i);
-        if (clip >= 0) draw_entity_body(i, sx, sy, sw, sh);
+        if (clip >= 0) {
+            if (ui_draw_begin(i, sx, sy, sw, sh) == 1) draw_entity_body(i, sx, sy, sw, sh);
+            ui_draw_end();
+        }
         ui_clip_end(clip);
         let sc: string = ent_script(i);
         if (sc.len() > 0 && sw > 12) {
@@ -13424,7 +13725,10 @@ fn viewport_draw_ui_overlay() {
         let sw: int = ui_len_w(ui_rw(i));
         let sh: int = ui_len_h(ui_rh(i));
         let clip: int = ui_clip_begin(i);
-        if (clip >= 0) draw_entity_body(i, sx, sy, sw, sh);
+        if (clip >= 0) {
+            if (ui_draw_begin(i, sx, sy, sw, sh) == 1) draw_entity_body(i, sx, sy, sw, sh);
+            ui_draw_end();
+        }
         ui_clip_end(clip);
         i = ent_next_by_depth(i);
     }
@@ -19125,6 +19429,44 @@ fn close_active_project() {
 // + assets/. Web export writes dist/<ProjectName>/web/ (HTML + JS + iframe).
 // =============================================================================
 
+/* Splash screens for the web build: the brand card (with the Eyescire logo
+   copied to splash/eyescire.png) and the project's own images, the same
+   list and timings the desktop player reads from splash.cfg. */
+fn web_splash_json(web_dir: string): string {
+    let logo: string = "";
+    let beside: string = eng_exe_dir() + "\\icons\\eyescire.png";
+    let up: string = eng_exe_dir() + "\\..\\icons\\eyescire.png";
+    if (eng_fs_exists(beside) == 1) logo = beside;
+    else if (eng_fs_exists(up) == 1) logo = up;
+    let logo_rel: string = "";
+    if (splash_brand() == 1 && logo.len() > 0) {
+        eng_fs_make_dir(proj_path_join(web_dir, "splash"));
+        if (eng_fs_copy_file(logo, proj_path_join(web_dir, "splash/eyescire.png")) == 1) logo_rel = "splash/eyescire.png";
+    }
+    let out: string = "window.EYESCIRE_SPLASH = {\"brand\":" + splash_brand() + ",\"keys\":" + splash_keys();
+    out = out + ",\"logo\":" + web_json_escape(logo_rel) + ",\"screens\":[";
+    let n: int = splash_count();
+    let i: int = 0;
+    let first: int = 1;
+    while (i < n) {
+        let rel: string = splash_image(i).replace("\\", "/");
+        if (rel.len() > 0) {
+            let dst: string = proj_path_join(web_dir, rel);
+            if (eng_fs_exists(dst) == 0) {
+                let src: string = proj_path_join(proj_root(), rel);
+                if (eng_fs_exists(src) == 1 && eng_fs_copy_file(src, dst) == 0) eng_log("[web] FAILED to copy splash " + rel);
+            }
+            if (first == 0) out = out + ",";
+            out = out + "{\"image\":" + web_json_escape(rel) + ",\"hold\":" + web_json_escape(splash_hold_text(i));
+            out = out + ",\"fade\":" + web_json_escape(splash_fade_text(i)) + "}";
+            first = 0;
+        }
+        i = i + 1;
+    }
+    out = out + "]};\n";
+    return out;
+}
+
 fn web_template_root(): string {
     return eng_exe_dir() + "\\..\\export\\web";
 }
@@ -19444,6 +19786,28 @@ fn web_entity_json_from_line(line: string, escaped: int): string {
     ufo = ufo.replace("\\", "/");
     js = js + ",\"uiTheme\":" + web_json_escape(uth);
     js = js + ",\"uiFont\":" + web_json_escape(ufo);
+    /* UI behavior: show / hide animations, screen, click action, focus */
+    let beh_keys: string = "uiInFx,uiInMs,uiInEase,uiOutFx,uiOutMs,uiOutEase,uiAnimDist,uiScreen,uiClickAct";
+    let beh_defs: string = "0,250,1,-1,200,5,60,0,0";
+    let bkp = beh_keys.split(",");
+    let bdp = beh_defs.split(",");
+    let bki: int = 0;
+    while (bki < 9) {
+        let bv: int = parse_int_or(bdp[bki], 0);
+        if (nparts > 244 + bki) bv = parse_int_or(parts[244 + bki], bv);
+        js = js + ",\"" + bkp[bki] + "\":" + bv;
+        bki = bki + 1;
+    }
+    let btk_s: string = "uiClickArg,uiFirstFocus,uiNavU,uiNavD,uiNavL,uiNavR";
+    let btk = btk_s.split(",");
+    let bti: int = 0;
+    while (bti < 6) {
+        let bt: string = "";
+        if (nparts > 253 + bti) bt = parts[253 + bti];
+        if (escaped == 1) bt = web_scene_unescape(bt);
+        js = js + ",\"" + btk[bti] + "\":" + web_json_escape(bt);
+        bti = bti + 1;
+    }
     js = js + "}";
     return js;
 }
@@ -19538,6 +19902,7 @@ fn web_write_game_data(web_dir: string): int {
     out = out + "];\n";
 
     out = out + "window.EYESCIRE_SFX = " + pref_int("sfx", 100) + ";\n";
+    out = out + web_splash_json(web_dir);
     let dst: string = proj_path_join(web_dir, "game-data.js");
     file.write(dst, out);
     return 1;
@@ -19555,6 +19920,13 @@ fn build_web_begin() {
     do_export_web();
 }
 
+/* A web export that stops early: log it, tell MCP, and show it in the export
+   window (otherwise the window waits on its step forever). */
+fn web_export_fail(msg: string) {
+    export_dest = "";
+    export_fail(msg);
+}
+
 fn do_export_web() {
     if (proj_loaded() == 0) return;
 
@@ -19562,9 +19934,7 @@ fn do_export_web() {
     if (pname.len() == 0) pname = "Game";
     let tpl: string = web_template_root();
     if (eng_fs_exists(tpl) == 0) {
-        eng_log("[web] templates missing at " + tpl);
-        eng_log("[web] expected export/web/ next to the engine repo");
-        mcp_export_finish(0, "web templates missing at " + tpl);
+        web_export_fail("Web player files are missing at " + tpl + " (expected export/web/ next to the engine).");
         return;
     }
 
@@ -19577,21 +19947,25 @@ fn do_export_web() {
     if (eng_fs_exists(web_dir) == 1) eng_fs_remove_tree(web_dir);
     eng_fs_make_dir(web_dir);
     eng_fs_make_dir(proj_path_join(web_dir, "scripts"));
+    if (eng_fs_is_dir(web_dir) == 0) {
+        web_export_fail("Could not create the export folder " + web_dir + ". If it is open in another program, close it and export again.");
+        return;
+    }
 
     if (eng_fs_copy_file(proj_path_join(tpl, "index.html"), proj_path_join(web_dir, "index.html")) == 0) {
-        eng_log("[web] FAILED to copy index.html"); mcp_export_finish(0, "failed to copy index.html"); return;
+        web_export_fail("Could not copy index.html into the export folder. If the folder is open in another program, close it and export again."); return;
     }
     if (eng_fs_copy_file(proj_path_join(tpl, "game.html"), proj_path_join(web_dir, "game.html")) == 0) {
-        eng_log("[web] FAILED to copy game.html"); mcp_export_finish(0, "failed to copy game.html"); return;
+        web_export_fail("Could not copy game.html into the export folder. If the folder is open in another program, close it and export again."); return;
     }
     if (eng_fs_copy_file(proj_path_join(tpl, "EyescirePlayer.js"), proj_path_join(web_dir, "EyescirePlayer.js")) == 0) {
-        eng_log("[web] FAILED to copy EyescirePlayer.js"); mcp_export_finish(0, "failed to copy EyescirePlayer.js"); return;
+        web_export_fail("Could not copy EyescirePlayer.js into the export folder. If the folder is open in another program, close it and export again."); return;
     }
     if (eng_fs_copy_file(proj_path_join(tpl, "boot.js"), proj_path_join(web_dir, "boot.js")) == 0) {
-        eng_log("[web] FAILED to copy boot.js"); mcp_export_finish(0, "failed to copy boot.js"); return;
+        web_export_fail("Could not copy boot.js into the export folder. If the folder is open in another program, close it and export again."); return;
     }
     if (eng_fs_copy_file(proj_path_join(tpl, "planck.min.js"), proj_path_join(web_dir, "planck.min.js")) == 0) {
-        eng_log("[web] FAILED to copy planck.min.js (physics)"); mcp_export_finish(0, "failed to copy planck.min.js"); return;
+        web_export_fail("Could not copy planck.min.js (physics) into the export folder. If the folder is open in another program, close it and export again."); return;
     }
 
     let trim: int = pref_int("export_used", 1);
@@ -19599,8 +19973,7 @@ fn do_export_web() {
     if (trim == 1) used_n = export_used_count();
 
     if (web_write_game_data(web_dir) == 0) {
-        eng_log("[web] FAILED to export scene data");
-        mcp_export_finish(0, "failed to export scene data");
+        web_export_fail("Could not write the scene data (game-data.js). Check that the launch scene exists.");
         return;
     }
 
@@ -19660,7 +20033,184 @@ fn export_default_dir(preset: int): string {
     return base;
 }
 
+/* Export needs the editor out of Play (it builds from the saved scene and
+   rebuilds scripts the running game has loaded). Asking for it during Play
+   shows this notice instead of doing nothing. */
+let play_export_notice: int = 0;   /* 1 while the notice is up (opening, open or closing) */
+let export_after_stop: int = 0;
+let pen_t: float = 0.0;            /* 0 hidden .. 1 fully open */
+let pen_dir: int = 0;              /* 1 opening, -1 closing */
+let pen_action: int = 0;           /* what to do once it has closed: 1 stop Play and export */
+let pen_age: float = 0.0;
+
+fn play_export_notice_open() {
+    if (play_export_notice == 1 && pen_dir == 1) return;
+    if (play_export_notice == 0) { pen_t = 0.0; pen_age = 0.0; }
+    play_export_notice = 1;
+    pen_dir = 1;
+    pen_action = 0;
+}
+
+fn play_export_notice_close(action: int) {
+    if (pen_dir == -1) return;
+    pen_dir = -1;
+    pen_action = action;
+}
+
+fn pen_i(v: float): int {
+    let r: int = v;
+    return r;
+}
+
+fn pen_ease_out(t: float): float {
+    let u: float = 1.0 - t;
+    return 1.0 - u * u * u;
+}
+
+fn pen_ease_back(t: float): float {
+    let c: float = 1.6;
+    let u: float = t - 1.0;
+    return 1.0 + (c + 1.0) * u * u * u + c * u * u;
+}
+
+/* c faded toward the card colour by k (0 = card colour, 1 = c) */
+fn pen_mix(c: Color, k: float): Color {
+    let r: int = 29.0 + (c.r - 29) * k;
+    let g: int = 31.0 + (c.g - 31) * k;
+    let b: int = 38.0 + (c.b - 38) * k;
+    return rgb(r, g, b);
+}
+
+/* A button drawn by the notice so it fades and grows with it. */
+fn pen_button(x: int, y: int, w: int, h: int, label: string, primary: int, k: float): int {
+    let hit: int = 0;
+    let st: int = 0;
+    if (pen_dir == 1 && pen_t > 0.6) st = mouse_hover_held(rect(x, y, w, h));
+    let ac: Color = col_accent();
+    let a: int = 255.0 * k;
+    if (primary == 1) {
+        let lift: int = 0;
+        if (st == 1) lift = 18;
+        if (st == 2) lift = -14;
+        let r: int = ac.r + lift; let g: int = ac.g + lift; let b: int = ac.b + lift;
+        if (r > 255) r = 255; if (g > 255) g = 255; if (b > 255) b = 255;
+        if (st >= 1) eng_fill_round_a(x - 3, y - 3, w + 6, h + 6, 10, ac.r, ac.g, ac.b, pen_i(40.0 * k));
+        eng_fill_round_a(x, y, w, h, 8, r, g, b, a);
+        eng_fill_round_a(x + 1, y + 1, w - 2, h / 2, 7, 255, 255, 255, pen_i(18.0 * k));
+    } else {
+        let base: int = 44;
+        if (st == 1) base = 54;
+        if (st == 2) base = 38;
+        eng_fill_round_a(x, y, w, h, 8, base, base + 2, base + 10, a);
+        eng_outline_round_a(x, y, w, h, 8, 1, 70, 74, 88, a);
+    }
+    th_font_semi(13);
+    let tw: int = eng_text_width(label);
+    let tc: Color = rgb(226, 230, 238);
+    if (primary == 1) tc = rgb(255, 255, 255);
+    draw_text(x + (w - tw) / 2, y + (h - eng_text_height()) / 2, label, pen_mix(tc, k));
+    if (st >= 1 && mouse_pressed(MOUSE_LEFT)) hit = 1;
+    return hit;
+}
+
+fn play_export_notice_draw() {
+    if (export_after_stop == 1 && app_state == "edit") {
+        export_after_stop = 0;
+        export_show(0);
+    }
+    if (app_state == "play" && ctrl_held() && key_pressed(VK_E)) play_export_notice_open();
+    if (play_export_notice == 0) return;
+    if (app_state != "play" && pen_action == 0) { play_export_notice = 0; pen_dir = 0; return; }
+
+    let dt: float = eng_dt_seconds();
+    if (dt > 0.05) dt = 0.05;
+    pen_age = pen_age + dt;
+    if (pen_dir == 1) {
+        pen_t = pen_t + dt / 0.26;
+        if (pen_t > 1.0) pen_t = 1.0;
+    } else if (pen_dir == -1) {
+        pen_t = pen_t - dt / 0.16;
+        if (pen_t <= 0.0) {
+            pen_t = 0.0;
+            play_export_notice = 0;
+            pen_dir = 0;
+            if (pen_action == 1) {
+                export_after_stop = 1;
+                want_stop = 1;
+            }
+            pen_action = 0;
+            return;
+        }
+    }
+
+    let k: float = pen_ease_out(pen_t);
+    let pop: float = pen_ease_back(pen_t);
+    if (pen_dir == -1) pop = k;
+
+    /* backdrop */
+    eng_fill_rect_a(0, 0, WIN_W, WIN_H, 6, 7, 10, pen_i(160.0 * k));
+
+    /* card: grows from 94% and rises into place */
+    let bw: int = 448;
+    let bh: int = 164;
+    let sc: float = 0.94 + 0.06 * pop;
+    let mw: int = bw * sc;
+    let mh: int = bh * sc;
+    let rise: int = (1.0 - pop) * 18.0;
+    let mx: int = (WIN_W - mw) / 2;
+    let my: int = (WIN_H - mh) / 2 + rise;
+    let a: int = 255.0 * k;
+    let ac: Color = col_accent();
+
+    eng_fill_round_a(mx - 6, my + 4, mw + 12, mh + 18, 20, 0, 0, 0, pen_i(40.0 * k));
+    eng_fill_round_a(mx - 2, my + 6, mw + 4, mh + 8, 16, 0, 0, 0, pen_i(70.0 * k));
+    eng_fill_round_a(mx, my, mw, mh, 14, 29, 31, 38, a);
+    /* footer strip behind the buttons */
+    let fh: int = 60.0 * sc;
+    eng_fill_round_a(mx + 1, my + mh - fh, mw - 2, fh - 1, 13, 23, 25, 31, a);
+    eng_fill_rect_a(mx + 1, my + mh - fh, mw - 2, 16, 23, 25, 31, a);
+    eng_fill_rect_a(mx + 1, my + mh - fh, mw - 2, 1, 255, 255, 255, pen_i(12.0 * k));
+    eng_outline_round_a(mx, my, mw, mh, 14, 1, 62, 66, 80, a);
+
+    /* content is laid out at full size inside the card */
+    let cx: int = mx + (mw - bw) / 2;
+    let cy: int = my + (mh - bh) / 2;
+
+    /* badge: accent circle with the stop mark, and a ring that pulses out */
+    let bx: int = cx + 26;
+    let by: int = cy + 26;
+    let ring: float = pen_age / 1.4;
+    while (ring >= 1.0) ring = ring - 1.0;
+    let rr: int = 40.0 + 16.0 * ring;
+    let ra: int = (1.0 - ring) * 60.0 * k;
+    eng_outline_round_a(bx + 20 - rr / 2, by + 20 - rr / 2, rr, rr, rr / 2, 2, ac.r, ac.g, ac.b, ra);
+    eng_fill_round_a(bx, by, 40, 40, 20, ac.r, ac.g, ac.b, pen_i(46.0 * k));
+    eng_outline_round_a(bx, by, 40, 40, 20, 1, ac.r, ac.g, ac.b, pen_i(120.0 * k));
+    eng_fill_round_a(bx + 14, by + 14, 12, 12, 3, ac.r, ac.g, ac.b, a);
+
+    th_font_semi(17);
+    draw_text(cx + 82, cy + 26, "Exit Play mode to export", pen_mix(rgb(236, 239, 245), k));
+    th_font(13);
+    eng_text_box(cx + 82, cy + 54, bw - 82 - 28, 22,
+        "The game is still running. Stop Play first, then export.",
+        pen_mix(rgb(160, 166, 180), k).r, pen_mix(rgb(160, 166, 180), k).g, pen_mix(rgb(160, 166, 180), k).b);
+
+    th_font(11);
+    draw_text(cx + 26, cy + bh - 37, "Enter  /  Esc", pen_mix(rgb(104, 110, 124), k));
+    if (pen_button(cx + bw - 296, cy + bh - 46, 180, 32, "Stop Play and Export", 1, k) == 1) play_export_notice_close(1);
+    if (pen_button(cx + bw - 106, cy + bh - 46, 82, 32, "Cancel", 0, k) == 1) play_export_notice_close(0);
+    if (pen_dir == 1 && pen_t > 0.3) {
+        if (key_pressed(VK_RETURN)) play_export_notice_close(1);
+        else if (key_pressed(VK_ESCAPE)) play_export_notice_close(0);
+    }
+    th_font(14);
+}
+
 fn export_show(preset: int) {
+    if (app_state == "play") {
+        play_export_notice_open();
+        return;
+    }
     if (app_state != "edit") return;
     if (proj_loaded() == 0) {
         eng_log("[export] no project open");
@@ -21993,6 +22543,7 @@ fn enter_play() {
     play_snapshot_path = eng_exe_dir() + "\\_play_snapshot.scene";
     play_saved_scene_idx = proj_active_scene();
     eng_scene_save(play_snapshot_path);
+    eng_ui_play(1);
     let n: int = proj_script_count();
     let loaded: int = 0;
     let i: int = 0;
@@ -22025,6 +22576,7 @@ fn exit_play() {
     sfx_set_live(0);
     tilemap_destroy();
     phys_end();
+    eng_ui_play(0);
     if (play_snapshot_path.len() > 0 && eng_fs_exists(play_snapshot_path) == 1) {
         eng_scene_load(play_snapshot_path);
         if (proj_loaded() == 1 && play_saved_scene_idx >= 0 && play_saved_scene_idx < proj_scene_count()) {
@@ -22137,7 +22689,11 @@ fn viewport_show(mode: string) {
 /* Scripts and physics keep going on every tab. The editor camera is put back
    when the Play tab is not the one on screen. */
 fn play_sim() {
-    if (viewport_mode == "play") {
+    /* The "exit Play to export" notice holds the game still, so clicks and
+       keys meant for the notice do not reach it. */
+    let held: int = play_export_notice;
+    if (play_paused == 0 && held == 0) ui_behave_frame();
+    if (viewport_mode == "play" && held == 0) {
         ui_canvas_layout_game_view(game_view_rect());
         ui_poll_buttons();
     }
@@ -22148,8 +22704,8 @@ fn play_sim() {
     if (viewport_mode != "play") hold = 1;
     play_snap_to_camera();
     apply_engine_view();
-    play_dispatch_scripts();
-    if (play_paused == 0) phys_step(eng_dt_seconds());
+    if (held == 0) play_dispatch_scripts();
+    if (play_paused == 0 && held == 0) phys_step(eng_dt_seconds());
     if (hold == 1) {
         cam_x = sx;
         cam_y = sy;
@@ -23422,6 +23978,7 @@ fn edit_frame() {
         posed = 1;
     }
     if (app_state == "play") play_sim();
+    else ui_behave_frame();
     if (proj_loaded() == 1) eng_ext_update_all();
 
     let bgc: Color = col_bg_deep();
@@ -23537,11 +24094,12 @@ fn edit_frame() {
     } else if (app_state == "play" && want_stop == 1) {
         want_stop = 0;
         exit_play();
-    } else if (app_state == "play" && viewport_mode == "play" && settings_open == 0 && edit_target.len() == 0 && key_pressed(VK_ESCAPE) && scene_has_pause() == 0) {
+    } else if (app_state == "play" && viewport_mode == "play" && settings_open == 0 && edit_target.len() == 0 && key_pressed(VK_ESCAPE) && scene_has_pause() == 0 && ui_esc_used == 0 && play_export_notice == 0) {
         exit_play();
     }
     export_modal_tick();
     export_modal_draw();
+    play_export_notice_draw();
     if (posed == 1) eng_anim_pose_end();
 }
 

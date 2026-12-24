@@ -27,7 +27,10 @@ struct UiR {
     bool clipped = false;
     bool laid = false;      /* placed by its parent's layout */
     int state = 0;          /* 0 not yet, 1 working, 2 done */
+    float op = 1.f;         /* opacity from show / hide animations and tweens (ui_behave.inl) */
+    float sc = 1.f;         /* scale from them */
 };
+static void ui_motion_apply();
 static std::vector<UiR> g_uiR;
 static float g_uiVW = 1280.f, g_uiVH = 720.f;   /* the screen's canvas, in canvas units */
 static const float kUiDW = 1280.f, kUiDH = 720.f;
@@ -258,6 +261,7 @@ static void ui_layout_all() {
                 if (ui_slot(t)) ui_resolve(t);
         }
     }
+    ui_motion_apply();
 }
 
 static int* ui_layout_field(int s, int which, int* lo, int* hi) {
@@ -297,7 +301,8 @@ extern "C" void engine_ui_relayout() { ui_layout_all(); }
 extern "C" float engine_ui_view(int which) { return which == 0 ? g_uiVW : g_uiVH; }
 /* An element's rect on the screen canvas: 0 x, 1 y, 2 w, 3 h; its clip
    4 x, 5 y, 6 w, 7 h; 8 = 1 when its parent's layout places it, 9 = 1 when
-   it is clipped by a scroll panel. */
+   it is clipped by a scroll panel; 10 its opacity and 11 its scale from
+   animations (ui_behave.inl). */
 extern "C" float engine_ui_rect(int s, int which) {
     if (!active_slot(s)) return 0.f;
     if (g_uiR.size() != g.entities.size()) ui_layout_all();
@@ -308,6 +313,7 @@ extern "C" float engine_ui_rect(int s, int which) {
         case 0: return (float)e.x; case 1: return (float)e.y;
         case 2: return (float)e.w; case 3: return (float)e.h;
         case 4: case 5: return -1e6f; case 6: case 7: return 2e6f;
+        case 10: case 11: return 1.f;
         default: return 0.f;
         }
     }
@@ -316,6 +322,8 @@ extern "C" float engine_ui_rect(int s, int which) {
     case 4: return r.cx; case 5: return r.cy; case 6: return r.cw; case 7: return r.ch;
     case 8: return r.laid ? 1.f : 0.f;
     case 9: return r.clipped ? 1.f : 0.f;
+    case 10: return r.op;
+    case 11: return r.sc;
     default: return 0.f;
     }
 }

@@ -761,6 +761,41 @@ the Inspector.
     themes. Colors are `0xRRGGBB` or `'#rrggbb'`.
   - Linux builds draw gradients as a flat average and skip glows and text
     effects.
+- **Game UI behavior** (Inspector > Behavior), 2D and 3D, desktop and web.
+  - **Show and hide animations:** each element can fade, slide in from a
+    side, grow or shrink when it appears and when it hides, with its own
+    time and easing (smooth, in-out, overshoot, bounce, speed up, linear).
+    Children move and fade with their parent. **Preview appear** /
+    **Preview hide** play the animation in the editor without changing
+    anything.
+  - **Screens:** mark a top-level panel as a Screen. Opening one hides the
+    other screens and remembers where you came from, so Back or Escape
+    returns to the previous screen with focus where it was. A screen can
+    name its first focused element.
+  - **On click** (buttons): open a screen, go back, or show / hide an
+    element, with no script.
+  - **Keyboard and gamepad focus:** in a screen, the arrow keys, WASD, the
+    d-pad or the left stick move focus to the nearest element in that
+    direction (an accent ring shows it); Tab / Shift+Tab work anywhere.
+    Enter, Space or A press; Left/Right change a slider; Escape or B go
+    back. Any element can name where Up/Down/Left/Right go instead. Moving
+    the mouse hides the ring.
+  - **Gamepad:** XInput on Windows, `/dev/input/js*` on Linux, the browser
+    Gamepad API on web, up to 4 pads.
+  - Scripts: `ui_show(slot)` / `ui_hide` / `ui_toggle` (animated),
+    `ui_show_named(name)` / `ui_hide_named` / `ui_toggle_named`,
+    `ui_animating`; `open_screen(name)`, `screen_back()`,
+    `current_screen()`, `screen_depth()`; `tween(slot, what, to, seconds,
+    ease)` for x, y, w, h, rot, alpha, color, value, offset_x, offset_y,
+    scale, opacity and text_size, with `tween_stop` and `tweening`;
+    `ui_focused()` / `ui_focus_on(slot)`. Gamepad: `pad_connected(pad)`,
+    `pad_down` / `pad_pressed` / `pad_released(pad, PAD_A ... PAD_RIGHT)`
+    and `pad_axis(pad, PAD_LX ... PAD_RT)`; pad -1 means any pad.
+    MCP: `update_entity` with `ui_show_anim`, `ui_show_ms`, `ui_show_ease`,
+    `ui_hide_anim`, `ui_hide_ms`, `ui_hide_ease`, `ui_slide_by`,
+    `ui_screen`, `ui_click_action`, `ui_click_target`, `ui_first_focus`,
+    `ui_focus_up/down/left/right`; `get_entity` also returns `ui_opacity`,
+    `ui_scale`, `ui_animating` and `ui_focused`.
 
 ## Scripting
 
@@ -833,7 +868,8 @@ Extensions are native DLLs in `extensions/<id>/`, with hooks `ext_init`,
   `filament_bridge.dll` ships only with 3D games.
 - **Linux Desktop:** the matching `.so` builds.
 - **Web (HTML):** `export/web/` with planck.js. 3D scenes are flattened to
-  2D for now.
+  2D for now. Splash screens (the "Made with Eyescire Engine" card and the
+  project's own images) play before the game, as on desktop.
 
 Export options:
 

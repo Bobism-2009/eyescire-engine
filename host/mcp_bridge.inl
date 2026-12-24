@@ -583,6 +583,19 @@ static std::string entity_to_json(int s, bool full = false) {
         o += ",\"ui_theme\":" + jesc(e.uiTheme);
         o += ",\"ui_font\":" + jesc(e.uiFont);
         o += ",\"ui_font_used\":" + jesc(engine_ui_style_font(s));
+        /* behavior: show / hide animations, screen, click action, focus */
+        std::snprintf(buf, sizeof(buf),
+            ",\"ui_show_anim\":%d,\"ui_show_ms\":%d,\"ui_show_ease\":%d,\"ui_hide_anim\":%d,"
+            "\"ui_hide_ms\":%d,\"ui_hide_ease\":%d,\"ui_slide_by\":%d,\"ui_screen\":%d,\"ui_click_action\":%d,"
+            "\"ui_opacity\":%.3f,\"ui_scale\":%.3f,\"ui_animating\":%d,\"ui_focused\":%s",
+            e.uiInFx, e.uiInMs, e.uiInEase, e.uiOutFx, e.uiOutMs, e.uiOutEase, e.uiAnimDist, e.uiScreen, e.uiClickAct,
+            engine_ui_rect(s, 10), engine_ui_rect(s, 11), engine_ui_animating(s),
+            (engine_ui_nav_focus() == s && engine_ui_nav_shown()) ? "true" : "false");
+        o += buf;
+        o += ",\"ui_click_target\":" + jesc(e.uiClickArg);
+        o += ",\"ui_first_focus\":" + jesc(e.uiFirstFocus);
+        o += ",\"ui_focus_up\":" + jesc(e.uiNavU) + ",\"ui_focus_down\":" + jesc(e.uiNavD);
+        o += ",\"ui_focus_left\":" + jesc(e.uiNavL) + ",\"ui_focus_right\":" + jesc(e.uiNavR);
     }
 
     o += "}";
@@ -849,6 +862,14 @@ static void apply_entity_props(int s, const std::string& req) {
         }
         if (jget_str(req, "ui_theme", sv)) engine_entity_set_ui_theme(s, sv.c_str());
         if (jget_str(req, "ui_font", sv)) engine_entity_set_ui_font(s, sv.c_str());
+        static const char* behKeys[] = { "ui_show_anim", "ui_show_ms", "ui_show_ease", "ui_hide_anim",
+                                         "ui_hide_ms", "ui_hide_ease", "ui_slide_by", "ui_screen", "ui_click_action" };
+        for (int k = 0; k < 9; ++k)
+            if (jget_int(req, behKeys[k], iv)) engine_entity_set_ui_behave(s, k, iv);
+        static const char* behText[] = { "ui_click_target", "ui_first_focus", "ui_focus_up", "ui_focus_down",
+                                         "ui_focus_left", "ui_focus_right" };
+        for (int k = 0; k < 6; ++k)
+            if (jget_str(req, behText[k], sv)) engine_entity_set_ui_behave_text(s, k, sv.c_str());
     }
     if (jget_int(req, "ui_shadow", iv))      engine_entity_set_ui_shadow(s, iv);
     if (jget_int(req, "btn_toggle", iv))     engine_entity_set_button_toggle(s, iv);

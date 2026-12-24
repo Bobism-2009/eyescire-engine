@@ -158,6 +158,7 @@ fn ui_resolve_fill(slot: int, sx: int, sy: int, sw: int, sh: int) {
         hit = 1;
         if (eng_mouse_down(0) == 1) held = 1;
     }
+    if (ui_ent_is_button(slot) == 1 && ui_is_nav_focus(slot) == 1) hit = 1;
     ui_fill_r = ent_button_fill(slot, hit, held, 0);
     ui_fill_g = ent_button_fill(slot, hit, held, 1);
     ui_fill_b = ent_button_fill(slot, hit, held, 2);
@@ -247,6 +248,7 @@ fn ui_button_call(slot: int) {
 }
 
 fn ui_poll_buttons() {
+    ui_nav_tick();
     ui_poll_widgets();
     if (eng_mouse_pressed(0) == 0) return;
     let hit: int = -1;
@@ -262,11 +264,32 @@ fn ui_poll_buttons() {
         i = ent_next_by_depth(i);
     }
     if (hit < 0) return;
+    ui_press_button(hit);
+}
+
+/* A button was clicked (or chosen with the keyboard / gamepad): flip a
+   toggle button, do its click action, run its On click function. */
+fn ui_press_button(hit: int) {
     if (ent_button_toggle(hit) == 1) {
         if (ent_button_toggled(hit) == 1) ent_set_button_toggled(hit, 0);
         else                               ent_set_button_toggled(hit, 1);
     }
+    ui_click_action(hit);
     ui_button_call(hit);
+}
+
+/* Inspector > Behavior > On click: open a screen, go back, show / hide. */
+fn ui_click_action(slot: int) {
+    let act: int = ent_ui_behave(slot, 8);
+    if (act == 0) return;
+    let arg: string = ent_ui_behave_text(slot, 0);
+    if (act == 1) {
+        if (open_screen(arg) == 0) eng_log("[ui] no screen named " + arg);
+    } else if (act == 2) {
+        screen_back();
+    } else if (act == 3) {
+        ui_toggle_named(arg);
+    }
 }
 
 fn ui_ha(slot: int): int { return ent_ui_align(slot) % 3; }
@@ -833,7 +856,7 @@ fn ui_react_one(slot: int, dt: float) {
     }
     let ms: int = ent_hover_ms(slot);
     let goal: float = 0.0;
-    if (ui_hit_slot(slot) == 1) {
+    if (ui_hit_slot(slot) == 1 || ui_is_nav_focus(slot) == 1) {
         let tf: float = turn;
         goal = tf;
     }
@@ -1113,5 +1136,163 @@ fn ui_poll_widgets() {
         ui_drag = hit_slider;
         ui_drag_changed = 0;
         ui_slider_from_mouse(hit_slider);
+    }
+}
+
+
+// =============================================================================
+// Behavior: animation, fading, and keyboard / gamepad focus.
+// =============================================================================
+
+/* Draw one element with its animation: scaled (sizes follow ui_scale_y) and
+   faded (drawn into a layer). Returns 0 when it is fully faded out (skip
+   drawing). Always pair with ui_draw_end(). */
+let ui_lay_on: int = 0;
+let ui_saved_scale: float = 1.0;
+let ui_db_slot: int = -1;
+let ui_db_x: int = 0;
+let ui_db_y: int = 0;
+let ui_db_w: int = 0;
+let ui_db_h: int = 0;
+fn ui_draw_begin(slot: int, sx: int, sy: int, sw: int, sh: int): int {
+    ui_saved_scale = ui_scale_y;
+    ui_lay_on = 0;
+    ui_db_slot = slot;
+    ui_db_x = sx;
+    ui_db_y = sy;
+    ui_db_w = sw;
+    ui_db_h = sh;
+    let sc: float = ui_rect_info(slot, 11);
+    if (sc > 0.001 && (sc > 1.001 || sc < 0.999)) ui_scale_y = ui_scale_y * sc;
+    let op: float = ui_rect_info(slot, 10);
+    if (op < 0.996) {
+        if (op < 0.004) {
+            ui_db_slot = -1;
+            return 0;
+        }
+        let a: int = op * 255.0;
+        eng_ui_layer_begin(sx, sy, sw, sh, a);
+        ui_lay_on = 1;
+    }
+    return 1;
+}
+fn ui_draw_end() {
+    if (ui_db_slot >= 0) ui_draw_focus_ring(ui_db_slot, ui_db_x, ui_db_y, ui_db_w, ui_db_h);
+    ui_db_slot = -1;
+    if (ui_lay_on == 1) eng_ui_layer_end();
+    ui_lay_on = 0;
+    ui_scale_y = ui_saved_scale;
+}
+
+/* Run show / hide animations and tweens (call once per frame, before laying
+   out the canvas). */
+fn ui_behave_frame() {
+    eng_ui_behave_tick(eng_dt_seconds());
+}
+
+fn ui_is_nav_focus(slot: int): int {
+    if (ui_nav_shown() == 0) return 0;
+    if (ui_nav_focus() != slot) return 0;
+    return 1;
+}
+
+/* A ring in the theme's accent color around the focused element. */
+fn ui_draw_focus_ring(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    if (ui_is_nav_focus(slot) == 0) return;
+    let ac: int = 5999871;
+    let ti: int = ui_style(slot, 15);
+    if (ti >= 0) ac = ui_theme_get(ti, 2);
+    let pad: int = ui_style_px(3);
+    let t: int = ui_style_px(2);
+    let rad: int = ui_radius_screen(slot, sw, sh, 6) + pad;
+    eng_outline_round_a(sx - pad, sy - pad, sw + pad * 2, sh + pad * 2, rad, t, ac / 65536, (ac / 256) % 256, ac % 256, 255);
+}
+
+/* Choose the focused element: Enter, Space or the gamepad's A. */
+fn ui_activate(slot: int) {
+    if (ent_active(slot) == 0) return;
+    if (ui_ent_is_field(slot) == 1) {
+        ui_focus = slot;
+        return;
+    }
+    if (ui_ent_is_check(slot) == 1 || ui_ent_is_toggle(slot) == 1) {
+        if (ent_button_toggled(slot) == 1) ent_set_button_toggled(slot, 0);
+        else ent_set_button_toggled(slot, 1);
+        ui_button_call(slot);
+        return;
+    }
+    if (ui_ent_is_slider(slot) == 1) return;
+    if (ui_ent_is_button(slot) == 1) ui_press_button(slot);
+}
+
+/* Show focus on the first element instead of moving (the first key press
+   only shows where focus is). */
+fn ui_nav_reveal() {
+    if (ui_nav_focus() < 0) ui_nav_set(ui_nav_first());
+    ui_nav_set_shown(1);
+}
+
+/* Keyboard and gamepad: while a screen is open the arrows / WASD / d-pad /
+   left stick move focus, Enter / Space / A choose, Escape / B go back. Tab
+   moves focus anywhere. Moving the mouse hides the focus ring again. */
+let ui_nav_mx: int = -99999;
+let ui_nav_my: int = -99999;
+let ui_esc_used: int = 0;
+fn ui_nav_tick() {
+    ui_esc_used = 0;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (ui_nav_mx > -99999) {
+        let dx: int = mx - ui_nav_mx;
+        let dy: int = my - ui_nav_my;
+        if (dx > 3 || dx < -3 || dy > 3 || dy < -3) ui_nav_set_shown(0);
+    }
+    if (eng_mouse_pressed(0) == 1) ui_nav_set_shown(0);
+    ui_nav_mx = mx;
+    ui_nav_my = my;
+    if (ui_focus >= 0) return;   /* typing into a field */
+    let scope: int = ui_nav_scope();
+    let dir: int = -1;
+    if (scope >= 0) {
+        if (eng_key_pressed(VK_UP) == 1 || eng_key_pressed(VK_W) == 1) dir = 0;
+        else if (eng_key_pressed(VK_DOWN) == 1 || eng_key_pressed(VK_S) == 1) dir = 1;
+        else if (eng_key_pressed(VK_LEFT) == 1 || eng_key_pressed(VK_A) == 1) dir = 2;
+        else if (eng_key_pressed(VK_RIGHT) == 1 || eng_key_pressed(VK_D) == 1) dir = 3;
+        let pd: int = pad_nav_dir();
+        if (pd >= 0) dir = pd;
+    }
+    if (eng_key_pressed(VK_TAB) == 1) {
+        if (eng_key_down(VK_SHIFT) == 1) dir = 5;
+        else dir = 4;
+    }
+    let back: int = 0;
+    if (eng_key_pressed(VK_ESCAPE) == 1) back = 1;
+    if (pad_pressed(-1, PAD_B)) back = 1;
+    if (back == 1 && screen_back() == 1) ui_esc_used = 1;
+    if (dir >= 0) {
+        let cur: int = ui_nav_focus();
+        if (ui_nav_shown() == 0 || cur < 0) {
+            ui_nav_reveal();
+        } else if (ui_ent_is_slider(cur) == 1 && (dir == 2 || dir == 3)) {
+            let v: int = ent_ui_value(cur);
+            if (dir == 2) v = v - 5;
+            else v = v + 5;
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            if (v != ent_ui_value(cur)) {
+                ent_set_ui_value(cur, v);
+                ui_button_call(cur);
+            }
+        } else {
+            ui_nav_move(dir);
+        }
+    }
+    let confirm: int = 0;
+    if (eng_key_pressed(VK_RETURN) == 1 || eng_key_pressed(VK_SPACE) == 1) confirm = 1;
+    if (pad_pressed(-1, PAD_A)) confirm = 1;
+    if (confirm == 1 && (scope >= 0 || ui_nav_shown() == 1)) {
+        let f: int = ui_nav_focus();
+        if (ui_nav_shown() == 0 || f < 0) ui_nav_reveal();
+        else ui_activate(f);
     }
 }

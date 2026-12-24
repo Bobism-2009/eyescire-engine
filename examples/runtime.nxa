@@ -155,7 +155,10 @@ fn draw_ui_overlay() {
         let sw: int = ui_len_w(ui_rw(i));
         let sh: int = ui_len_h(ui_rh(i));
         let clip: int = ui_clip_begin(i);
-        if (clip >= 0) draw_entity_at(i, sx, sy, sw, sh);
+        if (clip >= 0) {
+            if (ui_draw_begin(i, sx, sy, sw, sh) == 1) draw_entity_at(i, sx, sy, sw, sh);
+            ui_draw_end();
+        }
         ui_clip_end(clip);
         i = ent_next_by_depth(i);
     }
@@ -378,6 +381,7 @@ fn player_main(): int {
         if (eng_fs_exists(scene_path) == 1) eng_scene_load(scene_path);
     }
     sfx_set_live(1);
+    eng_ui_play(1);
 
     let n: int = proj_script_count();
     let i: int = 0;
@@ -398,14 +402,16 @@ fn player_main(): int {
     while (running == 1) {
         frame_begin();
         running = eng_pump();
-        if (key_pressed(VK_ESCAPE)) running = 0;
 
         player_match_window();
         game_view_fit();
+        ui_behave_frame();
         ui_canvas_layout_game_view(rect(gv_x, gv_y, gv_w, gv_h));
         eng_anim_pose_begin();
         ui_react_tick();
         ui_poll_buttons();
+        /* Escape goes back a screen when there is one to go back to */
+        if (key_pressed(VK_ESCAPE) && ui_esc_used == 0) running = 0;
         snap_to_main_camera();
         apply_engine_view();
         eng_ext_update_all();

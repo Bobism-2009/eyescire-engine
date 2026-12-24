@@ -177,6 +177,7 @@ extern "C" int engine_pump() {
             g.typedTail = next;
         }
     }
+    pad_poll();
     mcp_tick();
     return g.quit ? 0 : 1;
 }

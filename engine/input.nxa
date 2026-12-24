@@ -113,3 +113,56 @@ fn shift_held(): bool { return key_down(VK_SHIFT); }
 fn alt_held(): bool { return key_down(VK_ALT); }
 
 fn typed_pop(): int { return eng_typed_pop(); }
+
+/* Gamepads (up to 4; pad -1 = any). Buttons: */
+let PAD_A: int = 0;
+let PAD_B: int = 1;
+let PAD_X: int = 2;
+let PAD_Y: int = 3;
+let PAD_LB: int = 4;
+let PAD_RB: int = 5;
+let PAD_BACK: int = 6;
+let PAD_START: int = 7;
+let PAD_LSTICK: int = 8;
+let PAD_RSTICK: int = 9;
+let PAD_UP: int = 10;
+let PAD_DOWN: int = 11;
+let PAD_LEFT: int = 12;
+let PAD_RIGHT: int = 13;
+/* Axes, -1..1 (stick y is down positive, like the screen; triggers 0..1): */
+let PAD_LX: int = 0;
+let PAD_LY: int = 1;
+let PAD_RX: int = 2;
+let PAD_RY: int = 3;
+let PAD_LT: int = 4;
+let PAD_RT: int = 5;
+
+fn pad_connected(pad: int): bool {
+    let r: int = 0;
+    inline_cpp! { r = engine_pad_connected(pad); }
+    if (r == 1) return true;
+    return false;
+}
+fn pad_down(pad: int, button: int): bool {
+    let r: int = 0;
+    inline_cpp! { r = engine_pad_down(pad, button); }
+    if (r == 1) return true;
+    return false;
+}
+fn pad_pressed(pad: int, button: int): bool {
+    let r: int = 0;
+    inline_cpp! { r = engine_pad_pressed(pad, button); }
+    if (r == 1) return true;
+    return false;
+}
+fn pad_released(pad: int, button: int): bool {
+    let r: int = 0;
+    inline_cpp! { r = engine_pad_released(pad, button); }
+    if (r == 1) return true;
+    return false;
+}
+fn pad_axis(pad: int, axis: int): float {
+    let r: float = 0.0;
+    inline_cpp! { r = engine_pad_axis(pad, axis); }
+    return r;
+}

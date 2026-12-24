@@ -7,7 +7,8 @@
 
   const VK = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40,
-    A: 65, D: 68, S: 83, W: 87, ESCAPE: 27
+    A: 65, D: 68, S: 83, W: 87, ESCAPE: 27,
+    TAB: 9, RETURN: 13, SPACE: 32, SHIFT: 16
   };
 
   let canvas, ctx;
@@ -20,6 +21,8 @@
   let keysDown = new Set();
   let mouseX = -1, mouseY = -1, mouseDown = false, mousePressed = false;
   let uiFocus = -1, uiDrag = -1, uiBlink = 0;
+  let keysPressed = new Set();
+  let uiAlphaMul = 1;
   let images = new Map();
   let scriptModules = {};
   let lastTime = 0;
@@ -294,6 +297,7 @@
         uiResolveAll();
       }
     }
+    uiMotionApply();
   }
 
   // The wheel turned over screen point (x, y): scroll the top scroll panel there.
@@ -415,6 +419,19 @@
         uiOwnFill: raw.uiOwnFill ? 1 : 0,
         uiTheme: raw.uiTheme || '',
         uiFont: raw.uiFont || '',
+        uiInFx: Math.max(0, Math.min(7, raw.uiInFx | 0)),
+        uiInMs: raw.uiInMs === undefined ? 250 : Math.max(0, raw.uiInMs | 0),
+        uiInEase: raw.uiInEase === undefined ? 1 : (raw.uiInEase | 0),
+        uiOutFx: raw.uiOutFx === undefined ? -1 : Math.max(-1, Math.min(7, raw.uiOutFx | 0)),
+        uiOutMs: raw.uiOutMs === undefined ? 200 : Math.max(0, raw.uiOutMs | 0),
+        uiOutEase: raw.uiOutEase === undefined ? 5 : (raw.uiOutEase | 0),
+        uiAnimDist: raw.uiAnimDist === undefined ? 60 : Math.max(0, raw.uiAnimDist | 0),
+        uiScreen: raw.uiScreen ? 1 : 0,
+        uiClickAct: Math.max(0, Math.min(3, raw.uiClickAct | 0)),
+        uiClickArg: raw.uiClickArg || '',
+        uiFirstFocus: raw.uiFirstFocus || '',
+        uiNav: [raw.uiNavU || '', raw.uiNavD || '', raw.uiNavL || '', raw.uiNavR || ''],
+        mo: null,
         z: raw.z | 0,
         sound: raw.sound || '',
         soundLoop: raw.soundLoop ? 1 : 0,
@@ -732,7 +749,7 @@
     if (g <= 0) return;
     const size = Math.max(1, g * uiScaleY);
     ctx.save();
-    ctx.globalAlpha = 0.55 * Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255));
+    ctx.globalAlpha = uiAlphaMul * (0.55 * Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255)));
     ctx.shadowColor = hexRgb(uiStyle(e, 14));
     ctx.shadowBlur = size * 1.6;
     ctx.fillStyle = hexRgb(uiStyle(e, 14));
@@ -753,7 +770,7 @@
     const X = [sx, sx + dl, sx + sw - dr, sx + sw], Y = [sy, sy + dt, sy + sh - db, sy + sh];
     const SX = [0, l, iw - r, iw], SY = [0, t, ih - b, ih];
     ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255));
+    ctx.globalAlpha = uiAlphaMul * (Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255)));
     ctx.imageSmoothingEnabled = !e.pixel;
     for (let j = 0; j < 3; j++) {
       for (let i = 0; i < 3; i++) {
@@ -902,7 +919,7 @@
     let c = base;
     if (!entIsButton(e)) return c;
     if (base[0] !== e.r || base[1] !== e.g || base[2] !== e.b) e = Object.assign({}, e, { r: base[0], g: base[1], b: base[2] });
-    const over = mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh;
+    const over = (mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh) || (navShown && navFocus === e.slot);
     if (e.btnToggle && e.btnToggled) c = resolvedTint(e, 2);
     if (over && mouseDown) {
       if (e.pressCustom) c = [e.pressR, e.pressG, e.pressB];
@@ -914,13 +931,18 @@
   }
 
   function pollButtons() {
+    navTick();
     if (!mousePressed) return;
     let hit = null;
     for (const e of entitiesByDepth()) {
-      if (!e || !e.active || !entShown(e) || !entIsButton(e) || !e.btnToggle) continue;
+      if (!e || !e.active || !entShown(e) || !entIsButton(e)) continue;
       if (uiMouseIn(e)) hit = e;
     }
-    if (hit) hit.btnToggled = hit.btnToggled ? 0 : 1;
+    if (hit) pressButton(hit);
+  }
+  function pressButton(e) {
+    if (e.btnToggle) e.btnToggled = e.btnToggled ? 0 : 1;
+    clickAction(e);
   }
 
   function overUi(e) {
@@ -1093,7 +1115,7 @@
       // soft elevation: a blurred dark halo, a little below the box
       const es = Math.max(2, Math.trunc((button ? 4 : 10) * uiScaleY));
       ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255));
+      ctx.globalAlpha = uiAlphaMul * (Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255)));
       ctx.shadowColor = 'rgba(0,0,0,0.45)';
       ctx.shadowBlur = es * 1.6;
       ctx.shadowOffsetY = Math.trunc(es / 3 + drop / 2);
@@ -1202,7 +1224,7 @@
       if (!turn) { e.react = 0; continue; }
       if (ms < 40) ms = 180;
       let over;
-      if (entIsUi(e)) over = uiMouseIn(e);
+      if (entIsUi(e)) over = uiMouseIn(e) || (navShown && navFocus === e.slot);
       else over = hoverOver(e, worldToScreenX(e.x), worldToScreenY(e.y), worldLen(e.w), worldLen(e.h));
       const goal = over ? turn : 0;
       const step = Math.min(1, Math.max(0, dt * 1000 / ms));
@@ -1361,7 +1383,7 @@
   function partBlit(img, sx, sy, sw, sh, r, g, b, a) {
     if (!img || !img.complete || img.naturalWidth < 1 || a < 1 || sw < 1) return;
     ctx.save();
-    ctx.globalAlpha = a / 255;
+    ctx.globalAlpha = uiAlphaMul * (a / 255);
     if (r > 250 && g > 250 && b > 250) {
       ctx.drawImage(img, sx, sy, sw, sh);
       ctx.restore();
@@ -1425,9 +1447,22 @@
         ctx.rect(c.x, c.y, c.w, c.h);
         ctx.clip();
       }
-      drawEntity(e, q.x, q.y, q.w, q.h);
+      const op = e.ur && e.ur.op !== undefined ? e.ur.op : 1;
+      const sc = e.ur && e.ur.sc !== undefined ? e.ur.sc : 1;
+      if (op >= 0.004) {
+        const savedScale = uiScaleY;
+        if (Math.abs(sc - 1) > 0.001) uiScaleY = uiScaleY * sc;
+        ctx.save();
+        uiAlphaMul = op;
+        ctx.globalAlpha = op;
+        drawEntity(e, q.x, q.y, q.w, q.h);
+        if (e.uiScroll) drawScrollbar(e, q);
+        if (navShown && navFocus === e.slot) drawFocusRing(e, q);
+        ctx.restore();
+        uiAlphaMul = 1;
+        uiScaleY = savedScale;
+      }
       if (c) ctx.restore();
-      if (e.uiScroll) drawScrollbar(e, q);
     }
   }
 
@@ -1502,6 +1537,447 @@
     }
   }
 
+
+  // ---------------------------------------------------------------------------
+  // Behavior (same rules as host/ui_behave.inl): show / hide animations,
+  // tweens, screens with a back stack, keyboard / gamepad focus.
+  // ---------------------------------------------------------------------------
+  let tweens = [];
+  let screenStack = [];          // entity ids; the last one is on top
+  const screenFocus = new Map(); // screen id -> id focused when it was left
+  let navFocus = -1, navShown = false, escUsed = false;
+  let navMouseX = -1e9, navMouseY = -1e9;
+  const padPrev = [0, 0, 0, 0];
+  let padNow = [0, 0, 0, 0];
+  let padNavHeld = -1, padNavWait = 0;
+
+  function ease(k, t) {
+    t = Math.max(0, Math.min(1, t));
+    switch (k) {
+      case 0: return t;
+      case 2: return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      case 3: { const c1 = 1.70158, c3 = c1 + 1, u = t - 1; return 1 + c3 * u * u * u + c1 * u * u; }
+      case 4: {
+        const n = 7.5625, d = 2.75;
+        if (t < 1 / d) return n * t * t;
+        if (t < 2 / d) { t -= 1.5 / d; return n * t * t + 0.75; }
+        if (t < 2.5 / d) { t -= 2.25 / d; return n * t * t + 0.9375; }
+        t -= 2.625 / d; return n * t * t + 0.984375;
+      }
+      case 5: return t * t * t;
+      default: { const u = 1 - t; return 1 - u * u * u; }
+    }
+  }
+  function easeByName(n) {
+    n = String(n || '').toLowerCase();
+    if (n === 'linear' || n === 'even') return 0;
+    if (n === 'ease_in_out' || n === 'in_out' || n === 'smooth_both') return 2;
+    if (n === 'overshoot' || n === 'back' || n === 'pop') return 3;
+    if (n === 'bounce') return 4;
+    if (n === 'ease_in' || n === 'in' || n === 'speed_up') return 5;
+    return 1;
+  }
+  function mo(e) {
+    if (!e.mo) e.mo = { box: 0, boy: 0, bsc: 1, bop: 1, aox: 0, aoy: 0, asc: 1, aop: 1, anim: 0, t: 0 };
+    return e.mo;
+  }
+  const fxIn = (e) => e.uiInFx;
+  const fxOut = (e) => e.uiOutFx < 0 ? e.uiInFx : e.uiOutFx;
+  function animPose(m, fx, dist, k) {
+    m.aox = 0; m.aoy = 0; m.asc = 1; m.aop = 1;
+    if (fx >= 1 && fx <= 7) m.aop = 1 - k;
+    if (fx === 2) m.aox = -dist * k;
+    if (fx === 3) m.aox = dist * k;
+    if (fx === 4) m.aoy = -dist * k;
+    if (fx === 5) m.aoy = dist * k;
+    if (fx === 6) m.asc = 1 - 0.2 * k;
+    if (fx === 7) m.asc = 1 + 0.2 * k;
+    m.aop = Math.max(0, Math.min(1, m.aop));
+    if (m.asc < 0) m.asc = 0;
+  }
+  function animRest(m) { m.anim = 0; m.t = 0; m.aox = 0; m.aoy = 0; m.asc = 1; m.aop = 1; }
+  function leaving(e) {
+    let cur = e, guard = 0;
+    while (cur && guard++ < 64) {
+      if (cur.mo && cur.mo.anim === 2) return true;
+      cur = cur.parentSlot >= 0 ? entities[cur.parentSlot] : null;
+    }
+    return false;
+  }
+  function entering(e) {
+    let cur = e, guard = 0;
+    while (cur && guard++ < 64) {
+      if (cur.mo && cur.mo.anim === 1) return true;
+      cur = cur.parentSlot >= 0 ? entities[cur.parentSlot] : null;
+    }
+    return false;
+  }
+  function showEnt(e, on) {
+    if (!e || !e.active) return;
+    const m = mo(e);
+    if (on) {
+      if (m.anim === 2) {
+        if (fxIn(e) > 0 && e.uiInMs > 0) { m.anim = 1; m.t = Math.max(0, Math.min(1, 1 - m.t)); }
+        else animRest(m);
+        e.visible = true;
+        return;
+      }
+      if (e.visible !== false) return;
+      e.visible = true;
+      if (fxIn(e) > 0 && e.uiInMs > 0) { m.anim = 1; m.t = 0; animPose(m, fxIn(e), e.uiAnimDist, 1); }
+    } else {
+      if (e.visible === false || m.anim === 2) return;
+      if (fxOut(e) > 0 && e.uiOutMs > 0) {
+        const start = m.anim === 1 ? Math.max(0, Math.min(1, 1 - m.t)) : 0;
+        m.anim = 2; m.t = start;
+        return;
+      }
+      animRest(m);
+      e.visible = false;
+    }
+  }
+  function entByName(name, within) {
+    if (!name) return null;
+    let found = null;
+    for (const e of entities) {
+      if (!e || !e.active || e.name !== name) continue;
+      if (within && !isUnder(e, within)) { if (!found) found = e; continue; }
+      return e;
+    }
+    return found;
+  }
+  function entById(id) {
+    const s = idToSlot.get(id);
+    return s !== undefined && entities[s] && entities[s].active ? entities[s] : null;
+  }
+  function isUnder(e, top) {
+    let cur = e, guard = 0;
+    while (cur && guard++ < 64) {
+      if (cur === top) return true;
+      cur = cur.parentSlot >= 0 ? entities[cur.parentSlot] : null;
+    }
+    return false;
+  }
+  function screensPrune() { screenStack = screenStack.filter((id) => entById(id)); }
+  function openScreen(e) {
+    if (!e) return false;
+    for (const o of entities) {
+      if (!o || !o.active || o === e || !o.uiScreen || o.visible === false) continue;
+      if (isUnder(e, o) || isUnder(o, e)) continue;
+      showEnt(o, false);
+    }
+    showEnt(e, true);
+    screensPrune();
+    if (screenStack.length && navFocus >= 0 && entities[navFocus]) screenFocus.set(screenStack[screenStack.length - 1], entities[navFocus].id);
+    screenStack = screenStack.filter((id) => id !== e.id);
+    screenStack.push(e.id);
+    navFocus = -1;
+    return true;
+  }
+  function screenBack() {
+    screensPrune();
+    if (screenStack.length < 2) return false;
+    const top = entById(screenStack.pop());
+    const prev = entById(screenStack[screenStack.length - 1]);
+    if (top) showEnt(top, false);
+    if (prev) showEnt(prev, true);
+    navFocus = -1;
+    const f = entById(screenFocus.get(screenStack[screenStack.length - 1]));
+    if (f) navFocus = f.slot;
+    return true;
+  }
+  function screenTop() {
+    screensPrune();
+    for (let i = screenStack.length - 1; i >= 0; i--) {
+      const e = entById(screenStack[i]);
+      if (e && e.visible !== false && !leaving(e)) return e;
+    }
+    return null;
+  }
+
+  function tweenGet(e, prop) {
+    const m = mo(e);
+    switch (prop) {
+      case 'x': return e.x; case 'y': return e.y; case 'w': case 'width': return e.w; case 'h': case 'height': return e.h;
+      case 'rot': case 'rotation': return e.rot | 0; case 'alpha': return e.a;
+      case 'value': return e.uiValue; case 'offset_x': return m.box; case 'offset_y': return m.boy;
+      case 'scale': return m.bsc; case 'opacity': case 'fade': return m.bop;
+      case 'text_size': case 'size': return e.fontPx;
+      default: return 0;
+    }
+  }
+  function tweenSet(e, prop, v, c0, c1, k) {
+    const m = mo(e);
+    switch (prop) {
+      case 'x': api.ent_set_x(e.slot, Math.round(v)); break;
+      case 'y': api.ent_set_y(e.slot, Math.round(v)); break;
+      case 'w': case 'width': e.w = Math.max(0, Math.round(v)); break;
+      case 'h': case 'height': e.h = Math.max(0, Math.round(v)); break;
+      case 'rot': case 'rotation': e.rot = Math.round(v); break;
+      case 'alpha': e.a = Math.max(0, Math.min(255, Math.round(v))); break;
+      case 'color': {
+        const ch = (sh) => Math.round(((c0 >> sh) & 255) + (((c1 >> sh) & 255) - ((c0 >> sh) & 255)) * k);
+        e.r = ch(16); e.g = ch(8); e.b = ch(0); e.uiOwnFill = 1; break;
+      }
+      case 'value': e.uiValue = Math.max(0, Math.min(100, Math.round(v))); break;
+      case 'offset_x': m.box = v; break;
+      case 'offset_y': m.boy = v; break;
+      case 'scale': m.bsc = Math.max(0, v); break;
+      case 'opacity': case 'fade': m.bop = Math.max(0, Math.min(1, v)); break;
+      case 'text_size': case 'size': e.fontPx = Math.max(1, Math.round(v)); break;
+    }
+  }
+  function tweenStart(e, prop, to, secs, easeName) {
+    if (!e) return;
+    tweens = tweens.filter((t) => !(t.e === e && t.prop === prop));
+    const t = { e, prop, from: tweenGet(e, prop), to: +to, t: 0, dur: +secs, ease: easeByName(easeName),
+                c0: (e.r << 16) | (e.g << 8) | e.b, c1: (+to) | 0 };
+    if (!(t.dur > 0)) { tweenSet(e, prop, t.to, t.c0, t.c1, 1); return; }
+    tweens.push(t);
+  }
+
+  function behaveTick(dt) {
+    for (let i = tweens.length - 1; i >= 0; i--) {
+      const t = tweens[i];
+      if (!t.e.active) { tweens.splice(i, 1); continue; }
+      t.t += dt / Math.max(0.001, t.dur);
+      const p = Math.min(1, t.t), k = ease(t.ease, p);
+      tweenSet(t.e, t.prop, t.from + (t.to - t.from) * k, t.c0, t.c1, k);
+      if (p >= 1) tweens.splice(i, 1);
+    }
+    for (const e of entities) {
+      if (!e || !e.mo || !e.mo.anim) continue;
+      const m = e.mo, inn = m.anim === 1;
+      m.t += dt * 1000 / Math.max(1, inn ? e.uiInMs : e.uiOutMs);
+      const p = Math.min(1, m.t);
+      const k = inn ? 1 - ease(e.uiInEase, p) : ease(e.uiOutEase, p);
+      animPose(m, inn ? fxIn(e) : fxOut(e), e.uiAnimDist, k);
+      if (p >= 1) { animRest(m); if (!inn) e.visible = false; }
+    }
+  }
+
+  function uiMotionApply() {
+    let any = false;
+    for (const e of entities) {
+      const m = e && e.mo;
+      if (m && (m.anim || m.box || m.boy || m.bsc !== 1 || m.bop !== 1 || m.aox || m.aoy || m.asc !== 1 || m.aop !== 1)) { any = true; break; }
+    }
+    if (!any) return;
+    const maps = new Map();
+    const solve = (e) => {
+      if (maps.has(e.slot)) return maps.get(e.slot);
+      maps.set(e.slot, { a: 1, bx: 0, by: 0, op: 1 });   // a loop in the parents stops here
+      let P = { a: 1, bx: 0, by: 0, op: 1 };
+      const p = e.parentSlot;
+      if (p >= 0 && p !== e.slot && uiSlotOk(p)) P = solve(entities[p]);
+      const m = e.mo;
+      const sc = m ? m.bsc * m.asc : 1, ox = m ? m.box + m.aox : 0, oy = m ? m.boy + m.aoy : 0, op = m ? m.bop * m.aop : 1;
+      const r = e.ur;
+      const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+      const M = { a: P.a * sc, bx: P.a * (cx * (1 - sc) + ox) + P.bx, by: P.a * (cy * (1 - sc) + oy) + P.by, op: P.op * op };
+      maps.set(e.slot, M);
+      return M;
+    };
+    for (const e of entities) if (e && uiSlotOk(e.slot) && e.ur) solve(e);
+    for (const e of entities) {
+      if (!e || !uiSlotOk(e.slot) || !e.ur) continue;
+      const M = maps.get(e.slot), r = e.ur;
+      r.x = M.a * r.x + M.bx; r.y = M.a * r.y + M.by; r.w *= M.a; r.h *= M.a;
+      r.sc = M.a; r.op = M.op;
+      if (r.clipped) {
+        const Q = (e.parentSlot >= 0 && maps.get(e.parentSlot)) || M;
+        r.cx = Q.a * r.cx + Q.bx; r.cy = Q.a * r.cy + Q.by; r.cw *= Q.a; r.ch *= Q.a;
+      }
+    }
+  }
+
+  function behaveBegin() {
+    tweens = []; screenStack = []; screenFocus.clear(); navFocus = -1; navShown = false;
+    const open = entities.filter((e) => e && e.active && e.uiScreen && entIsUi(e) && entShown(e));
+    open.sort((a, b) => (a.z | 0) - (b.z | 0));
+    for (const e of open) screenStack.push(e.id);
+    for (const e of entities) {
+      if (!e || !e.active || !entIsUi(e) || e.visible === false) continue;
+      if (fxIn(e) <= 0 || e.uiInMs <= 0) continue;
+      const m = mo(e);
+      m.anim = 1; m.t = 0;
+      animPose(m, fxIn(e), e.uiAnimDist, 1);
+    }
+  }
+
+  // ---- focus ----
+  function focusKind(e) {
+    return uiName(e, 'button') || uiName(e, 'checkbox') || uiName(e, 'toggle') || uiName(e, 'slider') || uiName(e, 'field');
+  }
+  function focusable(e, scope) {
+    if (!e || !e.active || !entIsUi(e) || !focusKind(e) || !entShown(e) || leaving(e) || !e.ur) return false;
+    if (scope && !isUnder(e, scope)) return false;
+    const r = e.ur;
+    if (r.w < 1 || r.h < 1) return false;
+    if (r.op !== undefined && r.op < 0.05 && !entering(e)) return false;
+    if (r.clipped) {
+      const x0 = Math.max(r.x, r.cx), x1 = Math.min(r.x + r.w, r.cx + r.cw);
+      const y0 = Math.max(r.y, r.cy), y1 = Math.min(r.y + r.h, r.cy + r.ch);
+      if (x1 - x0 < 2 || y1 - y0 < 2) return false;
+    }
+    return true;
+  }
+  const readKey = (r) => Math.floor((r.y + r.h / 2) / 24) * 100000 + (r.x + r.w / 2);
+  function navFirst(scope) {
+    if (scope) {
+      const f = entByName(scope.uiFirstFocus, scope);
+      if (f && focusable(f, scope)) return f.slot;
+    }
+    let best = -1, bk = 0;
+    for (const e of entities) {
+      if (!focusable(e, scope)) continue;
+      const k = readKey(e.ur);
+      if (best < 0 || k < bk) { best = e.slot; bk = k; }
+    }
+    return best;
+  }
+  function navPick(fromSlot, dir, scope) {
+    const from = entities[fromSlot];
+    if (!focusable(from, scope)) return navFirst(scope);
+    const over = from.uiNav[dir];
+    if (over) {
+      const t = entByName(over, scope);
+      if (t && focusable(t, scope)) return t.slot;
+    }
+    const a = from.ur, ax = a.x + a.w / 2, ay = a.y + a.h / 2;
+    let best = -1, bs = 0;
+    for (const e of entities) {
+      if (!e || e === from || !focusable(e, scope)) continue;
+      const b = e.ur, bx = b.x + b.w / 2, by = b.y + b.h / 2;
+      let along, across;
+      if (dir === 0) { along = ay - by; across = Math.abs(bx - ax); }
+      else if (dir === 1) { along = by - ay; across = Math.abs(bx - ax); }
+      else if (dir === 2) { along = ax - bx; across = Math.abs(by - ay); }
+      else { along = bx - ax; across = Math.abs(by - ay); }
+      if (along < 1) continue;
+      const sc = along + across * 2;
+      if (best < 0 || sc < bs) { best = e.slot; bs = sc; }
+    }
+    return best >= 0 ? best : fromSlot;
+  }
+  function navStep(fromSlot, step, scope) {
+    const list = entities.filter((e) => focusable(e, scope)).sort((p, q) => readKey(p.ur) - readKey(q.ur));
+    if (!list.length) return -1;
+    const at = list.findIndex((e) => e.slot === fromSlot);
+    if (at < 0) return step >= 0 ? list[0].slot : list[list.length - 1].slot;
+    const n = list.length;
+    return list[((at + step) % n + n) % n].slot;
+  }
+
+  function clickAction(e) {
+    if (e.uiClickAct === 1) { if (!openScreen(entByName(e.uiClickArg))) console.warn('[ui] no screen named ' + e.uiClickArg); }
+    else if (e.uiClickAct === 2) screenBack();
+    else if (e.uiClickAct === 3) {
+      const t = entByName(e.uiClickArg);
+      if (t) showEnt(t, !(t.visible !== false && !leaving(t)));
+    }
+  }
+  function activate(e) {
+    if (!e || !e.active) return;
+    if (uiName(e, 'field')) { uiFocus = e.slot; return; }
+    if (uiName(e, 'checkbox') || uiName(e, 'toggle')) { e.btnToggled = e.btnToggled ? 0 : 1; return; }
+    if (uiName(e, 'slider')) return;
+    if (entIsButton(e)) pressButton(e);
+  }
+  function drawFocusRing(e, q) {
+    const t = themeOf(e);
+    const ac = t >= 0 ? uiThemes[t].v[2] : 0x5B8CFF;
+    const pad = Math.max(1, Math.round(3 * uiScaleY)), th = Math.max(1, Math.round(2 * uiScaleY));
+    ctx.save();
+    ctx.globalAlpha = uiAlphaMul;
+    ctx.strokeStyle = rgb((ac >> 16) & 255, (ac >> 8) & 255, ac & 255);
+    ctx.lineWidth = th;
+    roundRectPath(q.x - pad, q.y - pad, q.w + pad * 2, q.h + pad * 2, uiRadius(e, q.w, q.h, 6 * uiScaleY) + pad);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Gamepads (standard mapping): 0 A, 1 B, 12..15 d-pad up / down / left / right.
+  function padPoll() {
+    for (let i = 0; i < 4; i++) padPrev[i] = padNow[i];
+    padNow = [0, 0, 0, 0];
+    const pads = (navigator.getGamepads && navigator.getGamepads()) || [];
+    for (let i = 0; i < 4 && i < pads.length; i++) {
+      const p = pads[i];
+      if (!p || !p.connected) continue;
+      let bits = 0;
+      const map = [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15];
+      for (let b = 0; b < map.length; b++) if (p.buttons[map[b]] && p.buttons[map[b]].pressed) bits |= 1 << b;
+      padNow[i] = bits;
+    }
+  }
+  function padAxis(i, a) {
+    const pads = (navigator.getGamepads && navigator.getGamepads()) || [];
+    if (i < 0) { for (let k = 0; k < pads.length; k++) if (pads[k] && pads[k].connected) { i = k; break; } }
+    const p = pads[i];
+    if (!p || !p.connected) return 0;
+    let v = 0;
+    if (a <= 3) v = p.axes[a] || 0;
+    else { const b = p.buttons[a === 4 ? 6 : 7]; v = b ? b.value : 0; }
+    const dz = a <= 3 ? 0.24 : 0.12;
+    if (Math.abs(v) < dz) return 0;
+    return Math.sign(v) * Math.min(1, (Math.abs(v) - dz) / (1 - dz));
+  }
+  const padDown = (i, b) => { for (let k = 0; k < 4; k++) if ((i < 0 || i === k) && (padNow[k] & (1 << b))) return true; return false; };
+  const padPressed = (i, b) => { for (let k = 0; k < 4; k++) if ((i < 0 || i === k) && (padNow[k] & ~padPrev[k] & (1 << b))) return true; return false; };
+  function padNavDir(dt) {
+    let dir = -1;
+    if (padDown(-1, 10)) dir = 0; else if (padDown(-1, 11)) dir = 1;
+    else if (padDown(-1, 12)) dir = 2; else if (padDown(-1, 13)) dir = 3;
+    else {
+      const x = padAxis(-1, 0), y = padAxis(-1, 1);
+      if (Math.abs(y) > 0.55 && Math.abs(y) >= Math.abs(x)) dir = y < 0 ? 0 : 1;
+      else if (Math.abs(x) > 0.55) dir = x < 0 ? 2 : 3;
+    }
+    if (dir < 0) { padNavHeld = -1; return -1; }
+    if (dir !== padNavHeld) { padNavHeld = dir; padNavWait = 0.42; return dir; }
+    padNavWait -= dt;
+    if (padNavWait <= 0) { padNavWait = 0.12; return dir; }
+    return -1;
+  }
+
+  function navTick() {
+    escUsed = false;
+    padPoll();
+    const pd = padNavDir(dtSeconds);
+    if (navMouseX > -1e9 && (Math.abs(mouseX - navMouseX) > 3 || Math.abs(mouseY - navMouseY) > 3)) navShown = false;
+    if (mousePressed) navShown = false;
+    navMouseX = mouseX; navMouseY = mouseY;
+    if (navFocus >= 0 && !focusable(entities[navFocus], screenTop())) navFocus = -1;
+    if (navShown && navFocus < 0) navFocus = navFirst(screenTop());
+    if (uiFocus >= 0) return;   // typing into a field
+    const scope = screenTop();
+    let dir = -1;
+    if (scope) {
+      if (keysPressed.has(VK.UP) || keysPressed.has(VK.W)) dir = 0;
+      else if (keysPressed.has(VK.DOWN) || keysPressed.has(VK.S)) dir = 1;
+      else if (keysPressed.has(VK.LEFT) || keysPressed.has(VK.A)) dir = 2;
+      else if (keysPressed.has(VK.RIGHT) || keysPressed.has(VK.D)) dir = 3;
+      if (pd >= 0) dir = pd;
+    }
+    if (keysPressed.has(VK.TAB)) dir = keysDown.has(VK.SHIFT) ? 5 : 4;
+    if ((keysPressed.has(VK.ESCAPE) || padPressed(-1, 1)) && screenBack()) escUsed = true;
+    const reveal = () => { if (navFocus < 0) navFocus = navFirst(screenTop()); navShown = true; };
+    if (dir >= 0) {
+      const cur = entities[navFocus];
+      if (!navShown || !cur) reveal();
+      else if (uiName(cur, 'slider') && (dir === 2 || dir === 3)) {
+        cur.uiValue = Math.max(0, Math.min(100, cur.uiValue + (dir === 2 ? -5 : 5)));
+      } else if (dir >= 4) navFocus = navStep(navFocus, dir === 4 ? 1 : -1, scope);
+      else navFocus = navPick(navFocus, dir, scope);
+    }
+    const confirm = keysPressed.has(VK.RETURN) || keysPressed.has(VK.SPACE) || padPressed(-1, 0);
+    if (confirm && (scope || navShown)) {
+      if (!navShown || navFocus < 0) reveal();
+      else activate(entities[navFocus]);
+    }
+  }
+
   const api = {
     VK,
     eng_self: () => selfSlot,
@@ -1559,6 +2035,29 @@
       }
       return made;
     },
+    key_pressed: (vk) => keysPressed.has(vk),
+    ent_visible: (s) => (entities[s] && entities[s].visible !== false) ? 1 : 0,
+    ui_show: (s) => showEnt(entities[s], true),
+    ui_hide: (s) => showEnt(entities[s], false),
+    ui_toggle: (s) => { const e = entities[s]; if (e) showEnt(e, e.visible === false); },
+    ui_show_named: (n) => showEnt(entByName(n), true),
+    ui_hide_named: (n) => showEnt(entByName(n), false),
+    ui_toggle_named: (n) => { const e = entByName(n); if (e) showEnt(e, !(e.visible !== false && !leaving(e))); },
+    ui_animating: (s) => (entities[s] && entities[s].mo && entities[s].mo.anim) ? 1 : 0,
+    open_screen: (n) => openScreen(entByName(n)) ? 1 : 0,
+    open_screen_slot: (s) => openScreen(entities[s]) ? 1 : 0,
+    screen_back: () => screenBack() ? 1 : 0,
+    current_screen: () => { const e = screenTop(); return e ? e.slot : -1; },
+    screen_depth: () => { screensPrune(); return screenStack.length; },
+    tween: (s, what, to, secs, easeName) => tweenStart(entities[s], String(what), to, secs, easeName),
+    tween_stop: (s, what) => { tweens = tweens.filter((t) => !(t.e === entities[s] && (!what || t.prop === what))); },
+    tweening: (s) => tweens.some((t) => t.e === entities[s]) ? 1 : 0,
+    ui_focused: () => navFocus,
+    ui_focus_on: (s) => { navFocus = s; navShown = true; },
+    pad_connected: (i) => { const p = (navigator.getGamepads && navigator.getGamepads()) || []; return !!(p[i] && p[i].connected); },
+    pad_down: (i, b) => padDown(i, b),
+    pad_pressed: (i, b) => padPressed(i, b),
+    pad_axis: (i, a) => padAxis(i, a),
     sfx_play: (path) => {
       const h = playClip(path, { slot: -1, loop: false, spatial: false });
       if (h) liveSounds.push(h);
@@ -1729,21 +2228,25 @@
     if (!running) return;
     dtSeconds = Math.min(0.05, (now - lastTime) / 1000 || 1 / 60);
     lastTime = now;
+    behaveTick(dtSeconds);
     uiLayoutGameView();
     reactTick();
-    pollWidgets();
     pollButtons();
+    pollWidgets();
     dispatchScripts('update');
     sfxTick();
     animTick();
     drawScene();
     mousePressed = false;
+    keysPressed.clear();
     requestAnimationFrame(frame);
   }
 
   function bindInput() {
     window.addEventListener('keydown', (ev) => {
+      if (!keysDown.has(ev.keyCode) && uiFocus < 0) keysPressed.add(ev.keyCode);
       keysDown.add(ev.keyCode);
+      if (ev.keyCode === VK.TAB || ev.keyCode === VK.SPACE || (ev.keyCode >= 37 && ev.keyCode <= 40)) ev.preventDefault();
       if (uiFocus >= 0 && entities[uiFocus]) {
         const e = entities[uiFocus];
         if (ev.key === 'Backspace') {
@@ -1805,6 +2308,7 @@
     window.addEventListener('resize', () => { resizeCanvas(); });
     await preloadImages();
     await preloadFonts();
+    behaveBegin();
     dispatchScripts('init');
     startEntitySounds();
     running = true;
@@ -1812,5 +2316,17 @@
     requestAnimationFrame(frame);
   }
 
-  global.EyescirePlayer = { start, VK, UI_CANVAS_W, UI_CANVAS_H };
+  // A read-only look at the UI state (screens, focus, what is shown), for tests and tools.
+  function inspect() {
+    const top = screenTop();
+    return {
+      screen: top ? top.name : '', depth: screenStack.length,
+      focus: navFocus >= 0 && entities[navFocus] ? entities[navFocus].name : '', focusShown: navShown,
+      shown: entities.filter((e) => e && e.active && entIsUi(e) && entShown(e)).map((e) => e.name),
+      values: entities.filter((e) => e && e.active && (uiName(e, 'slider') || uiName(e, 'toggle')))
+        .map((e) => [e.name, e.uiValue, e.btnToggled])
+    };
+  }
+
+  global.EyescirePlayer = { start, VK, UI_CANVAS_W, UI_CANVAS_H, inspect };
 })(typeof window !== 'undefined' ? window : globalThis);
