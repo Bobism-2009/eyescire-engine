@@ -103,6 +103,7 @@ static JoltWorld g_jolt;
 /* glass.inl: breakable glass hooks */
 static bool glass_wants_body(const Entity& e);
 static void glass_jolt_begin();
+static void glass_jolt_before();
 static void glass_jolt_after(float dt);
 static void glass_jolt_end();
 static bool g_joltTypes = false;
@@ -295,6 +296,7 @@ static void jolt_add_terrain(const Entity& e, float ppm) {
     if (!id.IsInvalid()) g_terrBodies.push_back(id.GetIndexAndSequenceNumber());
 }
 
+static void jolt_snap(Entity& e);
 static void jolt_create_body(int slot) {
     if (!g_jolt.system || !active_slot(slot)) return;
     Entity& e = g.entities[slot];
@@ -345,6 +347,23 @@ static void jolt_create_body(int slot) {
         return;
     }
     e.joltBody = id.GetIndexAndSequenceNumber();
+    jolt_snap(e);
+    e.physFX = e.physFY = e.physFZ = e.physJX = e.physJY = e.physJZ = 0.f;
+    e.physLive = true;
+    e.physKin = false;
+}
+
+/* The body was put somewhere, not moved there: draw it there at once. */
+static void jolt_snap_rotation(Entity& e) {
+    if (!g_jolt.system || !jolt_has(e)) return;
+    Quat q = g_jolt.system->GetBodyInterfaceNoLock().GetRotation(jolt_id(e));
+    e.physPQ[0] = q.GetX(); e.physPQ[1] = q.GetY(); e.physPQ[2] = q.GetZ(); e.physPQ[3] = q.GetW();
+}
+static void jolt_snap(Entity& e) {
+    if (!g_jolt.system || !jolt_has(e)) return;
+    RVec3 p = g_jolt.system->GetBodyInterfaceNoLock().GetPosition(jolt_id(e));
+    e.physPX = (float)p.GetX(); e.physPY = (float)p.GetY(); e.physPZ = (float)p.GetZ();
+    jolt_snap_rotation(e);
 }
 
 static void jolt_destroy_body(Entity& e) {
@@ -572,23 +591,72 @@ static void jolt_water_events(float dt) {
     }
 }
 
-/* One or two fixed 1/60 s slices. Frame-time jitter stays on one slice, a
-   30 fps frame gets two, and a hitch cannot run the sim ahead. */
+/* Where the entity itself is, as a body pose. */
+static void jolt_entity_pose(const Entity& e, float ppm, RVec3& p, Quat& q) {
+    int w = e.w < 4 ? 4 : e.w;
+    int h = e.h < 4 ? 4 : e.h;
+    int d = solid_depth(e);
+    if (d < 4) d = w;
+    p = scene_to_jolt(e.x + w * 0.5f, e.y + h * 0.5f, e.z + d * 0.5f, ppm);
+    q = scene_orient_to_jolt(e.rotX, e.rotY, e.rotDeg);
+}
+
+/* Runs the 3D world up to the clock (see phys_clock). */
 static void jolt_step(float dt) {
     if (!g_jolt.system) return;
-    int steps = 1;
+    const float h = (float)kPhysStep;
+    /* The first frames after loading are long; do not play that time back. */
     if (g_joltHold > 0) {
         g_joltHold--;
-    } else if (dt >= 1.5f / 60.f) {
-        steps = 2;
+        dt = std::min(dt, h);
     }
-    const float h = 1.f / 60.f;
+    const int steps = phys_clock(dt);
+    const float scenePpm = g.pixelsPerMeter < 1.f ? 50.f : g.pixelsPerMeter;
+    BodyInterface& sbi = g_jolt.system->GetBodyInterface();
+
+    /* A force acts for the length of the frame it was applied in: keep it as
+       a push and spread that over the next steps. */
+    for (Entity& e : g.entities) {
+        if (e.joltBody == kJoltInvalid) continue;
+        e.physJX += e.physFX * dt;
+        e.physJY += e.physFY * dt;
+        e.physJZ += e.physFZ * dt;
+        e.physFX = e.physFY = e.physFZ = 0.f;
+    }
     for (int i = 0; i < steps; ++i) {
+        for (Entity& e : g.entities) {
+            if (e.joltBody == kJoltInvalid || !e.active || !e.hasBody || e.bodyType == 0) continue;
+            BodyID id = jolt_id(e);
+            if (e.physJX != 0.f || e.physJY != 0.f || e.physJZ != 0.f)
+                sbi.AddForce(id, Vec3(e.physJX, e.physJY, e.physJZ) / (h * steps));
+            if (e.physKin) {
+                /* reach the new place on the last step, pushing what is in the way */
+                RVec3 p;
+                Quat q;
+                jolt_entity_pose(e, scenePpm, p, q);
+                sbi.MoveKinematic(id, p, q, h * (steps - i));
+            }
+            if (sbi.IsActive(id)) e.physLive = true;
+            if (e.physLive) jolt_snap(e);
+        }
+        glass_jolt_before();
         jolt_buoyancy(h);
         g_jolt.system->Update(h, 1, g_jolt.temp, g_jolt.jobs);
     }
-    jolt_water_events(h * steps);
-    glass_jolt_after(h * steps);
+    if (steps > 0) {
+        for (Entity& e : g.entities) {
+            if (e.joltBody == kJoltInvalid) continue;
+            e.physJX = e.physJY = e.physJZ = 0.f;
+            if (!e.physKin) continue;
+            e.physKin = false;
+            if (e.bodyType == 2) {
+                sbi.SetLinearAndAngularVelocity(jolt_id(e), Vec3::sZero(), Vec3::sZero());
+                jolt_snap(e);
+            }
+        }
+        jolt_water_events(h * steps);
+        glass_jolt_after(h * steps);
+    }
 
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;
@@ -601,10 +669,23 @@ static void jolt_step(float dt) {
         if (e.bodyType == 0) continue;
 
         BodyID id = jolt_id(e);
-        /* Sleeping bodies have not moved since the last awake writeback. */
-        if (!bi.IsActive(id)) continue;
+        if (e.physKin) continue;   /* already where navigation put it */
+        /* Sleeping bodies have not moved since they were last drawn. */
+        const bool awake = bi.IsActive(id);
+        if (!awake && !e.physLive) continue;
 
-        RVec3 p = bi.GetPosition(id);
+        RVec3 p;
+        Quat q;
+        bi.GetPositionAndRotation(id, p, q);
+        const RVec3 was(e.physPX, e.physPY, e.physPZ);
+        const Quat wasQ(e.physPQ[0], e.physPQ[1], e.physPQ[2], e.physPQ[3]);
+        if (!awake && (g_physAlpha >= 1.f || (was == p && wasQ == q))) {
+            e.physLive = false;
+            jolt_snap(e);
+        } else if (g_physAlpha < 1.f) {
+            p = was + (p - was) * g_physAlpha;
+            q = wasQ.SLERP(q, g_physAlpha).Normalized();
+        }
         float cx, cy, cz;
         jolt_to_scene(p, ppm, cx, cy, cz);
         int w = e.w < 4 ? 4 : e.w;
@@ -629,7 +710,6 @@ static void jolt_step(float dt) {
 
         /* Spheres look the same at any yaw; skip expensive quat→euler. */
         if (!e.fixedRotation && e.kind != "sphere") {
-            Quat q = bi.GetRotation(id);
             int rx = 0, ry = 0, rz = 0;
             jolt_orient_to_scene(q, rx, ry, rz);
             e.rotX = rx;
@@ -643,20 +723,16 @@ static void jolt_apply_entity(Entity& e) {
     if (!g_jolt.system || !e.hasBody || !jolt_has(e)) return;
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;
-    int w = e.w < 4 ? 4 : e.w;
-    int h = e.h < 4 ? 4 : e.h;
-    int d = solid_depth(e);
-    if (d < 4) d = w;
-    float cx = e.x + w * 0.5f;
-    float cy = e.y + h * 0.5f;
-    float cz = e.z + d * 0.5f;
+    RVec3 p;
+    Quat q;
+    jolt_entity_pose(e, ppm, p, q);
     BodyInterface& bi = g_jolt.system->GetBodyInterface();
     BodyID id = jolt_id(e);
-    bi.SetPositionAndRotation(id, scene_to_jolt(cx, cy, cz, ppm),
-                              scene_orient_to_jolt(e.rotX, e.rotY, e.rotDeg),
-                              EActivation::Activate);
+    bi.SetPositionAndRotation(id, p, q, EActivation::Activate);
     bi.SetLinearVelocity(id, Vec3::sZero());
     bi.SetAngularVelocity(id, Vec3::sZero());
+    jolt_snap(e);
+    e.physKin = false;
 }
 
 static void jolt_set_gravity(float gx, float gy) {
@@ -672,7 +748,11 @@ static void jolt_apply_force(Entity& e, float fx, float fy, float fz) {
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;
     BodyInterface& bi = g_jolt.system->GetBodyInterface();
-    bi.AddForce(jolt_id(e), Vec3(fx / ppm, -fy / ppm, -fz / ppm));
+    if (e.bodyType != 1) return;
+    e.physFX += fx / ppm;
+    e.physFY -= fy / ppm;
+    e.physFZ -= fz / ppm;
+    bi.ActivateBody(jolt_id(e));
 }
 
 static void jolt_apply_impulse(Entity& e, float ix, float iy, float iz) {

@@ -730,8 +730,34 @@ struct Entity {
     /* 0..100. Sliders and progress bars. Scene field 54. */
     int         uiValue       = 0;
     b2Body*     body          = nullptr;  /* runtime only, not serialized (Box2D / 2D) */
+    /* Play only: the body one fixed step ago (what is drawn sits between that
+       and now; angle in 2D, quaternion in 3D), this frame's force, and the
+       push from forces that no step has used yet. In the solver's units. */
+    float       physPX = 0.f, physPY = 0.f, physPZ = 0.f, physPA = 0.f;
+    float       physPQ[4] = { 0.f, 0.f, 0.f, 1.f };
+    float       physFX = 0.f, physFY = 0.f, physFZ = 0.f;
+    float       physJX = 0.f, physJY = 0.f, physJZ = 0.f;
+    bool        physLive = false;   /* 3D: awake, or not yet drawn where it fell asleep */
+    bool        physKin  = false;   /* 3D: navigation moved it, its body still has to follow */
     uint32_t    joltBody      = EYESCIRE_JOLT_INVALID_BODY; /* runtime only (Jolt / 3D) */
 };
+
+/* The physics clock, 2D and 3D: steps of exactly 1/60 s, as many as it takes
+   to reach the clock. That is none on some frames of a fast display and
+   several on a slow PC, so a jump is the same at every frame rate. */
+static const double kPhysStep = 1.0 / 60.0;
+static double g_physLead  = 0.0;   /* how far the world is ahead of the clock, 0 .. one step */
+static float  g_physAlpha = 1.f;   /* where the clock sits between the last two steps */
+
+static int phys_clock(float dt) {
+    const double slack = 1e-5;     /* a 60 Hz frame is never exactly 1/60 */
+    int steps = 0;
+    for (g_physLead -= dt; g_physLead < -slack; g_physLead += kPhysStep) ++steps;
+    g_physAlpha = (float)(1.0 - g_physLead / kPhysStep);
+    if (g_physAlpha < 0.f) g_physAlpha = 0.f;
+    if (g_physAlpha > 1.f) g_physAlpha = 1.f;
+    return steps;
+}
 
 /* host/nav.inl: navigation fields and the Play hooks. */
 static int* nav_field(int s, int which, int* lo, int* hi);
@@ -7220,6 +7246,14 @@ struct PhysDepthListener : public b2ContactListener {
 static PhysDepthFilter g_physDepthFilter;
 static PhysDepthListener g_physDepthListener;
 
+/* The body was put somewhere, not moved there: draw it there at once. */
+void phys2d_snap(Entity& e) {
+    if (!e.body) return;
+    e.physPX = e.body->GetPosition().x;
+    e.physPY = e.body->GetPosition().y;
+    e.physPA = e.body->GetAngle();
+}
+
 void physics_create_body(int slot) {
     if (!g.physWorld || !active_slot(slot)) return;
     Entity& e = g.entities[slot];
@@ -7305,6 +7339,8 @@ void physics_create_body(int slot) {
     }
 
     e.body = body;
+    phys2d_snap(e);
+    e.physFX = e.physFY = e.physJX = e.physJY = 0.f;
 }
 
 void physics_rebuild_body(int slot) {
@@ -7340,6 +7376,7 @@ static void physics_apply_entity(Entity& e) {
     float cy = (e.y + h / 2.0f) / ppm;
     float ang = e.rotDeg * (3.14159265358979323846f / 180.0f);
     e.body->SetTransform(b2Vec2(cx, cy), ang);
+    phys2d_snap(e);
     e.body->SetLinearVelocity(b2Vec2(0.f, 0.f));
     e.body->SetAngularVelocity(0.f);
     e.body->SetAwake(true);
@@ -7370,6 +7407,8 @@ extern "C" int   engine_physics_active() {
 
 extern "C" void engine_physics_begin() {
     engine_physics_end();
+    g_physLead = 0.0;
+    g_physAlpha = 1.f;
     nav_begin_hook();
     sense_begin_hook();
     if (g.render3d) {
@@ -7666,13 +7705,49 @@ extern "C" void engine_tween_fade(int slot, float alpha, float sec) {
     g_tweens.push_back(tw);
 }
 
+static void phys_drop_forces() {
+    for (Entity& e : g.entities) e.physFX = e.physFY = e.physFZ = 0.f;
+}
+
+/* Runs the 2D world up to the clock. */
+static void phys2d_advance(float dt) {
+    const int steps = phys_clock(dt);
+
+    /* A force acts for the length of the frame it was applied in. Steps do
+       not line up with frames, so keep it as a push and spread that over the
+       next steps. */
+    for (Entity& e : g.entities) {
+        if (!e.body) continue;
+        e.physJX += e.physFX * dt;
+        e.physJY += e.physFY * dt;
+        e.physFX = e.physFY = 0.f;
+    }
+    for (int i = 0; i < steps; ++i) {
+        for (Entity& e : g.entities) {
+            if (!e.body) continue;
+            phys2d_snap(e);
+            if (e.physJX != 0.f || e.physJY != 0.f) {
+                float k = 1.f / (float)(kPhysStep * steps);
+                e.body->ApplyForceToCenter(b2Vec2(e.physJX * k, e.physJY * k), true);
+            }
+        }
+        g.physWorld->Step((float)kPhysStep, 8, 3);
+    }
+    if (steps > 0)
+        for (Entity& e : g.entities) e.physJX = e.physJY = 0.f;
+}
+
 extern "C" void engine_physics_step(double dt) {
-    if (g_gamePaused) return;
+    if (g_gamePaused) {
+        phys_drop_forces();
+        return;
+    }
     float step = (float)dt;
     if (step <= 0.0f) step = 1.0f / 60.0f;
-    /* Jolt catches up internally in fixed 1/60 slices. Box2D still gets one
-       clamped step so a stall cannot explode the 2D solver. */
-    float joltDt = step > 0.1f ? 0.1f : step;
+    /* How much physics may catch up in one frame: 6 steps in 2D, 4 in 3D,
+       where a step can be heavy enough to be what makes the frame slow. */
+    const float maxDt = jolt_active() ? 4.f / 60.f : 0.1f;
+    float joltDt = step > maxDt ? maxDt : step;
     if (step > 0.05f) step = 0.05f;
     env_step(step);
     tween_step(step);
@@ -7685,7 +7760,8 @@ extern "C" void engine_physics_step(double dt) {
     }
 
     if (!g.physWorld) return;
-    g.physWorld->Step(step, 8, 3);
+    phys2d_advance(joltDt);
+    const float alpha = g_physAlpha;
 
     float ppm = g.pixelsPerMeter;
     for (int s = 0; s < (int)g.entities.size(); ++s) {
@@ -7693,6 +7769,10 @@ extern "C" void engine_physics_step(double dt) {
         if (!e.active || !e.hasBody || !e.body) continue;
         if (e.bodyType == 0) continue;  /* static bodies never move */
         b2Vec2 p = e.body->GetPosition();
+        float ang = e.body->GetAngle();
+        p.x = e.physPX + (p.x - e.physPX) * alpha;
+        p.y = e.physPY + (p.y - e.physPY) * alpha;
+        ang = e.physPA + (ang - e.physPA) * alpha;
         int w = e.w < 4 ? 4 : e.w;
         int h = e.h < 4 ? 4 : e.h;
         int nx = (int)lroundf(p.x * ppm - w / 2.0f);
@@ -7703,7 +7783,7 @@ extern "C" void engine_physics_step(double dt) {
         engine_entity_set_y(s, ny);
         g_physWriteback = 0;
         if (!e.fixedRotation) {
-            int deg = (int)lroundf(e.body->GetAngle() * kRad2Deg);
+            int deg = (int)lroundf(ang * kRad2Deg);
             deg %= 360;
             if (deg < 0) deg += 360;
             e.rotDeg = deg;
@@ -7860,17 +7940,23 @@ extern "C" void engine_entity_set_ccd(int s, int on) {
 }
 
 /* ---- script-facing body controls (only meaningful while sim is active) ---- */
+static void phys2d_add_force(Entity& e, float fx, float fy) {
+    if (e.body->GetType() != b2_dynamicBody) return;
+    e.physFX += fx / g.pixelsPerMeter;
+    e.physFY += fy / g.pixelsPerMeter;
+    e.body->SetAwake(true);
+}
 extern "C" void engine_entity_apply_force(int s, float fx, float fy) {
     if (!active_slot(s)) return;
     if (jolt_active()) jolt_apply_force(g.entities[s], fx, fy, 0.f);
     else if (g.entities[s].body)
-        g.entities[s].body->ApplyForceToCenter(b2Vec2(fx / g.pixelsPerMeter, fy / g.pixelsPerMeter), true);
+        phys2d_add_force(g.entities[s], fx, fy);
 }
 extern "C" void engine_entity_apply_force3(int s, float fx, float fy, float fz) {
     if (!active_slot(s)) return;
     if (jolt_active()) jolt_apply_force(g.entities[s], fx, fy, fz);
     else if (g.entities[s].body)
-        g.entities[s].body->ApplyForceToCenter(b2Vec2(fx / g.pixelsPerMeter, fy / g.pixelsPerMeter), true);
+        phys2d_add_force(g.entities[s], fx, fy);
 }
 extern "C" void engine_entity_apply_impulse(int s, float ix, float iy) {
     if (!active_slot(s)) return;

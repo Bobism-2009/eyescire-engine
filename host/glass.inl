@@ -312,6 +312,8 @@ struct GlassShard {
     int srcId = 0;                /* that pane's id, in case the slot is reused */
     std::vector<float> pos, nrm;  /* triangles, body-local, Jolt meters */
     float age = 0.f, release = -1.f, stay = 12.f;
+    RVec3 wasP = RVec3::sZero();  /* one physics step ago, to draw in between */
+    Quat wasQ = Quat::sIdentity();
 };
 static std::vector<GlassShard> g_shards;
 static unsigned g_shardSerial = 1;
@@ -453,6 +455,8 @@ static void glass_add_shard(int slot, const GlassFrame& f, GPoly poly, const flo
     if (id.IsInvalid()) return;
     GlassShard s;
     s.body = id.GetIndexAndSequenceNumber();
+    s.wasP = pos;
+    s.wasQ = q;
     s.src = slot;
     s.srcId = g.entities[slot].id;
     s.stay = (float)g.entities[slot].glassStay;
@@ -622,7 +626,15 @@ static void glass_jolt_end() {
     glass_restore_all();
 }
 
-/* after each physics frame: hits become cracks or breaks, pieces land,
+/* before each physics step */
+static void glass_jolt_before() {
+    if (g_shards.empty()) return;
+    BodyInterface& bi = g_jolt.system->GetBodyInterfaceNoLock();
+    for (GlassShard& s : g_shards)
+        if (s.body != kJoltInvalid) bi.GetPositionAndRotation(BodyID(s.body), s.wasP, s.wasQ);
+}
+
+/* after the physics steps of a frame: hits become cracks or breaks, pieces land,
    hang on, shrink and go */
 static void glass_jolt_after(float dt) {
     std::vector<GlassHit> hits;
@@ -685,6 +697,10 @@ static void glass_shard_tris(int src, float toRender, std::vector<float>& pos, s
         RVec3 p;
         Quat q;
         bi.GetPositionAndRotation(BodyID(s.body), p, q);
+        if (g_physAlpha < 1.f) {
+            p = s.wasP + (p - s.wasP) * g_physAlpha;
+            q = s.wasQ.SLERP(q, g_physAlpha).Normalized();
+        }
         float k = s.stay < 120.f ? std::clamp((s.stay - s.age) / 0.8f, 0.f, 1.f) : 1.f;
         if (k <= 0.f) continue;
         Mat44 m = Mat44::sRotationTranslation(q, Vec3((float)p.GetX(), (float)p.GetY(), (float)p.GetZ()));

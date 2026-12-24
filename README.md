@@ -5,7 +5,7 @@ in [Nexa](https://github.com/bobism-2009/Nexa-Lang) on top of a native C++
 engine. You build scenes in the editor, write game logic as Nexa scripts or
 visual blueprints, press Play, and export to Windows, Linux or the web.
 
-Current version: **0.13.0** (`installer/VERSION`).
+Current version: **0.14.0** (`installer/VERSION`).
 
 ## How it fits together
 
@@ -205,7 +205,9 @@ Each `ENTITY` line holds every entity field, separated by `|` (escaped
 inside strings). The fields cover:
 
 - **Transform:** parent, z/depth, x/y rotation
-- **Physics:** body type, density, friction, restitution, gravity scale, CCD
+- **Physics:** body type, density, friction, restitution, gravity scale, CCD.
+  2D and 3D physics run in fixed 1/60 s steps with smoothing in between, so a jump
+  is the same height at any frame rate
 - **Rendering:** model, lights, PBR texture maps and material values,
   sprite animation
 - **UI:** button colors and states, font, alignment
