@@ -605,6 +605,10 @@ static std::string entity_to_json(int s, bool full = false) {
         o += ",\"ui_tooltip\":" + jesc(e.uiTooltip);
         o += ",\"ui_image_hover\":" + jesc(e.uiImgHover) + ",\"ui_image_pressed\":" + jesc(e.uiImgPress);
         o += ",\"ui_image_disabled\":" + jesc(e.uiImgOff) + ",\"ui_icon\":" + jesc(e.uiIcon);
+        std::snprintf(buf, sizeof(buf), ",\"ui_item_count\":%d,\"ui_stack_max\":%d,\"ui_radial_key\":%d,\"ui_radial_pad\":%d,\"ui_radial_open\":%s",
+                      e.uiItemCount, e.uiStackMax, e.uiRadialKey, e.uiRadialPad, engine_ui_radial_open_slot() == s ? "true" : "false");
+        o += buf;
+        o += ",\"ui_item\":" + jesc(e.uiItem) + ",\"ui_item_image\":" + jesc(e.uiItemImg) + ",\"ui_item_name\":" + jesc(e.uiItemName);
     }
 
     o += "}";
@@ -886,6 +890,12 @@ static void apply_entity_props(int s, const std::string& req) {
         for (int k = 0; k < 6; ++k)
             if (jget_str(req, widText[k], sv)) engine_entity_set_ui_widget_text(s, k, sv.c_str());
         if (jget_int(req, "ui_selected", iv)) engine_ui_select(s, iv);
+        static const char* slotInt[] = { "ui_item_count", "ui_stack_max", "ui_radial_key", "ui_radial_pad" };
+        for (int k = 0; k < 4; ++k)
+            if (jget_int(req, slotInt[k], iv)) engine_entity_set_ui_widget(s, 2 + k, iv);
+        static const char* slotText[] = { "ui_item", "ui_item_image", "ui_item_name" };
+        for (int k = 0; k < 3; ++k)
+            if (jget_str(req, slotText[k], sv)) engine_entity_set_ui_widget_text(s, 6 + k, sv.c_str());
     }
     if (jget_int(req, "ui_shadow", iv))      engine_entity_set_ui_shadow(s, iv);
     if (jget_int(req, "btn_toggle", iv))     engine_entity_set_button_toggle(s, iv);

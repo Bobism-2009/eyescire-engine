@@ -384,7 +384,7 @@ static int ui_screen_top() {
 
 static bool ui_focus_kind(const Entity& e) {
     const std::string& k = e.kind;
-    static const char* w[] = { "button", "checkbox", "toggle", "slider", "field", "dropdown", "tabs" };
+    static const char* w[] = { "button", "checkbox", "toggle", "slider", "field", "dropdown", "tabs", "slot" };
     for (const char* n : w)
         if (k == n || k == std::string("ui_") + n) return true;
     return false;

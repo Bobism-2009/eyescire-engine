@@ -9,18 +9,24 @@
 
 namespace {
 
-/* 0 dialog, 1 disabled */
+/* 0 dialog, 1 disabled, 2 item count, 3 stack limit, 4 radial key,
+   5 radial gamepad button */
 static int* ui_widget_field(int s, int which, int* lo, int* hi) {
     if (!active_slot(s)) return nullptr;
     Entity& e = g.entities[s];
     int* f = nullptr;
+    int l = 0, h = 1;
     switch (which) {
     case 0: f = &e.uiDialog; break;
     case 1: f = &e.uiDisabled; break;
+    case 2: f = &e.uiItemCount; h = 999999; break;
+    case 3: f = &e.uiStackMax; l = 1; h = 999999; break;
+    case 4: f = &e.uiRadialKey; h = 255; break;
+    case 5: f = &e.uiRadialPad; l = -1; h = 15; break;
     default: return nullptr;
     }
-    if (lo) *lo = 0;
-    if (hi) *hi = 1;
+    if (lo) *lo = l;
+    if (hi) *hi = h;
     return f;
 }
 
@@ -36,6 +42,9 @@ static std::string* ui_widget_text(int s, int which) {
     case 3: return &e.uiImgPress;
     case 4: return &e.uiImgOff;
     case 5: return &e.uiIcon;
+    case 6: return &e.uiItem;
+    case 7: return &e.uiItemImg;
+    case 8: return &e.uiItemName;
     default: return nullptr;
     }
 }
@@ -134,7 +143,33 @@ static std::string g_qdTitle, g_qdText, g_qdButtons;   /* buttons: "OK,Cancel" *
 static std::string g_qdAnswer;
 static int         g_qdHasAnswer = 0;
 
+/* ---- radial menus ---- */
+
+static int g_radialOpen = -1;   /* the open radial menu's slot */
+static int g_radialMode = 0;    /* 0 held key (release picks), 1 opened by a script (click picks) */
+static std::vector<int> g_radialPicked;   /* ids picked since a script last asked */
+
+/* ---- inventory slots ---- */
+
+static bool ui_is_slot(int s) { return active_slot(s) && ui_named_kind(g.entities[s], "slot"); }
+
+static void ui_slot_clear(Entity& e) {
+    e.uiItem.clear(); e.uiItemImg.clear(); e.uiItemName.clear(); e.uiItemCount = 0;
+}
+
+/* The slots a give / take works on: the slot itself, or every slot under a panel. */
+static void ui_slots_in(int where, std::vector<int>& out) {
+    out.clear();
+    if (ui_is_slot(where)) { out.push_back(where); return; }
+    if (!active_slot(where)) return;
+    for (int c = 0; c < (int)g.entities.size(); ++c)
+        if (c != where && ui_is_slot(c) && ui_is_under(c, where)) out.push_back(c);
+}
+
 static void ui_widgets_reset() {
+    g_radialOpen = -1;
+    g_radialMode = 0;
+    g_radialPicked.clear();
     g_qdOpen = 0;
     g_qdHasAnswer = 0;
     g_qdAnswer.clear();
@@ -208,6 +243,130 @@ extern "C" void engine_ui_select(int s, int i) {
 extern "C" void engine_ui_tabs_apply(int s) { ui_tabs_apply(s); }
 
 extern "C" int engine_ui_dialog_top() { return ui_dialog_top(); }
+
+/* Move what slot a holds onto slot b: same item stacks (up to b's limit),
+   anything else swaps. Returns 1 when something moved. */
+extern "C" int engine_ui_slot_move(int a, int b) {
+    if (a == b || !ui_is_slot(a) || !ui_is_slot(b)) return 0;
+    Entity& A = g.entities[a];
+    Entity& B = g.entities[b];
+    if (A.uiItem.empty() || A.uiItemCount <= 0) return 0;
+    if (!B.uiItem.empty() && B.uiItem == A.uiItem) {
+        int room = std::max(0, B.uiStackMax - B.uiItemCount);
+        int n = std::min(room, A.uiItemCount);
+        if (n <= 0) return 0;
+        B.uiItemCount += n;
+        A.uiItemCount -= n;
+        if (A.uiItemCount <= 0) ui_slot_clear(A);
+        return 1;
+    }
+    std::swap(A.uiItem, B.uiItem);
+    std::swap(A.uiItemImg, B.uiItemImg);
+    std::swap(A.uiItemName, B.uiItemName);
+    std::swap(A.uiItemCount, B.uiItemCount);
+    return 1;
+}
+/* Marks a slot changed for slot_changed (a player moved items). */
+static void ui_slot_mark(int s) {
+    if (!active_slot(s)) return;
+    int id = g.entities[s].id;
+    if (std::find(g_radialPicked.begin(), g_radialPicked.end(), id) == g_radialPicked.end()) g_radialPicked.push_back(id);
+}
+extern "C" int engine_ui_slot_move_by_player(int a, int b) {
+    if (!engine_ui_slot_move(a, b)) return 0;
+    ui_slot_mark(a);
+    ui_slot_mark(b);
+    return 1;
+}
+/* Put n of an item into a slot or the slots under a panel: onto stacks of
+   it first, then into empty slots. Returns how many did not fit. */
+extern "C" int engine_ui_slot_give(int where, const char* item, const char* pic, const char* name, int n) {
+    if (!item || !*item || n <= 0) return n > 0 ? n : 0;
+    std::vector<int> slots;
+    ui_slots_in(where, slots);
+    for (int pass = 0; pass < 2 && n > 0; ++pass) {
+        for (int s : slots) {
+            if (n <= 0) break;
+            Entity& e = g.entities[s];
+            if (pass == 0 && e.uiItem != item) continue;
+            if (pass == 1 && !e.uiItem.empty()) continue;
+            if (pass == 1) {
+                e.uiItem = item;
+                e.uiItemImg = pic ? pic : "";
+                e.uiItemName = name ? name : "";
+                e.uiItemCount = 0;
+            }
+            int k = std::min(n, std::max(0, e.uiStackMax - e.uiItemCount));
+            e.uiItemCount += k;
+            n -= k;
+            if (e.uiItemCount <= 0) ui_slot_clear(e);
+        }
+    }
+    return n;
+}
+/* Take up to n of an item ("" = whatever the slot holds). Returns how many. */
+extern "C" int engine_ui_slot_take(int where, const char* item, int n) {
+    if (n <= 0) return 0;
+    std::vector<int> slots;
+    ui_slots_in(where, slots);
+    int got = 0;
+    for (int i = (int)slots.size() - 1; i >= 0 && got < n; --i) {
+        Entity& e = g.entities[slots[i]];
+        if (e.uiItem.empty() || (item && *item && e.uiItem != item)) continue;
+        int k = std::min(n - got, e.uiItemCount);
+        e.uiItemCount -= k;
+        got += k;
+        if (e.uiItemCount <= 0) ui_slot_clear(e);
+    }
+    return got;
+}
+extern "C" int engine_ui_slot_total(int where, const char* item) {
+    std::vector<int> slots;
+    ui_slots_in(where, slots);
+    int t = 0;
+    for (int s : slots) {
+        const Entity& e = g.entities[s];
+        if (!e.uiItem.empty() && (!item || !*item || e.uiItem == item)) t += e.uiItemCount;
+    }
+    return t;
+}
+extern "C" void engine_ui_slot_set(int s, const char* item, const char* pic, const char* name, int n) {
+    if (!ui_is_slot(s)) return;
+    Entity& e = g.entities[s];
+    if (!item || !*item || n <= 0) { ui_slot_clear(e); return; }
+    e.uiItem = item;
+    e.uiItemImg = pic ? pic : "";
+    e.uiItemName = name ? name : "";
+    e.uiItemCount = std::min(n, e.uiStackMax);
+}
+
+/* Radial menus. mode 0: held key (release picks), 1: opened by a script. */
+extern "C" void engine_ui_radial_open(int s, int mode) {
+    if (!active_slot(s) || !ui_named_kind(g.entities[s], "radial")) return;
+    g_radialOpen = s;
+    g_radialMode = mode ? 1 : 0;
+}
+extern "C" void engine_ui_radial_close() { g_radialOpen = -1; }
+extern "C" int engine_ui_radial_open_slot() {
+    if (g_radialOpen >= 0 && !active_slot(g_radialOpen)) g_radialOpen = -1;
+    return g_radialOpen;
+}
+extern "C" int engine_ui_radial_mode() { return g_radialMode; }
+/* A pick: sets the choice and remembers it for radial_picked. */
+extern "C" void engine_ui_radial_pick(int s, int i) {
+    if (!active_slot(s)) return;
+    g.entities[s].uiValue = i;
+    int id = g.entities[s].id;
+    if (std::find(g_radialPicked.begin(), g_radialPicked.end(), id) == g_radialPicked.end()) g_radialPicked.push_back(id);
+}
+/* 1 once after each pick. */
+extern "C" int engine_ui_radial_take_pick(int s) {
+    if (!active_slot(s)) return 0;
+    auto it = std::find(g_radialPicked.begin(), g_radialPicked.end(), g.entities[s].id);
+    if (it == g_radialPicked.end()) return 0;
+    g_radialPicked.erase(it);
+    return 1;
+}
 
 extern "C" int engine_entity_is_under(int s, int top) { return ui_is_under(s, top) ? 1 : 0; }
 

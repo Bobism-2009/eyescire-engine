@@ -1700,7 +1700,8 @@ static bool aa_kind(const Entity& e) {
     const std::string& k = e.kind;
     if (k == "empty" || k == "emitter" || k == "sprite2d" || k == "label" || k == "ui_label") return false;
     if (k == "panel" || k == "button" || k == "checkbox" || k == "toggle" ||
-        k == "slider" || k == "bar" || k == "field" || k == "dropdown" || k == "tabs") return false;
+        k == "slider" || k == "bar" || k == "field" || k == "dropdown" || k == "tabs" ||
+        k == "slot" || k == "radial") return false;
     if (k.size() >= 6 && k.compare(0, 6, "light_") == 0) return false;
     if (k.size() >= 3 && k.compare(0, 3, "ui_") == 0) return false;
     if (k == "rect") {

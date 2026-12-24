@@ -834,6 +834,42 @@ the Inspector.
     `ui_image_hover`, `ui_image_pressed`, `ui_image_disabled` and
     `ui_icon`; `get_entity` also returns `ui_selected_text` and
     `ui_dialog_open`.
+- **Rich text** in every UI text (labels, buttons, tooltips, dialogs,
+  radial options), desktop and web. Text with no markers draws as before.
+  - `[b]bold[/b]`, `[i]italic[/i]`, `[color=yellow]...[/color]` (a name
+    or `#rgb` / `#rrggbb`), `[size=28]...[/size]`, `[img=icons/coin.png]`
+    for a small picture inside the line, and `[[` for a literal `[`.
+  - Example: `Press [b]E[/b] to buy [color=gold]50[/color] [img=coin.png]`.
+  - Outlines, shadows and the other text effects apply to every piece.
+    Text fields show what the player typed as it is.
+- **Inventory** (Add > UI > Inventory slot / Inventory grid). A slot shows
+  an item picture and a count; the grid is a panel with ten slots in a
+  Grid layout.
+  - In Play, drag an item onto another slot to move it; the same item
+    stacks (up to the slot's Stack limit), a different one swaps. With
+    the keyboard or gamepad, press on a slot to pick an item up and press
+    on another to put it down; Escape or B puts it back. Hovering a slot
+    shows the item's name.
+  - Inspector: Item id, Name, Picture, Count, Stack limit, On click.
+  - Scripts (where = a slot, or a panel holding slots):
+    `slot_give(where, "potion", "potion.png", 3)` (returns how many did
+    not fit), `slot_give_named(..., "Health potion", 3)`,
+    `slot_take(where, "potion", 1)`, `slot_total(where, "potion")`,
+    `slot_set`, `slot_clear`, `slot_move(from, to)`, `slot_item`,
+    `slot_count`, `slot_picture`, `slot_name`, `slot_set_name`, and
+    `slot_changed(slot)` (1 once after the player moved items in or out).
+- **Radial menu** (Add > UI > Radial menu): options one per line (an
+  `[img=]` marker gives an option an icon). Pick a key and a gamepad
+  button in the Inspector; in Play, hold it to open the wheel over the
+  element, aim with the mouse or the left stick, and let go to pick (On
+  click runs). Escape, B or a right click cancels. The wheel is hidden
+  until it opens.
+  - Scripts: `radial_open(slot)` (then a click picks), `radial_close()`,
+    `radial_is_open(slot)`, `radial_picked(slot)` (1 once after a pick),
+    `radial_choice(slot)`, `radial_choice_text(slot)`.
+  - MCP: `update_entity` with `ui_item`, `ui_item_image`, `ui_item_name`,
+    `ui_item_count`, `ui_stack_max`, `ui_radial_key`, `ui_radial_pad`;
+    `get_entity` also returns `ui_radial_open`.
 
 ## Scripting
 

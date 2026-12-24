@@ -19,7 +19,8 @@
   let idToSlot = new Map();
   let selfSlot = -1;
   let keysDown = new Set();
-  let mouseX = -1, mouseY = -1, mouseDown = false, mousePressed = false;
+  let mouseX = -1, mouseY = -1, mouseDown = false, mousePressed = false, mouseRightHit = false;
+  const mouseRightPressed = () => mouseRightHit;
   let uiFocus = -1, uiDrag = -1, uiBlink = 0;
   let keysPressed = new Set();
   let uiAlphaMul = 1;
@@ -55,7 +56,7 @@
     if (e.kind === 'ui_panel' || e.kind === 'ui_button') return true;
     return uiName(e, 'panel') || uiName(e, 'button') || uiName(e, 'checkbox')
         || uiName(e, 'toggle') || uiName(e, 'slider') || uiName(e, 'bar') || uiName(e, 'field')
-        || uiName(e, 'dropdown') || uiName(e, 'tabs');
+        || uiName(e, 'dropdown') || uiName(e, 'tabs') || uiName(e, 'slot') || uiName(e, 'radial');
   }
 
   function uiName(e, want) {
@@ -65,7 +66,7 @@
 
   function ownsCaption(e) {
     return uiName(e, 'checkbox') || uiName(e, 'toggle') || uiName(e, 'slider') || uiName(e, 'field')
-        || uiName(e, 'dropdown') || uiName(e, 'tabs');
+        || uiName(e, 'dropdown') || uiName(e, 'tabs') || uiName(e, 'slot') || uiName(e, 'radial');
   }
 
   function gameViewRect() {
@@ -439,6 +440,11 @@
         uiTooltip: raw.uiTooltip || '',
         uiImgHover: raw.uiImgHover || '', uiImgPress: raw.uiImgPress || '', uiImgOff: raw.uiImgOff || '',
         uiIcon: raw.uiIcon || '',
+        uiItem: raw.uiItem || '', uiItemImg: raw.uiItemImg || '', uiItemName: raw.uiItemName || '',
+        uiItemCount: Math.max(0, raw.uiItemCount | 0),
+        uiStackMax: raw.uiStackMax > 0 ? raw.uiStackMax | 0 : 99,
+        uiRadialKey: raw.uiRadialKey | 0,
+        uiRadialPad: raw.uiRadialPad == null ? -1 : raw.uiRadialPad | 0,
         mo: null,
         z: raw.z | 0,
         sound: raw.sound || '',
@@ -486,7 +492,13 @@
     const list = [];
     if (!e) return list;
     if (e.sprite) list.push(String(e.sprite).replace(/\\/g, '/'));
-    for (const p of [e.uiImgHover, e.uiImgPress, e.uiImgOff, e.uiIcon]) if (p) list.push(String(p).replace(/\\/g, '/'));
+    for (const p of [e.uiImgHover, e.uiImgPress, e.uiImgOff, e.uiIcon, e.uiItemImg]) if (p) list.push(String(p).replace(/\\/g, '/'));
+    // pictures inside rich text: [img=coin.png]
+    for (const src of [e.text, e.uiOptions, e.uiTooltip]) {
+      const re = /\[img=([^\]]+)\]/gi;
+      let m;
+      while ((m = re.exec(String(src || '')))) list.push(m[1].trim().replace(/^"|"$/g, '').replace(/\\/g, '/'));
+    }
     for (const part of animSequence(e)) {
       if (part.charAt(0) === '#') continue;
       list.push(part.replace(/\\/g, '/'));
@@ -612,7 +624,7 @@
     const k = e.kind;
     const is = (n) => k === n || k === 'ui_' + n;
     if (k === 'label' || k === 'ui_label') return 4;
-    if (is('panel') || is('tabs')) return 1;
+    if (is('panel') || is('tabs') || is('slot') || is('radial')) return 1;
     if (is('button') || is('dropdown')) return 2;
     if (is('bar') || is('slider') || is('checkbox') || is('toggle') || is('field')) return 3;
     return 0;
@@ -698,6 +710,7 @@
     const ol = px(uiStyle(e, 8));
     const mode = uiStyle(e, 10);
     const size = px(uiStyle(e, 12));
+    richOn = true;
     tStyle = {
       face: fam ? '"' + fam + '", ' + FONT_FACE : FONT_FACE,
       outline: ol, oc: hexRgb(uiStyle(e, 9)),
@@ -707,9 +720,218 @@
   }
   function textStyleEnd() {
     tStyle = { face: FONT_FACE, outline: 0, oc: '#000', mode: 0, fc: '#000', size: 0, pad: 0 };
+    richOn = false;
+  }
+
+  // ---- Rich text: [b] [i] [color=..] [size=N] [img=..] in game UI words ----
+  let richOn = false, richBusy = false;
+  const RICH_COLORS = {
+    white: [255, 255, 255], black: [0, 0, 0], red: [240, 80, 80], green: [90, 210, 120],
+    blue: [90, 150, 255], yellow: [255, 214, 70], orange: [255, 160, 60], purple: [180, 120, 255],
+    pink: [255, 130, 190], gray: [150, 156, 168], grey: [150, 156, 168], cyan: [80, 220, 230],
+    gold: [255, 200, 60], lime: [170, 240, 80], brown: [170, 110, 60], silver: [200, 204, 212],
+  };
+  function richColor(v) {
+    v = String(v).trim().replace(/^["']|["']$/g, '').toLowerCase();
+    if (v[0] === '#') {
+      const h = v.slice(1);
+      if (!/^[0-9a-f]+$/.test(h)) return null;
+      if (h.length === 3) return rgb(parseInt(h[0], 16) * 17, parseInt(h[1], 16) * 17, parseInt(h[2], 16) * 17);
+      if (h.length === 6) return rgb(parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16));
+      return null;
+    }
+    const c = RICH_COLORS[v];
+    return c ? rgb(c[0], c[1], c[2]) : null;
+  }
+  // Runs of words with their own look. null when there is no known marker.
+  function richParse(text, color, px, weight) {
+    const toks = [];
+    const base = { bold: 0, italic: 0, color, px };
+    let cur = { ...base }, bd = 0, it = 0, any = false, buf = '', kind = -1;
+    const colors = [], sizes = [];
+    const flush = () => { if (buf) toks.push({ k: kind, t: buf, ...cur, weight }); buf = ''; };
+    const add = (c, k) => { if (k !== kind) flush(); kind = k; buf += c; };
+    const str = String(text || '');
+    for (let i = 0; i < str.length;) {
+      const c = str[i];
+      if (c === '[') {
+        if (str[i + 1] === '[') { add('[', 0); i += 2; continue; }
+        const e = str.indexOf(']', i + 1);
+        if (e > 0 && e - i < 260) {
+          const tag = str.slice(i + 1, e);
+          const eq = tag.indexOf('=');
+          const name = (eq >= 0 ? tag.slice(0, eq) : tag).trim().toLowerCase();
+          const val = eq >= 0 ? tag.slice(eq + 1) : '';
+          let ok = true, col = null, n = 0;
+          if (name === 'b' && eq < 0) { flush(); bd++; }
+          else if (name === '/b') { flush(); bd = Math.max(0, bd - 1); }
+          else if (name === 'i' && eq < 0) { flush(); it++; }
+          else if (name === '/i') { flush(); it = Math.max(0, it - 1); }
+          else if (name === 'color' && (col = richColor(val))) { flush(); colors.push(cur.color); cur.color = col; }
+          else if (name === '/color') { flush(); if (colors.length) cur.color = colors.pop(); }
+          else if (name === 'size' && (n = parseInt(val, 10)) > 0) { flush(); sizes.push(cur.px); cur.px = Math.max(6, Math.min(160, Math.round(n * uiScaleY))); }
+          else if (name === '/size') { flush(); if (sizes.length) cur.px = sizes.pop(); }
+          else if (name === 'img' && val.trim()) { flush(); toks.push({ k: 3, t: val.trim().replace(/^"|"$/g, ''), ...cur, weight }); }
+          else ok = false;
+          if (ok) {
+            any = true; kind = -1;
+            cur.bold = bd > 0 ? 1 : 0;
+            cur.italic = it > 0 ? 1 : 0;
+            i = e + 1;
+            continue;
+          }
+        }
+      }
+      if (c === '\n') { flush(); kind = -1; toks.push({ k: 2, t: '', ...cur, weight }); i++; continue; }
+      if (c === '\r') { i++; continue; }
+      add(c === '\t' ? ' ' : c, (c === ' ' || c === '\t') ? 1 : 0);
+      i++;
+    }
+    flush();
+    return any ? toks : null;
+  }
+  function richFont(t) {
+    const w = t.bold ? '700 ' : (t.weight ? t.weight + ' ' : '');
+    ctx.font = (t.italic ? 'italic ' : '') + w + t.px + 'px ' + tStyle.face;
+  }
+  function richMetrics(t) {
+    const keepBase = ctx.textBaseline;
+    ctx.textBaseline = 'alphabetic';
+    const m = ctx.measureText('Hg');
+    ctx.textBaseline = keepBase;
+    const asc = m.fontBoundingBoxAscent || t.px * 0.8;
+    const desc = m.fontBoundingBoxDescent || t.px * 0.22;
+    return [asc, desc];
+  }
+  function richLayout(toks, maxw, base) {
+    for (const t of toks) {
+      richFont(t);
+      const [asc, desc] = richMetrics(t);
+      if (t.k === 3) {
+        const img = images.get(relImg(t.t));
+        const h = Math.max(6, t.px * 1.2);
+        const w = img && img.width && img.height ? h * img.width / img.height : h;
+        t.img = img; t.ih = h; t.iw = w;
+        t.w = w + Math.max(1, t.px / 8);
+        t.asc = Math.max(asc, t.px * 0.35 + h / 2);
+        t.desc = Math.max(desc, h - (t.px * 0.35 + h / 2));
+        continue;
+      }
+      t.asc = asc; t.desc = desc;
+      t.w = (t.k === 0 || t.k === 1) ? ctx.measureText(t.t).width : 0;
+    }
+    richFont(base);
+    const [basc, bdesc] = richMetrics(base);
+    const lines = [];
+    let ln = { a: 0, b: 0, w: 0, asc: 0, desc: 0 }, x = 0;
+    const finish = (end) => {
+      ln.b = end;
+      if (!ln.asc && !ln.desc) { ln.asc = basc; ln.desc = bdesc; }
+      lines.push(ln);
+      ln = { a: end, b: end, w: 0, asc: 0, desc: 0 };
+      x = 0;
+    };
+    for (let i = 0; i < toks.length; i++) {
+      const t = toks[i];
+      if (t.k === 2) { finish(i); ln.a = i + 1; continue; }
+      if (t.k === 1) { if (x === 0) { if (ln.a === i) ln.a = i + 1; continue; } x += t.w; continue; }
+      const start = i === 0 || toks[i - 1].k === 1 || toks[i - 1].k === 2;
+      if (start && maxw > 0 && x > 0) {
+        let gw = 0;
+        for (let j = i; j < toks.length && (toks[j].k === 0 || toks[j].k === 3); j++) gw += toks[j].w;
+        if (x + gw > maxw) { finish(i); ln.a = i; }
+      }
+      x += t.w;
+      ln.w = Math.max(ln.w, x);
+      ln.asc = Math.max(ln.asc, t.asc);
+      ln.desc = Math.max(ln.desc, t.desc);
+    }
+    finish(toks.length);
+    return lines;
+  }
+  function richDraw(toks, lines, x, y, w, ha) {
+    richBusy = true;
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    let ty = y;
+    for (const l of lines) {
+      let cx = x;
+      if (ha === 1) cx = x + (w - l.w) / 2;
+      else if (ha === 2) cx = x + w - l.w;
+      const lx = cx, by = ty + l.asc;
+      for (let i = l.a; i < l.b; i++) {
+        const t = toks[i];
+        if (t.k === 2) continue;
+        if (t.k === 1) { if (cx !== lx) cx += t.w; continue; }
+        if (t.k === 3) {
+          if (t.img && t.img.width) ctx.drawImage(t.img, cx, by - t.px * 0.35 - t.ih / 2, t.iw, t.ih);
+          cx += t.w;
+          continue;
+        }
+        richFont(t);
+        fxText(t.t, cx, by, t.color);
+        cx += t.w;
+      }
+      ty += l.asc + l.desc;
+    }
+    ctx.restore();
+    richBusy = false;
+  }
+  function fontParts() {
+    const f = ctx.font;
+    const m = /(\d+(?:\.\d+)?)px/.exec(f);
+    const wm = /\b(500|600|700|800|900|bold)\b/.exec(f);
+    return { px: m ? parseFloat(m[1]) : 14, weight: wm ? (wm[1] === 'bold' ? '700' : wm[1]) : '' };
+  }
+  // Laid-out words with markers (null when there are none), for boxes that size to their words.
+  function richBlock(text, color, px, maxw) {
+    if (!richOn || String(text || '').indexOf('[') < 0) return null;
+    const keep = ctx.font;
+    const toks = richParse(text, color, px, '');
+    if (!toks) return null;
+    const lines = richLayout(toks, maxw, { bold: 0, italic: 0, color, px, weight: '' });
+    ctx.font = keep;
+    let w = 0, h = 0;
+    for (const l of lines) { w = Math.max(w, l.w); h += l.asc + l.desc; }
+    return { toks, lines, w, h };
+  }
+  // A box of words with markers; false when there are none.
+  function richBox(text, x, y, w, h, px, color, ha, va, weight, wrap) {
+    const toks = richParse(text, color, px, weight);
+    if (!toks) return false;
+    const base = { bold: 0, italic: 0, color, px, weight };
+    const lines = richLayout(toks, wrap ? w : 0, base);
+    let total = 0;
+    for (const l of lines) total += l.asc + l.desc;
+    let ty = y;
+    if (va === 1 && total < h) ty = y + (h - total) / 2;
+    else if (va === 2 && total < h) ty = y + h - total;
+    richDraw(toks, lines, x, ty, w, ha);
+    return true;
   }
   // fillText with the current element's outline / shadow / glow under it.
   function fxText(str, x, y, color) {
+    if (richOn && !richBusy && String(str).indexOf('[') >= 0) {
+      const fp = fontParts();
+      const toks = richParse(str, color, fp.px, fp.weight);
+      if (toks) {
+        const keep = ctx.font;
+        const lines = richLayout(toks, 0, { bold: 0, italic: 0, color, px: fp.px, weight: fp.weight });
+        ctx.font = keep;
+        const lw = lines.reduce((m, l) => Math.max(m, l.w), 0);
+        const lh = lines.reduce((m, l) => m + l.asc + l.desc, 0);
+        let lx = x;
+        if (ctx.textAlign === 'center') lx = x - lw / 2;
+        else if (ctx.textAlign === 'right' || ctx.textAlign === 'end') lx = x - lw;
+        let ty = y;
+        if (ctx.textBaseline === 'middle') ty = y - lh / 2;
+        else if (ctx.textBaseline === 'alphabetic' || ctx.textBaseline === 'bottom') ty = y - (lines[0] ? lines[0].asc : fp.px);
+        richDraw(toks, lines, lx, ty, lw, 0);
+        ctx.font = keep;
+        return;
+      }
+    }
     const T = tStyle;
     if (T.mode > 0) {
       ctx.save();
@@ -855,6 +1077,14 @@
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     const wrap = (ha === 0 && va === 0) ? Math.max(1, sw - ox) : Math.max(1, sw);
+    if (richOn && String(text || '').indexOf('[') >= 0) {
+      const weight = strong && tStyle.face === FONT_FACE ? '600' : '';
+      const plain = ha === 0 && va === 0;
+      if (richBox(text, sx + (plain ? ox : 0), sy + (plain ? oy : 0), wrap, sh, px, color, ha, va, weight, true)) {
+        ctx.restore();
+        return;
+      }
+    }
     const words = String(text || '').split(' ');
     const lines = [];
     let line = '';
@@ -943,8 +1173,10 @@
     clickEaten = false;
     widgetsTick();
     if (qdPoll(padNavPeek())) return;
+    if (radialPoll()) return;
     navTick();
     if (ddPoll()) return;
+    if (slotsPoll()) { clickEaten = true; return; }
     if (!mousePressed) return;
     if (widgetClick()) { clickEaten = true; return; }
     let hit = null;
@@ -1089,6 +1321,12 @@
   }
 
   function drawField(e, sx, sy, sw, sh) {
+    // typed words show as typed
+    const keepRich = richOn;
+    richOn = false;
+    try { drawFieldBody(e, sx, sy, sw, sh); } finally { richOn = keepRich; }
+  }
+  function drawFieldBody(e, sx, sy, sw, sh) {
     uiBlink++;
     const rad = uiRadius(e, sw, sh, Math.min(6, sh / 2));
     roundFill(sx, sy, sw, sh, rad, trackRgb(e, 'rgb(22,26,34)'));
@@ -1117,6 +1355,8 @@
     if (uiName(e, 'field')) { drawField(e, sx, sy, sw, sh); return; }
     if (uiName(e, 'dropdown')) { drawDropdown(e, sx, sy, sw, sh); return; }
     if (uiName(e, 'tabs')) { drawTabs(e, sx, sy, sw, sh); return; }
+    if (uiName(e, 'slot')) { drawSlot(e, sx, sy, sw, sh); return; }
+    if (uiName(e, 'radial')) return;   // shows only while open, over everything
     if (entIsButton(e)) {
       // a picture for the state swaps in for the normal one
       const st = buttonState(e, sx, sy, sw, sh);
@@ -1946,6 +2186,7 @@
     if (uiName(e, 'checkbox') || uiName(e, 'toggle')) { e.btnToggled = e.btnToggled ? 0 : 1; return; }
     if (uiName(e, 'slider') || uiName(e, 'tabs')) return;
     if (uiName(e, 'dropdown')) { ddOpenOn(e); return; }
+    if (uiName(e, 'slot')) { slotActivate(e); return; }
     if (entIsButton(e)) pressButton(e);
   }
   function drawFocusRing(e, q) {
@@ -2034,7 +2275,10 @@
       if (pd >= 0) dir = pd;
     }
     if (keysPressed.has(VK.TAB)) dir = keysDown.has(VK.SHIFT) ? 5 : 4;
-    if (keysPressed.has(VK.ESCAPE) || padPressed(-1, 1)) {
+    if ((keysPressed.has(VK.ESCAPE) || padPressed(-1, 1)) && hold >= 0) {
+      hold = -1;   // put a carried item back
+      escUsed = true;
+    } else if (keysPressed.has(VK.ESCAPE) || padPressed(-1, 1)) {
       // Back closes the dialog on top first, then goes back a screen
       const d = dialogTop();
       if (d) { showEnt(d, false); escUsed = true; } else if (screenBack()) escUsed = true;
@@ -2123,6 +2367,7 @@
   function uiBlocked(e) {
     if (e.uiDisabled) return true;
     if (qd) return true;
+    if (radialOpen >= 0) return true;
     const d = dialogTop();
     return !!(d && !isUnder(e, d));
   }
@@ -2404,7 +2649,7 @@
     for (const e of entitiesByDepth()) {
       if (!entShown(e) || !uiHits(e)) continue;
       if (uiName(e, 'dropdown') || uiName(e, 'tabs')) hit = e;
-      else if (entIsUi(e) && !uiName(e, 'panel') && e.kind !== 'label' && e.kind !== 'ui_label') hit = null;
+      else if (entIsUi(e) && !uiName(e, 'panel') && !uiName(e, 'radial') && e.kind !== 'label' && e.kind !== 'ui_label') hit = null;
     }
     if (!hit) return false;
     if (uiName(hit, 'dropdown')) { ddOpenOn(hit); return true; }
@@ -2442,11 +2687,337 @@
   }
 
   // The tooltip of what the mouse rests on (or what has focus).
+  // ---- inventory slots (as host/ui_widgets.inl and engine/ui_canvas.nxa) ----
+  let hold = -1, holdKeys = false, holdArmed = -1, holdPx = 0, holdPy = 0;
+  const slotChangedIds = new Set();
+  const isSlot = (e) => !!e && e.active && uiName(e, 'slot');
+  function slotClear(e) { e.uiItem = ''; e.uiItemImg = ''; e.uiItemName = ''; e.uiItemCount = 0; }
+  function slotsIn(where) {
+    const w = entities[where];
+    if (!w || !w.active) return [];
+    if (isSlot(w)) return [w];
+    return entities.filter((e) => isSlot(e) && e !== w && isUnder(e, w));
+  }
+  function slotMove(a, b, byPlayer) {
+    const A = entities[a], B = entities[b];
+    if (a === b || !isSlot(A) || !isSlot(B) || !A.uiItem || A.uiItemCount <= 0) return false;
+    if (B.uiItem && B.uiItem === A.uiItem) {
+      const n = Math.min(Math.max(0, B.uiStackMax - B.uiItemCount), A.uiItemCount);
+      if (n <= 0) return false;
+      B.uiItemCount += n; A.uiItemCount -= n;
+      if (A.uiItemCount <= 0) slotClear(A);
+    } else {
+      for (const k of ['uiItem', 'uiItemImg', 'uiItemName', 'uiItemCount']) { const t = A[k]; A[k] = B[k]; B[k] = t; }
+    }
+    if (byPlayer) { slotChangedIds.add(A.id); slotChangedIds.add(B.id); }
+    return true;
+  }
+  function slotGive(where, item, pic, name, n) {
+    if (!item || n <= 0) return Math.max(0, n | 0);
+    const slots = slotsIn(where);
+    for (let pass = 0; pass < 2 && n > 0; pass++) {
+      for (const e of slots) {
+        if (n <= 0) break;
+        if (pass === 0 && e.uiItem !== item) continue;
+        if (pass === 1 && e.uiItem) continue;
+        if (pass === 1) { e.uiItem = item; e.uiItemImg = pic || ''; e.uiItemName = name || ''; e.uiItemCount = 0; }
+        const k = Math.min(n, Math.max(0, e.uiStackMax - e.uiItemCount));
+        e.uiItemCount += k; n -= k;
+        if (e.uiItemCount <= 0) slotClear(e);
+      }
+    }
+    return n;
+  }
+  function slotTake(where, item, n) {
+    const slots = slotsIn(where);
+    let got = 0;
+    for (let i = slots.length - 1; i >= 0 && got < n; i--) {
+      const e = slots[i];
+      if (!e.uiItem || (item && e.uiItem !== item)) continue;
+      const k = Math.min(n - got, e.uiItemCount);
+      e.uiItemCount -= k; got += k;
+      if (e.uiItemCount <= 0) slotClear(e);
+    }
+    return got;
+  }
+  function slotTotal(where, item) {
+    return slotsIn(where).reduce((t, e) => t + (e.uiItem && (!item || e.uiItem === item) ? e.uiItemCount : 0), 0);
+  }
+  function slotSet(s, item, pic, name, n) {
+    const e = entities[s];
+    if (!isSlot(e)) return;
+    if (!item || n <= 0) { slotClear(e); return; }
+    e.uiItem = item; e.uiItemImg = pic || ''; e.uiItemName = name || ''; e.uiItemCount = Math.min(n, e.uiStackMax);
+  }
+  function slotUnderMouse() {
+    let hit = null;
+    for (const e of entitiesByDepth()) {
+      if (!e || !e.active || !entShown(e) || !uiHits(e)) continue;
+      if (uiName(e, 'slot')) hit = e;
+      else if (entIsUi(e) && !uiName(e, 'panel') && !uiName(e, 'radial') && e.kind !== 'label' && e.kind !== 'ui_label') hit = null;
+    }
+    return hit;
+  }
+  // Dragging items between slots. True while it uses the mouse.
+  function slotsPoll() {
+    const H = entities[hold];
+    if (hold >= 0 && (!H || !H.active || !entShown(H) || !H.uiItem)) hold = -1;
+    if (holdArmed >= 0) {
+      if (!mouseDown) { const e = entities[holdArmed]; holdArmed = -1; if (e) clickAction(e); return true; }
+      if (Math.abs(mouseX - holdPx) > 4 || Math.abs(mouseY - holdPy) > 4) { hold = holdArmed; holdKeys = false; holdArmed = -1; }
+      return true;
+    }
+    if (hold >= 0 && !holdKeys) {
+      if (mouseDown) return true;
+      const t = slotUnderMouse();
+      if (t && t.slot !== hold) slotMove(hold, t.slot, true);
+      hold = -1;
+      return true;
+    }
+    if (!mousePressed) return false;
+    const s = slotUnderMouse();
+    if (!s) { if (hold >= 0) { hold = -1; return true; } return false; }
+    if (hold >= 0) { if (s.slot !== hold) slotMove(hold, s.slot, true); hold = -1; return true; }
+    if (s.uiItem) { holdArmed = s.slot; holdPx = mouseX; holdPy = mouseY; } else clickAction(s);
+    return true;
+  }
+  function slotActivate(e) {
+    if (hold >= 0) { if (hold !== e.slot) slotMove(hold, e.slot, true); hold = -1; return; }
+    if (e.uiItem) { hold = e.slot; holdKeys = true; return; }
+    clickAction(e);
+  }
+  function blitFit(path, x, y, w, h, a) {
+    const img = images.get(relImg(path));
+    if (!img || !img.width || w < 2 || h < 2) return;
+    let dw = w, dh = w * img.height / img.width;
+    if (dh > h) { dh = h; dw = h * img.width / img.height; }
+    ctx.save();
+    ctx.globalAlpha *= a;
+    ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    ctx.restore();
+  }
+  function slotCountText(n, x, y, w, h) {
+    if (n <= 1) return;
+    const px = Math.max(10, Math.round(h * 0.28));
+    ctx.save();
+    ctx.font = '600 ' + px + 'px ' + FONT_FACE;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    const tx = x + w - h / 10, ty = y + h - h / 14;
+    ctx.fillStyle = 'rgb(0,0,0)';
+    ctx.fillText(String(n), tx + 1, ty + 1);
+    ctx.fillText(String(n), tx - 1, ty + 1);
+    ctx.fillStyle = 'rgb(246,247,250)';
+    ctx.fillText(String(n), tx, ty);
+    ctx.restore();
+  }
+  function drawSlot(e, sx, sy, sw, sh) {
+    const rad = uiRadius(e, sw, sh, Math.max(2, Math.trunc(8 * uiScaleY)));
+    const ea = Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255));
+    const surf = widgetSurface(e), lum = lumOf(surf);
+    const over = mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh && !uiBlocked(e);
+    roundFill(sx, sy, sw, sh, rad, rgbaA(over ? stepRgb(surf, lum, 7) : surf, ea));
+    roundFill(sx + 1, sy + 1, sw - 2, sh / 3, rad, 'rgba(0,0,0,' + (0.1 * ea) + ')');
+    let edge = stepRgb(surf, lum, 22);
+    if (over) edge = stepRgb(edge, lum, 22);
+    if ((hold >= 0 && (over || (holdKeys && navShown && navFocus === e.slot))) || hold === e.slot) edge = baseRgb(e);
+    ctx.strokeStyle = rgbaA(edge, ea);
+    ctx.lineWidth = 1;
+    roundRectPath(sx + 0.5, sy + 0.5, sw - 1, sh - 1, rad);
+    ctx.stroke();
+    if (!e.uiItem) return;
+    const pad = Math.max(2, sh * 0.14);
+    const ia = hold === e.slot ? 0.35 * ea : ea;
+    if (e.uiItemImg) blitFit(e.uiItemImg, sx + pad, sy + pad, sw - pad * 2, sh - pad * 2, ia);
+    else {
+      ctx.save();
+      ctx.font = Math.max(9, Math.round(sh * 0.22)) + 'px ' + FONT_FACE;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(220,224,232,' + ia + ')';
+      ctx.fillText(e.uiItem, sx + sw / 2, sy + sh / 2);
+      ctx.restore();
+    }
+    if (hold !== e.slot) slotCountText(e.uiItemCount, sx, sy, sw, sh);
+  }
+  function drawHeldItem() {
+    const H = entities[hold];
+    if (!H) return;
+    const q = uiScreenRect(H);
+    let x = mouseX - q.w / 2, y = mouseY - q.h / 2;
+    if (holdKeys) {
+      const f = entities[navFocus] || H;
+      const fq = uiScreenRect(f);
+      x = fq.x + q.w / 5; y = fq.y - q.h / 3;
+    }
+    const pad = q.h * 0.1;
+    if (H.uiItemImg) blitFit(H.uiItemImg, x + pad, y + pad, q.w - pad * 2, q.h - pad * 2, 0.92);
+    else {
+      roundFill(x + pad, y + pad, q.w - pad * 2, q.h - pad * 2, 6, 'rgba(60,66,80,0.86)');
+      ctx.save();
+      ctx.font = Math.round(q.h * 0.22 + 1) + 'px ' + FONT_FACE;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgb(236,238,242)';
+      ctx.fillText(H.uiItem, x + q.w / 2, y + q.h / 2);
+      ctx.restore();
+    }
+    slotCountText(H.uiItemCount, x, y, q.w, q.h);
+  }
+
+  // ---- radial menus ----
+  let radialOpen = -1, radialMode = 0, radHi = -1, radT = 0, radPrev = -1, radLatch = -1;
+  const radialPicked = new Set();
+  function radialSlice(dx, dy, n) {
+    if (n <= 0) return -1;
+    let ang = Math.atan2(dx, -dy) * 180 / Math.PI;
+    if (ang < 0) ang += 360;
+    const w = 360 / n;
+    let i = Math.floor((ang + w / 2) / w);
+    if (i >= n) i -= n;
+    return Math.max(0, i);
+  }
+  function radialHeld(e) {
+    return (e.uiRadialKey > 0 && keysDown.has(e.uiRadialKey)) || (e.uiRadialPad >= 0 && padDown(-1, e.uiRadialPad));
+  }
+  function radialPick(e, i) {
+    e.uiValue = i;
+    radialPicked.add(e.id);
+    clickAction(e);
+  }
+  // Opening on a held key, aiming, picking. True while one is open.
+  function radialPoll() {
+    let R = entities[radialOpen];
+    if (radialOpen >= 0 && (!R || !R.active || R.uiDisabled)) { radialOpen = -1; R = null; }
+    if (radialOpen < 0) {
+      radPrev = -1;
+      if (qd || ddOpen >= 0 || uiFocus >= 0) return false;
+      for (const e of entitiesByDepth()) {
+        if (!e || !e.active || !uiName(e, 'radial') || e.uiDisabled) continue;
+        let held = radialHeld(e);
+        if (radLatch === e.slot) { if (!held) radLatch = -1; held = false; }
+        if (held) { radialOpen = e.slot; radialMode = 0; R = e; break; }
+      }
+      if (radialOpen < 0) return false;
+    }
+    if (radialOpen !== radPrev) { radPrev = radialOpen; radHi = -1; radT = 0; }
+    const n = optionList(R).length;
+    const q = uiScreenRect(R);
+    const cx = q.x + q.w / 2, cy = q.y + q.h / 2, rr = Math.min(q.w, q.h) / 2;
+    const dx = mouseX - cx, dy = mouseY - cy, d = Math.hypot(dx, dy);
+    if (d > rr * 0.25) radHi = radialSlice(dx, dy, n);
+    else if (radialMode === 1) radHi = -1;
+    const ax = padAxis(-1, 0), ay = padAxis(-1, 1);
+    if (Math.hypot(ax, ay) > 0.5) radHi = radialSlice(ax, ay, n);
+    let pick = false, cancel = keysPressed.has(VK.ESCAPE) || padPressed(-1, 1) || mouseRightPressed();
+    if (radialMode === 0) { if (!radialHeld(R)) pick = true; }
+    else {
+      if (mousePressed) { if (d > rr * 0.25 && d < rr * 1.2) pick = true; else cancel = true; }
+      if (keysPressed.has(VK.RETURN) || padPressed(-1, 0)) pick = true;
+    }
+    if (cancel) { escUsed = true; radialOpen = -1; radLatch = R.slot; clickEaten = true; return true; }
+    if (pick) {
+      const hi = radHi;
+      radialOpen = -1;
+      radLatch = R.slot;
+      clickEaten = true;
+      if (hi >= 0 && hi < n) radialPick(R, hi);
+    }
+    return true;
+  }
+  function ringPath(cx, cy, r0, r1, a0, a1) {
+    const s0 = (a0 - 90) * Math.PI / 180, s1 = (a1 - 90) * Math.PI / 180;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r1, s0, s1);
+    if (r0 > 0) ctx.arc(cx, cy, r0, s1, s0, true);
+    else ctx.lineTo(cx, cy);
+    ctx.closePath();
+  }
+  function drawRadialOpen() {
+    const R = entities[radialOpen];
+    if (!R) return;
+    radT = Math.min(1, radT + dtSeconds / 0.12);
+    const u = 1 - radT, k = 1 - u * u * u;
+    const q = uiScreenRect(R);
+    textStyleBegin(R);
+    drawRadial(R, q.x, q.y, q.w, q.h, k, radHi);
+    textStyleEnd();
+    richOn = true;
+  }
+  function drawRadial(e, sx, sy, sw, sh, k, hi) {
+    const full = Math.min(sw, sh) / 2;
+    const rr = full * (0.86 + 0.14 * k);
+    if (rr < 8) return;
+    const r0 = rr * 0.4;
+    const cx = sx + sw / 2, cy = sy + sh / 2;
+    const a = ((e.a == null ? 255 : e.a) / 255) * k;
+    if (a <= 0) return;
+    const surf = widgetSurface(e), lum = lumOf(surf);
+    ctx.save();
+    ctx.globalAlpha *= a;
+    softShadow(cx - rr, cy - rr, rr * 2, rr * 2, rr, Math.max(4, 16 * uiScaleY), 0.75);
+    ctx.fillStyle = rgbaA(surf, 0.94);
+    ringPath(cx, cy, r0 - 2, rr, 0, 360);
+    ctx.fill();
+    const opts = optionList(e);
+    const n = opts.length;
+    const tc = widgetText(e, lum);
+    let px = e.fontPx > 0 ? Math.round(e.fontPx * uiScaleY) : Math.round(18 * uiScaleY);
+    px = Math.max(9, Math.min(px, Math.trunc((rr - r0) * 0.3)));
+    const ac = baseRgb(e);
+    const slice = stepRgb(surf, lum, 10);
+    if (n > 0) {
+      const wdeg = 360 / n, mid = (r0 + rr) / 2;
+      const gap = 4 * uiScaleY * 57.3 / mid;
+      for (let i = 0; i < n; i++) {
+        let a0 = i * wdeg - wdeg / 2 + gap / 2, a1 = a0 + wdeg - gap;
+        if (n === 1) { a0 = 0; a1 = 360; }
+        ctx.fillStyle = i === hi ? rgb(ac[0], ac[1], ac[2]) : rgb(slice[0], slice[1], slice[2]);
+        ringPath(cx, cy, r0, rr - 3, a0, a1);
+        ctx.fill();
+        const md = i * wdeg * Math.PI / 180;
+        const lx = cx + Math.sin(md) * mid, ly = cy - Math.cos(md) * mid;
+        let col = mixRgb(surf, tc, 0.75);
+        if (i === hi) col = lumOf(ac) > 170 ? [20, 24, 32] : [250, 251, 253];
+        ctx.font = px + 'px ' + tStyle.face;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        fxText(opts[i], lx, ly, rgb(col[0], col[1], col[2]));
+      }
+    }
+    const cr = r0 - 6;
+    if (cr > 4) {
+      const c = stepRgb(surf, lum, 4);
+      ctx.fillStyle = rgb(c[0], c[1], c[2]);
+      ringPath(cx, cy, 0, cr, 0, 360);
+      ctx.fill();
+    }
+    let midText = e.text || '';
+    if (hi >= 0 && hi < n) midText = opts[hi];
+    if (n <= 0) midText = 'Add options in the Inspector';
+    if (midText && cr > 8) {
+      let mpx = px;
+      ctx.font = mpx + 'px ' + tStyle.face;
+      while (ctx.measureText(midText.replace(/\[[^\]]*\]/g, '')).width > cr * 2 - 8 && mpx > 9) { mpx--; ctx.font = mpx + 'px ' + tStyle.face; }
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      fxText(midText, cx, cy, rgb(tc[0], tc[1], tc[2]));
+    }
+    ctx.restore();
+  }
+
+  // A tooltip: the element's own, else the name of what a slot holds.
+  function tipText(e) {
+    if (!e) return '';
+    if (e.uiTooltip) return e.uiTooltip;
+    if (uiName(e, 'slot') && e.uiItem) return e.uiItemName || e.uiItem;
+    return '';
+  }
   function tipTarget() {
     if (navShown) {
       const f = entities[navFocus];
-      return f && f.uiTooltip ? f : null;
+      return f && hold < 0 && tipText(f) ? f : null;
     }
+    if (hold >= 0 || holdArmed >= 0 || radialOpen >= 0) return null;
     let hit = null;
     for (const e of entitiesByDepth()) {
       if (!entIsUi(e) || !entShown(e) || (e.ur && e.ur.op !== undefined && e.ur.op <= 0.05)) continue;
@@ -2454,7 +3025,7 @@
     }
     let guard = 0;
     while (hit && guard++ < 32) {
-      if (hit.uiTooltip) {
+      if (tipText(hit)) {
         if (qd) return null;
         const d = dialogTop();
         if (d && !isUnder(hit, d)) return null;
@@ -2489,11 +3060,13 @@
     ctx.textAlign = 'left';
     const pad = px * 2 / 3;
     const maxw = Math.max(160, 300 * uiScaleY);
-    const lines = wrapLines(t.uiTooltip, maxw);
-    let bw = 0;
+    const tip = tipText(t);
+    const rb = richBlock(tip, 'rgb(232,234,240)', px, maxw);
+    const lines = rb ? [] : wrapLines(tip, maxw);
+    let bw = rb ? rb.w : 0;
     for (const l of lines) bw = Math.max(bw, ctx.measureText(l).width);
     const lh = px + 4;
-    const w = bw + pad * 2, h = lh * lines.length + pad * 2 - 4;
+    const w = bw + pad * 2, h = rb ? rb.h + pad * 2 - 4 : lh * lines.length + pad * 2 - 4;
     let x = mouseX + 14, y = mouseY + 22;
     if (navShown) { const q = uiScreenRect(t); x = q.x; y = q.y + q.h + uiLenH(6); }
     const gv = gameViewRect();
@@ -2510,6 +3083,7 @@
     roundRectPath(x + 0.5, y + 0.5, w - 1, h - 1, rad);
     ctx.stroke();
     ctx.fillStyle = 'rgb(232,234,240)';
+    if (rb) richDraw(rb.toks, rb.lines, x + pad, y + pad - 2, rb.w, 0);
     lines.forEach((l, i) => ctx.fillText(l, x + pad, y + pad - 1 + i * lh));
     ctx.restore();
   }
@@ -2523,13 +3097,15 @@
     const w = Math.min(460 * s, gv.w - 24);
     const pad = 24 * s;
     ctx.font = Math.max(11, Math.round(15 * s)) + 'px ' + FONT_FACE;
-    const lines = qd.text ? wrapLines(qd.text, Math.max(40, w - pad * 2)) : [];
-    const lh = Math.max(11, Math.round(15 * s)) + 5;
+    const tpx = Math.max(11, Math.round(15 * s));
+    const rb = qd.text ? richBlock(qd.text, '#fff', tpx, Math.max(40, w - pad * 2)) : null;
+    const lines = qd.text && !rb ? wrapLines(qd.text, Math.max(40, w - pad * 2)) : [];
+    const lh = tpx + 5;
     const bh = Math.max(22, 34 * s);
     const titleH = 34 * s;
-    const h = pad + titleH + lines.length * lh + pad + bh + pad;
+    const h = pad + titleH + (rb ? rb.h + 5 : lines.length * lh) + pad + bh + pad;
     const x = gv.x + (gv.w - w) / 2, y = gv.y + (gv.h - h) / 2;
-    return { x, y, w, h, pad, lines, lh, bh, titleH, by: y + h - pad - bh };
+    return { x, y, w, h, pad, lines, lh, bh, titleH, by: y + h - pad - bh, rich: !!rb, tpx };
   }
   // Button k's box: right-aligned, the first one on the right.
   function qdButtonBox(L, k) {
@@ -2600,6 +3176,10 @@
     ctx.font = Math.max(11, Math.round(15 * s)) + 'px ' + FONT_FACE;
     ctx.fillStyle = rgb(tr * 3 >> 2, tg * 3 >> 2, tb * 3 >> 2);
     L.lines.forEach((l, i) => ctx.fillText(l, L.x + L.pad + ox, L.y + L.pad + L.titleH + oy + i * L.lh));
+    if (L.rich) {
+      const rb = richBlock(qd.text, rgb(tr * 3 >> 2, tg * 3 >> 2, tb * 3 >> 2), L.tpx, Math.max(40, L.w - L.pad * 2));
+      if (rb) richDraw(rb.toks, rb.lines, L.x + L.pad + ox, L.y + L.pad + L.titleH + oy, rb.w, 0);
+    }
     const labs = qdLabels();
     for (let j = 0; j < labs.length; j++) {
       const b = qdButtonBox(L, j);
@@ -2633,9 +3213,13 @@
     ctx.restore();
   }
   function overlaysDraw() {
+    richOn = true;
+    drawHeldItem();
+    drawRadialOpen();
     drawDropdownList();
     drawTooltip();
     drawQDialog();
+    richOn = false;
   }
 
   const api = {
@@ -2715,6 +3299,25 @@
     ui_selected: (s) => entities[s]?.uiValue ?? 0,
     ui_select: (s, i) => uiSelect(entities[s], i),
     ui_selected_text: (s) => { const e = entities[s]; return e ? (optionList(e)[e.uiValue] || '') : ''; },
+    slot_item: (s) => entities[s]?.uiItem ?? '',
+    slot_count: (s) => entities[s]?.uiItemCount ?? 0,
+    slot_picture: (s) => entities[s]?.uiItemImg ?? '',
+    slot_name: (s) => entities[s]?.uiItemName ?? '',
+    slot_set: (s, item, pic, n) => slotSet(s, String(item || ''), String(pic || ''), '', n | 0),
+    slot_set_name: (s, name) => { if (entities[s]) entities[s].uiItemName = String(name || ''); },
+    slot_clear: (s) => slotSet(s, '', '', '', 0),
+    slot_give: (w, item, pic, n) => slotGive(w, String(item || ''), String(pic || ''), '', n | 0),
+    slot_give_named: (w, item, pic, name, n) => slotGive(w, String(item || ''), String(pic || ''), String(name || ''), n | 0),
+    slot_take: (w, item, n) => slotTake(w, String(item || ''), n | 0),
+    slot_total: (w, item) => slotTotal(w, String(item || '')),
+    slot_move: (a, b) => slotMove(a, b, false) ? 1 : 0,
+    slot_changed: (s) => { const e = entities[s]; if (!e || !slotChangedIds.has(e.id)) return 0; slotChangedIds.delete(e.id); return 1; },
+    radial_open: (s) => { const e = entities[s]; if (e && uiName(e, 'radial')) { radialOpen = s; radialMode = 1; } },
+    radial_close: () => { radialOpen = -1; },
+    radial_is_open: (s) => radialOpen === s ? 1 : 0,
+    radial_choice: (s) => entities[s]?.uiValue ?? 0,
+    radial_choice_text: (s) => { const e = entities[s]; return e ? (optionList(e)[e.uiValue] || '') : ''; },
+    radial_picked: (s) => { const e = entities[s]; if (!e || !radialPicked.has(e.id)) return 0; radialPicked.delete(e.id); return 1; },
     ui_options: (s) => entities[s]?.uiOptions ?? '',
     ui_set_options: (s, v) => { const e = entities[s]; if (e) { e.uiOptions = String(v ?? ''); if (uiName(e, 'tabs')) tabsApply(e, false); } },
     ui_set_disabled: (s, on) => { if (entities[s]) entities[s].uiDisabled = on ? 1 : 0; },
@@ -2912,6 +3515,7 @@
     animTick();
     drawScene();
     mousePressed = false;
+    mouseRightHit = false;
     keysPressed.clear();
     requestAnimationFrame(frame);
   }
@@ -2947,6 +3551,7 @@
       mouseY = (ev.clientY - box.top) * sy;
     });
     canvas.addEventListener('mousedown', (ev) => {
+      if (ev.button === 2) mouseRightHit = true;
       if (ev.button !== 0) return;
       mouseDown = true;
       mousePressed = true;
@@ -3002,7 +3607,10 @@
       selected: entities.filter((e) => e && e.active && (uiName(e, 'dropdown') || uiName(e, 'tabs')))
         .map((e) => [e.name, e.uiValue, optionList(e)[e.uiValue] || '']),
       dialog: (dialogTop() || {}).name || '', quickDialog: qd ? qd.title : '', dropdownOpen: ddOpen >= 0 ? entities[ddOpen].name : '',
-      tooltip: tipSlot >= 0 && tipTime >= 0.5 && entities[tipSlot] ? entities[tipSlot].uiTooltip : ''
+      tooltip: tipSlot >= 0 && tipTime >= 0.5 && entities[tipSlot] ? tipText(entities[tipSlot]) : '',
+      slots: entities.filter((e) => e && e.active && uiName(e, 'slot')).map((e) => [e.name, e.uiItem, e.uiItemCount]),
+      holding: hold >= 0 && entities[hold] ? entities[hold].name : '',
+      radialOpen: radialOpen >= 0 && entities[radialOpen] ? entities[radialOpen].name : ''
     };
   }
 

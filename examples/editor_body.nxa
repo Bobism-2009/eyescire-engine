@@ -1701,7 +1701,7 @@ let welcome_action: string = "recent";  /* recent | new | open | about */
 let welcome_recent_scroll: int = 0;
 let welcome_search: string = "";
 
-let EYESCIRE_VERSION: string = "0.7.0";
+let EYESCIRE_VERSION: string = "0.8.0";
 
 fn welcome_bg() {
     draw_fill_rect(rect(0, 0, WIN_W, WIN_H), col_ui_bg());
@@ -5095,6 +5095,8 @@ fn insp_ui_widget(s: int, x: int, yy: int, w: int): int {
     let field: int = ui_ent_is_field(s);
     let dd: int = ui_ent_is_dropdown(s);
     let tabs: int = ui_ent_is_tabs(s);
+    if (ui_ent_is_slot(s) == 1) return insp_ui_slot(s, x, yy, w);
+    if (ui_ent_is_radial(s) == 1) return insp_ui_radial(s, x, yy, w);
     if (dd == 1 || tabs == 1) {
         yy = insp_ui_options(s, x, yy, w);
         yy = insp_button_action(s, x, yy, w);
@@ -5225,6 +5227,109 @@ fn insp_ui_options(s: int, x: int, yy: int, w: int): int {
     if (n == 0) yy = nav_hint(x, yy + 4, "Add at least one.");
     else yy = nav_hint(x, yy + 4, "The dot marks the one chosen at the start.");
     return yy;
+}
+
+/* A text setting on a widget (which: as ent_ui_widget_text). */
+fn insp_ui_text_row(s: int, which: int, label: string, key: string, x: int, yy: int, w: int): int {
+    draw_text(x, th_text_y(yy, 24), label, col_text_main());
+    let cur: string = ent_ui_widget_text(s, which);
+    let got: string = ui_field(key, rect(x + 92, yy, w - 92, 24), cur);
+    if (got != cur) {
+        undo_save_modify(s);
+        ent_set_ui_widget_text(s, which, got);
+    }
+    return yy + 30;
+}
+/* A whole-number setting on a widget (which: as ent_ui_widget). */
+fn insp_ui_num_row(s: int, which: int, label: string, key: string, x: int, yy: int, w: int): int {
+    draw_text(x, th_text_y(yy, 24), label, col_text_main());
+    let cur: int = ent_ui_widget(s, which);
+    let shown: string = "" + cur;
+    let got: string = ui_field(key, rect(x + 92, yy, w - 92, 24), shown);
+    if (got != shown) {
+        let v: int = parse_int_or(got, cur);
+        if (got.len() == 0) v = 0;
+        if (v != cur) {
+            undo_save_modify(s);
+            ent_set_ui_widget(s, which, v);
+        }
+    }
+    return yy + 30;
+}
+
+/* Inspector for an inventory slot: what it holds at the start. */
+fn insp_ui_slot(s: int, x: int, yy: int, w: int): int {
+    chrome_field_label(x, yy, "HOLDS AT THE START");
+    yy = yy + 18;
+    yy = insp_ui_text_row(s, 6, "Item id", "insp_item", x, yy, w);
+    yy = insp_ui_text_row(s, 8, "Name", "insp_item_name", x, yy, w);
+    yy = insp_ui_image_row(s, 7, "Picture", x, yy, w);
+    yy = insp_ui_num_row(s, 2, "Count", "insp_item_count", x, yy, w);
+    yy = insp_ui_num_row(s, 3, "Stack limit", "insp_stack_max", x, yy, w);
+    if (slot_item(s).len() > 0 && slot_count(s) <= 0) {
+        undo_save_modify(s);
+        ent_set_ui_widget(s, 2, 1);
+    }
+    yy = insp_button_action(s, x, yy, w);
+    yy = nav_hint(x, yy, "Put slots in a Grid panel (Add > UI > Inventory grid).");
+    yy = nav_hint(x, yy, "Players drag items between slots; the same item stacks.");
+    yy = nav_hint(x, yy, "Scripts: slot_give, slot_take, slot_total, slot_item.");
+    return yy + 4;
+}
+
+/* A row of choices; returns the picked value or cur. */
+fn insp_pick_row(key: string, x: int, yy: int, w: int, names: string, values: string, cur: int): int {
+    let nm = names.split(",");
+    let vs = values.split(",");
+    let n: int = len(nm);
+    let per: int = 6;
+    let cw: int = (w - (per - 1) * 4) / per;
+    let i: int = 0;
+    let out: int = cur;
+    while (i < n) {
+        let v: int = parse_int_or(vs[i], 0);
+        let on: int = 0;
+        if (v == cur) on = 1;
+        let bx: int = x + (i % per) * (cw + 4);
+        let by: int = yy + (i / per) * 28;
+        if (ui_pill(rect(bx, by, cw, 24), nm[i], on) == 1) out = v;
+        i = i + 1;
+    }
+    return out;
+}
+fn insp_pick_rows(n: int): int { return ((n + 5) / 6) * 28; }
+
+/* Inspector for a radial menu: its choices and the key that opens it. */
+fn insp_ui_radial(s: int, x: int, yy: int, w: int): int {
+    yy = insp_ui_options(s, x, yy, w);
+    chrome_field_label(x, yy, "OPEN WHILE HOLDING");
+    yy = yy + 18;
+    let kn: string = "None,Tab,Q,E,R,F,G,C,V,Shift,Ctrl,Alt";
+    let kv: string = "0,9,81,69,82,70,71,67,86,16,17,18";
+    let k0: int = ent_ui_widget(s, 4);
+    let k1: int = insp_pick_row("rk", x, yy, w, kn, kv, k0);
+    if (k1 != k0) {
+        undo_save_modify(s);
+        ent_set_ui_widget(s, 4, k1);
+    }
+    yy = yy + insp_pick_rows(12) + 2;
+    chrome_field_label(x, yy, "GAMEPAD BUTTON");
+    yy = yy + 18;
+    let pn: string = "None,LB,RB,X,Y,Back";
+    let pv: string = "-1,4,5,2,3,6";
+    let p0: int = ent_ui_widget(s, 5);
+    let p1: int = insp_pick_row("rp", x, yy, w, pn, pv, p0);
+    if (p1 != p0) {
+        undo_save_modify(s);
+        ent_set_ui_widget(s, 5, p1);
+    }
+    yy = yy + insp_pick_rows(6) + 2;
+    yy = insp_button_action(s, x, yy, w);
+    yy = nav_hint(x, yy, "Hold the key, aim with the mouse or stick, let go to");
+    yy = nav_hint(x, yy, "pick. Picking runs On click. Scripts: radial_open,");
+    yy = nav_hint(x, yy, "radial_picked, radial_choice. Option text can hold");
+    yy = nav_hint(x, yy, "a picture: [img=map.png] Map");
+    return yy + 4;
 }
 
 /* A picture setting: what is set, Browse to pick one, x to clear it. */
@@ -6902,6 +7007,7 @@ fn bh_is_focusable(slot: int): int {
     if (ui_ent_is_button(slot) == 1 || ui_ent_is_check(slot) == 1 || ui_ent_is_toggle(slot) == 1) return 1;
     if (ui_ent_is_slider(slot) == 1 || ui_ent_is_field(slot) == 1) return 1;
     if (ui_ent_is_dropdown(slot) == 1 || ui_ent_is_tabs(slot) == 1) return 1;
+    if (ui_ent_is_slot(slot) == 1) return 1;
     return 0;
 }
 
@@ -17479,8 +17585,8 @@ fn cm_draw_ui_submenu(): int {
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
 
-    let labels = ["Label", "Panel", "Button", "Checkbox", "Toggle", "Slider", "Progress bar", "Text field", "Dropdown", "Tabs"];
-    let n: int = 10;
+    let labels = ["Label", "Panel", "Button", "Checkbox", "Toggle", "Slider", "Progress bar", "Text field", "Dropdown", "Tabs", "Inventory slot", "Inventory grid", "Radial menu"];
+    let n: int = 13;
     let dw: int = 180;
     let item_h: int = 22;
     let dh: int = 6 + item_h * n + 6;
@@ -17519,8 +17625,11 @@ fn cm_draw_ui_submenu(): int {
             else if (i == 6) made = spawn_ui_bar_at(cx, cy);
             else if (i == 7) made = spawn_ui_field_at(cx, cy);
             else if (i == 8) made = spawn_ui_dropdown_at(cx, cy);
-            else made = spawn_ui_tabs_at(cx, cy);
-            if (i == 9 && made >= 0) {
+            else if (i == 9) made = spawn_ui_tabs_at(cx, cy);
+            else if (i == 10) made = spawn_ui_slot_at(cx, cy);
+            else if (i == 11) made = spawn_ui_inventory_at(cx, cy);
+            else made = spawn_ui_radial_at(cx, cy);
+            if ((i == 9 || i == 11) && made >= 0) {
                 /* the bar and its pages undo as one step */
                 undo_begin_group();
                 cm_finish_create(made);
@@ -19576,6 +19685,35 @@ fn spawn_ui_bar_at(x_screen: int, y_screen: int): int {
 fn spawn_ui_field_at(x_screen: int, y_screen: int): int {
     return spawn_ui_at(x_screen, y_screen, "field", "Text field", 200, 28, 91, 140, 255, "", 0);
 }
+fn spawn_ui_slot_at(x_screen: int, y_screen: int): int {
+    return spawn_ui_at(x_screen, y_screen, "slot", "Slot", 64, 64, 91, 140, 255, "", 0);
+}
+/* A grid panel of 5 x 2 slots, ready to fill from a script. */
+fn spawn_ui_inventory_at(x_screen: int, y_screen: int): int {
+    let s: int = spawn_ui_at(x_screen, y_screen, "panel", "Inventory", 368, 156, 30, 34, 44, "", 0);
+    if (s < 0) return s;
+    ent_set_ui_layout(s, 2, 3);
+    ent_set_ui_layout(s, 6, 5);
+    ent_set_ui_layout(s, 3, 8);
+    ent_set_ui_layout(s, 4, 10);
+    let i: int = 0;
+    while (i < 10) {
+        let c: int = ent_create("slot", "Slot " + (i + 1), ent_x(s) + 10 + (i % 5) * 72, ent_y(s) + 10 + (i / 5) * 72, 64, 64, 91, 140, 255);
+        if (c >= 0) ent_set_parent(c, s);
+        i = i + 1;
+    }
+    return s;
+}
+/* A ring of choices that opens while a key is held (Q, or the gamepad's LB). */
+fn spawn_ui_radial_at(x_screen: int, y_screen: int): int {
+    let s: int = spawn_ui_at(x_screen, y_screen, "radial", "Radial menu", 320, 320, 91, 140, 255, "", 0);
+    if (s < 0) return s;
+    ent_set_ui_widget_text(s, 0, "Map\nBag\nSkills\nQuit");
+    ent_set_ui_widget(s, 4, 81);
+    ent_set_ui_widget(s, 5, 4);
+    ent_set_text(s, "");
+    return s;
+}
 fn spawn_ui_dropdown_at(x_screen: int, y_screen: int): int {
     let s: int = spawn_ui_at(x_screen, y_screen, "dropdown", "Dropdown", 200, 32, 91, 140, 255, "", 0);
     if (s >= 0) ent_set_ui_widget_text(s, 0, "Option 1\nOption 2\nOption 3");
@@ -20064,6 +20202,29 @@ fn web_entity_json_from_line(line: string, escaped: int): string {
         if (wti >= 2) wt = wt.replace("\\", "/");
         js = js + ",\"" + wdk[wti] + "\":" + web_json_escape(wt);
         wti = wti + 1;
+    }
+    /* inventory slots and radial menus: numbers, then item id, picture, name */
+    let sik_s: string = "uiItemCount,uiStackMax,uiRadialKey,uiRadialPad";
+    let sik = sik_s.split(",");
+    let sdf_s: string = "0,99,0,-1";
+    let sdf = sdf_s.split(",");
+    let sii: int = 0;
+    while (sii < 4) {
+        let sv: int = parse_int_or(sdf[sii], 0);
+        if (nparts > 267 + sii) sv = parse_int_or(parts[267 + sii], sv);
+        js = js + ",\"" + sik[sii] + "\":" + sv;
+        sii = sii + 1;
+    }
+    let stk_s: string = "uiItem,uiItemImg,uiItemName";
+    let stk = stk_s.split(",");
+    let sti: int = 0;
+    while (sti < 3) {
+        let st: string = "";
+        if (nparts > 271 + sti) st = parts[271 + sti];
+        if (escaped == 1) st = web_scene_unescape(st);
+        if (sti == 1) st = st.replace("\\", "/");
+        js = js + ",\"" + stk[sti] + "\":" + web_json_escape(st);
+        sti = sti + 1;
     }
     js = js + "}";
     return js;

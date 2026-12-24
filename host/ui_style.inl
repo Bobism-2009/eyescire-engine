@@ -119,6 +119,7 @@ static int ui_style_role(const Entity& e) {
     if (is("button")) return 2;
     if (is("dropdown")) return 2;
     if (is("tabs")) return 1;
+    if (is("slot") || is("radial")) return 1;
     if (is("bar") || is("slider") || is("checkbox") || is("toggle") || is("field")) return 3;
     return 0;
 }

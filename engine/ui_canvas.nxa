@@ -114,6 +114,8 @@ fn ui_ent_is_slider(slot: int): int { return ui_named(slot, "slider"); }
 fn ui_ent_is_bar(slot: int): int { return ui_named(slot, "bar"); }
 fn ui_ent_is_field(slot: int): int { return ui_named(slot, "field"); }
 fn ui_ent_is_dropdown(slot: int): int { return ui_named(slot, "dropdown"); }
+fn ui_ent_is_slot(slot: int): int { return ui_named(slot, "slot"); }
+fn ui_ent_is_radial(slot: int): int { return ui_named(slot, "radial"); }
 fn ui_ent_is_tabs(slot: int): int { return ui_named(slot, "tabs"); }
 
 /* These paint their own words, so the shared centered caption stays off them. */
@@ -270,6 +272,7 @@ fn ui_button_call(slot: int) {
 fn ui_poll_buttons() {
     ui_click_eaten = 0;
     if (ui_qd_poll() == 1) return;   /* a quick dialog takes every click and key */
+    if (ui_radial_poll() == 1) return;   /* so does an open radial menu */
     ui_nav_tick();
     ui_poll_widgets();
     if (eng_mouse_pressed(0) == 0 || ui_click_eaten == 1) return;
@@ -372,6 +375,7 @@ fn ui_pixel_text(): int {
 }
 /* Font and text effects of one element, for everything drawn until ui_text_style_end. */
 fn ui_text_style_begin(slot: int) {
+    eng_rich_set(1, ui_scale_y);
     ui_cur_font = ui_style_font(slot);
     if (ui_cur_font.len() > 0) eng_ui_font_use(ui_cur_font);
     let ol: int = ui_style_px(ui_style(slot, 8));
@@ -385,6 +389,7 @@ fn ui_text_style_begin(slot: int) {
     }
 }
 fn ui_text_style_end() {
+    eng_rich_set(0, 0.0);
     eng_text_fx_off();
     ui_fx_pad = 0;
     if (ui_cur_font.len() > 0) {
@@ -436,9 +441,17 @@ fn ui_draw_box(slot: int, sx: int, sy: int, sw: int, sh: int) {
     if (ui_ent_is_toggle(slot) == 1) { ui_draw_toggle(slot, sx, sy, sw, sh); return; }
     if (ui_ent_is_slider(slot) == 1) { ui_draw_slider(slot, sx, sy, sw, sh); return; }
     if (ui_ent_is_bar(slot) == 1) { ui_draw_bar(slot, sx, sy, sw, sh); return; }
-    if (ui_ent_is_field(slot) == 1) { ui_draw_field(slot, sx, sy, sw, sh); return; }
+    if (ui_ent_is_field(slot) == 1) {
+        /* typed words show as typed */
+        let rw: int = eng_rich_set(0, 0.0);
+        ui_draw_field(slot, sx, sy, sw, sh);
+        eng_rich_set(rw, 0.0);
+        return;
+    }
     if (ui_ent_is_dropdown(slot) == 1) { ui_draw_dropdown(slot, sx, sy, sw, sh); return; }
     if (ui_ent_is_tabs(slot) == 1) { ui_draw_tabs(slot, sx, sy, sw, sh); return; }
+    if (ui_ent_is_slot(slot) == 1) { ui_draw_slot(slot, sx, sy, sw, sh); return; }
+    if (ui_ent_is_radial(slot) == 1) { ui_draw_radial(slot, sx, sy, sw, sh, 1.0, -1); return; }
     let is_button: int = ui_ent_is_button(slot);
     /* a picture for this state (hover, pressed, disabled) replaces the normal one */
     let swapped: int = 0;
@@ -625,7 +638,8 @@ fn ui_text_w(s: string, px: int): int {
     if (ui_pixel_text() == 1) {
         let sc: int = px / 8;
         if (sc < 1) sc = 1;
-        return s.len() * 6 * sc;
+        let plain: string = ui_rich_plain(s);
+        return plain.len() * 6 * sc;
     }
     eng_set_font_ui(ui_face(), px);
     return eng_text_width(s);
@@ -654,7 +668,7 @@ fn ui_draw_label(sx: int, sy: int, sw: int, sh: int, txt: string, r: int, g: int
             if (tw < 1) tw = 1;
             if (ui_font_file(font_path) == 1) {
                 if (px > 320) px = 320;
-                eng_text_file(sx + ox, sy + oy, txt, r, g, b, px, font_path);
+                eng_text_file(sx + ox, sy + oy, ui_rich_plain(txt), r, g, b, px, font_path);
             } else {
                 eng_set_font_ui(ui_face(), px);
                 eng_text_box(sx + ox, sy + oy, tw, sh + 4096, txt, r, g, b);
@@ -672,6 +686,7 @@ fn ui_draw_label(sx: int, sy: int, sw: int, sh: int, txt: string, r: int, g: int
         let px: int = sh;
         if (px > 320) px = 320;
         if (px < 8) px = 8;
+        txt = ui_rich_plain(txt);
         let tw: int = eng_text_file_width(txt, px, font_path);
         if (tw > sw && tw > 0) {
             let fit: int = px * sw / tw;
@@ -688,6 +703,7 @@ fn ui_draw_label(sx: int, sy: int, sw: int, sh: int, txt: string, r: int, g: int
     }
     if (scene_render3d() == 1) {
         /* 5x7 px font: fit + center in the label box (same as file-font path) */
+        txt = ui_rich_plain(txt);
         let sc: int = sh / 8;
         if (sc < 1) sc = 1;
         let tw: int = txt.len() * 6 * sc;
@@ -711,6 +727,7 @@ fn ui_draw_caption(sx: int, sy: int, sw: int, sh: int, txt: string, font_px: int
     if (txt.len() == 0) return;
     if (r < 0) { r = 240; g = 240; b = 240; }
     if (ui_pixel_text() == 1) {
+        txt = ui_rich_plain(txt);
         let sc: int = ui_px_caption_scale(sw, sh, txt.len());
         let tw: int = txt.len() * 6 * sc;
         eng_text_px(sx + (sw - tw) / 2, sy + (sh - 7 * sc) / 2, txt, r, g, b, sc);
@@ -820,7 +837,7 @@ fn ui_draw_text(x: int, y: int, s: string, r: int, g: int, b: int, px: int) {
     if (ui_pixel_text() == 1) {
         let sc: int = px / 8;
         if (sc < 1) sc = 1;
-        eng_text_px(x, y, s, r, g, b, sc);
+        eng_text_px(x, y, ui_rich_plain(s), r, g, b, sc);
     } else {
         eng_set_font_ui(ui_face(), px);
         eng_text(x, y, s, r, g, b);
@@ -1170,6 +1187,7 @@ fn ui_poll_widgets() {
             guard = guard + 1;
         }
     }
+    if (ui_slots_poll() == 1) { ui_click_eaten = 1; return; }
     if (eng_mouse_pressed(0) == 0) return;
     if (ui_widget_click() == 1) { ui_click_eaten = 1; return; }
     let hit_field: int = -1;
@@ -1216,6 +1234,11 @@ let ui_db_h: int = 0;
 fn ui_draw_begin(slot: int, sx: int, sy: int, sw: int, sh: int): int {
     ui_saved_scale = ui_scale_y;
     ui_lay_on = 0;
+    if (eng_ui_playing() == 1 && ui_ent_is_radial(slot) == 1) {
+        /* in Play a radial menu shows only while it is open, over everything */
+        ui_db_slot = -1;
+        return 0;
+    }
     ui_db_slot = slot;
     ui_db_x = sx;
     ui_db_y = sy;
@@ -1289,6 +1312,7 @@ fn ui_activate(slot: int) {
     if (ui_ent_is_slider(slot) == 1) return;
     if (ui_ent_is_dropdown(slot) == 1) { ui_dd_open_on(slot); return; }
     if (ui_ent_is_tabs(slot) == 1) return;
+    if (ui_ent_is_slot(slot) == 1) { ui_slot_activate(slot); return; }
     if (ui_ent_is_button(slot) == 1) ui_press_button(slot);
 }
 
@@ -1336,6 +1360,12 @@ fn ui_nav_tick() {
     let back: int = 0;
     if (eng_key_pressed(VK_ESCAPE) == 1) back = 1;
     if (pad_pressed(-1, PAD_B)) back = 1;
+    if (back == 1 && ui_hold >= 0) {
+        /* put a carried item back */
+        ui_hold = -1;
+        ui_esc_used = 1;
+        back = 0;
+    }
     if (back == 1) {
         let dlg: int = ui_dialog_top();
         if (dlg >= 0) {
@@ -1401,6 +1431,7 @@ fn ui_dim_rect(x: int, y: int, w: int, h: int, a: int) {
 fn ui_blocked(slot: int): int {
     if (ent_ui_widget(slot, 1) == 1) return 1;
     if (eng_ui_playing() == 0) return 0;
+    if (eng_ui_radial_open_slot() >= 0) return 1;
     if (dialog_open() == 1) return 1;
     let dlg: int = ui_dialog_top();
     if (dlg >= 0 && ent_is_under(slot, dlg) == 0) return 1;
@@ -1847,7 +1878,7 @@ fn ui_widget_click(): int {
     while (i >= 0) {
         if (ent_shown(i) == 1 && ui_hit_slot(i) == 1) {
             if (ui_ent_is_dropdown(i) == 1 || ui_ent_is_tabs(i) == 1) hit = i;
-            else if (ent_is_ui(i) == 1 && ui_named(i, "panel") == 0 && ui_named(i, "label") == 0) hit = -1;
+            else if (ent_is_ui(i) == 1 && ui_named(i, "panel") == 0 && ui_named(i, "label") == 0 && ui_ent_is_radial(i) == 0) hit = -1;
         }
         i = ent_next_by_depth(i);
     }
@@ -1871,6 +1902,425 @@ fn ui_widget_click(): int {
     return 1;
 }
 
+/* ---- inventory slots ---- */
+
+let ui_hold: int = -1;        /* the slot whose item is being dragged or carried */
+let ui_hold_keys: int = 0;    /* 1 when carried with the keyboard / gamepad */
+let ui_hold_armed: int = -1;  /* pressed on a filled slot; a drag starts once the mouse moves */
+let ui_hold_px: int = 0;
+let ui_hold_py: int = 0;
+
+/* A slot's tooltip: its own, else the name of what it holds. */
+fn ui_tip_text(slot: int): string {
+    let t: string = ent_ui_widget_text(slot, 1);
+    if (t.len() > 0) return t;
+    if (ui_ent_is_slot(slot) == 1 && slot_item(slot).len() > 0) {
+        let n: string = slot_name(slot);
+        if (n.len() == 0) n = slot_item(slot);
+        return n;
+    }
+    return "";
+}
+
+fn ui_slot_under_mouse(): int {
+    let hit: int = -1;
+    let i: int = ent_next_by_depth(-1);
+    while (i >= 0) {
+        if (ent_shown(i) == 1 && ui_hit_slot(i) == 1) {
+            if (ui_ent_is_slot(i) == 1) hit = i;
+            else if (ent_is_ui(i) == 1 && ui_named(i, "panel") == 0 && ui_named(i, "label") == 0 && ui_ent_is_radial(i) == 0) hit = -1;
+        }
+        i = ent_next_by_depth(i);
+    }
+    return hit;
+}
+
+/* Dragging items between slots. True while it uses the mouse. */
+fn ui_slots_poll(): int {
+    if (eng_ui_playing() == 0) {
+        ui_hold = -1;
+        ui_hold_armed = -1;
+        return 0;
+    }
+    if (ui_hold >= 0 && (ent_active(ui_hold) == 0 || ent_shown(ui_hold) == 0 || slot_item(ui_hold).len() == 0)) ui_hold = -1;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (ui_hold_armed >= 0) {
+        if (eng_mouse_down(0) == 0) {
+            /* a click without a drag: the slot's On click */
+            let s: int = ui_hold_armed;
+            ui_hold_armed = -1;
+            ui_button_call(s);
+            return 1;
+        }
+        let dx: int = mx - ui_hold_px;
+        let dy: int = my - ui_hold_py;
+        if (dx > 4 || dx < -4 || dy > 4 || dy < -4) {
+            ui_hold = ui_hold_armed;
+            ui_hold_keys = 0;
+            ui_hold_armed = -1;
+        }
+        return 1;
+    }
+    if (ui_hold >= 0 && ui_hold_keys == 0) {
+        if (eng_mouse_down(0) == 1) return 1;
+        let t: int = ui_slot_under_mouse();
+        if (t >= 0 && t != ui_hold) eng_ui_slot_move(ui_hold, t);
+        ui_hold = -1;
+        return 1;
+    }
+    if (eng_mouse_pressed(0) == 0) return 0;
+    let s: int = ui_slot_under_mouse();
+    if (s < 0) {
+        if (ui_hold >= 0) { ui_hold = -1; return 1; }
+        return 0;
+    }
+    if (ui_hold >= 0) {
+        /* carried with the keys, then clicked onto a slot */
+        if (s != ui_hold) eng_ui_slot_move(ui_hold, s);
+        ui_hold = -1;
+        return 1;
+    }
+    if (slot_item(s).len() > 0) {
+        ui_hold_armed = s;
+        ui_hold_px = mx;
+        ui_hold_py = my;
+    } else {
+        ui_button_call(s);
+    }
+    return 1;
+}
+
+/* Enter / A on a slot: pick its item up, or put the carried one down. */
+fn ui_slot_activate(s: int) {
+    if (ui_hold >= 0) {
+        if (ui_hold != s) eng_ui_slot_move(ui_hold, s);
+        ui_hold = -1;
+        return;
+    }
+    if (slot_item(s).len() > 0) {
+        ui_hold = s;
+        ui_hold_keys = 1;
+        return;
+    }
+    ui_button_call(s);
+}
+
+/* A picture fitted inside a box, keeping its shape. */
+fn ui_blit_fit(rel: string, x: int, y: int, w: int, h: int, a: int) {
+    let id: int = ui_asset_image(rel);
+    if (id == 0 || w < 2 || h < 2) return;
+    let iw: int = eng_image_w(id);
+    let ih: int = eng_image_h(id);
+    if (iw < 1 || ih < 1) return;
+    let dw: int = w;
+    let dh: int = w * ih / iw;
+    if (dh > h) {
+        dh = h;
+        dw = h * iw / ih;
+    }
+    eng_image_blit_scaled_rot_a(id, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh, 0, a);
+}
+
+/* The count in a slot's corner, with a dark edge so it reads on any picture. */
+fn ui_slot_count_text(n: int, x: int, y: int, w: int, h: int) {
+    if (n <= 1) return;
+    let px: int = h * 28 / 100;
+    if (px < 10) px = 10;
+    let t: string = "" + n;
+    eng_set_font_ui(ui_face_strong(), px);
+    let tw: int = eng_text_width(t);
+    let th: int = eng_text_height();
+    let tx: int = x + w - tw - h / 10;
+    let ty: int = y + h - th - h / 14;
+    eng_text(tx + 1, ty + 1, t, 0, 0, 0);
+    eng_text(tx - 1, ty + 1, t, 0, 0, 0);
+    eng_text(tx, ty, t, 246, 247, 250);
+    eng_set_font("Consolas", 14);
+}
+
+fn ui_draw_slot(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    let auto_rad: int = 8.0 * ui_scale_y;
+    if (auto_rad < 2) auto_rad = 2;
+    let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
+    let a: int = ent_a(slot);
+    ui_widget_surface(slot);
+    let lum: int = ui_lum(ui_ws_r, ui_ws_g, ui_ws_b);
+    let over: int = 0;
+    if (eng_ui_playing() == 1 && ui_point_in(sx, sy, sw, sh) == 1 && ui_blocked(slot) == 0) over = 1;
+    let r: int = ui_ws_r;
+    let g: int = ui_ws_g;
+    let b: int = ui_ws_b;
+    if (over == 1) { r = ui_step(r, lum, 7); g = ui_step(g, lum, 7); b = ui_step(b, lum, 9); }
+    eng_fill_round_a(sx, sy, sw, sh, rad, r, g, b, a);
+    /* a soft inner shade along the top reads as a recess */
+    eng_fill_round_a(sx + 1, sy + 1, sw - 2, sh / 3, rad, 0, 0, 0, 26 * a / 255);
+    let er: int = ui_step(ui_ws_r, lum, 22);
+    let eg: int = ui_step(ui_ws_g, lum, 22);
+    let eb: int = ui_step(ui_ws_b, lum, 26);
+    if (over == 1) { er = ui_step(er, lum, 22); eg = ui_step(eg, lum, 22); eb = ui_step(eb, lum, 24); }
+    if ((ui_hold >= 0 && (over == 1 || (ui_hold_keys == 1 && ui_is_nav_focus(slot) == 1))) || ui_hold == slot) {
+        let ac: int = ui_style(slot, 0);
+        er = ac / 65536;
+        eg = (ac / 256) % 256;
+        eb = ac % 256;
+    }
+    eng_outline_round_a(sx, sy, sw - 1, sh - 1, rad, 1, er, eg, eb, a);
+    let item: string = slot_item(slot);
+    if (item.len() == 0) return;
+    let pad: int = sh * 14 / 100;
+    if (pad < 2) pad = 2;
+    let ia: int = a;
+    if (ui_hold == slot) ia = a * 35 / 100;
+    let pic: string = slot_picture(slot);
+    if (pic.len() > 0) {
+        ui_blit_fit(pic, sx + pad, sy + pad, sw - pad * 2, sh - pad * 2, ia);
+    } else {
+        /* no picture: the item's name, small */
+        let px: int = sh * 22 / 100;
+        if (px < 9) px = 9;
+        eng_set_font_ui(ui_face(), px);
+        eng_text_box_align(sx + 2, sy + 2, sw - 4, sh - 4, item, 220, 224, 232, 1, 1);
+        eng_set_font("Consolas", 14);
+    }
+    if (ui_hold != slot) ui_slot_count_text(slot_count(slot), sx, sy, sw, sh);
+}
+
+/* The item being dragged follows the mouse; one carried with the keys sits
+   on the focused slot. */
+fn ui_draw_held_item() {
+    if (ui_hold < 0 || eng_ui_playing() == 0) return;
+    let sw: int = ui_len_w(ui_rw(ui_hold));
+    let sh: int = ui_len_h(ui_rh(ui_hold));
+    let x: int = eng_mouse_x() - sw / 2;
+    let y: int = eng_mouse_y() - sh / 2;
+    if (ui_hold_keys == 1) {
+        let f: int = ui_nav_focus();
+        if (f < 0) f = ui_hold;
+        x = ui_to_screen_x(ui_rx(f)) + sw / 5;
+        y = ui_to_screen_y(ui_ry(f)) - sh / 3;
+    }
+    let pad: int = sh * 10 / 100;
+    let pic: string = slot_picture(ui_hold);
+    if (pic.len() > 0) {
+        ui_blit_fit(pic, x + pad, y + pad, sw - pad * 2, sh - pad * 2, 235);
+    } else {
+        eng_fill_round_a(x + pad, y + pad, sw - pad * 2, sh - pad * 2, 6, 60, 66, 80, 220);
+        eng_set_font_ui(ui_face(), sh * 22 / 100 + 1);
+        eng_text_box_align(x, y, sw, sh, slot_item(ui_hold), 236, 238, 242, 1, 1);
+        eng_set_font("Consolas", 14);
+    }
+    ui_slot_count_text(slot_count(ui_hold), x, y, sw, sh);
+}
+
+/* ---- radial menus ---- */
+
+let ui_rad_hi: int = -1;
+let ui_rad_t: float = 0.0;
+let ui_rad_open_prev: int = -1;
+let ui_rad_latch: int = -1;   /* closed while its key is still held: wait for the release */
+
+/* Which slice a direction points at (0 up, clockwise), or -1. */
+fn ui_radial_slice(dx: float, dy: float, n: int): int {
+    if (n <= 0) return -1;
+    let ang: float = ui_angle_deg(dx, dy);
+    let w: float = 360.0 / n;
+    let f: float = (ang + w / 2.0) / w;
+    let i: int = f;
+    if (i >= n) i = i - n;
+    if (i < 0) i = 0;
+    return i;
+}
+
+/* Opening on a held key, aiming, picking. True while one is open. */
+fn ui_radial_poll(): int {
+    if (eng_ui_playing() == 0) {
+        if (eng_ui_radial_open_slot() >= 0) radial_close();
+        return 0;
+    }
+    let open: int = eng_ui_radial_open_slot();
+    if (open >= 0 && (ent_active(open) == 0 || ent_ui_widget(open, 1) == 1)) {
+        radial_close();
+        open = -1;
+    }
+    if (open < 0) {
+        ui_rad_open_prev = -1;
+        if (dialog_open() == 1 || ui_dd_open >= 0 || ui_focus >= 0) return 0;
+        let i: int = ent_next_by_depth(-1);
+        while (i >= 0 && open < 0) {
+            if (ui_ent_is_radial(i) == 1 && ent_active(i) == 1 && ent_ui_widget(i, 1) == 0) {
+                let key: int = ent_ui_widget(i, 4);
+                let pb: int = ent_ui_widget(i, 5);
+                let held: int = 0;
+                if (key > 0 && eng_key_down(key) == 1) held = 1;
+                if (pb >= 0 && pad_down(-1, pb)) held = 1;
+                if (ui_rad_latch == i) {
+                    if (held == 0) ui_rad_latch = -1;
+                    held = 0;
+                }
+                if (held == 1) {
+                    eng_ui_radial_open(i, 0);
+                    open = i;
+                }
+            }
+            i = ent_next_by_depth(i);
+        }
+        if (open < 0) return 0;
+    }
+    if (open != ui_rad_open_prev) {
+        ui_rad_open_prev = open;
+        ui_rad_hi = -1;
+        ui_rad_t = 0.0;
+    }
+    let n: int = ui_option_count(open);
+    let sx: int = ui_to_screen_x(ui_rx(open));
+    let sy: int = ui_to_screen_y(ui_ry(open));
+    let sw: int = ui_len_w(ui_rw(open));
+    let sh: int = ui_len_h(ui_rh(open));
+    let cx: int = sx + sw / 2;
+    let cy: int = sy + sh / 2;
+    let big: int = sw;
+    if (sh < big) big = sh;
+    let rr: float = big / 2;
+    let dx: float = eng_mouse_x() - cx;
+    let dy: float = eng_mouse_y() - cy;
+    let d: float = ui_len_xy(dx, dy);
+    if (d > rr * 0.25) ui_rad_hi = ui_radial_slice(dx, dy, n);
+    else if (eng_ui_radial_mode() == 1) ui_rad_hi = -1;
+    let ax: float = pad_axis(-1, PAD_LX);
+    let ay: float = pad_axis(-1, PAD_LY);
+    if (ui_len_xy(ax, ay) > 0.5) ui_rad_hi = ui_radial_slice(ax, ay, n);
+    let mode: int = eng_ui_radial_mode();
+    let pick: int = 0;
+    let cancel: int = 0;
+    if (eng_key_pressed(VK_ESCAPE) == 1 || pad_pressed(-1, PAD_B) || eng_mouse_pressed(1) == 1) cancel = 1;
+    if (mode == 0) {
+        let key: int = ent_ui_widget(open, 4);
+        let pb: int = ent_ui_widget(open, 5);
+        let held: int = 0;
+        if (key > 0 && eng_key_down(key) == 1) held = 1;
+        if (pb >= 0 && pad_down(-1, pb)) held = 1;
+        if (held == 0) pick = 1;
+    } else {
+        if (eng_mouse_pressed(0) == 1) {
+            if (d > rr * 0.25 && d < rr * 1.2) pick = 1;
+            else cancel = 1;
+        }
+        if (eng_key_pressed(VK_RETURN) == 1 || pad_pressed(-1, PAD_A)) pick = 1;
+    }
+    if (cancel == 1) {
+        ui_esc_used = 1;
+        radial_close();
+        ui_rad_latch = open;
+        return 1;
+    }
+    if (pick == 1) {
+        let hi: int = ui_rad_hi;
+        radial_close();
+        ui_rad_latch = open;
+        if (hi >= 0 && hi < n) {
+            eng_ui_radial_pick(open, hi);
+            ui_button_call(open);
+        }
+        return 1;
+    }
+    return 1;
+}
+
+fn ui_draw_radial_open() {
+    let open: int = eng_ui_radial_open_slot();
+    if (open < 0 || eng_ui_playing() == 0) return;
+    ui_rad_t = ui_rad_t + eng_dt_seconds() / 0.12;
+    if (ui_rad_t > 1.0) ui_rad_t = 1.0;
+    let u: float = 1.0 - ui_rad_t;
+    let k: float = 1.0 - u * u * u;
+    let sx: int = ui_to_screen_x(ui_rx(open));
+    let sy: int = ui_to_screen_y(ui_ry(open));
+    let sw: int = ui_len_w(ui_rw(open));
+    let sh: int = ui_len_h(ui_rh(open));
+    ui_text_style_begin(open);
+    ui_draw_radial(open, sx, sy, sw, sh, k, ui_rad_hi);
+    ui_text_style_end();
+    eng_rich_set(1, ui_scale_y);
+}
+
+/* The ring of slices. k: 0..1 while it opens; hi: the aimed slice or -1. */
+fn ui_draw_radial(slot: int, sx: int, sy: int, sw: int, sh: int, k: float, hi: int) {
+    let big: int = sw;
+    if (sh < big) big = sh;
+    let full: float = big / 2;
+    let rr: int = full * (0.86 + 0.14 * k);
+    if (rr < 8) return;
+    let r0: int = rr * 40 / 100;
+    let cx: int = sx + sw / 2;
+    let cy: int = sy + sh / 2;
+    let a: int = ent_a(slot) * k;
+    if (a <= 0) return;
+    ui_widget_surface(slot);
+    let lum: int = ui_lum(ui_ws_r, ui_ws_g, ui_ws_b);
+    let es: int = 16.0 * ui_scale_y;
+    if (es < 4) es = 4;
+    eng_glow_round(cx - rr, cy - rr + es / 3, rr * 2, rr * 2, rr, es, 0, a * 3 / 4);
+    eng_fill_ring_a(cx, cy, r0 - 2, rr, 0.0, 360.0, ui_ws_r, ui_ws_g, ui_ws_b, a * 94 / 100);
+    let n: int = ui_option_count(slot);
+    let dr: int = 236;
+    let dg: int = 238;
+    let db: int = 242;
+    if (lum > 150) { dr = 24; dg = 28; db = 36; }
+    ui_load_text_color(slot, dr, dg, db);
+    let px: int = ui_font_screen(ent_font_px(slot));
+    if (px < 6) px = 18.0 * ui_scale_y;
+    let fit: int = (rr - r0) * 30 / 100;
+    if (px > fit) px = fit;
+    if (px < 9) px = 9;
+    let ac: int = ui_style(slot, 0);
+    let ar: int = ac / 65536;
+    let ag: int = (ac / 256) % 256;
+    let ab: int = ac % 256;
+    if (n > 0) {
+        let wdeg: float = 360.0 / n;
+        let mid_r: float = (r0 + rr) / 2;
+        let gap: float = 4.0 * ui_scale_y * 57.3 / mid_r;
+        let i: int = 0;
+        while (i < n) {
+            let a0: float = i * wdeg - wdeg / 2.0 + gap / 2.0;
+            let a1: float = a0 + wdeg - gap;
+            if (n == 1) { a0 = 0.0; a1 = 360.0; }
+            if (i == hi) eng_fill_ring_a(cx, cy, r0, rr - 3, a0, a1, ar, ag, ab, a);
+            else eng_fill_ring_a(cx, cy, r0, rr - 3, a0, a1, ui_step(ui_ws_r, lum, 10), ui_step(ui_ws_g, lum, 10), ui_step(ui_ws_b, lum, 12), a);
+            let mdeg: float = i * wdeg;
+            let lx: int = cx + ui_sin_deg(mdeg) * mid_r;
+            let ly: int = cy - ui_cos_deg(mdeg) * mid_r;
+            let name: string = ui_option(slot, i);
+            let tw: int = ui_text_w(name, px);
+            let tr: int = ui_ws_r + (ui_tr - ui_ws_r) * 75 / 100;
+            let tg: int = ui_ws_g + (ui_tg - ui_ws_g) * 75 / 100;
+            let tb: int = ui_ws_b + (ui_tb - ui_ws_b) * 75 / 100;
+            if (i == hi) {
+                tr = 250; tg = 251; tb = 253;
+                if (ui_lum(ar, ag, ab) > 170) { tr = 20; tg = 24; tb = 32; }
+            }
+            ui_draw_text(lx - tw / 2, ui_text_y(ly - px, px * 2, px), name, tr, tg, tb, px);
+            i = i + 1;
+        }
+    }
+    /* the middle: what is aimed at, or the menu's own words */
+    let cr: int = r0 - 6;
+    if (cr > 4) eng_fill_ring_a(cx, cy, 0, cr, 0.0, 360.0, ui_step(ui_ws_r, lum, 4), ui_step(ui_ws_g, lum, 4), ui_step(ui_ws_b, lum, 5), a);
+    let mid: string = ent_text(slot);
+    if (hi >= 0 && hi < n) mid = ui_option(slot, hi);
+    if (n <= 0) mid = "Add options in the Inspector";
+    if (mid.len() > 0 && cr > 8) {
+        let mpx: int = px;
+        let mw: int = ui_text_w(mid, mpx);
+        while (mw > cr * 2 - 8 && mpx > 9) {
+            mpx = mpx - 1;
+            mw = ui_text_w(mid, mpx);
+        }
+        ui_draw_text(cx - mw / 2, ui_text_y(cy - mpx, mpx * 2, mpx), mid, ui_tr, ui_tg, ui_tb, mpx);
+    }
+}
+
 /* ---- tooltips ---- */
 
 /* The element whose tooltip shows: the focused one (keyboard / gamepad), else
@@ -1878,7 +2328,7 @@ fn ui_widget_click(): int {
 fn ui_tip_target(): int {
     if (ui_nav_shown() == 1) {
         let f: int = ui_nav_focus();
-        if (f >= 0 && ent_ui_widget_text(f, 1).len() > 0) return f;
+        if (f >= 0 && ui_hold < 0 && ui_tip_text(f).len() > 0) return f;
         return -1;
     }
     let hit: int = -1;
@@ -1890,8 +2340,9 @@ fn ui_tip_target(): int {
         i = ent_next_by_depth(i);
     }
     let guard: int = 0;
+    if (ui_hold >= 0 || ui_hold_armed >= 0 || eng_ui_radial_open_slot() >= 0) return -1;
     while (hit >= 0 && guard < 32) {
-        if (ent_ui_widget_text(hit, 1).len() > 0) {
+        if (ui_tip_text(hit).len() > 0) {
             if (eng_ui_playing() == 1 && dialog_open() == 1) return -1;
             let dlg: int = ui_dialog_top();
             if (eng_ui_playing() == 1 && dlg >= 0 && ent_is_under(hit, dlg) == 0) return -1;
@@ -1919,7 +2370,7 @@ fn ui_draw_tooltip() {
     if (t < 0 || ui_tip_time < 0.5) return;
     let k: float = (ui_tip_time - 0.5) / 0.12;
     if (k > 1.0) k = 1.0;
-    let txt: string = ent_ui_widget_text(t, 1);
+    let txt: string = ui_tip_text(t);
     let px: int = 13.0 * ui_scale_y;
     if (px < 11) px = 11;
     eng_set_font_ui(ui_face(), px);
@@ -2200,7 +2651,11 @@ fn ui_draw_qdialog() {
 /* Draw after every element: the open dropdown list, the tooltip, and the
    quick dialog, in that order. */
 fn ui_overlays_draw() {
+    eng_rich_set(1, ui_scale_y);
+    ui_draw_held_item();
+    ui_draw_radial_open();
     ui_draw_dropdown_list();
     ui_draw_tooltip();
     ui_draw_qdialog();
+    eng_rich_set(0, 0.0);
 }

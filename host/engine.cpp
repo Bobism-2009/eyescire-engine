@@ -489,6 +489,17 @@ struct Entity {
     std::string uiTooltip;
     std::string uiImgHover, uiImgPress, uiImgOff;
     std::string uiIcon;
+    /* Inventory slots and radial menus (host/ui_widgets.inl). uiItem: the
+       item's id ("" = empty); uiItemImg: its picture; uiItemName: shown on
+       hover; uiItemCount: how many; uiStackMax: most in one slot.
+       uiRadialKey: the key held to open a radial menu (Windows key code,
+       0 = none); uiRadialPad: the gamepad button (-1 = none).
+       Scene fields 267..273. */
+    int         uiItemCount  = 0;
+    int         uiStackMax   = 99;
+    int         uiRadialKey  = 0;
+    int         uiRadialPad  = -1;
+    std::string uiItem, uiItemImg, uiItemName;
     /* Scatter (Filament): grass and rocks on the top of a cube or cylinder.
        0..100 each. scatterMask is kScatterMask^2 pairs (grass, rock) 0..255,
        rows along +z (into the scene); empty means everywhere. scatterRev
@@ -964,6 +975,7 @@ struct EngineState {
     int       fontSize = 14;
     std::string fontFace = "Consolas";
     int       fontBold = 0;
+    int       fontItalic = 0;   /* rich text [i] */
     int       fontClear = 0;   /* game UI text: ClearType natural (engine_set_font_ui) */
     int       width    = 0;   /* render buffer width */
     int       height   = 0;   /* render buffer height */
@@ -1312,28 +1324,28 @@ static const TEXTMETRICA& dc_font_metrics() {
     return g_fontMetrics[g_dcFont] = tm;
 }
 
-struct RecentFont { std::string face; int size, bold, clear; HFONT f; };
+struct RecentFont { std::string face; int size, bold, italic, clear; HFONT f; };
 static RecentFont recent[16];
 static int recentNext = 0;
 
 void rebuild_font() {
     /* same font as last time: nothing to do */
     static std::string lastFace;
-    static int lastSize = -1, lastBold = -1, lastClear = -1;
+    static int lastSize = -1, lastBold = -1, lastClear = -1, lastItalic = -1;
     static HDC lastDC = nullptr;
     if (g.font && g.backDC == lastDC && g.fontSize == lastSize && g.fontBold == lastBold &&
-        g.fontClear == lastClear && g.fontFace == lastFace) {
+        g.fontItalic == lastItalic && g.fontClear == lastClear && g.fontFace == lastFace) {
         dc_font(g.font);
         return;
     }
     /* the editor switches between a handful of fonts all frame */
     if (g.backDC) {
         for (const RecentFont& r : recent) {
-            if (r.f && r.size == g.fontSize && r.bold == g.fontBold && r.clear == g.fontClear &&
+            if (r.f && r.size == g.fontSize && r.bold == g.fontBold && r.italic == g.fontItalic && r.clear == g.fontClear &&
                 r.face == g.fontFace) {
                 g.font = r.f;
                 dc_font(g.font);
-                lastFace = g.fontFace; lastSize = g.fontSize; lastBold = g.fontBold;
+                lastFace = g.fontFace; lastSize = g.fontSize; lastBold = g.fontBold; lastItalic = g.fontItalic;
                 lastClear = g.fontClear; lastDC = g.backDC;
                 return;
             }
@@ -1341,7 +1353,7 @@ void rebuild_font() {
     }
     const std::string face = g.fontFace.empty() ? std::string("Consolas") : g.fontFace;
     const std::string key = face + "|" + std::to_string(g.fontSize) + "|" + (g.fontBold ? "b" : "n") +
-                            (g.fontClear ? "c" : "g");
+                            (g.fontItalic ? "i" : "") + (g.fontClear ? "c" : "g");
     HFONT f = nullptr;
     auto it = g_fontCache.find(key);
     if (it != g_fontCache.end()) {
@@ -1349,7 +1361,7 @@ void rebuild_font() {
     } else {
         f = CreateFontA(
             -g.fontSize, 0, 0, 0,
-            g.fontBold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE,
+            g.fontBold ? FW_BOLD : FW_NORMAL, g.fontItalic ? TRUE : FALSE, FALSE, FALSE,
             DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,
             CLIP_DEFAULT_PRECIS,
@@ -1362,9 +1374,9 @@ void rebuild_font() {
     if (g.backDC && g.font) {
         dc_font(g.font);
         SetBkMode(g.backDC, TRANSPARENT);
-        recent[recentNext] = RecentFont{g.fontFace, g.fontSize, g.fontBold, g.fontClear, f};
+        recent[recentNext] = RecentFont{g.fontFace, g.fontSize, g.fontBold, g.fontItalic, g.fontClear, f};
         recentNext = (recentNext + 1) % 16;
-        lastFace = g.fontFace; lastSize = g.fontSize; lastBold = g.fontBold;
+        lastFace = g.fontFace; lastSize = g.fontSize; lastBold = g.fontBold; lastItalic = g.fontItalic;
         lastClear = g.fontClear; lastDC = g.backDC;
     }
 }
@@ -1833,6 +1845,12 @@ extern "C" uint8_t g_eyescire_ksplit2[32] = {
     0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A
 };
 
+/* Rich text in game UI words ([b], [i], [color=..], [size=N], [img=..]);
+   ui_richtext.inl. Only on while game UI draws (engine_rich_set). */
+static int g_richOn = 0;
+static bool rich_box(int x, int y, int w, int h, const char* s, int r, int g_, int b, int ha, int va, int wrap);
+static bool rich_width(const char* s, int* out);
+static int text_ascent_now();
 #include "content_crypt.inl"
 #include "mem_module.inl"
 #include "gamepad.inl"
@@ -2457,6 +2475,7 @@ static void spin_text(int x, int y, int w, int h, const char* s, int r, int g_, 
     Gdiplus::FontFamily fallback(L"Arial");
     const Gdiplus::FontFamily* use = fam.IsAvailable() ? &fam : &fallback;
     int style = g.fontBold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
+    if (g.fontItalic) style |= Gdiplus::FontStyleItalic;
     float px = (float)g.fontSize;
     if (px < 6.f) px = 6.f;
     Gdiplus::Font font(use, px, style, Gdiplus::UnitPixel);
@@ -2488,6 +2507,7 @@ static std::wstring utf8_to_wide(const char* s) {
 
 extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
     if (!g.backDC || !s) return;
+    if (g_richOn && strchr(s, '[') && rich_box(x, y, 1 << 20, 1 << 20, s, r, g_, b, 0, 0, 0)) return;
     if (tfx_wants()) tfx_draw(0, x, y, 0, 0, s, 0, 0, 0);
     if (fabsf(g_spinDeg) >= 0.05f) {
         spin_text(x, y, 0, 0, s, r, g_, b, 0, 0, 0);
@@ -2503,6 +2523,7 @@ extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
 
 extern "C" void engine_text_box(int x, int y, int w, int h, const char* s, int r, int g_, int b) {
     if (!g.backDC || !s || w < 1 || h < 1) return;
+    if (g_richOn && strchr(s, '[') && rich_box(x, y, w, h, s, r, g_, b, 0, 0, 1)) return;
     if (tfx_wants()) tfx_draw(1, x, y, w, h, s, 0, 0, 0);
     if (fabsf(g_spinDeg) >= 0.05f) {
         spin_text(x, y, w, h, s, r, g_, b, 0, 0, 1);
@@ -2520,6 +2541,7 @@ extern "C" void engine_text_box(int x, int y, int w, int h, const char* s, int r
 extern "C" void engine_text_box_align(int x, int y, int w, int h, const char* s,
                                      int r, int g_, int b, int ha, int va) {
     if (!g.backDC || !s || w < 1 || h < 1) return;
+    if (g_richOn && strchr(s, '[') && rich_box(x, y, w, h, s, r, g_, b, ha, va, 1)) return;
     if (tfx_wants()) tfx_draw(2, x, y, w, h, s, ha, va, 0);
     if (fabsf(g_spinDeg) >= 0.05f) {
         spin_text(x, y, w, h, s, r, g_, b, ha, va, 1);
@@ -2678,6 +2700,7 @@ extern "C" void engine_text_px(int x, int y, const char* s, int r, int g_, int b
 
 extern "C" int engine_text_width(const char* s) {
     if (!g.backDC || !s) return 0;
+    if (g_richOn && strchr(s, '[')) { int rw = 0; if (rich_width(s, &rw)) return rw; }
     SIZE sz{};
     GetTextExtentPoint32A(g.backDC, s, (int)strlen(s), &sz);
     return sz.cx;
@@ -2732,6 +2755,15 @@ extern "C" void engine_set_font_ui(const char* face, int px) {
 extern "C" void engine_set_font_bold(int on) {
     g.fontBold = on ? 1 : 0;
     rebuild_font();
+}
+static void set_font_italic(int on) {
+    g.fontItalic = on ? 1 : 0;
+    rebuild_font();
+}
+static int text_ascent_now() {
+    if (!g.backDC) return g.fontSize;
+    int a = dc_font_metrics().tmAscent;
+    return a > 0 ? a : g.fontSize;
 }
 
 extern "C" void engine_quit() {
@@ -2902,6 +2934,76 @@ extern "C" void engine_outline_round_a(int x, int y, int w, int h, int radius, i
     Gdiplus::Pen pen(Gdiplus::Color((BYTE)a, (BYTE)r, (BYTE)g_, (BYTE)b), (Gdiplus::REAL)thickness);
     gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     gfx->DrawPath(&pen, &path);
+    g_gdipDirty = 1;
+}
+
+/* A wedge of a ring: radii r0..r1, from angle a0 to a1 in degrees (0 is up,
+   clockwise). Radial menus draw their slices with it. */
+extern "C" void engine_fill_ring_a(int cx, int cy, int r0, int r1, float a0, float a1, int r, int g_, int b, int a) {
+    if (!g.backDC || r1 <= 0 || a <= 0) return;
+    if (a > 255) a = 255;
+    if (r0 < 0) r0 = 0;
+    if (a1 < a0) std::swap(a0, a1);
+    const bool full = a1 - a0 >= 359.9f;
+    const float kPi = 3.14159265f;
+    if (g.backBits && fabsf(g_spinDeg) < 0.05f) {
+        int x0 = cx - r1 - 1, x1 = cx + r1 + 2, y0 = cy - r1 - 1, y1 = cy + r1 + 2;
+        int bx0 = 0, by0 = 0, bx1 = g.backW, by1 = g.backH;
+        if (g_clipBox.on) {
+            bx0 = std::max(bx0, g_clipBox.x0); by0 = std::max(by0, g_clipBox.y0);
+            bx1 = std::min(bx1, g_clipBox.x1); by1 = std::min(by1, g_clipBox.y1);
+        }
+        x0 = std::max(x0, bx0); y0 = std::max(y0, by0);
+        x1 = std::min(x1, bx1); y1 = std::min(y1, by1);
+        if (x0 >= x1 || y0 >= y1) return;
+        gdip_flush();
+        GdiFlush();
+        const uint32_t col = ((uint32_t)r << 16) | ((uint32_t)g_ << 8) | (uint32_t)b;
+        const float mid = (a0 + a1) * 0.5f * kPi / 180.f, half = (a1 - a0) * 0.5f * kPi / 180.f;
+        const float mx = sinf(mid), my = -cosf(mid);
+        for (int py = y0; py < y1; ++py) {
+            uint32_t* row = (uint32_t*)g.backBits + (size_t)py * g.backW;
+            for (int px = x0; px < x1; ++px) {
+                const float dx = px + 0.5f - cx, dy = py + 0.5f - cy;
+                const float dist = sqrtf(dx * dx + dy * dy);
+                float d = std::max((float)r0 - dist, dist - (float)r1);
+                if (!full && dist > 0.001f) {
+                    /* how far past the slice's side lines */
+                    float c = (dx * mx + dy * my) / dist;
+                    c = std::clamp(c, -1.f, 1.f);
+                    const float ang = acosf(c);
+                    if (ang > half) {
+                        const float over = ang - half;
+                        d = std::max(d, over < kPi * 0.5f ? dist * sinf(over) : dist);
+                    }
+                }
+                float cov = 0.5f - d;
+                if (cov <= 0.f) continue;
+                if (cov > 1.f) cov = 1.f;
+                const int k = (int)(cov * a + 0.5f);
+                uint32_t* p = row + px;
+                if (k >= 255) { *p = col; continue; }
+                if (k <= 0) continue;
+                const uint32_t dd = *p;
+                const uint32_t rb = ((col & 0xFF00FFu) * k + (dd & 0xFF00FFu) * (255 - k) + 0x800080u) >> 8;
+                const uint32_t gg = ((col & 0x00FF00u) * k + (dd & 0x00FF00u) * (255 - k) + 0x008000u) >> 8;
+                *p = (rb & 0xFF00FFu) | (gg & 0x00FF00u);
+            }
+        }
+        return;
+    }
+    Gdiplus::Graphics* gfx = round_gfx();
+    if (!gfx) return;
+    Gdiplus::GraphicsPath path;
+    /* GDI+ angles: 0 is right, clockwise */
+    const float s0 = a0 - 90.f, sw = full ? 360.f : a1 - a0;
+    path.AddArc((Gdiplus::REAL)(cx - r1), (Gdiplus::REAL)(cy - r1), (Gdiplus::REAL)(r1 * 2), (Gdiplus::REAL)(r1 * 2), s0, sw);
+    if (r0 > 0) path.AddArc((Gdiplus::REAL)(cx - r0), (Gdiplus::REAL)(cy - r0), (Gdiplus::REAL)(r0 * 2), (Gdiplus::REAL)(r0 * 2), s0 + sw, -sw);
+    else path.AddLine((Gdiplus::REAL)cx, (Gdiplus::REAL)cy, (Gdiplus::REAL)cx, (Gdiplus::REAL)cy);
+    path.CloseFigure();
+    Gdiplus::SolidBrush brush(Gdiplus::Color((BYTE)a, (BYTE)r, (BYTE)g_, (BYTE)b));
+    gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    gfx->FillPath(&brush, &path);
     g_gdipDirty = 1;
 }
 
@@ -3914,7 +4016,7 @@ extern "C" int engine_entity_is_ui(int s) {
     if (k[0] == 'u' && k[1] == 'i' && k[2] == '_') k += 3;
     static const char* const kinds[] = {"label", "panel", "button", "checkbox",
                                         "toggle", "slider", "bar", "field",
-                                        "dropdown", "tabs"};
+                                        "dropdown", "tabs", "slot", "radial"};
     for (const char* n : kinds)
         if (std::strcmp(k, n) == 0) return 1;
     return 0;
@@ -5959,6 +6061,9 @@ static int seed_font_px(const std::string& kind, int h) {
         "slider", "ui_slider", "bar", "ui_bar",
         "field", "ui_field", "dropdown", "ui_dropdown", "tabs", "ui_tabs", nullptr
     };
+    /* a slot's count and a radial menu's choices have their own sizes */
+    if (kind == "slot" || kind == "ui_slot") return 14;
+    if (kind == "radial" || kind == "ui_radial") return 18;
     for (int i = 0; widgets[i]; ++i) {
         if (kind == widgets[i]) {
             int px = h * 6 / 10;
@@ -8484,7 +8589,9 @@ extern "C" int engine_scene_save(const char* path) {
           << pipe_esc(e.uiNavD) << "|" << pipe_esc(e.uiNavL) << "|" << pipe_esc(e.uiNavR) << "|"
           << e.uiDialog << "|" << e.uiDisabled << "|" << pipe_esc(e.uiOptions) << "|"
           << pipe_esc(e.uiTooltip) << "|" << pipe_esc(e.uiImgHover) << "|" << pipe_esc(e.uiImgPress) << "|"
-          << pipe_esc(e.uiImgOff) << "|" << pipe_esc(e.uiIcon) << "\n";
+          << pipe_esc(e.uiImgOff) << "|" << pipe_esc(e.uiIcon) << "|"
+          << e.uiItemCount << "|" << e.uiStackMax << "|" << e.uiRadialKey << "|" << e.uiRadialPad << "|"
+          << pipe_esc(e.uiItem) << "|" << pipe_esc(e.uiItemImg) << "|" << pipe_esc(e.uiItemName) << "\n";
     }
     f.close();
     gi_save_sidecar(path);
@@ -8874,6 +8981,16 @@ extern "C" int engine_scene_load(const char* path) {
                         if ((int)parts.size() > 261 + t) {
                             std::string* sf = ui_widget_text(si, t);
                             if (sf) *sf = parts[261 + t];
+                        }
+                    for (int t = 2; t < 6; ++t) {
+                        int lo = 0, hi = 0;
+                        int* f = ui_widget_field(si, t, &lo, &hi);
+                        if (f) ival(265 + t, *f, lo, hi);
+                    }
+                    for (int t = 6; t < 9; ++t)
+                        if ((int)parts.size() > 265 + t) {
+                            std::string* sf = ui_widget_text(si, t);
+                            if (sf) *sf = parts[265 + t];
                         }
                 }
                 /* Older files stored the label size in the box height, and
@@ -15145,4 +15262,5 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "ui_style.inl"
 #include "ui_behave.inl"
 #include "ui_widgets.inl"
+#include "ui_richtext.inl"
 #include "mcp_bridge.inl"

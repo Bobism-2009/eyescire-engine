@@ -38,7 +38,8 @@ static const float kUiDW = 1280.f, kUiDH = 720.f;
 static bool ui_kind(const Entity& e) {
     const std::string& k = e.kind;
     if (k == "sprite2d" || k == "label" || k == "ui_label") return true;
-    static const char* w[] = { "panel", "button", "checkbox", "toggle", "slider", "bar", "field", "dropdown", "tabs" };
+    static const char* w[] = { "panel", "button", "checkbox", "toggle", "slider", "bar", "field", "dropdown", "tabs",
+                                "slot", "radial" };
     for (const char* n : w)
         if (k == n || k == std::string("ui_") + n) return true;
     return false;

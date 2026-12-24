@@ -45,11 +45,13 @@ static std::map<std::pair<std::string, int>, cairo_font_face_t*> g_lxFaces;
 static void select_font() {
     using namespace eyescire_linux;
     if (!g_lx.cr) return;
-    std::pair<std::string, int> key(g.fontFace.empty() ? std::string("Sans") : g.fontFace, g.fontBold ? 1 : 0);
+    std::pair<std::string, int> key(g.fontFace.empty() ? std::string("Sans") : g.fontFace,
+                                    (g.fontBold ? 1 : 0) | (g.fontItalic ? 2 : 0));
     cairo_font_face_t*& face = g_lxFaces[key];
     if (!face)
-        face = cairo_toy_font_face_create(key.first.c_str(), CAIRO_FONT_SLANT_NORMAL,
-                                          key.second ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
+        face = cairo_toy_font_face_create(key.first.c_str(),
+                                          (key.second & 2) ? CAIRO_FONT_SLANT_ITALIC : CAIRO_FONT_SLANT_NORMAL,
+                                          (key.second & 1) ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
     if (cairo_get_font_face(g_lx.cr) != face) cairo_set_font_face(g_lx.cr, face);
     const double size = (double)(g.fontSize > 0 ? g.fontSize : 14);
     cairo_matrix_t m;
@@ -323,6 +325,25 @@ extern "C" void engine_fill_round_a(int x, int y, int w, int h, int radius, int 
     cairo_restore(cr);
 }
 
+/* A wedge of a ring: radii r0..r1, angles a0..a1 in degrees (0 up, clockwise). */
+extern "C" void engine_fill_ring_a(int cx, int cy, int r0, int r1, float a0, float a1, int r, int g_, int b, int a) {
+    cairo_t* cr = lx_cr(); if (!cr || r1 <= 0 || a <= 0) return;
+    if (a > 255) a = 255;
+    if (a1 < a0) std::swap(a0, a1);
+    const double k = 3.14159265358979 / 180.0;
+    const double s0 = (a0 - 90.0) * k, s1 = (a1 - 90.0) * k;
+    cairo_save(cr);
+    lx_apply_spin(cr);
+    cairo_new_path(cr);
+    cairo_arc(cr, cx, cy, r1, s0, s1);
+    if (r0 > 0) cairo_arc_negative(cr, cx, cy, r0, s1, s0);
+    else cairo_line_to(cr, cx, cy);
+    cairo_close_path(cr);
+    cairo_set_source_rgba(cr, r / 255.0, g_ / 255.0, b / 255.0, a / 255.0);
+    cairo_fill(cr);
+    cairo_restore(cr);
+}
+
 extern "C" void engine_outline_round_a(int x, int y, int w, int h, int radius, int thickness, int r, int g_, int b, int a) {
     cairo_t* cr = lx_cr(); if (!cr || w <= 0 || h <= 0 || thickness <= 0) return;
     if (a < 0) a = 0; if (a > 255) a = 255;
@@ -384,9 +405,21 @@ extern "C" void engine_set_font_bold(int on) {
     g.fontBold = on ? 1 : 0;
     select_font();
 }
+static void set_font_italic(int on) {
+    g.fontItalic = on ? 1 : 0;
+    select_font();
+}
+static int text_ascent_now() {
+    cairo_t* cr = lx_cr(); if (!cr) return g.fontSize;
+    select_font();
+    cairo_font_extents_t fe{};
+    cairo_font_extents(cr, &fe);
+    return fe.ascent > 0 ? (int)std::ceil(fe.ascent) : g.fontSize;
+}
 
 extern "C" int engine_text_width(const char* s) {
     cairo_t* cr = lx_cr(); if (!cr || !s || !*s) return 0;
+    if (g_richOn && strchr(s, '[')) { int rw = 0; if (rich_width(s, &rw)) return rw; }
     select_font();
     cairo_text_extents_t ext{};
     cairo_text_extents(cr, s, &ext);
@@ -400,6 +433,7 @@ extern "C" int engine_text_baseline_y(int rect_y, int rect_h) {
 
 extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
     cairo_t* cr = lx_cr(); if (!cr || !s || !*s) return;
+    if (g_richOn && strchr(s, '[') && rich_box(x, y, 1 << 20, 1 << 20, s, r, g_, b, 0, 0, 0)) return;
     cairo_save(cr);
     lx_apply_spin(cr);
     select_font();
@@ -425,6 +459,7 @@ extern "C" void engine_text_aa(int x, int y, const char* s, int r, int g_, int b
 extern "C" void engine_text_box_align(int x, int y, int w, int h, const char* s,
                                       int r, int g_, int b, int ha, int va) {
     cairo_t* cr = lx_cr(); if (!cr || !s || !*s || w <= 0 || h <= 0) return;
+    if (g_richOn && strchr(s, '[') && rich_box(x, y, w, h, s, r, g_, b, ha, va, 1)) return;
     cairo_save(cr);
     cairo_rectangle(cr, x, y, w, h);
     cairo_clip(cr);

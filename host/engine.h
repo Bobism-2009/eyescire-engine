@@ -290,6 +290,21 @@ EYESCIRE_API int         engine_ui_dialog_top();             /* open dialog on t
 EYESCIRE_API int         engine_entity_is_under(int s, int top);
 EYESCIRE_API int         engine_ui_state_image_begin(int s, int state);   /* 1 hover, 2 pressed, 3 disabled */
 EYESCIRE_API void        engine_ui_state_image_end();
+EYESCIRE_API int         engine_rich_set(int on, float scale);
+EYESCIRE_API void        engine_fill_ring_a(int cx, int cy, int r0, int r1, float a0, float a1, int r, int g, int b, int a);
+EYESCIRE_API int         engine_ui_slot_move(int a, int b);
+EYESCIRE_API int         engine_ui_slot_move_by_player(int a, int b);
+EYESCIRE_API int         engine_ui_slot_give(int where, const char* item, const char* pic, const char* name, int n);
+EYESCIRE_API int         engine_ui_slot_take(int where, const char* item, int n);
+EYESCIRE_API int         engine_ui_slot_total(int where, const char* item);
+EYESCIRE_API void        engine_ui_slot_set(int s, const char* item, const char* pic, const char* name, int n);
+EYESCIRE_API void        engine_ui_radial_open(int s, int mode);
+EYESCIRE_API void        engine_ui_radial_close();
+EYESCIRE_API int         engine_ui_radial_open_slot();
+EYESCIRE_API int         engine_ui_radial_mode();
+EYESCIRE_API void        engine_ui_radial_pick(int s, int i);
+EYESCIRE_API int         engine_ui_radial_take_pick(int s);
+EYESCIRE_API const char* engine_rich_plain(const char* s);
 EYESCIRE_API void        engine_ui_qdialog(const char* title, const char* text, const char* buttons);
 EYESCIRE_API int         engine_ui_qdialog_open();
 EYESCIRE_API const char* engine_ui_qdialog_text(int which);   /* 0 title, 1 text, 2 buttons */

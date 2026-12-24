@@ -210,10 +210,25 @@ extern "C" int engine_ui_dialog_top();
 extern "C" int engine_entity_is_under(int, int);
 extern "C" int engine_ui_state_image_begin(int, int);
 extern "C" void engine_ui_state_image_end();
+extern "C" int engine_rich_set(int, float);
+extern "C" const char* engine_rich_plain(const char*);
 extern "C" void engine_ui_qdialog(const char*, const char*, const char*);
 extern "C" int engine_ui_qdialog_open();
 extern "C" const char* engine_ui_qdialog_text(int);
 extern "C" void engine_ui_qdialog_close(const char*);
+extern "C" void engine_fill_ring_a(int, int, int, int, float, float, int, int, int, int);
+extern "C" int engine_ui_slot_move(int, int);
+extern "C" int engine_ui_slot_move_by_player(int, int);
+extern "C" int engine_ui_slot_give(int, const char*, const char*, const char*, int);
+extern "C" int engine_ui_slot_take(int, const char*, int);
+extern "C" int engine_ui_slot_total(int, const char*);
+extern "C" void engine_ui_slot_set(int, const char*, const char*, const char*, int);
+extern "C" void engine_ui_radial_open(int, int);
+extern "C" void engine_ui_radial_close();
+extern "C" int engine_ui_radial_open_slot();
+extern "C" int engine_ui_radial_mode();
+extern "C" void engine_ui_radial_pick(int, int);
+extern "C" int engine_ui_radial_take_pick(int);
 extern "C" const char* engine_ui_qdialog_answer();
 extern "C" int engine_ui_screen_depth();
 extern "C" int engine_ui_show_named(const char*, int);
@@ -1521,6 +1536,9 @@ fn ui_dialog_top(): int { let r: int = -1; inline_cpp! { r = engine_ui_dialog_to
 fn ent_is_under(slot: int, top: int): int { let r: int = 0; inline_cpp! { r = engine_entity_is_under(slot, top); } return r; }
 fn eng_ui_state_image_begin(slot: int, state: int): int { let r: int = 0; inline_cpp! { r = engine_ui_state_image_begin(slot, state); } return r; }
 fn eng_ui_state_image_end() { inline_cpp! { engine_ui_state_image_end(); } }
+/* Rich text markers ([b], [color=..], [img=..]) on while game UI draws. */
+fn eng_rich_set(on: int, scale: float): int { let r: int = 0; inline_cpp! { r = engine_rich_set(on, scale); } return r; }
+fn ui_rich_plain(s: string): string { let o: string = ""; inline_cpp! { o = engine_rich_plain(s.c_str()); } return o; }
 fn eng_qdialog_text(which: int): string { let s: string = ""; inline_cpp! { s = engine_ui_qdialog_text(which); } return s; }
 fn eng_qdialog_close(answer: string) { inline_cpp! { engine_ui_qdialog_close(answer.c_str()); } }
 fn eng_ui_layer_begin(x: int, y: int, w: int, h: int, a: int) { inline_cpp! { engine_ui_layer_begin(x, y, w, h, a); } }
@@ -1591,6 +1609,49 @@ fn ui_set_tooltip(slot: int, text: string) { inline_cpp! { engine_entity_set_ui_
 fn dialog(title: string, text: string, buttons: string) { inline_cpp! { engine_ui_qdialog(title.c_str(), text.c_str(), buttons.c_str()); } }
 fn dialog_open(): int { let r: int = 0; inline_cpp! { r = engine_ui_qdialog_open(); } return r; }
 fn dialog_answer(): string { let s: string = ""; inline_cpp! { s = engine_ui_qdialog_answer(); } return s; }
+
+/* ---- inventory slots ---- */
+/* what a slot holds: its item id ("" = empty), count, picture and name */
+fn slot_item(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_ui_widget_text(slot, 6); } return s; }
+fn slot_count(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_ui_widget(slot, 2); } return r; }
+fn slot_picture(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_ui_widget_text(slot, 7); } return s; }
+fn slot_name(slot: int): string { let s: string = ""; inline_cpp! { s = engine_entity_ui_widget_text(slot, 8); } return s; }
+/* fill one slot (count 0 or item "" empties it) */
+fn slot_set(slot: int, item: string, picture: string, count: int) { inline_cpp! { engine_ui_slot_set(slot, item.c_str(), picture.c_str(), "", count); } }
+fn slot_set_name(slot: int, name: string) { inline_cpp! { engine_entity_set_ui_widget_text(slot, 8, name.c_str()); } }
+fn slot_clear(slot: int) { inline_cpp! { engine_ui_slot_set(slot, "", "", "", 0); } }
+/* where: a slot, or a panel holding slots. give returns how many did not fit,
+   take how many it took, total how many there are. */
+fn slot_give(where: int, item: string, picture: string, count: int): int { let r: int = 0; inline_cpp! { r = engine_ui_slot_give(where, item.c_str(), picture.c_str(), "", count); } return r; }
+fn slot_give_named(where: int, item: string, picture: string, name: string, count: int): int { let r: int = 0; inline_cpp! { r = engine_ui_slot_give(where, item.c_str(), picture.c_str(), name.c_str(), count); } return r; }
+fn slot_take(where: int, item: string, count: int): int { let r: int = 0; inline_cpp! { r = engine_ui_slot_take(where, item.c_str(), count); } return r; }
+fn slot_total(where: int, item: string): int { let r: int = 0; inline_cpp! { r = engine_ui_slot_total(where, item.c_str()); } return r; }
+/* move or stack what one slot holds onto another (swaps when different) */
+fn slot_move(from: int, to: int): int { let r: int = 0; inline_cpp! { r = engine_ui_slot_move(from, to); } return r; }
+
+/* ---- radial menus ---- */
+/* open one from a script: a click picks, Escape or a right click closes */
+fn radial_open(slot: int) { inline_cpp! { engine_ui_radial_open(slot, 1); } }
+fn radial_close() { inline_cpp! { engine_ui_radial_close(); } }
+fn radial_is_open(slot: int): int { let r: int = 0; inline_cpp! { r = engine_ui_radial_open_slot() == slot ? 1 : 0; } return r; }
+/* the last option picked (0 = first) */
+fn radial_choice(slot: int): int { return ent_ui_value(slot); }
+fn radial_choice_text(slot: int): string { return ui_selected_text(slot); }
+/* 1 once after each pick, then 0 until the next one */
+fn radial_picked(slot: int): int { let r: int = 0; inline_cpp! { r = engine_ui_radial_take_pick(slot); } return r; }
+fn eng_fill_ring_a(cx: int, cy: int, r0: int, r1: int, a0: float, a1: float, r: int, g: int, b: int, a: int) { inline_cpp! { engine_fill_ring_a(cx, cy, r0, r1, a0, a1, r, g, b, a); } }
+fn eng_ui_slot_move(a: int, b: int): int { let r: int = 0; inline_cpp! { r = engine_ui_slot_move_by_player(a, b); } return r; }
+fn eng_ui_radial_open(slot: int, mode: int) { inline_cpp! { engine_ui_radial_open(slot, mode); } }
+fn eng_ui_radial_open_slot(): int { let r: int = 0; inline_cpp! { r = engine_ui_radial_open_slot(); } return r; }
+fn eng_ui_radial_mode(): int { let r: int = 0; inline_cpp! { r = engine_ui_radial_mode(); } return r; }
+fn eng_ui_radial_pick(slot: int, i: int) { inline_cpp! { engine_ui_radial_pick(slot, i); } }
+/* 1 once after a player moved items into or out of the slot */
+fn slot_changed(slot: int): int { let r: int = 0; inline_cpp! { r = engine_ui_radial_take_pick(slot); } return r; }
+/* angle of (dx, dy) in degrees: 0 up, clockwise, 0..360 */
+fn ui_angle_deg(dx: float, dy: float): float { let r: float = 0.0; inline_cpp! { r = (float)(atan2((double)dx, (double)-dy) * 57.29577951); if (r < 0) r += 360.f; } return r; }
+fn ui_len_xy(dx: float, dy: float): float { let r: float = 0.0; inline_cpp! { r = (float)sqrt((double)dx * dx + (double)dy * dy); } return r; }
+fn ui_sin_deg(d: float): float { let r: float = 0.0; inline_cpp! { r = (float)sin((double)d * 0.01745329252); } return r; }
+fn ui_cos_deg(d: float): float { let r: float = 0.0; inline_cpp! { r = (float)cos((double)d * 0.01745329252); } return r; }
 /* resolved: 0 fill, 1 text color, 2 radius, 3 border, 4 border color, 5 track, 6 gradient dir,
    7 gradient color, 8 outline, 9 outline color, 10 effect, 11 effect color, 12 effect size,
    13 box glow, 14 glow color, 15 theme index */
