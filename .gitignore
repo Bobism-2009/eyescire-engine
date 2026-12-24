@@ -43,3 +43,6 @@ filament_check.ppm
 /notes/
 *.notes.txt
 /comparisons/
+
+# Website, kept locally
+/website/
