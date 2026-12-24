@@ -1701,7 +1701,7 @@ let welcome_action: string = "recent";  /* recent | new | open | about */
 let welcome_recent_scroll: int = 0;
 let welcome_search: string = "";
 
-let EYESCIRE_VERSION: string = "0.8.2";
+let EYESCIRE_VERSION: string = "0.9.0";
 
 fn welcome_bg() {
     draw_fill_rect(rect(0, 0, WIN_W, WIN_H), col_ui_bg());
@@ -2722,6 +2722,20 @@ fn open_script_in_editor(i: int) {
         bp_ui_reset();
     }
     let path: string = proj_script_path(i);
+    if (te_dirty() == 1 && te_path().len() > 0) {
+        /* keep unsaved work: stay on it, or save it before opening another */
+        if (paths_same(te_path(), path) == 1) {
+            viewport_show("script");
+            sel_clear();
+            edit_target = "";
+            return;
+        }
+        if (te_save() == 0) {
+            eng_log("[script] could not save " + te_path() + ", so it stays open");
+            return;
+        }
+        eng_log("[script] saved " + te_path());
+    }
     te_load(path);
     viewport_show("script");
     sel_clear();
@@ -11902,7 +11916,7 @@ fn draw_script_line(x_start: int, y: int, line: string, max_w: int) {
             let tok: string = line.substring(i, j - i);
             let tc: Color = token_color(tok);
             eng_text(xx, y, tok, tc.r, tc.g, tc.b);
-            xx = xx + eng_text_width(tok);
+            xx = xx + te_text_width(tok);
             i = j;
         } else if (ch == "\"") {
             let j: int = i + 1;
@@ -11910,102 +11924,263 @@ fn draw_script_line(x_start: int, y: int, line: string, max_w: int) {
             if (j < n) j = j + 1;
             let tok: string = line.substring(i, j - i);
             eng_text(xx, y, tok, 230, 180, 110);
-            xx = xx + eng_text_width(tok);
+            xx = xx + te_text_width(tok);
             i = j;
         } else {
             eng_text(xx, y, ch, 200, 210, 230);
-            xx = xx + eng_text_width(ch);
+            xx = xx + te_text_width(ch);
             i = i + 1;
         }
         if (xx > x_start + max_w) return;
     }
 }
 
-fn script_editor_input() {
-    if (bp_is_open() == 1) { bp_editor_input(); return; }
-    let r: Rect = viewport_rect();
-    let body_y: int = r.y + 36;
-    let body_h: int = r.h - 36;
-    let visible: int = body_h / SCRIPT_LINE_H;
+/* ----- text editing shared by the script view and the Extension Developer -----
+   r is the whole editor; the text starts TEXT_TOP below its top, after the
+   strip with the file name and buttons. */
+let TEXT_TOP: int = 30;
+let text_drag: int = 0;            /* 1 while the mouse is selecting */
+let text_click_n: int = 0;         /* 1 single, 2 double, 3 triple click */
+let text_click_ms: float = 0.0;
+let text_click_x: int = 0;
+let text_click_y: int = 0;
 
-    let cursor_before_line: int = te_cursor_line();
-    let cursor_before_col: int  = te_cursor_col();
+fn text_shortcut(): int {
+    /* AltGr counts as Ctrl+Alt and types characters on many keyboards */
+    if (ctrl_held() && alt_held() == false) return 1;
+    return 0;
+}
 
-    if (edit_target.len() == 0) {
-        let c: int = typed_pop();
-        while (c != 0) {
-            if (c == 8) te_backspace();
-            else if (c == 13) te_newline();
-            else if (c == 9) te_insert_text("    ");
-            else if (c >= 32 && c < 127) te_insert_char(c);
-            c = typed_pop();
-        }
-        if (key_pressed(VK_LEFT))  te_move_cursor(0, -1);
-        if (key_pressed(VK_RIGHT)) te_move_cursor(0, 1);
-        if (key_pressed(VK_UP))    te_move_cursor(-1, 0);
-        if (key_pressed(VK_DOWN))  te_move_cursor(1, 0);
-        if (key_pressed(VK_HOME))  te_home();
-        if (key_pressed(VK_END))   te_end();
-        if (key_pressed(VK_PAGEUP))   te_page(-visible + 1);
-        if (key_pressed(VK_PAGEDOWN)) te_page(visible - 1);
-        if (key_pressed(VK_DELETE) && ctrl_held() == false) te_delete();
+/* Shift keeps the selection while the cursor moves; without it the
+   selection goes away. */
+fn text_before_move() {
+    if (shift_held()) te_sel_extend(1);
+    else              te_sel_extend(0);
+}
+
+fn text_move_side(dir: int) {
+    if (ctrl_held()) { text_before_move(); te_word(dir); return; }
+    if (shift_held() == false && te_sel_collapse(dir) == 1) return;
+    text_before_move();
+    te_move_cursor(0, dir);
+}
+
+fn text_cut() {
+    if (te_has_sel() == 1 && te_cut() == 0) eng_log("[script] could not reach the clipboard, nothing was cut");
+}
+fn text_copy() {
+    if (te_has_sel() == 1 && te_copy() == 0) eng_log("[script] could not reach the clipboard, nothing was copied");
+}
+
+/* 1 when Undo, Cut and so on in the menu and toolbar mean the open script. */
+fn text_is_target(): int {
+    if (viewport_mode == "script" && bp_is_open() == 0 && te_path().len() > 0) return 1;
+    return 0;
+}
+fn edit_undo() {
+    if (text_is_target() == 1) { te_undo(); text_show_cursor(); }
+    else undo();
+}
+fn edit_redo() {
+    if (text_is_target() == 1) { te_redo(); text_show_cursor(); }
+    else redo();
+}
+
+fn text_visible(r: Rect): int { return (r.h - TEXT_TOP) / SCRIPT_LINE_H; }
+
+fn text_scroll_to_cursor(visible: int) {
+    let cl: int = te_cursor_line();
+    let sy: int = te_scroll_y();
+    if (cl < sy) te_set_scroll_y(cl);
+    if (cl >= sy + visible) te_set_scroll_y(cl - visible + 1);
+    cursor_blink_ms = 0.0;
+}
+fn text_show_cursor() { text_scroll_to_cursor(text_visible(viewport_rect())); }
+
+fn text_editor_keys(visible: int) {
+    let c: int = typed_pop();
+    while (c != 0) {
+        if (c == 8) te_backspace();
+        else if (c == 13) te_newline();
+        else if (c == 9) te_insert_text("    ");
+        else if (c >= 32 && c < 127) te_insert_char(c);
+        c = typed_pop();
     }
-
-    if (ctrl_held() && key_pressed(VK_S)) {
-        let ok: int = te_save();
-        if (ok == 1) eng_log("[script] saved " + te_path());
-        else         eng_log("[script] save failed");
+    if (key_pressed(VK_LEFT))  text_move_side(-1);
+    if (key_pressed(VK_RIGHT)) text_move_side(1);
+    if (key_pressed(VK_UP))    { text_before_move(); te_move_cursor(-1, 0); }
+    if (key_pressed(VK_DOWN))  { text_before_move(); te_move_cursor(1, 0); }
+    if (key_pressed(VK_HOME)) {
+        text_before_move();
+        if (ctrl_held()) te_set_cursor(0, 0);
+        else             te_home();
     }
+    if (key_pressed(VK_END)) {
+        text_before_move();
+        if (ctrl_held()) te_set_cursor(te_line_count() - 1, 0);
+        te_end();
+    }
+    if (key_pressed(VK_PAGEUP))   { text_before_move(); te_page(-visible + 1); }
+    if (key_pressed(VK_PAGEDOWN)) { text_before_move(); te_page(visible - 1); }
+    if (key_pressed(VK_DELETE) && ctrl_held() == false) te_delete();
+    if (text_shortcut() == 1) {
+        if (key_pressed(VK_Z) && shift_held()) te_redo();
+        else if (key_pressed(VK_Z))            te_undo();
+        if (key_pressed(VK_Y)) te_redo();
+        if (key_pressed(VK_A)) te_select_all();
+        if (key_pressed(VK_C)) text_copy();
+        if (key_pressed(VK_X)) text_cut();
+        if (key_pressed(VK_V)) te_paste();
+    }
+}
 
-    /* mouse click positions cursor (measured in the font the editor draws with) */
-    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), r) && mouse_pressed(MOUSE_LEFT)) {
+/* Click puts the cursor, Shift+click and dragging select, double-click takes
+   a word and triple-click a line. */
+fn text_editor_mouse(r: Rect) {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let top: int = r.y + TEXT_TOP;
+    let press: int = 0;
+    if (point_in_rect(mx, my, r) && mouse_pressed(MOUSE_LEFT)) {
         edit_target = "";
-        let mx: int = eng_mouse_x();
-        let my: int = eng_mouse_y();
-        th_font_mono(13);
-        if (my > r.y + 30 && my < r.y + r.h - 22) {
-            let line_idx: int = (my - body_y) / SCRIPT_LINE_H + te_scroll_y();
-            if (line_idx < 0) line_idx = 0;
-            if (line_idx >= te_line_count()) line_idx = te_line_count() - 1;
-            let line_text: string = te_line(line_idx);
-            let cur_x: int = r.x + SCRIPT_GUTTER;
-            let n: int = line_text.len();
-            let i: int = 0;
-            while (i < n) {
-                let ch: string = line_text.substring(i, 1);
-                let cw: int = eng_text_width(ch);
-                if (mx < cur_x + cw / 2) break;
-                cur_x = cur_x + cw;
-                i = i + 1;
-            }
-            te_set_cursor(line_idx, i);
+        if (my >= top) press = 1;
+    }
+    if (mouse_down(MOUSE_LEFT) == false && press == 0) text_drag = 0;
+    if (press == 0 && text_drag == 0) return;
+
+    /* rounds down above the text too, so dragging up there scrolls */
+    let row: int = 0;
+    if (my >= top) row = (my - top) / SCRIPT_LINE_H;
+    else           row = 0 - 1 - (top - my) / SCRIPT_LINE_H;
+    let line: int = row + te_scroll_y();
+    if (line < 0) line = 0;
+    if (line >= te_line_count()) line = te_line_count() - 1;
+    th_font_mono(13);
+    let col: int = te_col_at(line, mx - r.x - SCRIPT_GUTTER);
+    th_font(14);
+
+    if (press == 1) {
+        let now: float = eng_now_ms();
+        let near: int = 0;
+        if (point_in_rect(mx, my, rect(text_click_x - 4, text_click_y - 4, 9, 9))) near = 1;
+        if (near == 1 && now - text_click_ms < 450.0 && text_click_n < 3) text_click_n = text_click_n + 1;
+        else text_click_n = 1;
+        text_click_ms = now;
+        text_click_x = mx;
+        text_click_y = my;
+        text_drag = 0;
+        if (text_click_n == 2) te_select_word(line, col);
+        else if (text_click_n == 3) te_select_line(line);
+        else {
+            text_before_move();
+            te_set_cursor(line, col);
+            text_drag = 1;
         }
-        th_font(14);
+        return;
     }
+    if (line == te_cursor_line() && col == te_cursor_col()) return;
+    te_sel_extend(1);
+    te_set_cursor(line, col);
+}
 
-    /* auto-scroll only when the cursor moved this frame */
-    let cursor_moved: int = 0;
-    if (te_cursor_line() != cursor_before_line) cursor_moved = 1;
-    if (te_cursor_col()  != cursor_before_col)  cursor_moved = 1;
-    if (cursor_moved == 1) {
-        let cl: int = te_cursor_line();
-        let sy: int = te_scroll_y();
-        if (cl < sy) te_set_scroll_y(cl);
-        if (cl >= sy + visible) te_set_scroll_y(cl - visible + 1);
-    }
+fn text_editor_input(r: Rect) {
+    let visible: int = text_visible(r);
+    let was_line: int = te_cursor_line();
+    let was_col: int = te_cursor_col();
 
-    /* mouse wheel scrolls (run AFTER cursor-follow so it is not clobbered) */
+    if (edit_target.len() == 0) text_editor_keys(visible);
+    text_editor_mouse(r);
+
+    /* follow the cursor only when it moved this frame */
+    if (te_cursor_line() != was_line || te_cursor_col() != was_col) text_scroll_to_cursor(visible);
+
+    /* the wheel comes after that so it is not undone */
     if (point_in_rect(eng_mouse_x(), eng_mouse_y(), r)) {
         let w: int = eng_mouse_wheel();
         if (w != 0) {
-            let total: int = te_line_count();
-            let max_sy: int = total - visible;
+            let max_sy: int = te_line_count() - visible;
             if (max_sy < 0) max_sy = 0;
             let new_sy: int = te_scroll_y() - w * 3;
             if (new_sy < 0) new_sy = 0;
             if (new_sy > max_sy) new_sy = max_sy;
             te_set_scroll_y(new_sy);
         }
+    }
+}
+
+fn text_editor_draw(r: Rect) {
+    if (te_line_count() == 0) return;
+
+    let body_y: int = r.y + TEXT_TOP;
+    let body_h: int = r.h - TEXT_TOP;
+    eng_set_clip(r.x, body_y, r.w, body_h);
+
+    th_font_mono(13);
+    let visible: int = body_h / SCRIPT_LINE_H;
+    let total: int = te_line_count();
+    let sy: int = te_scroll_y();
+    if (sy + visible > total) sy = total - visible;
+    if (sy < 0) sy = 0;
+    if (sy != te_scroll_y()) te_set_scroll_y(sy);
+
+    /* gutter background */
+    eng_fill_rect(r.x, body_y, SCRIPT_GUTTER - 4, body_h, 24, 25, 29);
+    draw_fill_rect(rect(r.x + SCRIPT_GUTTER - 4, body_y, 1, body_h), col_border_soft());
+
+    let cl: int = te_cursor_line();
+    let cc: int = te_cursor_col();
+    if (cl >= sy && cl < sy + visible) {
+        let hy: int = body_y + (cl - sy) * SCRIPT_LINE_H;
+        eng_fill_rect(r.x + SCRIPT_GUTTER - 4, hy, r.w - SCRIPT_GUTTER + 4, SCRIPT_LINE_H, 37, 39, 46);
+    }
+
+    let i: int = sy;
+    let yy: int = body_y + 2;
+    while (i < total && i - sy < visible) {
+        let line_text: string = te_line(i);
+        let a: int = te_sel_span(i, 0);
+        if (a >= 0) {
+            let b: int = te_sel_span(i, 1);
+            let n: int = line_text.len();
+            let more: int = 0;
+            if (b > n) { b = n; more = 7; }   /* the line break is selected too */
+            let ax: int = te_text_width(line_text.substring(0, a));
+            let bx: int = te_text_width(line_text.substring(0, b)) + more;
+            if (bx > ax) eng_fill_rect(r.x + SCRIPT_GUTTER + ax, yy - 2, bx - ax, SCRIPT_LINE_H, 52, 78, 128);
+        }
+        let lnum: string = "" + (i + 1);
+        let lw: int = eng_text_width(lnum);
+        let lnum_color_r: int = 90;
+        let lnum_color_g: int = 100;
+        let lnum_color_b: int = 120;
+        if (i == cl) { lnum_color_r = 200; lnum_color_g = 210; lnum_color_b = 230; }
+        eng_text(r.x + SCRIPT_GUTTER - 12 - lw, yy, lnum, lnum_color_r, lnum_color_g, lnum_color_b);
+        draw_script_line(r.x + SCRIPT_GUTTER, yy, line_text, r.w - SCRIPT_GUTTER - 8);
+        i = i + 1;
+        yy = yy + SCRIPT_LINE_H;
+    }
+
+    /* cursor */
+    if (cl >= sy && cl < sy + visible) {
+        let cx: int = r.x + SCRIPT_GUTTER + te_text_width(te_line(cl).substring(0, cc));
+        let cy: int = body_y + 2 + (cl - sy) * SCRIPT_LINE_H;
+        cursor_blink_ms = cursor_blink_ms + frame_dt_ms();
+        let phase: int = cursor_blink_ms;
+        phase = phase % 1000;
+        if (phase < 600) eng_fill_rect(cx, cy - 1, 2, SCRIPT_LINE_H, 220, 230, 250);
+    }
+
+    eng_clear_clip();
+    th_font(14);
+}
+
+fn script_editor_input() {
+    if (bp_is_open() == 1) { bp_editor_input(); return; }
+    text_editor_input(viewport_rect());
+    if (ctrl_held() && key_pressed(VK_S)) {
+        let ok: int = te_save();
+        if (ok == 1) eng_log("[script] saved " + te_path());
+        else         eng_log("[script] save failed");
     }
 }
 
@@ -12036,66 +12211,7 @@ fn script_editor_draw() {
     }
     if (ui_pill(rect(bx + 86, r.y + 3, 96, strip.h - 6), "Build", 1) == 1) compile_begin("idle");
 
-    if (te_line_count() == 0) return;
-
-    let body_y: int = r.y + 30;
-    let body_h: int = r.h - 30;
-    eng_set_clip(r.x, body_y, r.w, body_h);
-
-    th_font_mono(13);
-    let visible: int = body_h / SCRIPT_LINE_H;
-    let total: int = te_line_count();
-    let sy: int = te_scroll_y();
-    if (sy + visible > total) sy = total - visible;
-    if (sy < 0) sy = 0;
-    if (sy != te_scroll_y()) te_set_scroll_y(sy);
-
-    /* gutter background */
-    eng_fill_rect(r.x, body_y, SCRIPT_GUTTER - 4, body_h, 24, 25, 29);
-    draw_fill_rect(rect(r.x + SCRIPT_GUTTER - 4, body_y, 1, body_h), col_border_soft());
-
-    /* highlight current line */
-    let cl_hl: int = te_cursor_line();
-    if (cl_hl >= sy && cl_hl < sy + visible) {
-        let hy: int = body_y + 2 + (cl_hl - sy) * SCRIPT_LINE_H;
-        eng_fill_rect(r.x + SCRIPT_GUTTER - 4, hy - 2, r.w - SCRIPT_GUTTER + 4, SCRIPT_LINE_H, 37, 39, 46);
-    }
-
-    let i: int = sy;
-    let yy: int = body_y + 2;
-    while (i < total && i - sy < visible) {
-        let lnum: string = "" + (i + 1);
-        let lw: int = eng_text_width(lnum);
-        let lnum_color_r: int = 90;
-        let lnum_color_g: int = 100;
-        let lnum_color_b: int = 120;
-        if (i == te_cursor_line()) { lnum_color_r = 200; lnum_color_g = 210; lnum_color_b = 230; }
-        eng_text(r.x + SCRIPT_GUTTER - 12 - lw, yy, lnum, lnum_color_r, lnum_color_g, lnum_color_b);
-        let line_text: string = te_line(i);
-        draw_script_line(r.x + SCRIPT_GUTTER, yy, line_text, r.w - SCRIPT_GUTTER - 8);
-        i = i + 1;
-        yy = yy + SCRIPT_LINE_H;
-    }
-
-    /* cursor */
-    let cl: int = te_cursor_line();
-    let cc: int = te_cursor_col();
-    if (cl >= sy && cl < sy + visible) {
-        let line_text: string = te_line(cl);
-        let prefix: string = "";
-        if (cc <= line_text.len()) prefix = line_text.substring(0, cc);
-        let cx: int = r.x + SCRIPT_GUTTER + eng_text_width(prefix);
-        let cy: int = body_y + 2 + (cl - sy) * SCRIPT_LINE_H;
-        cursor_blink_ms = cursor_blink_ms + frame_dt_ms();
-        let phase: int = cursor_blink_ms;
-        phase = phase % 1000;
-        if (phase < 600) {
-            eng_fill_rect(cx, cy - 1, 2, SCRIPT_LINE_H, 220, 230, 250);
-        }
-    }
-
-    eng_clear_clip();
-    th_font(14);
+    text_editor_draw(r);
 }
 
 // =============================================================================
@@ -18385,7 +18501,27 @@ fn menu_dropdown_file(rx: int, ry: int) {
     if (menu_item(rx + 2, yy, dw - 4, "Quit",            "")          == 1) { menu_open = ""; want_quit = 1; }
 }
 
+fn menu_dropdown_edit_text(rx: int, ry: int) {
+    let dw: int = 200;
+    let dh: int = 8 + 22 * 6 + 8;              /* 6 items, 1 separator */
+    chrome_popup(rect(rx, ry, dw, dh));
+    let yy: int = ry + 4;
+    if (menu_item(rx + 2, yy, dw - 4, "Undo", "Ctrl+Z") == 1) { menu_open = ""; edit_undo(); }
+    yy = yy + 22;
+    if (menu_item(rx + 2, yy, dw - 4, "Redo", "Ctrl+Y") == 1) { menu_open = ""; edit_redo(); }
+    yy = yy + 22;
+    menu_separator(rx, yy + 4, dw); yy = yy + 8;
+    if (menu_item(rx + 2, yy, dw - 4, "Cut", "Ctrl+X") == 1) { menu_open = ""; text_cut(); text_show_cursor(); }
+    yy = yy + 22;
+    if (menu_item(rx + 2, yy, dw - 4, "Copy", "Ctrl+C") == 1) { menu_open = ""; text_copy(); }
+    yy = yy + 22;
+    if (menu_item(rx + 2, yy, dw - 4, "Paste", "Ctrl+V") == 1) { menu_open = ""; te_paste(); text_show_cursor(); }
+    yy = yy + 22;
+    if (menu_item(rx + 2, yy, dw - 4, "Select All", "Ctrl+A") == 1) { menu_open = ""; te_select_all(); }
+}
+
 fn menu_dropdown_edit(rx: int, ry: int) {
+    if (text_is_target() == 1) { menu_dropdown_edit_text(rx, ry); return; }
     let dw: int = 200;
     let dh: int = 8 + 22 * 4 + 8;              /* 4 items, 1 separator */
     chrome_popup(rect(rx, ry, dw, dh));
@@ -21622,84 +21758,9 @@ fn extdev_save_and_rebuild() {
 }
 
 fn extdev_editor_input(r: Rect) {
-    let strip_h: int = 28;
-    let body_y: int = r.y + strip_h;
-    let body_h: int = r.h - strip_h;
-    if (body_h < 40) return;
-    let visible: int = body_h / SCRIPT_LINE_H;
-
-    let cursor_before_line: int = te_cursor_line();
-    let cursor_before_col: int = te_cursor_col();
-
-    if (edit_target.len() == 0) {
-        let c: int = typed_pop();
-        while (c != 0) {
-            if (c == 8) te_backspace();
-            else if (c == 13) te_newline();
-            else if (c == 9) te_insert_text("    ");
-            else if (c >= 32 && c < 127) te_insert_char(c);
-            c = typed_pop();
-        }
-        if (key_pressed(VK_LEFT))  te_move_cursor(0, -1);
-        if (key_pressed(VK_RIGHT)) te_move_cursor(0, 1);
-        if (key_pressed(VK_UP))    te_move_cursor(-1, 0);
-        if (key_pressed(VK_DOWN))  te_move_cursor(1, 0);
-        if (key_pressed(VK_HOME))  te_home();
-        if (key_pressed(VK_END))   te_end();
-        if (key_pressed(VK_PAGEUP))   te_page(-visible + 1);
-        if (key_pressed(VK_PAGEDOWN)) te_page(visible - 1);
-        if (key_pressed(VK_DELETE) && ctrl_held() == false) te_delete();
-    }
-
+    if (r.h < 68) return;
+    text_editor_input(r);
     if (ctrl_held() && key_pressed(VK_S)) extdev_save_and_rebuild();
-
-    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), r) && mouse_pressed(MOUSE_LEFT)) {
-        edit_target = "";
-        let mx: int = eng_mouse_x();
-        let my: int = eng_mouse_y();
-        th_font_mono(13);
-        if (my > r.y + strip_h && my < r.y + r.h) {
-            let line_idx: int = (my - body_y) / SCRIPT_LINE_H + te_scroll_y();
-            if (line_idx < 0) line_idx = 0;
-            if (line_idx >= te_line_count()) line_idx = te_line_count() - 1;
-            let line_text: string = te_line(line_idx);
-            let cur_x: int = r.x + SCRIPT_GUTTER;
-            let n: int = line_text.len();
-            let i: int = 0;
-            while (i < n) {
-                let ch: string = line_text.substring(i, 1);
-                let cw: int = eng_text_width(ch);
-                if (mx < cur_x + cw / 2) break;
-                cur_x = cur_x + cw;
-                i = i + 1;
-            }
-            te_set_cursor(line_idx, i);
-        }
-        th_font(14);
-    }
-
-    let cursor_moved: int = 0;
-    if (te_cursor_line() != cursor_before_line) cursor_moved = 1;
-    if (te_cursor_col() != cursor_before_col) cursor_moved = 1;
-    if (cursor_moved == 1) {
-        let cl: int = te_cursor_line();
-        let sy: int = te_scroll_y();
-        if (cl < sy) te_set_scroll_y(cl);
-        if (cl >= sy + visible) te_set_scroll_y(cl - visible + 1);
-    }
-
-    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), r)) {
-        let w: int = eng_mouse_wheel();
-        if (w != 0) {
-            let total: int = te_line_count();
-            let new_sy: int = te_scroll_y() - w * 3;
-            if (new_sy < 0) new_sy = 0;
-            let max_sy: int = total - visible;
-            if (max_sy < 0) max_sy = 0;
-            if (new_sy > max_sy) new_sy = max_sy;
-            te_set_scroll_y(new_sy);
-        }
-    }
 }
 
 fn extdev_editor_draw(r: Rect) {
@@ -21727,63 +21788,7 @@ fn extdev_editor_draw(r: Rect) {
         if (idx >= 0) ext_rebuild_begin(idx);
     }
 
-    if (te_line_count() == 0) return;
-
-    let body_y: int = r.y + 30;
-    let body_h: int = r.h - 30;
-    eng_set_clip(r.x, body_y, r.w, body_h);
-
-    th_font_mono(13);
-    let visible: int = body_h / SCRIPT_LINE_H;
-    let total: int = te_line_count();
-    let sy: int = te_scroll_y();
-    if (sy + visible > total) sy = total - visible;
-    if (sy < 0) sy = 0;
-    if (sy != te_scroll_y()) te_set_scroll_y(sy);
-
-    eng_fill_rect(r.x, body_y, SCRIPT_GUTTER - 4, body_h, 24, 25, 29);
-    draw_fill_rect(rect(r.x + SCRIPT_GUTTER - 4, body_y, 1, body_h), col_border_soft());
-
-    let cl_hl: int = te_cursor_line();
-    if (cl_hl >= sy && cl_hl < sy + visible) {
-        let hy: int = body_y + 2 + (cl_hl - sy) * SCRIPT_LINE_H;
-        eng_fill_rect(r.x + SCRIPT_GUTTER - 4, hy - 2, r.w - SCRIPT_GUTTER + 4, SCRIPT_LINE_H, 37, 39, 46);
-    }
-
-    let i: int = sy;
-    let yy: int = body_y + 2;
-    while (i < total && i - sy < visible) {
-        let lnum: string = "" + (i + 1);
-        let lw: int = eng_text_width(lnum);
-        let lnum_color_r: int = 90;
-        let lnum_color_g: int = 100;
-        let lnum_color_b: int = 120;
-        if (i == te_cursor_line()) { lnum_color_r = 200; lnum_color_g = 210; lnum_color_b = 230; }
-        eng_text(r.x + SCRIPT_GUTTER - 12 - lw, yy, lnum, lnum_color_r, lnum_color_g, lnum_color_b);
-        let line_text: string = te_line(i);
-        draw_script_line(r.x + SCRIPT_GUTTER, yy, line_text, r.w - SCRIPT_GUTTER - 8);
-        i = i + 1;
-        yy = yy + SCRIPT_LINE_H;
-    }
-
-    let cl: int = te_cursor_line();
-    let cc: int = te_cursor_col();
-    if (cl >= sy && cl < sy + visible) {
-        let line_text: string = te_line(cl);
-        let prefix: string = "";
-        if (cc <= line_text.len()) prefix = line_text.substring(0, cc);
-        let cx: int = r.x + SCRIPT_GUTTER + eng_text_width(prefix);
-        let cy: int = body_y + 2 + (cl - sy) * SCRIPT_LINE_H;
-        cursor_blink_ms = cursor_blink_ms + frame_dt_ms();
-        let phase: int = cursor_blink_ms;
-        phase = phase % 1000;
-        if (phase < 600) {
-            eng_fill_rect(cx, cy - 1, 2, SCRIPT_LINE_H, 220, 230, 250);
-        }
-    }
-
-    eng_clear_clip();
-    th_font(14);
+    text_editor_draw(r);
 }
 
 fn extdev_nav_row(x: int, y: int, w: int, i: int) {
@@ -22698,8 +22703,8 @@ fn toolbar_input() {
 
     if (point_in_rect(mx, my, toolbar_save_rect()))  { save_active_scene(); return; }
     if (point_in_rect(mx, my, toolbar_build_rect())) { compile_begin("idle"); return; }
-    if (point_in_rect(mx, my, toolbar_redo_rect()))  { redo(); return; }
-    if (point_in_rect(mx, my, toolbar_undo_rect()))  { undo(); return; }
+    if (point_in_rect(mx, my, toolbar_redo_rect()))  { edit_redo(); return; }
+    if (point_in_rect(mx, my, toolbar_undo_rect()))  { edit_undo(); return; }
     if (point_in_rect(mx, my, toolbar_add_label_rect())) { add_ui_label_at_center(); return; }
     if (point_in_rect(mx, my, toolbar_add_rect())) {
         if (viewport_mode == "ui") add_ui_panel_at_center();

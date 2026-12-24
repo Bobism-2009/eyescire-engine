@@ -21,6 +21,7 @@
 #else
 #include "win32_compat_linux.h"
 #include <cerrno>
+#include <csignal>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -43,6 +44,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <deque>
+#include <iterator>
 #include <unordered_map>
 #include <unordered_set>
 #include <fstream>
@@ -6556,178 +6559,7 @@ extern "C" int engine_fps_move(int slot, float yaw_deg, float forward, float str
 /*  Text editor buffer                                          */
 /* ============================================================ */
 
-namespace {
-
-void te_clamp_cursor() {
-    if (g.teLines.empty()) g.teLines.push_back("");
-    if (g.teCursorLine < 0) g.teCursorLine = 0;
-    if (g.teCursorLine >= (int)g.teLines.size()) g.teCursorLine = (int)g.teLines.size() - 1;
-    int n = (int)g.teLines[g.teCursorLine].size();
-    if (g.teCursorCol < 0)  g.teCursorCol = 0;
-    if (g.teCursorCol > n)  g.teCursorCol = n;
-}
-
-} // namespace
-
-extern "C" int engine_te_load(const char* path) {
-    if (!path) return 0;
-    g.teLines.clear();
-    g.teCursorLine = 0;
-    g.teCursorCol  = 0;
-    g.teScrollY    = 0;
-    g.teDirty      = false;
-    g.tePath       = path;
-    std::ifstream f(path, std::ios::binary);
-    if (!f) {
-        g.teLines.push_back("");
-        return 0;
-    }
-    std::string line;
-    while (std::getline(f, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        g.teLines.push_back(line);
-    }
-    if (g.teLines.empty()) g.teLines.push_back("");
-    return 1;
-}
-
-extern "C" int engine_te_save() {
-    if (g.tePath.empty()) return 0;
-    std::ostringstream f;
-    for (size_t i = 0; i < g.teLines.size(); ++i) {
-        f << g.teLines[i];
-        if (i + 1 < g.teLines.size()) f << "\n";
-    }
-    if (!write_file_safe(g.tePath, f.str())) return 0;
-    g.teDirty = false;
-    return 1;
-}
-
-extern "C" int engine_te_save_as(const char* path) {
-    if (!path) return 0;
-    g.tePath = path;
-    return engine_te_save();
-}
-
-extern "C" void engine_te_clear() {
-    g.teLines.clear();
-    g.teLines.push_back("");
-    g.teCursorLine = 0;
-    g.teCursorCol  = 0;
-    g.teScrollY    = 0;
-    g.teDirty      = false;
-    g.tePath.clear();
-}
-
-extern "C" const char* engine_te_path() { return g.tePath.c_str(); }
-extern "C" int         engine_te_dirty() { return g.teDirty ? 1 : 0; }
-extern "C" int         engine_te_line_count() { return (int)g.teLines.size(); }
-extern "C" const char* engine_te_line(int i) {
-    if (i < 0 || i >= (int)g.teLines.size()) return "";
-    return g.teLines[i].c_str();
-}
-extern "C" int  engine_te_cursor_line() { return g.teCursorLine; }
-extern "C" int  engine_te_cursor_col()  { return g.teCursorCol; }
-extern "C" void engine_te_set_cursor(int line, int col) {
-    g.teCursorLine = line;
-    g.teCursorCol  = col;
-    te_clamp_cursor();
-}
-extern "C" void engine_te_move_cursor(int dl, int dc) {
-    g.teCursorLine += dl;
-    g.teCursorCol  += dc;
-    if (g.teCursorLine < 0) g.teCursorLine = 0;
-    if (g.teCursorLine >= (int)g.teLines.size()) g.teCursorLine = (int)g.teLines.size() - 1;
-    /* allow jumping across lines on horizontal motion */
-    if (g.teCursorCol < 0) {
-        if (g.teCursorLine > 0) {
-            g.teCursorLine--;
-            g.teCursorCol = (int)g.teLines[g.teCursorLine].size();
-        } else {
-            g.teCursorCol = 0;
-        }
-    } else if (g.teCursorCol > (int)g.teLines[g.teCursorLine].size()) {
-        if (g.teCursorLine + 1 < (int)g.teLines.size()) {
-            g.teCursorLine++;
-            g.teCursorCol = 0;
-        } else {
-            g.teCursorCol = (int)g.teLines[g.teCursorLine].size();
-        }
-    }
-}
-extern "C" void engine_te_home() { te_clamp_cursor(); g.teCursorCol = 0; }
-extern "C" void engine_te_end()  {
-    te_clamp_cursor();
-    g.teCursorCol = (int)g.teLines[g.teCursorLine].size();
-}
-extern "C" void engine_te_page(int dir) {
-    g.teCursorLine += dir;
-    if (g.teCursorLine < 0) g.teCursorLine = 0;
-    if (g.teCursorLine >= (int)g.teLines.size()) g.teCursorLine = (int)g.teLines.size() - 1;
-    te_clamp_cursor();
-}
-
-extern "C" void engine_te_insert_char(int c) {
-    if (c == '\r' || c == '\n') { engine_te_newline(); return; }
-    if (c < 0) return;
-    te_clamp_cursor();
-    char ch = (char)c;
-    g.teLines[g.teCursorLine].insert(g.teCursorCol, 1, ch);
-    g.teCursorCol += 1;
-    g.teDirty = true;
-}
-extern "C" void engine_te_insert_text(const char* s) {
-    if (!s) return;
-    while (*s) { engine_te_insert_char((unsigned char)*s++); }
-}
-extern "C" void engine_te_newline() {
-    te_clamp_cursor();
-    std::string& cur = g.teLines[g.teCursorLine];
-    std::string tail = cur.substr(g.teCursorCol);
-    cur.erase(g.teCursorCol);
-    /* auto indent: copy leading spaces of current line into the new line */
-    std::string indent;
-    for (char ch : cur) {
-        if (ch == ' ' || ch == '\t') indent.push_back(ch);
-        else break;
-    }
-    g.teLines.insert(g.teLines.begin() + g.teCursorLine + 1, indent + tail);
-    g.teCursorLine += 1;
-    g.teCursorCol = (int)indent.size();
-    g.teDirty = true;
-}
-extern "C" void engine_te_backspace() {
-    te_clamp_cursor();
-    if (g.teCursorCol > 0) {
-        g.teLines[g.teCursorLine].erase(g.teCursorCol - 1, 1);
-        g.teCursorCol -= 1;
-        g.teDirty = true;
-    } else if (g.teCursorLine > 0) {
-        std::string cur = g.teLines[g.teCursorLine];
-        g.teLines.erase(g.teLines.begin() + g.teCursorLine);
-        g.teCursorLine -= 1;
-        g.teCursorCol = (int)g.teLines[g.teCursorLine].size();
-        g.teLines[g.teCursorLine] += cur;
-        g.teDirty = true;
-    }
-}
-extern "C" void engine_te_delete() {
-    te_clamp_cursor();
-    int n = (int)g.teLines[g.teCursorLine].size();
-    if (g.teCursorCol < n) {
-        g.teLines[g.teCursorLine].erase(g.teCursorCol, 1);
-        g.teDirty = true;
-    } else if (g.teCursorLine + 1 < (int)g.teLines.size()) {
-        g.teLines[g.teCursorLine] += g.teLines[g.teCursorLine + 1];
-        g.teLines.erase(g.teLines.begin() + g.teCursorLine + 1);
-        g.teDirty = true;
-    }
-}
-extern "C" int  engine_te_scroll_y() { return g.teScrollY; }
-extern "C" void engine_te_set_scroll_y(int v) {
-    if (v < 0) v = 0;
-    g.teScrollY = v;
-}
+#include "text_edit.inl"
 
 /* ============================================================ */
 /*  Selection                                                   */

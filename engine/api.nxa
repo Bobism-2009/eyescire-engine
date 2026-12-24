@@ -859,6 +859,23 @@ extern "C" void        engine_te_insert_text(const char*);
 extern "C" void        engine_te_newline();
 extern "C" void        engine_te_backspace();
 extern "C" void        engine_te_delete();
+extern "C" void        engine_te_word(int);
+extern "C" void        engine_te_sel_extend(int);
+extern "C" void        engine_te_select_all();
+extern "C" void        engine_te_select_word(int, int);
+extern "C" void        engine_te_select_line(int);
+extern "C" int         engine_te_has_sel();
+extern "C" int         engine_te_sel_collapse(int);
+extern "C" int         engine_te_sel_span(int, int);
+extern "C" int         engine_te_copy();
+extern "C" int         engine_te_cut();
+extern "C" int         engine_te_paste();
+extern "C" int         engine_te_undo();
+extern "C" int         engine_te_redo();
+extern "C" int         engine_te_can_undo();
+extern "C" int         engine_te_can_redo();
+extern "C" int         engine_te_col_at(int, int);
+extern "C" int         engine_te_text_width(const char*);
 extern "C" int         engine_te_scroll_y();
 extern "C" void        engine_te_set_scroll_y(int);
 
@@ -3272,6 +3289,23 @@ fn te_insert_text(s: string) { inline_cpp! { engine_te_insert_text(s.c_str()); }
 fn te_newline() { inline_cpp! { engine_te_newline(); } }
 fn te_backspace() { inline_cpp! { engine_te_backspace(); } }
 fn te_delete() { inline_cpp! { engine_te_delete(); } }
+fn te_word(a: int) { inline_cpp! { engine_te_word(a); } }
+fn te_sel_extend(a: int) { inline_cpp! { engine_te_sel_extend(a); } }
+fn te_select_all() { inline_cpp! { engine_te_select_all(); } }
+fn te_select_word(a: int, b: int) { inline_cpp! { engine_te_select_word(a, b); } }
+fn te_select_line(a: int) { inline_cpp! { engine_te_select_line(a); } }
+fn te_has_sel(): int { let r: int = 0; inline_cpp! { r = engine_te_has_sel(); } return r; }
+fn te_sel_collapse(a: int): int { let r: int = 0; inline_cpp! { r = engine_te_sel_collapse(a); } return r; }
+fn te_sel_span(a: int, b: int): int { let r: int = 0; inline_cpp! { r = engine_te_sel_span(a, b); } return r; }
+fn te_copy(): int { let r: int = 0; inline_cpp! { r = engine_te_copy(); } return r; }
+fn te_cut(): int { let r: int = 0; inline_cpp! { r = engine_te_cut(); } return r; }
+fn te_paste(): int { let r: int = 0; inline_cpp! { r = engine_te_paste(); } return r; }
+fn te_undo(): int { let r: int = 0; inline_cpp! { r = engine_te_undo(); } return r; }
+fn te_redo(): int { let r: int = 0; inline_cpp! { r = engine_te_redo(); } return r; }
+fn te_can_undo(): int { let r: int = 0; inline_cpp! { r = engine_te_can_undo(); } return r; }
+fn te_can_redo(): int { let r: int = 0; inline_cpp! { r = engine_te_can_redo(); } return r; }
+fn te_col_at(a: int, b: int): int { let r: int = 0; inline_cpp! { r = engine_te_col_at(a, b); } return r; }
+fn te_text_width(s: string): int { let r: int = 0; inline_cpp! { r = engine_te_text_width(s.c_str()); } return r; }
 fn te_scroll_y(): int { let r: int = 0; inline_cpp! { r = engine_te_scroll_y(); } return r; }
 fn te_set_scroll_y(v: int) { inline_cpp! { engine_te_set_scroll_y(v); } }
 

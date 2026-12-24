@@ -5,7 +5,7 @@ in [Nexa](https://github.com/bobism-2009/Nexa-Lang) on top of a native C++
 engine. You build scenes in the editor, write game logic as Nexa scripts or
 visual blueprints, press Play, and export to Windows, Linux or the web.
 
-Current version: **0.8.2** (`installer/VERSION`).
+Current version: **0.9.0** (`installer/VERSION`).
 
 ## How it fits together
 
@@ -48,6 +48,7 @@ host/                       native engine (C++17)
   content_crypt.inl         export encryption (see "Content protection")
   nav.inl                   navigation: nav area baking, A* paths, agents
   mcp_bridge.inl            localhost JSON bridge for AI agents
+  text_edit.inl             script text buffer: selection, undo, clipboard
   sfx.inl, sky.inl, environ.inl, particles.inl
   engine_linux_2d.inl, platform_linux.h, win32_compat_linux.h,
   player_launcher_linux.cpp Linux (X11 + Cairo + GLX) port
@@ -229,6 +230,11 @@ Older versions still load.
   keeps the last good copy. A save that fails says why in the console.
 - **Project panel:** scenes, prefabs, assets, scripts and blueprints, with a
   built-in script editor.
+- **Script editor:** select by dragging, Shift+click, Shift+arrows,
+  double-click (word) or triple-click (line), then Ctrl+C / X / V. Ctrl+A
+  selects all, and Ctrl+Left / Right moves by word. Ctrl+Z and Ctrl+Y (or
+  Ctrl+Shift+Z) undo and redo a word, paste or line at a time. The Edit menu
+  and the toolbar arrows act on the script while one is open.
 - **Settings:** display, VSync, anti-aliasing, renderer, post-processing,
   reflections, UI scale, autosave, extensions.
 - **Loading and building in the background:** scripts build on worker

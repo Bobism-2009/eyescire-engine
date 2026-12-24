@@ -788,6 +788,26 @@ EYESCIRE_API void        engine_te_insert_text(const char* s);
 EYESCIRE_API void        engine_te_newline();
 EYESCIRE_API void        engine_te_backspace();
 EYESCIRE_API void        engine_te_delete();
+EYESCIRE_API void        engine_te_word(int dir);   /* cursor to the previous (-1) or next (1) word */
+/* Selection. sel_extend goes before a cursor move: 1 keeps or starts it, 0
+   drops it. sel_collapse leaves the cursor at its start (-1) or end (1).
+   sel_span: selected columns of a line, which 0 first, 1 past the last, -1 none. */
+EYESCIRE_API void        engine_te_sel_extend(int on);
+EYESCIRE_API int         engine_te_has_sel();
+EYESCIRE_API int         engine_te_sel_collapse(int dir);
+EYESCIRE_API int         engine_te_sel_span(int line, int which);
+EYESCIRE_API void        engine_te_select_all();
+EYESCIRE_API void        engine_te_select_word(int line, int col);
+EYESCIRE_API void        engine_te_select_line(int line);
+EYESCIRE_API int         engine_te_copy();
+EYESCIRE_API int         engine_te_cut();
+EYESCIRE_API int         engine_te_paste();
+EYESCIRE_API int         engine_te_undo();
+EYESCIRE_API int         engine_te_redo();
+EYESCIRE_API int         engine_te_can_undo();
+EYESCIRE_API int         engine_te_can_redo();
+EYESCIRE_API int         engine_te_text_width(const char* s);
+EYESCIRE_API int         engine_te_col_at(int line, int px);
 EYESCIRE_API int         engine_te_scroll_y();
 EYESCIRE_API void        engine_te_set_scroll_y(int v);
 
