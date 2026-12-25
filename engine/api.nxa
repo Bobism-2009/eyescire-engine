@@ -439,6 +439,10 @@ extern "C" void   engine_glass_repair(int);
 extern "C" int    engine_glass_broken(int);
 extern "C" int    engine_glass_damage(int);
 extern "C" int    engine_glass_shard_count();
+extern "C" int    engine_raycast(float, float, float, float, float, float, float);
+extern "C" int    engine_raycast_from_camera(float);
+extern "C" int    engine_ray_hit_object();
+extern "C" float  engine_ray_hit_value(int);
 extern "C" const char* engine_entity_sound(int);
 extern "C" void   engine_entity_set_sound(int, const char*);
 extern "C" int    engine_entity_sound_loop(int);
@@ -2978,6 +2982,43 @@ fn ent_set_velocity3(slot: int, vx: float, vy: float, vz: float) { inline_cpp! {
 fn ent_velocity_x(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_velocity_x(slot); } return r; }
 fn ent_velocity_y(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_velocity_y(slot); } return r; }
 fn ent_velocity_z(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_velocity_z(slot); } return r; }
+
+// ----- raycasts -------------------------------------------------------------
+
+/* Sends an invisible line from a point in a direction, and tells whether it
+   met an object within distance. Only while playing, and only objects with a
+   physics body can be hit (plus terrain, forest trunks and breakable glass).
+   The line passes through the object this script is on and what is attached
+   to it. Scene pixels; y goes down, z into the screen. The direction can
+   have any length. When it is true, ray_hit_* describe what was hit first. */
+fn raycast(x: float, y: float, z: float, dir_x: float, dir_y: float, dir_z: float, distance: float): bool {
+    let r: int = 0;
+    inline_cpp! { r = engine_raycast(x, y, z, dir_x, dir_y, dir_z, distance); }
+    return r == 1;
+}
+/* The same for 2D scenes. */
+fn raycast_2d(x: float, y: float, dir_x: float, dir_y: float, distance: float): bool {
+    return raycast(x, y, 0.0, dir_x, dir_y, 0.0, distance);
+}
+/* What the player is looking at: from the main camera through the middle of
+   the screen. 3D scenes. */
+fn raycast_from_camera(distance: float): bool {
+    let r: int = 0;
+    inline_cpp! { r = engine_raycast_from_camera(distance); }
+    return r == 1;
+}
+/* About the last raycast. The object that was hit, or -1. */
+fn ray_hit_object(): int { let r: int = -1; inline_cpp! { r = engine_ray_hit_object(); } return r; }
+/* Where it was hit; the end of the line when nothing was. */
+fn ray_hit_x(): float { let r: float = 0.0; inline_cpp! { r = engine_ray_hit_value(0); } return r; }
+fn ray_hit_y(): float { let r: float = 0.0; inline_cpp! { r = engine_ray_hit_value(1); } return r; }
+fn ray_hit_z(): float { let r: float = 0.0; inline_cpp! { r = engine_ray_hit_value(2); } return r; }
+/* How far away that is. */
+fn ray_hit_distance(): float { let r: float = 0.0; inline_cpp! { r = engine_ray_hit_value(6); } return r; }
+/* The way the surface faces, length 1: 0, -1, 0 is a floor. */
+fn ray_hit_normal_x(): float { let r: float = 0.0; inline_cpp! { r = engine_ray_hit_value(3); } return r; }
+fn ray_hit_normal_y(): float { let r: float = 0.0; inline_cpp! { r = engine_ray_hit_value(4); } return r; }
+fn ray_hit_normal_z(): float { let r: float = 0.0; inline_cpp! { r = engine_ray_hit_value(5); } return r; }
 
 // ----- file system ----------------------------------------------------------
 

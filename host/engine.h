@@ -658,6 +658,16 @@ EYESCIRE_API float engine_entity_velocity_x(int slot);
 EYESCIRE_API float engine_entity_velocity_y(int slot);
 EYESCIRE_API float engine_entity_velocity_z(int slot);
 
+/* Raycasts while playing (host/raycast.inl): 1 when the line from x, y, z
+   along dx, dy, dz met something within distance (scene px). It passes
+   through the object whose script asks and what is attached to it. In a 2D
+   scene z does not count. engine_ray_hit_* describe the last raycast;
+   which = 0..2 where, 3..5 the way the surface faces, 6 how far. */
+EYESCIRE_API int   engine_raycast(float x, float y, float z, float dx, float dy, float dz, float distance);
+EYESCIRE_API int   engine_raycast_from_camera(float distance);
+EYESCIRE_API int   engine_ray_hit_object(void);   /* slot, -1 = nothing or a forest trunk */
+EYESCIRE_API float engine_ray_hit_value(int which);
+
 /* ======================================================================== */
 /*  Scene serialization                                                     */
 /* ======================================================================== */

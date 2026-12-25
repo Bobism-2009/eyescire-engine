@@ -5,7 +5,7 @@ in [Nexa](https://github.com/bobism-2009/Nexa-Lang) on top of a native C++
 engine. You build scenes in the editor, write game logic as Nexa scripts or
 visual blueprints, press Play, and export to Windows, Linux or the web.
 
-Current version: **0.14.0** (`installer/VERSION`).
+Current version: **0.15.0** (`installer/VERSION`).
 
 ## How it fits together
 
@@ -46,6 +46,7 @@ host/                       native engine (C++17)
   blueprint.inl             blueprint graph -> Nexa code generator
   blueprint_tools.inl       blueprint undo, clipboard, problem checks, MCP calls
   content_crypt.inl         export encryption (see "Content protection")
+  raycast.inl               raycasts for scripts
   nav.inl                   navigation: nav area baking, A* paths, agents
   mcp_bridge.inl            localhost JSON bridge for AI agents
   text_edit.inl             script text buffer: selection, undo, clipboard, find
@@ -915,6 +916,27 @@ fn script_update() {
 - On Play, each script is compiled with `NexaC --dll --link engine.lib` and
   loaded into the editor. The entity API is `ent_*` (create, find,
   position, z/depth, physics, ...); the rest is `eng_*`.
+- **Raycasts** tell a script what is in front of something: what the player
+  looks at, whether a shot hit, whether there is ground below.
+  - `raycast(x, y, z, dir_x, dir_y, dir_z, distance)`, `raycast_2d(x, y,
+    dir_x, dir_y, distance)` for 2D scenes, and `raycast_from_camera(distance)`
+    for what the main camera looks at in 3D. Each is true when it hit
+    something.
+  - Then `ray_hit_object()`, `ray_hit_x()`, `ray_hit_y()`, `ray_hit_z()`,
+    `ray_hit_distance()` and `ray_hit_normal_x()` / `_y()` / `_z()` (the way
+    the surface faces) describe the nearest hit.
+  - They hit objects with a physics body, terrain, forest trunks and
+    breakable glass, and pass through the script's own object and anything
+    attached to it. Positions and distances are scene pixels.
+
+```nexa
+fn script_update() {
+    if (key_pressed(VK_E) && raycast_from_camera(300.0)) {
+        eng_log("looking at " + ent_name(ray_hit_object()));
+    }
+}
+```
+
 - Variables a script marks as public appear in the Inspector of the entity
   using it.
 - **Blueprints** are node graphs saved in their own format and translated

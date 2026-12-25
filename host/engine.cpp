@@ -15250,6 +15250,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "particles.inl"
 #include "environ.inl"
 #include "glass.inl"
+#include "raycast.inl"
 #include "render3d.inl"
 #include "nav.inl"
 #include "senses.inl"

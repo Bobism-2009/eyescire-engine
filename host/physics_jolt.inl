@@ -20,6 +20,9 @@
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Geometry/Triangle.h>
 
 JPH_SUPPRESS_WARNINGS
@@ -273,7 +276,8 @@ static ShapeRefC jolt_make_shape(const Entity& e, float ppm) {
 }
 
 static uint32_t g_forestBody = kJoltInvalid;   /* all forest trunks while playing */
-static std::vector<uint32_t> g_terrBodies;      /* one static height field per terrain */
+struct JoltTerrain { uint32_t body; int slot; };
+static std::vector<JoltTerrain> g_terrBodies;   /* one static height field per terrain */
 
 /* A terrain's ground as a Jolt height field (rows flipped so +z runs the
    way Jolt expects and the surface faces up). */
@@ -293,7 +297,7 @@ static void jolt_add_terrain(const Entity& e, float ppm) {
     BodyCreationSettings bs(r.Get(), RVec3::sZero(), Quat::sIdentity(), EMotionType::Static, jolt_layer(0));
     bs.mFriction = 0.8f;
     BodyID id = g_jolt.system->GetBodyInterface().CreateAndAddBody(bs, EActivation::DontActivate);
-    if (!id.IsInvalid()) g_terrBodies.push_back(id.GetIndexAndSequenceNumber());
+    if (!id.IsInvalid()) g_terrBodies.push_back({ id.GetIndexAndSequenceNumber(), (int)(&e - g.entities.data()) });
 }
 
 static void jolt_snap(Entity& e);
@@ -452,8 +456,8 @@ static void jolt_end() {
         bi.DestroyBody(fid);
         g_forestBody = kJoltInvalid;
     }
-    for (uint32_t t : g_terrBodies) {
-        BodyID tid(t);
+    for (const JoltTerrain& t : g_terrBodies) {
+        BodyID tid(t.body);
         bi.RemoveBody(tid);
         bi.DestroyBody(tid);
     }
