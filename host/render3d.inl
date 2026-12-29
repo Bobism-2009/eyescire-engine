@@ -734,11 +734,10 @@ static int g_imgGen = 0;
 
 /* Decode with stb_image (thread-safe, no GDI+ lock), scaled to at most
    2048 on a side, rows bottom-up as model_decode_bitmap gives them. */
-static bool model_decode_stb(const std::string& path, MapImg& im) {
-    auto bytes = content_read_bytes(path);
-    if (bytes.empty()) return false;
+static bool model_decode_bytes(const unsigned char* data, size_t size, MapImg& im) {
+    if (!data || size == 0 || size > 0x7fffffff) return false;
     int sw = 0, sh = 0, ch = 0;
-    unsigned char* px = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &sw, &sh, &ch, 3);
+    unsigned char* px = stbi_load_from_memory(data, (int)size, &sw, &sh, &ch, 3);
     if (!px || sw < 1 || sh < 1) { if (px) stbi_image_free(px); return false; }
     int side = std::max(sw, sh), tw = sw, th = sh;
     if (side > 2048) {
@@ -773,6 +772,11 @@ static bool model_decode_stb(const std::string& path, MapImg& im) {
     }
     stbi_image_free(px);
     return true;
+}
+
+static bool model_decode_stb(const std::string& path, MapImg& im) {
+    auto bytes = content_read_bytes(path);
+    return model_decode_bytes(bytes.data(), bytes.size(), im);
 }
 
 static MapImg model_decode_any(const std::string& path) {
@@ -888,7 +892,8 @@ static void model_flip_green(MapImg& im) {
         im.rgb[i] = (unsigned char)(255 - im.rgb[i]);
 }
 
-static void model_bind_maps(Model& m, const std::string& objPath, const std::string& mtllib) {
+/* ownOnly: only pictures whose name starts with the model's. */
+static void model_bind_maps(Model& m, const std::string& objPath, const std::string& mtllib, bool ownOnly = false) {
     std::string dir = model_dir(objPath);
     std::string base, nrm, metal, rough, height;
     auto slot_file = [&](std::string& slot, const std::string& rel) {
@@ -949,6 +954,7 @@ static void model_bind_maps(Model& m, const std::string& objPath, const std::str
         std::string ext = model_lower(f.extension().string());
         if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp" && ext != ".tga") continue;
         std::string name = model_lower(f.stem().string());
+        if (ownOnly && rank(f.string()) < 2) continue;
         auto take = [&](std::string& slot, bool match) {
             if (!match) return;
             if (slot.empty() || rank(f.string()) > rank(slot)) slot = f.string();
@@ -1355,10 +1361,16 @@ static void model_fix_wide_uvs(Model& m) {
     engine_log("[model] repaired wide unwrap");
 }
 
+#include "fbx_model.inl"
+
 static const Model& model_load(const std::string& path) {
     auto it = g_models.find(path);
     if (it != g_models.end()) return it->second;
     Model& m = g_models[path];
+    if (path_is_fbx(path)) {
+        fbx_load(path, m);
+        return m;
+    }
     std::ifstream f(path);
     if (!f) return m;
     std::vector<V3> raw, rawN;
@@ -1459,6 +1471,16 @@ static const Model& model_load(const std::string& path) {
         }
     }
     return m;
+}
+
+/* Shape of an .fbx for hitboxes: x, y, z per point in the drawn mesh's own
+   unit space, and three indices per triangle. */
+bool fbx_shape(const std::string& path, std::vector<float>& xyz, std::vector<int>& tris) {
+    const Model& m = model_load(path);
+    if (!m.ok) return false;
+    for (const V3& p : m.pos) { xyz.push_back(p.x); xyz.push_back(p.y); xyz.push_back(p.z); }
+    tris = m.tri;
+    return true;
 }
 
 static void mesh_model(const Model& m, const Xform& x, int r, int g_, int b, int id) {

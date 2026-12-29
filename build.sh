@@ -48,10 +48,16 @@ fi
 X11_CFLAGS="$(pkg-config --cflags x11 cairo gl 2>/dev/null || echo '-I/usr/include/cairo')"
 X11_LIBS="$(pkg-config --libs x11 cairo gl 2>/dev/null || echo '-lX11 -lcairo -lGL')"
 
+if [ ! -f bin/libufbx.a ]; then
+  echo "== building ufbx (bin/libufbx.a)"
+  "$CXX" -x c -O2 -fPIC -c third_party/ufbx/ufbx.c -o third_party/ufbx/ufbx_linux.o
+  "$AR" rcs bin/libufbx.a third_party/ufbx/ufbx_linux.o
+fi
+
 echo "== compiling build/libengine.so"
 "$CXX" -std=c++17 -O2 -fPIC -shared -DEYESCIRE_BUILDING=1 \
   $BOX2D_INC $JOLT_INC $JOLT_DEFS $X11_CFLAGS \
-  host/engine.cpp bin/libbox2d.a bin/libjolt.a \
+  host/engine.cpp bin/libbox2d.a bin/libjolt.a bin/libufbx.a \
   -o build/libengine.so \
   $X11_LIBS -ldl -lpthread -lm
 cp -f build/libengine.so bin/libengine.so

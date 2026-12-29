@@ -59,6 +59,7 @@
 #include <queue>
 #include <map>
 #include <functional>
+#include <array>
 #include <ctime>
 #include <future>
 #include <atomic>
@@ -76,6 +77,7 @@
 #pragma clang diagnostic ignored "-Wunused-function"
 #endif
 #include "../third_party/stb/stb_image.h"
+#include "../third_party/ufbx/ufbx.h"
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
@@ -274,7 +276,7 @@ struct Entity {
     bool        isCamera   = false; /* main scene camera (editor play mode) */
     /* 3D (scene v7): x/y stay the 2D/physics plane; z is how far into the
      * screen the entity starts, depth how far it extends (0 = kind default).
-     * model is a .obj path for kind "model". */
+     * model is a .obj or .fbx path for kind "model". */
     int         z          = 0;
     int         depth      = 0;
     std::string model;
@@ -6930,9 +6932,25 @@ int hitbox_cells(int acc) {
     return 16;
 }
 
+} // namespace
+namespace r3d {   /* host/fbx_model.inl, render3d.inl */
+bool fbx_shape(const std::string& path, std::vector<float>& xyz, std::vector<int>& tris);
+void fbx_bring_pictures(const std::string& src, const std::string& dst);
+std::vector<std::string> fbx_pictures(const std::string& path);
+}
+namespace {
+
+bool has_ext_fbx(const std::string& path) {
+    if (path.size() < 5) return false;
+    std::string e = path.substr(path.size() - 4);
+    for (char& c : e) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    return e == ".fbx";
+}
+
 /* Vertices in the same centered unit space the 3D view uses for a model. */
 bool model_local(const Entity& e, std::vector<float>& xyz, std::vector<int>& tris) {
     if (e.model.empty()) return false;
+    if (has_ext_fbx(e.model)) return r3d::fbx_shape(asset_resolve(e.model), xyz, tris);
     auto bytes = content_read_bytes(asset_resolve(e.model));
     if (bytes.empty()) return false;
     std::istringstream f(std::string(bytes.begin(), bytes.end()));
@@ -12150,6 +12168,7 @@ extern "C" int engine_project_import_asset_into(const char* src_path, const char
     }
     fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
     if (ec) return 0;
+    if (has_ext_fbx(dst.string())) r3d::fbx_bring_pictures(src.string(), dst.string());
     std::string rel = sub.empty() ? dst.filename().string() : (sub + "/" + dst.filename().string());
     for (char& c : rel) if (c == '\\') c = '/';
     g_lastImport = std::string("assets/") + rel;
@@ -12381,6 +12400,12 @@ static void export_enqueue(int idx) {
     /* The game runs bin/<name>.dll. The .nxa and .ebp files are the source. */
     if (ext != ".nxa" && ext != ".ebp") g_exportUsed.push_back(g_xcat[idx].rel);
     if (export_scannable(ext)) g_xqueue.push_back(idx);
+    if (ext == ".fbx") {
+        export_enqueue_model_images(g_xcat[idx].rel);
+        std::error_code ec;
+        for (const std::string& f : r3d::fbx_pictures((fs::path(g.projRoot) / g_xcat[idx].rel).string()))
+            export_enqueue_rel(fs::relative(f, g.projRoot, ec).generic_string());
+    }
     if (ext == ".nxa" && key.rfind("scripts/", 0) == 0 && key.size() > 12) {
         std::string binBase = "bin/" + key.substr(8, key.size() - 12);
         auto itDll = g_xby.find(binBase + ".dll");

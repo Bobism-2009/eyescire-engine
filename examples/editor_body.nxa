@@ -446,11 +446,22 @@ fn ensure_parent_dir(path: string) {
     if (dir.len() > 0) eng_fs_make_dir(dir);
 }
 
-fn path_is_obj(p: string): int {
+let MODEL_FILTER: string = "Models (*.obj *.fbx)|*.obj;*.fbx|All files|*.*";
+
+/* A model picked from outside the project: an .fbx is copied into Assets
+   together with its pictures, so the game has them too. */
+fn model_take(path: string): string {
+    if (path_ends_ci(path, ".fbx") == 0 || proj_loaded() == 0) return path;
+    if (proj_import_asset(path) == 1) return proj_last_import();
+    return path;
+}
+
+fn path_is_model(p: string): int {
     let n: int = p.len();
     if (n < 4) return 0;
     let tail: string = p.substring(n - 4, 4);
     if (tail == ".obj" || tail == ".OBJ") return 1;
+    if (tail == ".fbx" || tail == ".FBX" || tail == ".Fbx") return 1;
     return 0;
 }
 
@@ -1712,7 +1723,7 @@ let welcome_action: string = "recent";  /* recent | new | open | about */
 let welcome_recent_scroll: int = 0;
 let welcome_search: string = "";
 
-let EYESCIRE_VERSION: string = "0.15.0";
+let EYESCIRE_VERSION: string = "0.16.0";
 
 fn welcome_bg() {
     draw_fill_rect(rect(0, 0, WIN_W, WIN_H), col_ui_bg());
@@ -3581,7 +3592,7 @@ fn import_asset_dialog() {
        through a single Nexa string and let the C++ side use it as a
        pre-made multi-NUL buffer via embedded \0 chars. */
     /* engine.dll converts the '|'s to NULs for OPENFILENAME */
-    let filter: string = "All files (*.*)|*.*|Sounds (*.wav *.mp3 *.ogg)|*.wav;*.mp3;*.ogg;*.flac|Images and models|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tga;*.obj";
+    let filter: string = "All files (*.*)|*.*|Sounds (*.wav *.mp3 *.ogg)|*.wav;*.mp3;*.ogg;*.flac|Images and models|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tga;*.obj;*.fbx";
     let initial: string = "";
     if (proj_loaded() == 1) initial = proj_path_join(proj_root(), "assets");
     let chosen: string = eng_open_file_dialog("Import Asset", filter, initial);
@@ -3725,7 +3736,7 @@ fn assets_grid_assets(b: Rect) {
     let mi: int = 0;
     while (mi < n) {
         let model_rel: string = proj_asset_name(mi);
-        if (rel_folder(model_rel) == browse_assets && path_is_obj(model_rel) == 1) {
+        if (rel_folder(model_rel) == browse_assets && path_is_model(model_rel) == 1) {
             let cx: int = view.x + pad + (row_slot % folder_cols) * (folder_w + pad);
             let cy: int = view.y + pad + (row_slot / folder_cols) * (folder_h + pad);
             let card: Rect = rect(cx, cy, folder_w, folder_h);
@@ -3773,7 +3784,7 @@ fn assets_grid_assets(b: Rect) {
     let i: int = 0;
     while (i < n) {
         let asset_rel: string = proj_asset_name(i);
-        if (rel_folder(asset_rel) != browse_assets || path_is_obj(asset_rel) == 1) { i = i + 1; continue; }
+        if (rel_folder(asset_rel) != browse_assets || path_is_model(asset_rel) == 1) { i = i + 1; continue; }
         let cx: int = view.x + pad + (slot % cols) * (card_w + pad);
         let cy: int = file_top + pad + (slot / cols) * (card_h + pad);
         let card: Rect = rect(cx, cy, card_w, card_h);
@@ -11364,16 +11375,16 @@ fn inspector_draw_one(s: int) {
         }
         if (ent_kind(s) == "model") {
             if (edit_target != "insp_model" && insp_buf_model != ent_model(s)) insp_buf_model = ent_model(s);
-            chrome_field_label(x, yy, "Model (.obj)");
+            chrome_field_label(x, yy, "Model (.obj, .fbx)");
             let mb: string = ui_field("insp_model", rect(x, yy + 16, w - 90, 24), insp_buf_model);
             if (mb != insp_buf_model) { undo_save_modify(s); ent_set_model(s, mb); insp_buf_model = mb; }
             if (ui_button(rect(x + w - 84, yy + 16, 84, 24), "Browse...") == 1) {
                 let initial: string = "";
                 if (proj_loaded() == 1) initial = proj_path_join(proj_root(), "assets");
-                let chosen: string = eng_open_file_dialog("Choose a model", "Wavefront OBJ (*.obj)|*.obj|All files|*.*", initial);
+                let chosen: string = eng_open_file_dialog("Choose a model", MODEL_FILTER, initial);
                 if (chosen.len() > 0) {
                     undo_save_modify(s);
-                    ent_set_model(s, chosen);
+                    ent_set_model(s, model_take(chosen));
                     insp_buf_model = ent_model(s);
                 }
             }
@@ -17285,7 +17296,7 @@ fn drag_update() {
 fn attach_asset_to(slot: int, path: string, rel: string) {
     if (slot < 0) return;
     undo_save_modify(slot);
-    if (path_is_obj(rel) == 1 || path_is_obj(path) == 1) {
+    if (path_is_model(rel) == 1 || path_is_model(path) == 1) {
         ent_set_model(slot, path);
         let k: string = ent_kind(slot);
         if (k == "cube" || k == "sphere" || k == "cylinder" || k == "capsule" || k == "rect" || k == "empty" || k == "model") {
@@ -17320,7 +17331,7 @@ fn drop_place_asset(mx: int, my: int) {
     let path: string = drag_asset_path;
     let rel: string = drag_asset_rel;
     let is_model: int = 0;
-    if (path_is_obj(rel) == 1 || path_is_obj(path) == 1) is_model = 1;
+    if (path_is_model(rel) == 1 || path_is_model(path) == 1) is_model = 1;
     let is_image: int = 0;
     if (path_is_image(path) == 1 || path_is_image(rel) == 1) is_image = 1;
     if (is_model == 0 && is_image == 0) {
@@ -17381,6 +17392,7 @@ fn drop_place_asset(mx: int, my: int) {
             let wy: int = wyf - 32.0;
             if (name.len() == 0) name = "model";
             s = ent_create("model", name, wx, wy, 64, 64, 200, 200, 210);
+            if (s >= 0 && path_ends_ci(path, ".fbx") == 1) ent_set_color(s, 255, 255, 255);
             if (s >= 0) ent_set_model(s, path);
         } else {
             let nx: int = wxf - iw / 2.0;
@@ -18252,7 +18264,7 @@ fn cm_draw_3d_submenu(): int {
     if (point_in_rect(mx, my, rect(rx, ry + 4 + item_h * 8, dw, 26))) lhover = 1;
 
     let kinds  = ["cube", "sphere", "cylinder", "capsule", "model"];
-    let labels = ["Cube", "Sphere", "Cylinder", "Capsule", "Model (.obj)..."];
+    let labels = ["Cube", "Sphere", "Cylinder", "Capsule", "Model (.obj, .fbx)..."];
     let yy: int = ry + 4;
     let any_hover: int = 0;
     let i: int = 0;
@@ -20011,7 +20023,7 @@ fn spawn_empty_at(x_screen: int, y_screen: int): int {
     return ent_create("empty", "empty", wx, wy, 0, 0, 255, 255, 255);
 }
 
-/* 3D shape centred on the cursor. A model asks for its .obj first and is not
+/* 3D shape centred on the cursor. A model asks for its file first and is not
    created if the dialog is cancelled. */
 /* Scene position for something created at a screen point: the 2D layout's
    transform (z 0), or in the 3D view the point under it at the distance the
@@ -20289,8 +20301,9 @@ fn spawn_shape3d_at(kind: string, x_screen: int, y_screen: int): int {
     if (kind == "model") {
         let initial: string = "";
         if (proj_loaded() == 1) initial = proj_path_join(proj_root(), "assets");
-        model = eng_open_file_dialog("Choose a model", "Wavefront OBJ (*.obj)|*.obj|All files|*.*", initial);
+        model = eng_open_file_dialog("Choose a model", MODEL_FILTER, initial);
         if (model.len() == 0) return -1;
+        model = model_take(model);
     }
     spawn_locate(x_screen, y_screen);
     let r: int = 110;
@@ -20300,6 +20313,7 @@ fn spawn_shape3d_at(kind: string, x_screen: int, y_screen: int): int {
     if (kind == "cylinder") { r = 110; g = 210; b = 150; }
     if (kind == "capsule")  { r = 176; g = 140; b = 220; }
     if (kind == "model")    { r = 200; g = 200; b = 210; }
+    if (path_ends_ci(model, ".fbx") == 1) { r = 255; g = 255; b = 255; }   /* it brings its own colors */
     let ew: int = 64;
     let eh: int = 64;
     if (kind == "capsule") eh = 160;

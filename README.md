@@ -5,7 +5,7 @@ in [Nexa](https://github.com/bobism-2009/Nexa-Lang) on top of a native C++
 engine. You build scenes in the editor, write game logic as Nexa scripts or
 visual blueprints, press Play, and export to Windows, Linux or the web.
 
-Current version: **0.15.0** (`installer/VERSION`).
+Current version: **0.16.0** (`installer/VERSION`).
 
 ## How it fits together
 
@@ -47,6 +47,7 @@ host/                       native engine (C++17)
   blueprint_tools.inl       blueprint undo, clipboard, problem checks, MCP calls
   content_crypt.inl         export encryption (see "Content protection")
   raycast.inl               raycasts for scripts
+  fbx_model.inl             loads .fbx models (with ufbx)
   nav.inl                   navigation: nav area baking, A* paths, agents
   mcp_bridge.inl            localhost JSON bridge for AI agents
   text_edit.inl             script text buffer: selection, undo, clipboard, find
@@ -75,7 +76,7 @@ installer/                  setup.nxa (GUI installer), pack.nxa, VERSION
 icons/                      editor icons, app icon, icon generators (Python)
 test/jolt-demo/             sample 3D project
 test/modern-ui/             UI skin experiments
-third_party/                box2d, jolt, filament (submodule)
+third_party/                box2d, jolt, ufbx, stb, filament (submodule)
 backup/                     snapshots from before the UI rework
 build.cmd / build.sh        build for Windows / Linux
 release.cmd                 assemble release\ from build\
@@ -116,8 +117,8 @@ git clone --recurse-submodules <repo>
 build.cmd
 ```
 
-1. Builds Box2D into `bin\box2d.lib` and Jolt into `bin\jolt.lib`. This
-   happens only once; delete the `.lib` to rebuild.
+1. Builds Box2D into `bin\box2d.lib`, Jolt into `bin\jolt.lib` and ufbx into
+   `bin\ufbx.lib`. This happens only once; delete the `.lib` to rebuild.
 2. Compiles `host\engine.cpp` into `bin\engine.dll` + `engine.lib` and
    copies them into `build\`.
 3. Copies the C++ runtime DLLs and `icons\*.png`, and compiles the app icon
@@ -162,7 +163,7 @@ SCENE scenes/main.scene
 |------|---------------|
 | `scenes/*.scene` | scenes |
 | `prefabs/` | prefabs |
-| `assets/` | images, models (.obj), textures, sounds, fonts |
+| `assets/` | images, models (.obj, .fbx), textures, sounds, fonts |
 | `scripts/*.nxa` | game scripts (source of truth while editing) |
 | `bin/` | compiled script DLLs |
 | `extensions/<id>/` | plugin DLLs |
@@ -273,9 +274,18 @@ the Inspector.
   scenes, Jolt takes over physics.
 - Every entity has **Z** (px into the screen) and **Depth**.
 - **Right-click > Create > 3D Object** adds:
-  - shapes: Cube, Sphere, Cylinder, Capsule, Model (.obj)
+  - shapes: Cube, Sphere, Cylinder, Capsule, Model (.obj or .fbx)
   - lights: Directional, Point, Spot, Ambient
   - reflection & water: Mirror, Reflection Probe, Water
+- **Models** can be `.obj` or `.fbx`. An `.fbx` keeps its materials' colors and
+  pictures (color, normal, roughness, metallic), several materials included.
+  - Pictures saved inside the file work as they are. Separate ones are found
+    beside the model or in a `textures` folder; importing copies them to
+    `<model>.fbm` next to the model, and exported games include them.
+  - Mesh hitboxes follow the model's shape.
+  - Not supported: animations (a character stands in the pose it was saved
+    in), see-through and glowing materials, and `.psd`, `.tif` or `.dds`
+    pictures. The Console names any picture that couldn't be found.
 - Navigation:
   - Hold the right mouse button to look around, with WASD/QE to fly
     (Shift is 4x). The wheel changes the fly speed while flying; a small

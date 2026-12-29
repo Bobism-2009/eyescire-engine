@@ -43,8 +43,15 @@ if not exist bin\jolt.lib (
 )
 if not exist bin\jolt.lib (echo jolt build failed & exit /b 1)
 
+echo == building ufbx (bin\ufbx.lib)
+if not exist bin\ufbx.lib (
+  call clang++ -x c -O2 -c third_party\ufbx\ufbx.c -o third_party\ufbx\ufbx.o
+  call llvm-ar rcs bin\ufbx.lib third_party\ufbx\ufbx.o
+)
+if not exist bin\ufbx.lib (echo ufbx build failed & exit /b 1)
+
 echo == compiling engine.dll
-call clang++ -std=c++17 -O2 -shared -DEYESCIRE_BUILDING=1 %BOX2D_INC% %JOLT_INC% %JOLT_DEFS% host\engine.cpp bin\box2d.lib bin\jolt.lib -o bin\engine.dll -Wl,--out-implib,bin\engine.lib -lgdi32 -luser32 -lgdiplus -lcomdlg32 -lwinmm -lole32 -luuid -lshell32 -lopengl32 -lmfplat -lmfreadwrite -lmfuuid -ldwmapi -lws2_32 -lbcrypt
+call clang++ -std=c++17 -O2 -shared -DEYESCIRE_BUILDING=1 %BOX2D_INC% %JOLT_INC% %JOLT_DEFS% host\engine.cpp bin\box2d.lib bin\jolt.lib bin\ufbx.lib -o bin\engine.dll -Wl,--out-implib,bin\engine.lib -lgdi32 -luser32 -lgdiplus -lcomdlg32 -lwinmm -lole32 -luuid -lshell32 -lopengl32 -lmfplat -lmfreadwrite -lmfuuid -ldwmapi -lws2_32 -lbcrypt
 if not exist bin\engine.dll (echo engine.dll build failed & exit /b 1)
 copy /y bin\engine.dll build\engine.dll >nul
 copy /y bin\engine.lib build\engine.lib >nul
