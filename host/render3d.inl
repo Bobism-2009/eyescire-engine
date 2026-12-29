@@ -499,8 +499,17 @@ static std::unordered_map<std::string, MapImg> g_imgCache;
 
 /* Uncompressed true-color TGA. The flashlight maps are 24-bit TGAs, which
    GDI+ does not open. */
+/* A model file as a stream. Exported games keep theirs encrypted, so these
+   are never opened directly. ok = the file was there and not empty. */
+static std::istringstream model_open(const std::string& path, bool& ok) {
+    auto bytes = content_read_bytes(path);
+    ok = !bytes.empty();
+    return std::istringstream(std::string(bytes.begin(), bytes.end()));
+}
+
 static bool model_load_tga(const std::string& path, MapImg& im) {
-    std::ifstream in(path, std::ios::binary);
+    bool opened = false;
+    std::istringstream in = model_open(path, opened);
     if (!in) return false;
     unsigned char hdr[18] = {};
     in.read((char*)hdr, 18);
@@ -904,7 +913,8 @@ static void model_bind_maps(Model& m, const std::string& objPath, const std::str
     };
     if (!mtllib.empty()) {
         std::filesystem::path mp = std::filesystem::path(dir) / mtllib;
-        std::ifstream mf(mp.string());
+        bool opened = false;
+        std::istringstream mf = model_open(mp.string(), opened);
         std::string line;
         while (std::getline(mf, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -1371,8 +1381,9 @@ static const Model& model_load(const std::string& path) {
         fbx_load(path, m);
         return m;
     }
-    std::ifstream f(path);
-    if (!f) return m;
+    bool opened = false;
+    std::istringstream f = model_open(path, opened);
+    if (!opened) return m;
     std::vector<V3> raw, rawN;
     std::vector<float> rawUv;
     std::string mtllib;

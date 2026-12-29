@@ -67,6 +67,7 @@ export/web/                 web player template (canvas + planck.js)
 installer/                  setup.nxa (GUI installer), pack.nxa, test.py, VERSION
 icons/                      editor icons, app icon, icon generators (Python)
 test/jolt-demo/             sample 3D project
+demos/                      two finished small games, Topple and Marble Run
 test/modern-ui/             UI skin experiments
 third_party/                box2d, jolt, ufbx, stb, filament (submodule)
 backup/                     snapshots from before the UI rework

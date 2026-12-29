@@ -716,8 +716,11 @@ static void jolt_step(float dt) {
             if (dz != 0) entity_propagate_dz(s, dz);
         }
 
-        /* Spheres look the same at any yaw; skip expensive quat→euler. */
-        if (!e.fixedRotation && e.kind != "sphere") {
+        /* A plain sphere looks the same however it turns, so skip the costly
+           quat→euler. One with a picture or a surface has to be seen rolling. */
+        const bool plainBall = e.kind == "sphere" && e.texAlbedo.empty() && e.texNormal.empty() &&
+                               e.texEmissive.empty() && e.matSurface == 0;
+        if (!e.fixedRotation && !plainBall) {
             int rx = 0, ry = 0, rz = 0;
             jolt_orient_to_scene(q, rx, ry, rz);
             e.rotX = rx;

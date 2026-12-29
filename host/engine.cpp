@@ -4162,6 +4162,7 @@ static void entity_propagate_delta(int slot, int dx, int dy) {
 
 static int g_physWriteback = 0;
 static void physics_apply_entity(Entity& e);
+namespace { bool jolt_active(); }
 
 extern "C" void engine_entity_set_x(int s, int v) {
     if (!active_slot(s)) return;
@@ -4913,6 +4914,10 @@ extern "C" void engine_entity_set_z(int s, int v) {
     if (dz == 0) return;
     g.entities[s].z = v;
     entity_propagate_dz(s, dz);
+    if (jolt_active()) {   /* 3D physics: the body goes along, as with x and y */
+        physics_apply_entity(g.entities[s]);
+        return;
+    }
     /* Depth changed: wake the body so the 3D contact filter re-checks pairs. */
     if (g.physWorld && g.entities[s].body) g.entities[s].body->SetAwake(true);
 }
@@ -7598,8 +7603,8 @@ static void mesh_hold(int slot) {
     g_physWriteback = 1;
     engine_entity_set_x(slot, nx);
     engine_entity_set_y(slot, ny);
-    g_physWriteback = 0;
     engine_entity_set_z(slot, nz);
+    g_physWriteback = 0;
     if (!m.body) return;
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;

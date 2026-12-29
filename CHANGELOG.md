@@ -11,6 +11,9 @@ numbers were never releases.
 
 The engine is now under the MIT License.
 
+Two games to play and take apart come with the source, in `demos/`: Topple, a
+2D physics puzzle, and Marble Run, a 3D race against the clock.
+
 ### 3D graphics
 
 - Filament renderer, with bloom, ambient occlusion, color grading and a choice
@@ -40,6 +43,9 @@ The engine is now under the MIT License.
 - 2D and 3D physics run in fixed steps, so games play the same at every frame
   rate.
 - Raycasts for scripts, in 2D and 3D.
+- Balls with a picture or a surface can be seen rolling.
+- Fixed 3D objects with physics staying where they were when a script set
+  their z.
 - Fixed a crash when playing a 3D scene with a finely detailed model hitbox.
 - Navigation: walkable areas, pathfinding, waypoints and routes.
 - AI senses: sight and hearing.
@@ -78,6 +84,8 @@ The engine is now under the MIT License.
 - Linux: the editor and the 2D player run there, and there is a Linux export
   preset.
 - Stronger content protection for Windows games, now with AES-256-GCM.
+- Fixed `.obj` models turning into plain boxes in Windows games exported with
+  content protection. Their materials and `.tga` pictures load there too.
 - Web games play the splash screens, like desktop.
 - The installer updates Eyescire where it is installed, removes all of it when
   you uninstall, and leaves your PATH as you wrote it. Web export works in an

@@ -3,6 +3,7 @@
 *.dll
 *.lib
 *.obj
+!/demos/**/assets/*.obj
 *.o
 *.pdb
 *.ilk
@@ -26,6 +27,8 @@ __pycache__/
 # Local editor state
 eyescire_recent.txt
 _play_snapshot.scene
+/demos/*/bin/
+/demos/*/export/
 
 # Local project for trying engine features
 /gallery/

@@ -44,6 +44,13 @@ need on Windows and Linux.
 Windows has every feature. On Linux, the editor and 2D games run, but there is
 no 3D player yet. Web export shows 3D scenes in 2D.
 
+## Demo games
+
+- [Topple](demos/README.md#topple): a 2D physics puzzle. Fling a ball at stacks
+  of planks, stone and ice to break the gems.
+- [Marble Run](demos/README.md#marble-run): a 3D race. Roll a marble over ramps,
+  gaps and moving platforms against the clock.
+
 ## Documentation
 
 **Making games**

@@ -1,0 +1,313 @@
+// Marble Run: roll to the golden finish without falling in the sea.
+//
+// This script sits on the marble of every level. It goes by the names of the
+// objects around it, so a new level is just a scene with a marble in it and:
+//   gem          picked up on touch
+//   checkpoint   where the marble comes back after a fall
+//   finish       ends the level
+//   bounce       throws the marble up when it rolls on
+#include <eyescire/script>
+
+let ACCEL: float = 900.0;        /* how hard you push the marble */
+let TOP_SPEED: float = 520.0;    /* pushing stops helping above this */
+let JUMP: float = 620.0;
+
+let scene: int = -1;             /* the level that is set up, -1 = none yet */
+let load_scene: int = -1;        /* a button asked for this level */
+let done: int = 0;
+let started: int = 0;            /* the clock waits for the first move */
+let clock: float = 0.0;
+let best: []float = [0.0, 0.0, 0.0];
+let gems: int = 0;
+let gems_all: int = 0;
+let falls: int = 0;
+let sea: int = 0;                /* below this the marble is lost */
+
+let back_x: int = 0;             /* where a fall puts you back */
+let back_y: int = 0;
+let back_z: int = 0;
+let in_air: float = 0.0;         /* seconds since the marble touched ground */
+let since_jump: float = 1.0;
+let ride_x: float = 0.0;         /* how fast the ground under it moves */
+let ride_z: float = 0.0;
+let cam_x: float = 0.0;
+let cam_y: float = 0.0;
+let cam_z: float = 0.0;
+
+fn set_time_text() {
+    let l: int = ent_find_by_name("time");
+    if (l < 0) return;
+    let tenths: int = clock * 10.0;
+    let whole: int = tenths / 10;
+    let part: int = tenths - whole * 10;
+    ent_set_text(l, "Time " + whole + "." + part);
+}
+
+fn set_gem_text() {
+    let l: int = ent_find_by_name("gems");
+    if (l >= 0) ent_set_text(l, "Gems " + gems + " / " + gems_all);
+}
+
+fn start_level(me: int) {
+    scene = proj_active_scene();
+    done = 0;
+    started = 0;
+    clock = 0.0;
+    gems = 0;
+    gems_all = 0;
+    falls = 0;
+    in_air = 1.0;
+    since_jump = 1.0;
+    ride_x = 0.0;
+    ride_z = 0.0;
+    back_x = ent_x(me);
+    back_y = ent_y(me);
+    back_z = ent_z(me);
+    cam_x = ent_x(me) + ent_w(me) / 2.0;
+    cam_y = ent_y(me) + ent_h(me) / 2.0;
+    cam_z = ent_z(me) + ent_depth(me) / 2.0;
+    let w: int = ent_find_by_name("sea");
+    sea = 100000;
+    if (w >= 0) sea = ent_y(w);
+    let s: int = ent_iter_next(0);
+    while (s >= 0) {
+        if (ent_name(s) == "gem") gems_all = gems_all + 1;
+        s = ent_iter_next(s + 1);
+    }
+    set_time_text();
+    set_gem_text();
+}
+
+// ----- moving ---------------------------------------------------------------
+
+fn roll(me: int, dt: float) {
+    let push_x: float = 0.0;
+    let push_z: float = 0.0;
+    if (key_down(VK_A) || key_down(VK_LEFT))  push_x = push_x - 1.0;
+    if (key_down(VK_D) || key_down(VK_RIGHT)) push_x = push_x + 1.0;
+    if (key_down(VK_W) || key_down(VK_UP))    push_z = push_z + 1.0;
+    if (key_down(VK_S) || key_down(VK_DOWN))  push_z = push_z - 1.0;
+    if (pad_connected(-1)) {
+        let sx: float = pad_axis(-1, PAD_LX);
+        let sy: float = pad_axis(-1, PAD_LY);
+        if (sx > 0.2 || sx < -0.2) push_x = sx;
+        if (sy > 0.2 || sy < -0.2) push_z = 0.0 - sy;
+    }
+    let size: float = math.sqrt(push_x * push_x + push_z * push_z);
+    if (size > 1.0) { push_x = push_x / size; push_z = push_z / size; }
+    if (done == 1) { push_x = 0.0; push_z = 0.0; size = 0.0; }
+    if (size > 0.0) started = 1;
+
+    let vx: float = ent_velocity_x(me);
+    let vy: float = ent_velocity_y(me);
+    let vz: float = ent_velocity_z(me);
+
+    /* What is the marble standing on? */
+    let r: float = ent_w(me) / 2.0;
+    let x: float = ent_x(me) + r;
+    let y: float = ent_y(me) + r;
+    let z: float = ent_z(me) + r;
+    since_jump = since_jump + dt;
+    in_air = in_air + dt;
+    let ground_x: float = 0.0;
+    let ground_z: float = 0.0;
+    if (raycast(x, y, z, 0.0, 1.0, 0.0, r + 12.0)) {
+        let g: int = ray_hit_object();
+        in_air = 0.0;
+        if (g >= 0) {
+            if (ent_body_type(g) == 2) {
+                ground_x = ent_velocity_x(g);
+                ground_z = ent_velocity_z(g);
+            }
+            if (ent_name(g) == "bounce" && since_jump > 0.3) {
+                vy = -1050.0;
+                since_jump = 0.0;
+                in_air = 1.0;
+                sfx_play("assets/jump.wav");
+            }
+        }
+    }
+    /* A platform that speeds up or slows down takes the marble along. */
+    if (in_air == 0.0) {
+        vx = vx + ground_x - ride_x;
+        vz = vz + ground_z - ride_z;
+        ride_x = ground_x;
+        ride_z = ground_z;
+    }
+
+    let rx: float = vx - ride_x;
+    let rz: float = vz - ride_z;
+    let along: float = 0.0;
+    if (size > 0.0) along = rx * push_x + rz * push_z;
+    if (along < TOP_SPEED) {
+        vx = vx + push_x * ACCEL * dt;
+        vz = vz + push_z * ACCEL * dt;
+    }
+    /* Friction on the ground: gentle while pushing, firm when you let go. */
+    if (in_air == 0.0) {
+        let slow: float = 0.6;
+        if (size < 0.1) slow = 2.2;
+        if (done == 1) slow = 5.0;
+        vx = vx - rx * slow * dt;
+        vz = vz - rz * slow * dt;
+    }
+
+    /* The jump still works a moment after rolling off an edge. */
+    if (done == 0 && in_air < 0.12 && since_jump > 0.3 && (key_pressed(VK_SPACE) || pad_pressed(-1, PAD_A))) {
+        vy = 0.0 - JUMP;
+        since_jump = 0.0;
+        in_air = 1.0;
+        started = 1;
+        sfx_play("assets/jump.wav");
+    }
+    ent_set_velocity3(me, vx, vy, vz);
+}
+
+fn come_back(me: int) {
+    falls = falls + 1;
+    sfx_play("assets/fall.wav");
+    ent_set_x(me, back_x);
+    ent_set_y(me, back_y);
+    ent_set_z(me, back_z);
+    ent_set_velocity3(me, 0.0, 0.0, 0.0);
+    ride_x = 0.0;
+    ride_z = 0.0;
+}
+
+// ----- things on the track --------------------------------------------------
+
+/* Is the marble over this flat pad, or touching it? */
+fn over_pad(me: int, s: int): bool {
+    let r: int = ent_w(me) / 2;
+    let x: int = ent_x(me) + r;
+    let z: int = ent_z(me) + r;
+    if (x < ent_x(s) || x > ent_x(s) + ent_w(s)) return false;
+    if (z < ent_z(s) || z > ent_z(s) + ent_depth(s)) return false;
+    let gap: int = ent_y(s) - (ent_y(me) + ent_h(me));
+    return gap > -40 && gap < 140;
+}
+
+fn touch_things(me: int, dt: float) {
+    let mx: float = ent_x(me) + ent_w(me) / 2.0;
+    let my: float = ent_y(me) + ent_h(me) / 2.0;
+    let mz: float = ent_z(me) + ent_depth(me) / 2.0;
+    let spin: int = clock * 120.0;
+    let s: int = ent_iter_next(0);
+    while (s >= 0) {
+        let nm: string = ent_name(s);
+        if (nm == "gem") {
+            ent_set_rot_y(s, spin % 360);
+            let dx: float = ent_x(s) + ent_w(s) / 2.0 - mx;
+            let dy: float = ent_y(s) + ent_h(s) / 2.0 - my;
+            let dz: float = ent_z(s) + ent_depth(s) / 2.0 - mz;
+            if (dx * dx + dy * dy + dz * dz < 3600.0) {
+                gems = gems + 1;
+                emit_burst("assets/spark.png", mx + dx, my + dy, mz + dz, 120, 255, 200, 0);
+                sfx_play("assets/gem.wav");
+                ent_destroy(s);
+                set_gem_text();
+            }
+        } else if (nm == "checkpoint" && over_pad(me, s)) {
+            /* used once: it turns green and remembers the way back */
+            ent_set_name(s, "checkpoint used");
+            ent_set_color(s, 90, 230, 130);
+            ent_set_emissive_color(s, 70, 255, 130);
+            back_x = ent_x(s) + ent_w(s) / 2 - ent_w(me) / 2;
+            back_y = ent_y(s) - ent_h(me) - 20;
+            back_z = ent_z(s) + ent_depth(s) / 2 - ent_depth(me) / 2;
+            sfx_play("assets/checkpoint.wav");
+        } else if (nm == "finish" && over_pad(me, s)) {
+            finish(mx, my, mz);
+            return;
+        }
+        s = ent_iter_next(s + 1);
+    }
+}
+
+fn finish(x: float, y: float, z: float) {
+    done = 1;
+    sfx_play("assets/win.wav");
+    emit_burst("assets/spark.png", x, y - 40.0, z, 255, 214, 110, 1);
+    while (len(best) <= scene) best.push(0.0);
+    let record: int = 0;
+    if (best[scene] == 0.0 || clock < best[scene]) {
+        best[scene] = clock;
+        record = 1;
+    }
+    let tenths: int = clock * 10.0;
+    let whole: int = tenths / 10;
+    let part: int = tenths - whole * 10;
+    let b: int = best[scene] * 10.0;
+    let bw: int = b / 10;
+    let bp: int = b - bw * 10;
+    let line: string = "Time " + whole + "." + part + " s     Best " + bw + "." + bp + " s";
+    if (record == 1) line = "Time " + whole + "." + part + " s     New best!";
+    ent_set_text(ent_find_by_name("win_time"), line);
+    ent_set_text(ent_find_by_name("win_more"), "Gems " + gems + " / " + gems_all + "     Falls " + falls);
+    if (scene + 1 >= proj_scene_count()) {
+        ent_set_text(ent_find_by_name("win_title"), "You made it!");
+        ent_set_text(ent_find_by_name("next"), "Start again");
+    }
+    open_screen("win");
+}
+
+/* The buttons call these. */
+fn next_level() {
+    load_scene = scene + 1;
+    if (load_scene >= proj_scene_count()) load_scene = 0;
+}
+fn retry() { load_scene = scene; }
+
+// ----- the camera -----------------------------------------------------------
+
+/* The camera frames whatever its box is centered on, so moving the box moves
+   the view. It trails the marble a little and looks ahead of it. */
+fn follow(me: int, dt: float) {
+    let cam: int = ent_find_main_camera();
+    if (cam < 0) return;
+    let k: float = dt * 7.0;
+    if (k > 1.0) k = 1.0;
+    let r: float = ent_w(me) / 2.0;
+    let ty: float = ent_y(me) + r;
+    if (ty > sea) ty = sea;
+    cam_x = cam_x + (ent_x(me) + r - cam_x) * k;
+    cam_y = cam_y + (ty - cam_y) * k * 0.6;
+    cam_z = cam_z + (ent_z(me) + r - cam_z) * k;
+    let x: int = cam_x - ent_w(cam) / 2.0;
+    let y: int = cam_y - ent_h(cam) / 2.0 - 30.0;
+    let z: int = cam_z + 90.0;
+    ent_set_x(cam, x);
+    ent_set_y(cam, y);
+    ent_set_z(cam, z);
+}
+
+fn script_init() {
+    scene = -1;
+}
+
+fn script_update() {
+    if (load_scene >= 0) {
+        let n: int = load_scene;
+        load_scene = -1;
+        scene = -1;
+        eng_scene_load(proj_scene_abs(n));
+        return;
+    }
+    let me: int = eng_self();
+    if (me < 0) return;
+    if (scene < 0) start_level(me);
+    if (key_pressed(VK_R)) { retry(); return; }
+
+    let dt: float = eng_dt_seconds();
+    if (dt > 0.05) dt = 0.05;
+    if (started == 1 && done == 0) {
+        clock = clock + dt;
+        set_time_text();
+    }
+    roll(me, dt);
+    if (done == 0) {
+        touch_things(me, dt);
+        if (ent_y(me) + ent_h(me) > sea) come_back(me);   /* touched the water */
+    }
+    follow(me, dt);
+}
