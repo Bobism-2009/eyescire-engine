@@ -1723,7 +1723,7 @@ let welcome_action: string = "recent";  /* recent | new | open | about */
 let welcome_recent_scroll: int = 0;
 let welcome_search: string = "";
 
-let EYESCIRE_VERSION: string = "0.16.0";
+let EYESCIRE_VERSION: string = "1.0-dev";
 
 fn welcome_bg() {
     draw_fill_rect(rect(0, 0, WIN_W, WIN_H), col_ui_bg());
@@ -1758,7 +1758,7 @@ fn welcome_hero() {
     th_font(12);
     draw_text(lx + 61, ly + 30, "2D / 3D game engine and editor, built with Nexa", col_text_dim());
 
-    th_chip(rect(WIN_W - 28 - 56, ly + 11, 56, 22), "v" + EYESCIRE_VERSION, col_text_dim());
+    th_chip(rect(WIN_W - 28 - 68, ly + 11, 68, 22), "v" + EYESCIRE_VERSION, col_text_dim());
     chrome_hsep(0, 91, WIN_W);
     th_font(14);
 }

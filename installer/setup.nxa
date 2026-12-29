@@ -15,7 +15,7 @@
 #include <std/file>
 #include <std/ui>
 
-let VERSION = "0.16.0";
+let VERSION = "1.0-dev";
 let NEXA_RELEASES = "https://github.com/Bobism-2009/Nexa-Lang/releases";
 let NEXIUM_RELEASES = "https://github.com/Bobism-2009/Nexium/releases";
 
@@ -442,6 +442,7 @@ fn page_title(s: string, sub: string) {
 fn ver_parts(v: string): []int {
     let clean = v.trim();
     if (clean.starts_with("v") || clean.starts_with("V")) clean = clean.substring(1, len(clean) - 1);
+    clean = clean.split("-")[0];   /* "1.0-dev" counts as 1.0 here, see ver_cmp */
     let bits = clean.split(".");
     let out: []int;
     for (i, 3) {
@@ -459,6 +460,11 @@ fn ver_cmp(a: string, b: string): int {
         if (pa[i] < pb[i]) return -1;
         if (pa[i] > pb[i]) return 1;
     }
+    /* same numbers: a "-dev" build comes before the release itself */
+    let da = len(a.split("-")) > 1;
+    let db = len(b.split("-")) > 1;
+    if (da && !db) return -1;
+    if (db && !da) return 1;
     return 0;
 }
 

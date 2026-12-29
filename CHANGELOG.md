@@ -1,0 +1,80 @@
+# Changelog
+
+What is new in each published release of Eyescire Engine. Numbers change when
+a release comes out: 1.1 brings features, 1.1.1 only fixes, and 2.0 would be a
+new generation. A version ending in `-dev` is work toward that release.
+
+## 1.0 (not released yet)
+
+Everything since 0.1. Builds along the way were numbered up to 0.16; those
+numbers were never releases.
+
+### 3D graphics
+
+- Filament renderer, with bloom, ambient occlusion, color grading and a choice
+  of anti-aliasing.
+- Glowing materials, sky and screen-space reflections, reflection probes and
+  mirrors.
+- Soft sun shadows, lamp shadows and contact shadows.
+- Bounce light for indoor scenes, volumetric fog and light beams.
+- Built-in surfaces such as brick, stone and wood, with depth and wear.
+- Breakable glass that cracks and shatters.
+- Trails, tubes and laser beams.
+- Models can be `.fbx` as well as `.obj`, with their materials and pictures.
+  Animations are not played yet.
+
+### Worlds
+
+- Terrain builder with sculpting and painting.
+- Grass, rocks, trees, bushes and ferns.
+- Water you can see into, with foam, ocean waves, floating objects, splashes
+  and ripples.
+- Live sky with clouds, a sun and moon that follow the day, storms, puddles and
+  snow that settles.
+
+### Physics and gameplay
+
+- Jolt physics for 3D scenes.
+- 2D and 3D physics run in fixed steps, so games play the same at every frame
+  rate.
+- Raycasts for scripts, in 2D and 3D.
+- Navigation: walkable areas, pathfinding, waypoints and routes.
+- AI senses: sight and hearing.
+- Gamepad input.
+
+### Game UI
+
+- Anchors, scaling with the screen, row, column and grid panels, and scrolling.
+- Themes, gradients, outlines, shadows, glow and project fonts.
+- Show and hide animations, screens with a way back, and keyboard and gamepad
+  focus.
+- Dropdowns, tabs, dialogs, tooltips, image buttons, rich text, inventory slots
+  and radial menus.
+
+### Editor
+
+- New Project screen with templates.
+- Script editor: undo and redo, selection, find and replace, go to line,
+  matching brackets, search across every script, and build errors underlined
+  and clickable. Scripts can open in VS Code or Cursor.
+- Blueprints: undo, copy and paste, comments, many new nodes, problem badges
+  and live debugging.
+- Undo covers scene settings such as sky, fog and gravity.
+- Scenes, scripts and project files are saved safely: a crash or a full disk
+  keeps the last good copy.
+- Scripts, textures and trees load or build in the background, without
+  freezing the editor.
+- More control for AI agents over MCP.
+
+### Export and platforms
+
+- Linux: the editor and the 2D player run there, and there is a Linux export
+  preset.
+- Stronger content protection for Windows games, now with AES-256-GCM.
+- Web games play the splash screens, like desktop.
+
+## 0.1 (2026-10-14)
+
+The first download: the 2D and 3D editor, scripts and blueprints, Box2D
+physics, OpenGL and Vulkan rendering, day and night with rain and snow,
+extensions, Windows and web export with content protection, and the installer.
