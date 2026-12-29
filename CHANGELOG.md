@@ -66,6 +66,8 @@ The engine is now under the MIT License.
   and clickable. Scripts can open in VS Code or Cursor.
 - Blueprints: undo, copy and paste, comments, many new nodes, problem badges
   and live debugging.
+- The Create menu is split into short groups (2D Object, 3D Object, Light, World,
+  Navigation, UI), and a submenu stays open while the mouse moves toward it.
 - Undo covers scene settings such as sky, fog and gravity.
 - Scenes, scripts and project files are saved safely: a crash or a full disk
   keeps the last good copy.

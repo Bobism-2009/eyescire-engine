@@ -166,7 +166,8 @@ let assets_cm_idx:  int = -1;
 /* nested context-menu state.  context_submenu is the path:
  *   ""           -> no submenu open
  *   "create"     -> "Create >" submenu open
- *   "create_2d"  -> "Create > 2D Object >" 2nd-level submenu open
+ *   "create_2d", "create_3d", "create_light", "create_world", "create_nav"
+ *                -> that group of "Create >" open (cm_group_id)
  *   "create_ui"  -> "Create > UI >" 2nd-level submenu open
  */
 let context_submenu:    string = "";
@@ -17779,7 +17780,7 @@ fn cm_create_open(): int {
     return 0;
 }
 fn cm_sub2_open(): int {
-    if (context_submenu == "create_2d" || context_submenu == "create_ui" || context_submenu == "create_3d") return 1;
+    if (context_submenu.len() > 7 && context_submenu.substring(0, 7) == "create_") return 1;
     return 0;
 }
 
@@ -17817,17 +17818,140 @@ fn menu_item_chevron(rx: int, ry: int, rw: int, label: string, opened: int): int
     return 0;
 }
 
-/* draw the "Create > ..." 1st-level submenu and let the caller know if
- * the cursor is currently hovering a 2nd-level trigger inside it. */
+/* ----- Create > groups -----
+   Each group is a short list of its own, so no menu gets taller than the
+   window. An empty label ends a group. */
+let CM_GROUPS: int = 6;
+
+fn cm_group_id(i: int): string {
+    if (i == 0) return "create_2d";
+    if (i == 1) return "create_3d";
+    if (i == 2) return "create_light";
+    if (i == 3) return "create_world";
+    if (i == 4) return "create_nav";
+    return "create_ui";
+}
+fn cm_group_label(i: int): string {
+    if (i == 0) return "2D Object";
+    if (i == 1) return "3D Object";
+    if (i == 2) return "Light";
+    if (i == 3) return "World";
+    if (i == 4) return "Navigation";
+    return "UI";
+}
+
+fn cm_group_item(group: string, i: int): string {
+    if (group == "create_2d") {
+        if (i == 0) return "Rectangle";
+        if (i == 1) return "Sprite";
+        if (i == 2) return "Label";
+        if (i == 3) return "Particles";
+    } else if (group == "create_3d") {
+        if (i == 0) return "Cube";
+        if (i == 1) return "Sphere";
+        if (i == 2) return "Cylinder";
+        if (i == 3) return "Capsule";
+        if (i == 4) return "Model (.obj, .fbx)...";
+        if (i == 5) return "Mirror";
+        if (i == 6) return "Particles";
+        if (i == 7) return "Trail 3D";
+        if (i == 8) return "Screen Sprite";
+    } else if (group == "create_light") {
+        if (i == 0) return "Directional Light";
+        if (i == 1) return "Point Light";
+        if (i == 2) return "Spot Light";
+        if (i == 3) return "Ambient Light";
+        if (i == 4) return "Reflection Probe";
+        if (i == 5) return "Light Probe Volume";
+    } else if (group == "create_world") {
+        if (i == 0) return "Terrain";
+        if (i == 1) return "Water";
+        if (i == 2) return "Fog Volume";
+        if (i == 3) return "Tree";
+        if (i == 4) return "Bush";
+        if (i == 5) return "Fern";
+    } else if (group == "create_nav") {
+        if (i == 0) return "Nav Area";
+        if (i == 1) return "Waypoint";
+    }
+    return "";
+}
+
+/* A thin line above this item sets off a different kind of thing. */
+fn cm_group_split(group: string, i: int): int {
+    if (group == "create_3d" && i == 5) return 1;
+    if (group == "create_light" && i == 4) return 1;
+    if (group == "create_world" && i == 3) return 1;
+    return 0;
+}
+
+fn cm_group_spawn(what: string, cx: int, cy: int): int {
+    if (what == "Rectangle") return spawn_rect_at(cx, cy);
+    if (what == "Sprite") return spawn_sprite_at(cx, cy);
+    if (what == "Label") return spawn_label_at(cx, cy);
+    if (what == "Particles") return spawn_emitter_at(cx, cy);
+    if (what == "Cube") return spawn_shape3d_at("cube", cx, cy);
+    if (what == "Sphere") return spawn_shape3d_at("sphere", cx, cy);
+    if (what == "Cylinder") return spawn_shape3d_at("cylinder", cx, cy);
+    if (what == "Capsule") return spawn_shape3d_at("capsule", cx, cy);
+    if (what == "Model (.obj, .fbx)...") return spawn_shape3d_at("model", cx, cy);
+    if (what == "Mirror") return spawn_mirror_at(cx, cy);
+    if (what == "Screen Sprite") return spawn_screen_sprite_at(cx, cy);
+    if (what == "Directional Light") return spawn_light_at("light_directional", cx, cy);
+    if (what == "Point Light") return spawn_light_at("light_point", cx, cy);
+    if (what == "Spot Light") return spawn_light_at("light_spot", cx, cy);
+    if (what == "Ambient Light") return spawn_light_at("light_ambient", cx, cy);
+    if (what == "Reflection Probe") return spawn_probe_at(cx, cy);
+    if (what == "Light Probe Volume") return spawn_gi_volume_at(cx, cy);
+    if (what == "Terrain") return spawn_terrain_at(cx, cy);
+    if (what == "Water") return spawn_water_at(cx, cy);
+    if (what == "Fog Volume") return spawn_fog_volume_at(cx, cy);
+    if (what == "Tree") return spawn_tree_at(cx, cy, 0);
+    if (what == "Bush") return spawn_tree_at(cx, cy, 3);
+    if (what == "Fern") return spawn_tree_at(cx, cy, 4);
+    if (what == "Nav Area") return spawn_nav_area_at(cx, cy);
+    if (what == "Waypoint") return spawn_waypoint_at(cx, cy);
+    return -1;
+}
+
+/* On the way to an open submenu the mouse crosses the rows below or above.
+   While it heads for the submenu (and for a moment after it stops) those rows
+   do not switch it. */
+let cm_last_mx: int = 0;
+let cm_last_my: int = 0;
+let cm_hold: float = 0.0;
+
+fn cm_heading_to_sub2(mx: int, my: int): int {
+    let dx: int = mx - cm_last_mx;
+    let dy: int = my - cm_last_my;
+    cm_last_mx = mx;
+    cm_last_my = my;
+    if (cm_sub2_open() == 0) { cm_hold = 0.0; return 0; }
+    if (dx == 0 && dy == 0) {
+        cm_hold = cm_hold - eng_dt_seconds();
+    } else {
+        cm_hold = 0.0;
+        let gap: int = context_sub2box_x - mx;
+        if (context_sub2box_x < context_subbox_x) gap = context_sub2box_x + context_sub2box_w - mx;
+        if ((gap > 0 && dx > 0) || (gap < 0 && dx < 0)) {
+            let at: int = my + (gap * dy) / dx;
+            if (at >= context_sub2box_y - 10 && at <= context_sub2box_y + context_sub2box_h + 10) cm_hold = 0.3;
+        }
+    }
+    if (cm_hold > 0.0) return 1;
+    return 0;
+}
+
+/* The "Create >" menu: the groups, then Camera and Empty. */
 fn cm_draw_create_submenu(): int {
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
+    let heading: int = cm_heading_to_sub2(mx, my);
 
     let dw: int = 200;
     let item_h: int = 22;
     let sep_h: int = 8;
-    /* items: 2D Object>, 3D Object>, UI>, sep, Camera, Empty */
-    let dh: int = 6 + item_h * 5 + sep_h + 6;
+    let dh: int = 8 + item_h * (CM_GROUPS + 2) + sep_h;
 
     let rx: int = context_submenu_x;
     let ry: int = context_submenu_y;
@@ -17844,375 +17968,102 @@ fn cm_draw_create_submenu(): int {
     let yy: int = ry + 4;
     let any_hover: int = 0;
     let trigger_hover: int = 0;
-
-    /* 2D Object > */
-    let opened_2d: int = 0;
-    if (context_submenu == "create_2d") opened_2d = 1;
-    if (menu_item_chevron(rx + 2, yy, dw - 4, "2D Object", opened_2d) == 1) {
-        any_hover = 1;
-        trigger_hover = 1;
-        context_submenu = "create_2d";
-        context_sub2_x = rx + dw - 2;
-        context_sub2_y = yy - 4;
+    let i: int = 0;
+    while (i < CM_GROUPS) {
+        let opened: int = 0;
+        if (context_submenu == cm_group_id(i)) opened = 1;
+        if (menu_item_chevron(rx + 2, yy, dw - 4, cm_group_label(i), opened) == 1) {
+            any_hover = 1;
+            trigger_hover = 1;
+            if (heading == 0) {
+                context_submenu = cm_group_id(i);
+                context_sub2_x = rx + dw - 2;
+                context_sub2_y = yy - 4;
+            }
+        }
+        yy = yy + item_h;
+        i = i + 1;
     }
-    yy = yy + item_h;
-
-    /* 3D Object > */
-    let opened_3d: int = 0;
-    if (context_submenu == "create_3d") opened_3d = 1;
-    if (menu_item_chevron(rx + 2, yy, dw - 4, "3D Object", opened_3d) == 1) {
-        any_hover = 1;
-        trigger_hover = 1;
-        context_submenu = "create_3d";
-        context_sub2_x = rx + dw - 2;
-        context_sub2_y = yy - 4;
-    }
-    yy = yy + item_h;
-
-    /* UI > */
-    let opened_ui: int = 0;
-    if (context_submenu == "create_ui") opened_ui = 1;
-    if (menu_item_chevron(rx + 2, yy, dw - 4, "UI", opened_ui) == 1) {
-        any_hover = 1;
-        trigger_hover = 1;
-        context_submenu = "create_ui";
-        context_sub2_x = rx + dw - 2;
-        context_sub2_y = yy - 4;
-    }
-    yy = yy + item_h;
 
     menu_separator(rx, yy + 4, dw);
     yy = yy + sep_h;
 
-    /* Camera (leaf) */
-    let cam_r: Rect = rect(rx + 2, yy, dw - 4, item_h);
-    if (point_in_rect(mx, my, cam_r)) any_hover = 1;
-    if (menu_item(cam_r.x, cam_r.y, cam_r.w, "Camera", "") == 1) {
-        let cx: int = cm_spawn_x();
-        let cy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_camera_at(cx, cy));
-        return 1;
-    }
-    yy = yy + item_h;
-
-    /* Empty (leaf) */
-    let empty_r: Rect = rect(rx + 2, yy, dw - 4, item_h);
-    if (point_in_rect(mx, my, empty_r)) any_hover = 1;
-    if (menu_item(empty_r.x, empty_r.y, empty_r.w, "Empty", "") == 1) {
-        let cx: int = cm_spawn_x();
-        let cy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_empty_at(cx, cy));
-        return 1;
-    }
-    yy = yy + item_h;
-
-    /* if mouse is in this submenu but not over a chevron trigger,
-       collapse any 2nd-level submenu so it doesn't linger */
-    if (any_hover == 1 && trigger_hover == 0) context_submenu = "create";
-
-    return any_hover;
-}
-
-fn cm_draw_2d_submenu(): int {
-    let mx: int = eng_mouse_x();
-    let my: int = eng_mouse_y();
-
-    let dw: int = 180;
-    let item_h: int = 22;
-    let dh: int = 6 + item_h * 6 + 6;
-
-    let rx: int = context_sub2_x;
-    let ry: int = context_sub2_y;
-    if (rx + dw > WIN_W) rx = context_subbox_x - dw + 2;
-    if (ry + dh > WIN_H) ry = WIN_H - dh - 4;
-
-    context_sub2box_x = rx;
-    context_sub2box_y = ry;
-    context_sub2box_w = dw;
-    context_sub2box_h = dh;
-
-    chrome_popup(rect(rx, ry, dw, dh));
-
-    let yy: int = ry + 4;
-    let any_hover: int = 0;
-
-    let r1: Rect = rect(rx + 2, yy, dw - 4, item_h);
-    if (point_in_rect(mx, my, r1)) any_hover = 1;
-    if (menu_item(r1.x, r1.y, r1.w, "Rectangle", "") == 1) {
-        let cx: int = cm_spawn_x();
-        let cy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_rect_at(cx, cy));
-        return 1;
-    }
-    yy = yy + item_h;
-
-    let r2: Rect = rect(rx + 2, yy, dw - 4, item_h);
-    if (point_in_rect(mx, my, r2)) any_hover = 1;
-    if (menu_item(r2.x, r2.y, r2.w, "Sprite", "") == 1) {
-        let cx: int = cm_spawn_x();
-        let cy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_sprite_at(cx, cy));
-        return 1;
-    }
-    yy = yy + item_h;
-
-    let r3: Rect = rect(rx + 2, yy, dw - 4, item_h);
-    if (point_in_rect(mx, my, r3)) any_hover = 1;
-    if (menu_item(r3.x, r3.y, r3.w, "Label", "") == 1) {
-        let cx: int = cm_spawn_x();
-        let cy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_label_at(cx, cy));
-        return 1;
-    }
-    yy = yy + item_h;
-
-    let r4: Rect = rect(rx + 2, yy, dw - 4, item_h);
-    if (point_in_rect(mx, my, r4)) any_hover = 1;
-    if (menu_item(r4.x, r4.y, r4.w, "Particles", "") == 1) {
-        let cx: int = cm_spawn_x();
-        let cy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_emitter_at(cx, cy));
-        return 1;
-    }
-    yy = yy + item_h;
-
-    let r5: Rect = rect(rx + 2, yy, dw - 4, item_h);
-    if (point_in_rect(mx, my, r5)) any_hover = 1;
-    if (menu_item(r5.x, r5.y, r5.w, "Nav Area", "") == 1) {
-        let cx: int = cm_spawn_x();
-        let cy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_nav_area_at(cx, cy));
-        return 1;
-    }
-    yy = yy + item_h;
-
-    let r6: Rect = rect(rx + 2, yy, dw - 4, item_h);
-    if (point_in_rect(mx, my, r6)) any_hover = 1;
-    if (menu_item(r6.x, r6.y, r6.w, "Waypoint", "") == 1) {
-        let cx: int = cm_spawn_x();
-        let cy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_waypoint_at(cx, cy));
-        return 1;
-    }
-    yy = yy + item_h;
-
-    return any_hover;
-}
-
-fn cm_draw_3d_submenu(): int {
-    let mx: int = eng_mouse_x();
-    let my: int = eng_mouse_y();
-
-    let dw: int = 180;
-    let item_h: int = 22;
-    let dh: int = 6 + item_h * 23 + 26 * 4 + 6;
-
-    let rx: int = context_sub2_x;
-    let ry: int = context_sub2_y;
-    if (rx + dw > WIN_W) rx = context_subbox_x - dw + 2;
-    if (ry + dh > WIN_H) ry = WIN_H - dh - 4;
-
-    context_sub2box_x = rx;
-    context_sub2box_y = ry;
-    context_sub2box_w = dw;
-    context_sub2box_h = dh;
-
-    chrome_popup(rect(rx, ry, dw, dh));
-
-    /* reflections: the third group, under the lights */
-    let fy: int = ry + 4 + item_h * 12 + 26;
-    chrome_hsep(rx + 8, fy + 5, dw - 16);
-    th_caption(rx + 12, fy + 11, "PROBES & WATER");
-    let fhover: int = 0;
-    if (point_in_rect(mx, my, rect(rx, fy, dw, 26))) fhover = 1;
-    fy = fy + 26;
-    let mrow: Rect = rect(rx + 2, fy, dw - 4, item_h);
-    if (point_in_rect(mx, my, mrow)) fhover = 1;
-    if (menu_item(mrow.x, mrow.y, mrow.w, "Mirror", "") == 1) {
-        let mcx: int = cm_spawn_x();
-        let mcy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_mirror_at(mcx, mcy));
-        return 1;
-    }
-    fy = fy + item_h;
-    let rrow: Rect = rect(rx + 2, fy, dw - 4, item_h);
-    if (point_in_rect(mx, my, rrow)) fhover = 1;
-    if (menu_item(rrow.x, rrow.y, rrow.w, "Reflection Probe", "") == 1) {
-        let rcx: int = cm_spawn_x();
-        let rcy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_probe_at(rcx, rcy));
-        return 1;
-    }
-    fy = fy + item_h;
-    let grow: Rect = rect(rx + 2, fy, dw - 4, item_h);
-    if (point_in_rect(mx, my, grow)) fhover = 1;
-    if (menu_item(grow.x, grow.y, grow.w, "Light Probe Volume", "") == 1) {
-        let gcx: int = cm_spawn_x();
-        let gcy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_gi_volume_at(gcx, gcy));
-        return 1;
-    }
-    fy = fy + item_h;
-    let fvrow: Rect = rect(rx + 2, fy, dw - 4, item_h);
-    if (point_in_rect(mx, my, fvrow)) fhover = 1;
-    if (menu_item(fvrow.x, fvrow.y, fvrow.w, "Fog Volume", "") == 1) {
-        let fcx: int = cm_spawn_x();
-        let fcy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_fog_volume_at(fcx, fcy));
-        return 1;
-    }
-    fy = fy + item_h;
-    let wrow: Rect = rect(rx + 2, fy, dw - 4, item_h);
-    if (point_in_rect(mx, my, wrow)) fhover = 1;
-    if (menu_item(wrow.x, wrow.y, wrow.w, "Water", "") == 1) {
-        let wcx: int = cm_spawn_x();
-        let wcy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_water_at(wcx, wcy));
-        return 1;
-    }
-
-    /* nature: the fourth group, grown by the engine */
-    let ny: int = ry + 4 + item_h * 17 + 26 * 2;
-    chrome_hsep(rx + 8, ny + 5, dw - 16);
-    th_caption(rx + 12, ny + 11, "NATURE");
-    if (point_in_rect(mx, my, rect(rx, ny, dw, 26))) fhover = 1;
-    ny = ny + 26;
-    let nlabels = ["Tree", "Bush", "Fern", "Terrain"];
-    let nspecies = [0, 3, 4, -1];
-    let ni: int = 0;
-    while (ni < 4) {
-        let nrow: Rect = rect(rx + 2, ny, dw - 4, item_h);
-        if (point_in_rect(mx, my, nrow)) fhover = 1;
-        if (menu_item(nrow.x, nrow.y, nrow.w, nlabels[ni], "") == 1) {
-            let ncx: int = cm_spawn_x();
-            let ncy: int = cm_spawn_y();
-            context_menu_close();
-            if (nspecies[ni] < 0) cm_finish_create(spawn_terrain_at(ncx, ncy));
-            else cm_finish_create(spawn_tree_at(ncx, ncy, nspecies[ni]));
-            return 1;
-        }
-        ny = ny + item_h;
-        ni = ni + 1;
-    }
-
-    /* navigation: the fifth group, where agents can walk */
-    let vy: int = ry + 4 + item_h * 21 + 26 * 3;
-    chrome_hsep(rx + 8, vy + 5, dw - 16);
-    th_caption(rx + 12, vy + 11, "NAVIGATION");
-    if (point_in_rect(mx, my, rect(rx, vy, dw, 26))) fhover = 1;
-    vy = vy + 26;
-    let narow: Rect = rect(rx + 2, vy, dw - 4, item_h);
-    if (point_in_rect(mx, my, narow)) fhover = 1;
-    if (menu_item(narow.x, narow.y, narow.w, "Nav Area", "") == 1) {
-        let acx: int = cm_spawn_x();
-        let acy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_nav_area_at(acx, acy));
-        return 1;
-    }
-    vy = vy + item_h;
-    let wprow: Rect = rect(rx + 2, vy, dw - 4, item_h);
-    if (point_in_rect(mx, my, wprow)) fhover = 1;
-    if (menu_item(wprow.x, wprow.y, wprow.w, "Waypoint", "") == 1) {
-        let pcx: int = cm_spawn_x();
-        let pcy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_waypoint_at(pcx, pcy));
-        return 1;
-    }
-
-    /* lights: the second group, under the shapes */
-    let lkinds  = ["light_directional", "light_point", "light_spot", "light_ambient"];
-    let llabels = ["Directional Light", "Point Light", "Spot Light", "Ambient Light"];
-    let ly: int = ry + 4 + item_h * 8;
-    chrome_hsep(rx + 8, ly + 5, dw - 16);
-    th_caption(rx + 12, ly + 11, "LIGHT");
-    ly = ly + 26;
-    let lhover: int = 0;
-    let li: int = 0;
-    while (li < 4) {
-        let lrow: Rect = rect(rx + 2, ly, dw - 4, item_h);
-        if (point_in_rect(mx, my, lrow)) lhover = 1;
-        if (menu_item(lrow.x, lrow.y, lrow.w, llabels[li], "") == 1) {
-            let lcx: int = cm_spawn_x();
-            let lcy: int = cm_spawn_y();
-            context_menu_close();
-            cm_finish_create(spawn_light_at(lkinds[li], lcx, lcy));
-            return 1;
-        }
-        ly = ly + item_h;
-        li = li + 1;
-    }
-    if (point_in_rect(mx, my, rect(rx, ry + 4 + item_h * 8, dw, 26))) lhover = 1;
-
-    let kinds  = ["cube", "sphere", "cylinder", "capsule", "model"];
-    let labels = ["Cube", "Sphere", "Cylinder", "Capsule", "Model (.obj, .fbx)..."];
-    let yy: int = ry + 4;
-    let any_hover: int = 0;
-    let i: int = 0;
-    while (i < 5) {
+    i = 0;
+    while (i < 2) {
         let row: Rect = rect(rx + 2, yy, dw - 4, item_h);
         if (point_in_rect(mx, my, row)) any_hover = 1;
-        if (menu_item(row.x, row.y, row.w, labels[i], "") == 1) {
+        let what: string = "Camera";
+        if (i == 1) what = "Empty";
+        if (menu_item(row.x, row.y, row.w, what, "") == 1) {
             let cx: int = cm_spawn_x();
             let cy: int = cm_spawn_y();
             context_menu_close();
-            cm_finish_create(spawn_shape3d_at(kinds[i], cx, cy));
+            if (i == 0) cm_finish_create(spawn_camera_at(cx, cy));
+            else cm_finish_create(spawn_empty_at(cx, cy));
             return 1;
         }
         yy = yy + item_h;
         i = i + 1;
     }
-    let prow: Rect = rect(rx + 2, yy, dw - 4, item_h);
-    if (point_in_rect(mx, my, prow)) any_hover = 1;
-    if (menu_item(prow.x, prow.y, prow.w, "Particles", "") == 1) {
-        let cx: int = cm_spawn_x();
-        let cy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_emitter_at(cx, cy));
-        return 1;
-    }
-    yy = yy + item_h;
-    let trow: Rect = rect(rx + 2, yy, dw - 4, item_h);
-    if (point_in_rect(mx, my, trow)) any_hover = 1;
-    if (menu_item(trow.x, trow.y, trow.w, "Trail 3D", "") == 1) {
-        let cx: int = cm_spawn_x();
-        let cy: int = cm_spawn_y();
-        /* closing the menu forgets what was right-clicked; a trail goes
-           under it so it follows it */
-        let tgt: int = context_menu_target;
-        context_menu_close();
-        let ts: int = spawn_trail_at(cx, cy, tgt);
-        if (ts >= 0 && tgt >= 0) ent_set_parent(ts, tgt);
-        cm_finish_create(ts);
-        return 1;
-    }
-    yy = yy + item_h;
-    let srow: Rect = rect(rx + 2, yy, dw - 4, item_h);
-    if (point_in_rect(mx, my, srow)) any_hover = 1;
-    if (menu_item(srow.x, srow.y, srow.w, "Screen Sprite", "") == 1) {
-        let cx: int = cm_spawn_x();
-        let cy: int = cm_spawn_y();
-        context_menu_close();
-        cm_finish_create(spawn_screen_sprite_at(cx, cy));
-        return 1;
-    }
-    if (lhover == 1) any_hover = 1;
-    if (fhover == 1) any_hover = 1;
+
+    /* if mouse is in this submenu but not over a chevron trigger,
+       collapse any 2nd-level submenu so it doesn't linger */
+    if (any_hover == 1 && trigger_hover == 0 && heading == 0) context_submenu = "create";
+
     return any_hover;
+}
+
+/* One group's list, beside the row that opened it. */
+fn cm_draw_group_submenu(group: string) {
+    let dw: int = 180;
+    let item_h: int = 22;
+    let sep_h: int = 8;
+    let n: int = 0;
+    let dh: int = 8;
+    while (cm_group_item(group, n).len() > 0) {
+        dh = dh + item_h + sep_h * cm_group_split(group, n);
+        n = n + 1;
+    }
+
+    let rx: int = context_sub2_x;
+    let ry: int = context_sub2_y;
+    if (rx + dw > WIN_W) rx = context_subbox_x - dw + 2;
+    if (ry + dh > WIN_H) ry = WIN_H - dh - 4;
+
+    context_sub2box_x = rx;
+    context_sub2box_y = ry;
+    context_sub2box_w = dw;
+    context_sub2box_h = dh;
+
+    chrome_popup(rect(rx, ry, dw, dh));
+
+    let yy: int = ry + 4;
+    let i: int = 0;
+    while (i < n) {
+        if (cm_group_split(group, i) == 1) {
+            menu_separator(rx, yy + 4, dw);
+            yy = yy + sep_h;
+        }
+        let what: string = cm_group_item(group, i);
+        if (menu_item(rx + 2, yy, dw - 4, what, "") == 1) {
+            let cx: int = cm_spawn_x();
+            let cy: int = cm_spawn_y();
+            /* closing the menu forgets what was right-clicked; a trail goes
+               under it so it follows it */
+            let tgt: int = context_menu_target;
+            context_menu_close();
+            if (what == "Trail 3D") {
+                let ts: int = spawn_trail_at(cx, cy, tgt);
+                if (ts >= 0 && tgt >= 0) ent_set_parent(ts, tgt);
+                cm_finish_create(ts);
+            } else {
+                cm_finish_create(cm_group_spawn(what, cx, cy));
+            }
+            return;
+        }
+        yy = yy + item_h;
+        i = i + 1;
+    }
 }
 
 fn cm_draw_ui_submenu(): int {
@@ -18645,9 +18496,8 @@ fn context_menu_draw() {
     if (cm_create_open() == 1) {
         cm_draw_create_submenu();
     }
-    if (context_submenu == "create_2d") cm_draw_2d_submenu();
     if (context_submenu == "create_ui") cm_draw_ui_submenu();
-    if (context_submenu == "create_3d") cm_draw_3d_submenu();
+    else if (cm_sub2_open() == 1) cm_draw_group_submenu(context_submenu);
 
     /* Click-outside dismissal needs to consider all visible boxes. */
     if (mouse_pressed(MOUSE_LEFT)) {
@@ -24670,7 +24520,7 @@ fn settings_refl_section(x: int, y: int, w: int): int {
         y = settings_hint(x, y, w, "How far a reflection reaches, in world units. One unit is 32 px.");
     }
     y = y + 12;
-    y = settings_hint(x, y, w, "Create > 3D Object also has a Mirror and a Reflection Probe, which reflects the scene around it.");
+    y = settings_hint(x, y, w, "There is also a Mirror (Create > 3D Object) and a Reflection Probe (Create > Light), which reflects the scene around it.");
     y = y + 14;
     return y;
 }

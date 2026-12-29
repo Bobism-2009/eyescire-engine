@@ -2,7 +2,7 @@
 
 ## Navigation
 
-**Navigation (pathfinding)**, 2D and 3D. Add > Navigation > **Nav Area**:
+**Navigation (pathfinding)**, 2D and 3D. Create > Navigation > **Nav Area**:
 a box; everything solid inside it (Static or Kinematic bodies, terrain,
 tree trunks, glass) is baked into where an agent can walk, shown in
 green. In 3D that means floors with enough headroom, stairs no taller

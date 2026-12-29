@@ -74,9 +74,9 @@ fn th_card(r: Rect, active: int, hover: int) {
     th_edge(r, rad, edge);
 }
 
+/* No shadow: over the 3D view it would come out as a solid black slab. */
 fn th_popup(r: Rect) {
     let rad: int = TH_RADIUS;
-    th_shadow(r, rad);
     th_fill(r, rad, col_ui_panel());
     th_edge(r, rad, col_ui_border());
 }
