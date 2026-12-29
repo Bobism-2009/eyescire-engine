@@ -1886,6 +1886,7 @@ extern "C" uint8_t g_eyescire_ksplit2[32] = {
 static int g_richOn = 0;
 static bool rich_box(int x, int y, int w, int h, const char* s, int r, int g_, int b, int ha, int va, int wrap);
 static bool rich_width(const char* s, int* out);
+static bool rich_size(const char* s, int wrapW, int* outW, int* outH);
 static int text_ascent_now();
 #include "content_crypt.inl"
 #include "mem_module.inl"
@@ -2745,6 +2746,16 @@ extern "C" int engine_text_width(const char* s) {
 extern "C" int engine_text_height() {
     if (!g.backDC) return g.fontSize;
     return dc_font_metrics().tmHeight;
+}
+
+extern "C" int engine_text_box_height(const char* s, int w) {
+    if (!g.backDC || !s || !*s || w < 1) return 0;
+    int rh = 0;
+    if (g_richOn && strchr(s, '[') && rich_size(s, w, nullptr, &rh)) return rh;
+    std::wstring ws = utf8_to_wide(s);
+    RECT box{ 0, 0, w, 0 };
+    DrawTextW(g.backDC, ws.c_str(), (int)ws.size(), &box, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+    return box.bottom - box.top;
 }
 
 extern "C" int engine_text_baseline_y(int rect_y, int rect_h) {

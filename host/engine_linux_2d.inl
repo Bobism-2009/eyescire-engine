@@ -426,6 +426,16 @@ extern "C" int engine_text_width(const char* s) {
     return (int)std::ceil(ext.x_advance);
 }
 extern "C" int engine_text_height() { return g.fontSize > 0 ? g.fontSize : 14; }
+/* Text boxes stay on one line here. */
+extern "C" int engine_text_box_height(const char* s, int w) {
+    cairo_t* cr = lx_cr(); if (!cr || !s || !*s || w < 1) return 0;
+    int rh = 0;
+    if (g_richOn && strchr(s, '[') && rich_size(s, w, nullptr, &rh)) return rh;
+    select_font();
+    cairo_font_extents_t fe{};
+    cairo_font_extents(cr, &fe);
+    return std::max(engine_text_height(), (int)std::ceil(fe.ascent + fe.descent));
+}
 extern "C" int engine_text_baseline_y(int rect_y, int rect_h) {
     int th = engine_text_height();
     return rect_y + (rect_h - th) / 2;

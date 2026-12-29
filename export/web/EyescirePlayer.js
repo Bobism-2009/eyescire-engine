@@ -1061,7 +1061,9 @@
     return rad;
   }
 
-  function fillTextBox(text, sx, sy, sw, sh, px, color, ox, oy, ha, va, strong) {
+  // free: a label, which has no box to see, so its words run past the edge
+  // instead of being cut when the element is too short
+  function fillTextBox(text, sx, sy, sw, sh, px, color, ox, oy, ha, va, strong, free) {
     ox = ox || 0;
     oy = oy || 0;
     ha = ha || 0;
@@ -1069,7 +1071,10 @@
     ctx.save();
     ctx.beginPath();
     const P = tStyle.pad;
-    ctx.rect(sx - P, sy - P, sw + P * 2, sh + P * 2);
+    if (free) {
+      const left = (ha === 0 && va === 0 && ox < 0) ? ox : 0;
+      ctx.rect(sx + left - P, sy - 4096, sw - left + P * 2, sh + 8192);
+    } else ctx.rect(sx - P, sy - P, sw + P * 2, sh + P * 2);
     ctx.clip();
     ctx.fillStyle = color;
     // captions use the semibold cut, as the desktop player does (built-in face only)
@@ -1101,15 +1106,15 @@
     const block = lines.length * lh;
     let y = sy + (ha === 0 && va === 0 ? oy : 0);
     if (!(ha === 0 && va === 0)) {
-      if (va === 1 && block < sh) y = sy + (sh - block) / 2;
-      if (va === 2 && block < sh) y = sy + sh - block;
+      if (va === 1 && (free || block < sh)) y = sy + (sh - block) / 2;
+      if (va === 2 && (free || block < sh)) y = sy + sh - block;
     }
     let x = sx + (ha === 0 && va === 0 ? ox : 0);
     ctx.textAlign = 'left';
     if (ha === 1) { ctx.textAlign = 'center'; x = sx + sw / 2; }
     if (ha === 2) { ctx.textAlign = 'right'; x = sx + sw; }
     for (let i = 0; i < lines.length; i++) {
-      if (y > sy + sh) break;
+      if (!free && y > sy + sh) break;
       fxText(lines[i], x, y, color);
       y += lh;
     }
@@ -1552,7 +1557,7 @@
       const txt = e.text || e.name;
       const lc = baseRgb(e);
       fillTextBox(txt, sx, sy, sw, sh, textFontPx(e, sh, true), rgb(lc[0], lc[1], lc[2]),
-        uiLenW(e.fontOx || 0), uiLenH(e.fontOy || 0), uiHa(e), uiVa(e));
+        uiLenW(e.fontOx || 0), uiLenH(e.fontOy || 0), uiHa(e), uiVa(e), false, true);
       return;
     }
     if (!(entIsUi(e) && e.kind !== 'sprite2d') && drawAnimSprite(e, sx, sy, sw, sh)) return;

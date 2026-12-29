@@ -160,6 +160,8 @@ EYESCIRE_API void engine_text_px(int x, int y, const char* s, int r, int g, int 
 EYESCIRE_API void engine_text_aa(int x, int y, const char* s, int r, int g, int b, int a);
 EYESCIRE_API int  engine_text_width(const char* s);
 EYESCIRE_API int  engine_text_height();
+/* Height of the text wrapped into width w, as engine_text_box draws it. */
+EYESCIRE_API int  engine_text_box_height(const char* s, int w);
 EYESCIRE_API int  engine_text_baseline_y(int rect_y, int rect_h);
 EYESCIRE_API void engine_set_font_size(int px);
 EYESCIRE_API void engine_set_font(const char* face, int px);

@@ -277,7 +277,7 @@ static bool rich_box(int x, int y, int w, int h, const char* s, int r, int g_, i
     return true;
 }
 
-static bool rich_width(const char* s, int* out) {
+static bool rich_size(const char* s, int wrapW, int* outW, int* outH) {
     std::vector<RichTok> toks;
     const int keepBold = g.fontBold, keepItalic = g.fontItalic, keepPx = g.fontSize;
     const RichStyle base{keepBold, keepItalic, 255, 255, 255, keepPx};
@@ -285,16 +285,18 @@ static bool rich_width(const char* s, int* out) {
     g_richOn = 0;
     rich_measure(toks);
     std::vector<RichLine> lines;
-    rich_lines(toks, 0, base, lines);
-    int w = 0;
-    for (const RichLine& l : lines) w = std::max(w, l.w);
+    rich_lines(toks, wrapW, base, lines);
+    int w = 0, h = 0;
+    for (const RichLine& l : lines) { w = std::max(w, l.w); h += l.asc + l.desc; }
     g.fontBold = keepBold;
     set_font_italic(keepItalic);
     engine_set_font_size(keepPx);
     g_richOn = 1;
-    *out = w;
+    if (outW) *outW = w;
+    if (outH) *outH = h;
     return true;
 }
+static bool rich_width(const char* s, int* out) { return rich_size(s, 0, out, nullptr); }
 
 /* Game UI turns markers on while it draws; returns what it was. */
 extern "C" int engine_rich_set(int on, float scale) {

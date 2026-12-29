@@ -119,6 +119,7 @@ extern "C" void   engine_text_px(int, int, const char*, int, int, int, int);
 extern "C" void   engine_text_aa(int, int, const char*, int, int, int, int);
 extern "C" int    engine_text_width(const char*);
 extern "C" int    engine_text_height();
+extern "C" int    engine_text_box_height(const char*, int);
 extern "C" int    engine_text_baseline_y(int, int);
 extern "C" void   engine_set_font_size(int);
 extern "C" void   engine_set_font(const char*, int);
@@ -1435,6 +1436,11 @@ fn eng_text_width(s: string): int {
 fn eng_text_height(): int {
     let r: int = 0;
     inline_cpp! { r = engine_text_height(); }
+    return r;
+}
+fn eng_text_box_height(s: string, w: int): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_text_box_height(s.c_str(), w); }
     return r;
 }
 fn eng_text_baseline_y(rect_y: int, rect_h: int): int {

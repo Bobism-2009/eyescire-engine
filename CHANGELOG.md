@@ -70,6 +70,7 @@ The engine is now under the MIT License.
 - Resizing is exact: a box follows the pointer without jumping, the opposite
   side stays put, and text no longer slides out of a game UI element. The
   text grows and shrinks with its box.
+- Labels no longer cut off the bottom of their own words.
 - More control for AI agents over MCP.
 
 ### Export and platforms

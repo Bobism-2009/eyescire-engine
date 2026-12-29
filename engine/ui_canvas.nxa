@@ -660,12 +660,18 @@ fn ui_draw_label(sx: int, sy: int, sw: int, sh: int, txt: string, r: int, g: int
     if (scene_render3d() == 0 || ui_font_file(font_path) == 0) {
         let px: int = ui_font_screen(font_px);
         if (px < 6) px = ui_label_font_px(sh);
-        ui_clip_text(sx, sy, sw, sh);
+        /* A label has no box of its own to see, so its words are never cut
+           off: they run past the edge when the element is too short. */
         if (ha == 0 && va == 0) {
             let ox: int = ui_len_w(font_ox);
             let oy: int = ui_len_h(font_oy);
             let tw: int = sw - ox;
             if (tw < 1) tw = 1;
+            let left: int = sx;
+            let top: int = sy;
+            if (ox < 0) left = sx + ox;
+            if (oy < 0) top = sy + oy;
+            ui_clip_text(left, top, sx + sw - left, sh + 4096);
             if (ui_font_file(font_path) == 1) {
                 if (px > 320) px = 320;
                 eng_text_file(sx + ox, sy + oy, ui_rich_plain(txt), r, g, b, px, font_path);
@@ -676,7 +682,13 @@ fn ui_draw_label(sx: int, sy: int, sw: int, sh: int, txt: string, r: int, g: int
             }
         } else {
             eng_set_font_ui(ui_face(), px);
-            eng_text_box_align(sx, sy, sw, sh, txt, r, g, b, ha, va);
+            let by: int = sy;
+            let bh: int = eng_text_box_height(txt, sw);
+            if (bh < sh) bh = sh;
+            if (va == 1) by = sy - (bh - sh) / 2;
+            if (va == 2) by = sy - (bh - sh);
+            ui_clip_text(sx, by, sw, bh);
+            eng_text_box_align(sx, by, sw, bh, txt, r, g, b, ha, va);
             eng_set_font("Consolas", 14);
         }
         eng_clip_pop();
