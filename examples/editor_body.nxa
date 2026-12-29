@@ -285,6 +285,9 @@ let resize_orig_y: int = 0;
 let resize_orig_w: int = 0;
 let resize_orig_h: int = 0;
 let resize_orig_font: int = 0;
+let resize_orig_rw: float = 0.0;  /* UI: size on the canvas, stretching included */
+let resize_orig_rh: float = 0.0;
+let resize_text_w: float = 0.0;   /* UI: width of a caption that fits on one line, else 0 */
 let resize_scale: float = 1.0;   /* Ctrl: how much the whole box grew */
 let resize_new_x: int = 0;
 let resize_new_y: int = 0;
@@ -13571,7 +13574,7 @@ fn tool_help_text(): string {
     if (edit_tool == "hand") return "Drag to pan the view. Hold Space and drag, or use the middle mouse button, from any tool.";
     if (edit_tool == "move") return "Drag the arrows, or the object. L swaps local and world axes.";
     if (edit_tool == "rotate") return "Drag a ring to turn around that axis. L swaps local and world.";
-    if (edit_tool == "scale" && viewport_mode == "ui") return "Drag a handle to resize. Hold Ctrl to scale evenly, text included.";
+    if (edit_tool == "scale" && viewport_mode == "ui") return "Drag a handle to resize the box and its text. Hold Ctrl to scale evenly.";
     if (edit_tool == "scale") return "Drag a handle to scale that axis. Hold Ctrl to scale both axes together.";
     return "";
 }
@@ -13870,6 +13873,7 @@ fn resize_begin(slot: int, handle: int) {
         ui_canvas_layout_game_view(game_view_rect());
         resize_from_x = screen_to_ui_x(eng_mouse_x());
         resize_from_y = screen_to_ui_y(eng_mouse_y());
+        ui_resize_note_text(slot);
     } else {
         resize_from_x = screen_to_world_x(eng_mouse_x());
         resize_from_y = screen_to_world_y(eng_mouse_y());
@@ -14250,13 +14254,59 @@ fn ui_round(v: float): int {
     return v - 0.5;
 }
 
+/* Width a widget keeps for itself beside its words (a checkbox's box). */
+fn ui_resize_side_w(slot: int, h: float): float {
+    if (ui_ent_is_check(slot) == 1) return h + 8.0;
+    if (ui_ent_is_toggle(slot) == 1) return h * 2.0 + 8.0;
+    return 0.0;
+}
+
+/* Remembers how big the box and its words are when a resize starts. */
+fn ui_resize_note_text(slot: int) {
+    resize_orig_rw = ui_rw(slot);
+    resize_orig_rh = ui_rh(slot);
+    resize_text_w = 0.0;
+    let txt: string = ent_text(slot);
+    if (txt.len() == 0 || resize_orig_font < 1) return;
+    let face: string = ui_face_strong();
+    let kind: string = ent_kind(slot);
+    if (kind == "label" || kind == "ui_label") face = ui_face();
+    ui_text_style_begin(slot);
+    eng_set_font_ui(face, resize_orig_font);
+    let tw: float = eng_text_width(ui_rich_plain(txt));
+    ui_text_style_end();
+    th_font(14);
+    /* a picture beside the words grows with them */
+    if (ent_ui_widget_text(slot, 5).len() > 0) tw = tw + resize_orig_font * 1.65 + 10.0;
+    if (tw <= resize_orig_rw - ui_resize_side_w(slot, resize_orig_rh)) resize_text_w = tw;
+}
+
+/* Words follow the height of their box. A caption on one line stops growing,
+   or shrinks, where it would no longer fit across; wrapped text has no such
+   limit. Ctrl scales it exactly with the box. */
+fn ui_resize_text_scale(): float {
+    if (ctrl_held()) return resize_scale;
+    if (resize_orig_rh < 1.0) return 1.0;
+    let w: float = resize_orig_rw + (resize_new_w - resize_orig_w);
+    let h: float = resize_orig_rh + (resize_new_h - resize_orig_h);
+    let s: float = h / resize_orig_rh;
+    if (resize_text_w > 0.0) {
+        let had: float = resize_orig_rw - ui_resize_side_w(resize_slot, resize_orig_rh);
+        let room: float = w - ui_resize_side_w(resize_slot, h);
+        let most: float = room * 0.96 / resize_text_w;
+        if (most < 1.0 && room >= had) most = 1.0;
+        if (s > most) s = most;
+    }
+    return s;
+}
+
 fn ui_resize_apply(mx: int, my: int) {
     if (resize_active == 0 || resize_slot < 0) return;
     resize_box_to(screen_to_ui_x(mx), screen_to_ui_y(my), 8);
     resize_store();
-    /* Ctrl scales the words with the box. A plain drag leaves their size alone. */
     if (resize_recorded == 1 && resize_orig_font > 0) {
-        let px: int = ui_round(resize_orig_font * resize_scale);
+        let px: int = ui_round(resize_orig_font * ui_resize_text_scale());
+        if (px < 6) px = 6;
         if (px != ent_font_px(resize_slot)) ent_set_font_px(resize_slot, px);
     }
 }

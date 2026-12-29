@@ -21,7 +21,9 @@ wider screens get more room across, narrower ones less.
   across**. Children are placed in depth order; hidden ones leave no gap.
   Elements a layout places can't be dragged; change the panel instead.
 - **Resizing:** with the Scale tool (R), drag a side or corner. The text
-  keeps its size; hold Ctrl to scale the box and its text together.
+  follows the height of the box, as long as a one-line caption still fits
+  across. Hold Ctrl to keep the box's shape. **Text size** in the Inspector
+  sets the text alone.
 - **Scroll:** a panel with **Scroll** on clips its children and scrolls
   them with the mouse wheel (a Row panel scrolls sideways), with a thin
   scrollbar.

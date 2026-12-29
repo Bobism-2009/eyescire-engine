@@ -68,8 +68,8 @@ The engine is now under the MIT License.
 - Scripts, textures and trees load or build in the background, without
   freezing the editor.
 - Resizing is exact: a box follows the pointer without jumping, the opposite
-  side stays put, and text no longer slides out of a game UI element. Ctrl
-  scales the element and its text together.
+  side stays put, and text no longer slides out of a game UI element. The
+  text grows and shrinks with its box.
 - More control for AI agents over MCP.
 
 ### Export and platforms
