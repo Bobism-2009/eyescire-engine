@@ -1,0 +1,42 @@
+# The editor
+
+- **Toolbar:** select, move, rotate and scale tools; local/world space; grid
+  snapping; Play / Pause / Stop.
+- **Hierarchy:** entities and their parent/child tree. Supports multi-select
+  (Ctrl+click) and box select.
+- **Viewport:** 2D, or 3D with gizmos. Play runs in its own tab, so you can
+  switch back to the scene view.
+- **Inspector:** per-kind properties, physics, lights, materials, audio,
+  particles, UI styling, and a script's public variables.
+- **Undo:** Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) cover objects and the scene
+  settings (sky, clouds, weather, fog, wind, shadows, gravity, day and
+  night). A slider drag or a typed value is one step.
+- **Safe saving:** scenes, scripts, blueprints, prefabs and project files are
+  written to a temporary file and swapped in whole, so a crash or a full disk
+  keeps the last good copy. A save that fails says why in the console.
+- **Project panel:** scenes, prefabs, assets, scripts and blueprints, with a
+  built-in script editor.
+- **Script editor:** select by dragging, Shift+click, Shift+arrows,
+  double-click (word) or triple-click (line), then Ctrl+C / X / V. Ctrl+A
+  selects all, and Ctrl+Left / Right moves by word. Ctrl+Z and Ctrl+Y (or
+  Ctrl+Shift+Z) undo and redo a word, paste or line at a time. Ctrl+F finds
+  and Ctrl+H replaces, with match case and whole words; F3 / Shift+F3 (or
+  Enter) step through the matches. Tab and Shift+Tab indent the selected
+  lines, and Ctrl+/ comments them in or out. Ctrl+G goes to a line, and the
+  bracket at the cursor is highlighted with its partner (red when it has
+  none). When a build fails, click an error in the console to open the
+  script on that line; the error is underlined there until the line changes,
+  with its message on hover. Ctrl+Shift+F searches every script and
+  extension of the project in the Search tab. "Open in VS Code" and "Open in
+  Cursor" (when installed) open the script there at the same line, and what
+  another program saves is loaded again here. If both have changes you pick
+  one; saving first keeps the other version as `<name>.outside`. The Edit menu and the toolbar
+  arrows act on the script while one is open.
+- **Settings:** display, VSync, anti-aliasing, renderer, post-processing,
+  reflections, UI scale, autosave, extensions.
+- **Loading and building in the background:** scripts build on worker
+  threads, up to four at once, while the editor keeps drawing. Textures and
+  trees load in the background too, and appear once they are ready.
+  Compiled Filament materials are kept in
+  `%LOCALAPPDATA%\Eyescire\shader-cache`, so only the first 3D scene after
+  a new `filament_bridge.dll` compiles them. Deleting that folder is safe.
