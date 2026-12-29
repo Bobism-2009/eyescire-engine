@@ -11756,8 +11756,48 @@ static void proj_write_template_empty3d(const std::string& root) {
        << "ENTITY 4|Cube|cube|1800|1560|240|240|214|216|222||||0|0|0|1|0|1|0.8|0|1|0|-120|240|\n";
 }
 
+/* A template that is a whole small game: a project in templates/<id> beside
+   the program (or beside build/ when run from the source). "" if there is none. */
+static std::string proj_template_dir(const std::string& id) {
+    if (id.empty() || id.find_first_of("/\\.:") != std::string::npos) return "";
+    std::error_code ec;
+    const fs::path exe(engine_exe_dir());
+    for (const fs::path& base : { exe / "templates", exe / ".." / "templates" })
+        if (fs::exists(base / id / "project.eye", ec)) return (base / id).string();
+    return "";
+}
+
+/* Copy such a game into the new project, under the name that was typed. Files
+   that are already in the folder are left alone. */
+static int proj_copy_template(const std::string& from, const std::string& root, const char* name) {
+    std::error_code ec;
+    for (fs::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string n = it->path().filename().string();
+        if (n == "project.eye" || n == "bin" || n == "export") continue;
+        std::error_code cec;
+        fs::copy(it->path(), fs::path(root) / n,
+                 fs::copy_options::recursive | fs::copy_options::skip_existing, cec);
+        if (cec) return 0;
+    }
+    if (ec) return 0;
+    std::ifstream in(fs::path(from) / "project.eye");
+    std::ostringstream out;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        out << (line.rfind("NAME ", 0) == 0 ? std::string("NAME ") + name : line) << "\n";
+    }
+    std::ofstream f(proj_join(root, "project.eye"), std::ios::binary);
+    f << out.str();
+    return f.good() ? 1 : 0;
+}
+
 extern "C" int engine_project_create(const char* path, const char* name, const char* template_id) {
     if (!path || !name) return 0;
+    std::string tpl = template_id ? template_id : "empty";
+    const bool built_in = tpl == "empty" || tpl == "empty3d" || tpl == "topdown" || tpl == "3d";
+    const std::string game = built_in ? "" : proj_template_dir(tpl);
+    if (!built_in && game.empty()) return 0;
     std::error_code ec;
     fs::path abs = fs::absolute(path, ec);
     std::string root = ec ? std::string(path) : abs.string();
@@ -11768,13 +11808,14 @@ extern "C" int engine_project_create(const char* path, const char* name, const c
     fs::create_directories(proj_join(root, "bin"), ec);
     fs::create_directories(proj_join(root, "prefabs"), ec);
 
+    if (!game.empty()) return proj_copy_template(game, root, name);
+
     std::string manifest = proj_join(root, "project.eye");
     {
         std::ofstream f(manifest, std::ios::binary);
         f << "EYESCIRE_PROJECT 1\nNAME " << name << "\nSCENE scenes/main.scene\n";
     }
 
-    std::string tpl = template_id ? template_id : "empty";
     if (tpl == "topdown")  proj_write_template_topdown(root);
     else if (tpl == "3d")  proj_write_template_3d(root);
     else if (tpl == "empty3d") proj_write_template_empty3d(root);

@@ -11,9 +11,6 @@ numbers were never releases.
 
 The engine is now under the MIT License.
 
-Two games to play and take apart come with the source, in `demos/`: Topple, a
-2D physics puzzle, and Marble Run, a 3D race against the clock.
-
 ### 3D graphics
 
 - Filament renderer, with bloom, ambient occlusion, color grading and a choice
@@ -62,7 +59,8 @@ Two games to play and take apart come with the source, in `demos/`: Topple, a
 
 ### Editor
 
-- New Project screen with templates.
+- New Project screen with templates: empty 2D and 3D scenes, and two small games
+  to play and change, Topple (2D physics puzzle) and Marble Run (3D race).
 - Script editor: undo and redo, selection, find and replace, go to line,
   matching brackets, search across every script, and build errors underlined
   and clickable. Scripts can open in VS Code or Cursor.

@@ -3,7 +3,8 @@
 Each template gets two pictures: tpl_<id>_card.png for its card in the
 template grid (wide) and tpl_<id>.png for the details panel (taller). Both
 are drawn at 2x and downscaled, with rounded corners baked into the alpha so
-the editor can blit them straight onto a card.
+the editor can blit them straight onto a card. The full games use a screenshot
+from icons/template_shots, cropped to the part worth seeing.
 
 Run: python icons/make_template_previews.py
 """
@@ -88,7 +89,22 @@ def empty3d(w, h):
     return im
 
 
-KINDS = {"empty2d": empty2d, "empty3d": empty3d}
+def shot(name, card, panel):
+    """A screenshot cropped to a box; the height follows from the picture's shape."""
+    def draw(w, h):
+        im = Image.open(os.path.join(HERE, "template_shots", name + ".png")).convert("RGB")
+        x0, y0, x1 = card if w / h > 2.4 else panel  # shares of the width, height, width
+        x0, y0, x1 = x0 * im.width, y0 * im.height, x1 * im.width
+        return im.crop((int(x0), int(y0), int(x1), int(y0 + (x1 - x0) * h / w))).resize((w, h), Image.LANCZOS)
+    return draw
+
+
+KINDS = {
+    "empty2d": empty2d,
+    "empty3d": empty3d,
+    "topple": shot("topple", (0.08, 0.42, 0.92), (0.1, 0.145, 0.9)),
+    "marble-run": shot("marble-run", (0.2, 0.36, 0.8), (0.2, 0.1, 0.8)),
+}
 
 
 def round_corners(im, rad):

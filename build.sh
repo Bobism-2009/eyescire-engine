@@ -66,6 +66,10 @@ echo "== copying editor icons"
 mkdir -p build/icons
 cp -f icons/*.png build/icons/
 
+echo "== copying project templates"
+rm -rf build/templates
+cp -r templates build/templates
+
 if command -v NexaC >/dev/null 2>&1; then
   echo "== compiling editor"
   python3 - <<'PY'

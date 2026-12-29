@@ -1325,8 +1325,9 @@ fn mcp_op_open_project(path: string) {
 fn mcp_op_create_project(path: string, name: string, template: string) {
     let why: string = mcp_block_reason();
     if (why.len() > 0) { eng_mcp_edit_done(0, why); return; }
-    if (template != "empty" && template != "empty3d" && template != "topdown" && template != "3d") {
-        eng_mcp_edit_done(0, "unknown template '" + template + "' (use empty, empty3d, topdown or 3d)");
+    if (template != "empty" && template != "empty3d" && template != "topdown" && template != "3d" &&
+        template != "topple" && template != "marble-run") {
+        eng_mcp_edit_done(0, "unknown template '" + template + "' (use empty, empty3d, topple, marble-run, topdown or 3d)");
         return;
     }
     /* proj_create overwrites project.eye, so refuse to touch an existing project. */
@@ -1967,24 +1968,31 @@ fn welcome_draw_recent(cx: int, cy: int, cw: int, ch: int) {
    Templates fill the left as cards (filter + search above them); the panel on
    the right shows the chosen template and takes the name and the folder the
    project folder goes into. Pictures are icons/tpl_<id>_card.png (cards) and
-   icons/tpl_<id>.png (panel), made by icons/make_template_previews.py. */
+   icons/tpl_<id>.png (panel), made by icons/make_template_previews.py.
+   Topple and Marble Run are whole small games, copied from templates/<id>. */
 
-let NEW_TPL_COUNT: int = 2;
+let NEW_TPL_COUNT: int = 4;
 
 fn new_tpl_id(i: int): string {
     if (i == 1) return "empty3d";
+    if (i == 2) return "topple";
+    if (i == 3) return "marble-run";
     return "empty";
 }
 fn new_tpl_title(id: string): string {
     if (id == "empty3d") return "Empty 3D";
+    if (id == "topple") return "Topple";
+    if (id == "marble-run") return "Marble Run";
     return "Empty 2D";
 }
 fn new_tpl_tag(id: string): string {
-    if (id == "empty3d") return "3D";
+    if (id == "empty3d" || id == "marble-run") return "3D";
     return "2D";
 }
 fn new_tpl_short(id: string): string {
     if (id == "empty3d") return "A blank 3D scene: sun, sky, floor, cube.";
+    if (id == "topple") return "A small physics puzzle game to change.";
+    if (id == "marble-run") return "A small marble racing game to change.";
     return "A blank 2D scene with a camera.";
 }
 /* Details-panel description, one line per index ("" ends it). */
@@ -1993,6 +2001,18 @@ fn new_tpl_line(id: string, i: int): string {
         if (i == 0) return "A 3D scene with a camera, a sun, a day sky,";
         if (i == 1) return "a floor and one cube to build from.";
         if (i == 2) return "No scripts yet.";
+        return "";
+    }
+    if (id == "topple") {
+        if (i == 0) return "A finished game with five levels: fling a ball";
+        if (i == 1) return "at stacks of planks, stone and ice to break";
+        if (i == 2) return "the gems. Move things around to make more.";
+        return "";
+    }
+    if (id == "marble-run") {
+        if (i == 0) return "A finished game with three courses: roll over";
+        if (i == 1) return "ramps, gaps and moving platforms against";
+        if (i == 2) return "the clock. Rearrange them to make your own.";
         return "";
     }
     if (i == 0) return "An empty 2D scene with just a camera. Add";
@@ -2007,7 +2027,16 @@ fn new_tpl_chip(id: string, i: int): string {
         if (i == 2) return "Jolt physics";
         return "";
     }
+    if (id == "marble-run") {
+        if (i == 0) return "3D";
+        if (i == 1) return "Full game";
+        if (i == 2) return "Jolt physics";
+        return "";
+    }
     if (i == 0) return "2D";
+    if (id == "topple" && i == 1) return "Full game";
+    if (id == "topple" && i == 2) return "Box2D physics";
+    if (id == "topple") return "";
     if (i == 1) return "Box2D physics";
     return "";
 }
@@ -2071,7 +2100,11 @@ fn welcome_template_card(rx: int, ry: int, rw: int, rh: int, id: string): int {
     if (hover) card_hover = 1;
     th_card(card, active, card_hover);
 
-    let pv: Rect = rect(card.x + 10, card.y + 10, card.w - 20, rh - 66);
+    let narrow: int = 0;   /* no room for the line of text under the title */
+    if (rw < 280) narrow = 1;
+    let foot: int = 66;
+    if (narrow == 1) foot = 46;
+    let pv: Rect = rect(card.x + 10, card.y + 10, card.w - 20, rh - foot);
     new_tpl_picture(pv, id, 1);
     if (active == 1) {
         /* dark backing so the chip reads on bright pictures too */
@@ -2087,7 +2120,7 @@ fn welcome_template_card(rx: int, ry: int, rw: int, rh: int, id: string): int {
     let tw: int = new_chip_w(tag);
     th_chip(rect(card.x + card.w - 14 - tw, ty - 1, tw, 20), tag, col_accent());
     th_font(12);
-    draw_text(card.x + 14, ty + 24, new_tpl_short(id), col_text_dim());
+    if (narrow == 0) draw_text(card.x + 14, ty + 24, new_tpl_short(id), col_text_dim());
     th_font(14);
 
     if (hover && mouse_pressed(MOUSE_LEFT)) {
@@ -2128,7 +2161,14 @@ fn welcome_draw_new_details(px: int, py: int, pw: int, ph: int) {
     let id: string = new_proj_template;
     let iw: int = pw - 28;
     let ih: int = (iw * 255) / 468;
-    new_tpl_picture(rect(px + 14, py + 14, iw, ih), id, 0);
+    /* in a short window the picture gives way to the fields below it */
+    let over: int = ih + 382 - ph;
+    if (over > 0) {
+        ih = ih - over;
+        if (ih < 60) ih = 60;
+        iw = (ih * 468) / 255;
+    }
+    new_tpl_picture(rect(px + (pw - iw) / 2, py + 14, iw, ih), id, 0);
 
     let y: int = py + 14 + ih + 16;
     th_font_semi(18);
@@ -2248,11 +2288,12 @@ fn welcome_draw_new_panel(cx: int, cy: int, cw: int, ch: int) {
 
     /* card grid: two columns, one when the window is narrow */
     let cols: int = 2;
-    if (gw < 440) cols = 1;
+    if (gw < 340) cols = 1;
     let gap: int = 14;
     let card_w: int = (gw - gap * (cols - 1)) / cols;
     let pic_h: int = ((card_w - 20) * 150) / 444;
     let card_h: int = pic_h + 66;
+    if (card_w < 280) card_h = pic_h + 46;
     let gy: int = fy + 40;
     let shown: int = 0;
     let i: int = 0;

@@ -30,6 +30,7 @@ if errorlevel 1 (echo failed to copy libc++.dll & exit /b 1)
 copy /y "release\libunwind.dll"        "installer\payload\" >nul
 if exist "release\icons\*.png" copy /y "release\icons\*.png" "installer\payload\icons\" >nul
 xcopy /e /i /q /y "release\export\web" "installer\payload\export\web" >nul
+xcopy /e /i /q /y "release\templates" "installer\payload\templates" >nul
 copy /y "release\LICENSE.txt"          "installer\payload\" >nul
 copy /y "release\THIRD_PARTY_LICENSES.txt" "installer\payload\" >nul
 copy /y "engine\*.nxa"                 "installer\payload\package\" >nul
@@ -39,6 +40,8 @@ if not exist "installer\payload\package\engine.nxa" (echo payload missing packag
 
 if not exist "installer\payload\export\web\boot.js" (echo payload missing export\web - run release.cmd & exit /b 1)
 if not exist "installer\payload\THIRD_PARTY_LICENSES.txt" (echo payload missing the license texts - run release.cmd & exit /b 1)
+
+if not exist "installer\payload\templates\topple\project.eye" (echo payload missing templates - run release.cmd & exit /b 1)
 
 if not exist installer\out mkdir installer\out
 
