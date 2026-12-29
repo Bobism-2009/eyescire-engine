@@ -22,7 +22,10 @@ fn main() {
     /* Only the editor exposes the MCP bridge; exported players leave it off. */
     eng_mcp_enable(1);
 
-    let recent_path: string = proj_path_join(eng_exe_dir(), "eyescire_recent.txt");
+    let recent_path: string = proj_path_join(editor_data_dir(), "eyescire_recent.txt");
+    /* 0.1 kept the list beside editor.exe */
+    let recent_old: string = proj_path_join(eng_exe_dir(), "eyescire_recent.txt");
+    if (eng_fs_exists(recent_path) == 0 && eng_fs_exists(recent_old) == 1) eng_fs_copy_file(recent_old, recent_path);
     proj_recent_set_file(recent_path);
     proj_recent_load();
 

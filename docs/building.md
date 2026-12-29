@@ -61,4 +61,14 @@ Packaging:
 ```cmd
 release.cmd      rem copies exactly the files the editor needs into release\
 installer.cmd    rem builds EyescireSetup.exe from release\
+python installer\test.py    rem installs, updates and uninstalls it
 ```
+
+The test uses a temporary folder and names of its own, so an Eyescire that is
+installed on the computer is not touched. Setup also runs without a window:
+`EyescireSetup.exe --silent` (the options are at the top of
+`installer/setup.nxa`).
+
+An installed editor keeps its recent projects and Play snapshot in
+`%LOCALAPPDATA%\Eyescire`. License texts of the libraries that ship are in
+`installer/THIRD_PARTY_LICENSES.txt`; update it when one is added.

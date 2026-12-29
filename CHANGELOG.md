@@ -74,6 +74,9 @@ The engine is now under the MIT License.
   preset.
 - Stronger content protection for Windows games, now with AES-256-GCM.
 - Web games play the splash screens, like desktop.
+- The installer updates Eyescire where it is installed, removes all of it when
+  you uninstall, and leaves your PATH as you wrote it. Web export works in an
+  installed copy, and so does Play in one for all users.
 
 ## 0.1 (2026-10-14)
 

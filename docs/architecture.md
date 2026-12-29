@@ -64,7 +64,7 @@ examples/
 docs/                       guides
 mcp/eyescire_mcp.py         MCP server (stdio) for Cursor, Claude, etc.
 export/web/                 web player template (canvas + planck.js)
-installer/                  setup.nxa (GUI installer), pack.nxa, VERSION
+installer/                  setup.nxa (GUI installer), pack.nxa, test.py, VERSION
 icons/                      editor icons, app icon, icon generators (Python)
 test/jolt-demo/             sample 3D project
 test/modern-ui/             UI skin experiments

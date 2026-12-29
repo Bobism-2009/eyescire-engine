@@ -78,6 +78,14 @@ if exist build\icons (
   copy /y build\icons\*.png release\icons\ >nul
 )
 
+rem web export copies its player from here
+xcopy /e /i /q /y export\web release\export\web >nul
+if not exist release\export\web\boot.js (echo FAILED to copy export\web & exit /b 1)
+
+copy /y LICENSE release\LICENSE.txt >nul
+copy /y installer\THIRD_PARTY_LICENSES.txt release\ >nul
+if not exist release\THIRD_PARTY_LICENSES.txt (echo FAILED to copy the license texts & exit /b 1)
+
 echo release\:
 dir /b release
 

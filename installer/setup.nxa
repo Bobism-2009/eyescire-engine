@@ -10,6 +10,9 @@
 //                     [--desktop 0|1] [--startmenu 0|1] [--path 0|1]
 //                     [--nexa 0|1] [--nexium 0|1]
 //   Uninstall.exe --uninstall [--silent] [--scope User|Machine]
+//
+// --test-id <x> gives the registry entries, shortcuts, PATH and package folder
+// names of their own, so a test never touches a real install (installer/test.py).
 #include <std/io>
 #include <std/os>
 #include <std/file>
@@ -60,10 +63,13 @@ let opt_launch = true;
 let opt_nexa = true;
 let opt_nexium = false;
 let opt_remove_settings = false;
+let scope_given = false;
+let test_id = "";
 
 let nexa_path = "";
 let nexium_path = "";
 let installed_version = "";
+let installed_dir = "";
 let update_needed = false;
 let notice = "";
 let error_msg = "";
@@ -95,15 +101,18 @@ param(
   [int]$StartMenu = 0,
   [string]$Out = 'none',
   [string]$Target = 'none',
-  [string]$ArgList = 'none'
+  [string]$ArgList = 'none',
+  [string]$TestId = 'none'
 )
 $ErrorActionPreference = 'Stop'
 $machine = $Scope -eq 'Machine'
 $hive = if ($machine) { 'HKLM:' } else { 'HKCU:' }
 $exe = Join-Path $Dir 'editor.exe'
 $uninstaller = Join-Path $Dir 'Uninstall.exe'
-$uninstKey = "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall\Eyescire"
-$appPathKey = "$hive\Software\Microsoft\Windows\CurrentVersion\App Paths\editor.exe"
+$suffix = if ($TestId -eq 'none') { '' } else { "-$TestId" }
+$uninstKey = "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall\Eyescire$suffix"
+$appPathKey = "$hive\Software\Microsoft\Windows\CurrentVersion\App Paths\editor$suffix.exe"
+$testArg = if ($suffix) { " --test-id $TestId" } else { '' }
 $classes = "$hive\Software\Classes"
 
 function Set-Value([string]$key, [string]$name, $value, [string]$kind = 'String') {
@@ -117,25 +126,38 @@ function Remove-Key([string]$key) {
 function Shortcut-Paths {
   $programs = if ($machine) { [Environment]::GetFolderPath('CommonPrograms') } else { [Environment]::GetFolderPath('Programs') }
   $desktop = if ($machine) { [Environment]::GetFolderPath('CommonDesktopDirectory') } else { [Environment]::GetFolderPath('DesktopDirectory') }
-  return @((Join-Path $programs 'Eyescire Engine.lnk'), (Join-Path $desktop 'Eyescire Engine.lnk'))
+  return @((Join-Path $programs "Eyescire Engine$suffix.lnk"), (Join-Path $desktop "Eyescire Engine$suffix.lnk"))
 }
 function Notify-Shell {
   Add-Type -Namespace Eyescire -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);' -ErrorAction SilentlyContinue
   [Eyescire.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 }
 function Edit-Path([bool]$add) {
-  $target = if ($machine) { 'Machine' } else { 'User' }
-  $cur = [Environment]::GetEnvironmentVariable('Path', $target)
-  if (-not $cur) { $cur = '' }
+  # straight from the registry: %USERPROFILE% and the like must stay as written
+  if ($suffix) { $root = [Microsoft.Win32.Registry]::CurrentUser; $sub = "Software\Eyescire$suffix" }
+  elseif ($machine) { $root = [Microsoft.Win32.Registry]::LocalMachine; $sub = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment' }
+  else { $root = [Microsoft.Win32.Registry]::CurrentUser; $sub = 'Environment' }
+  $k = $root.CreateSubKey($sub)
+  $cur = [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
   $norm = $Dir.TrimEnd('\')
   $parts = @($cur -split ';' | Where-Object { $_ -and ($_.TrimEnd('\') -ine $norm) })
   if ($add) { $parts += $Dir }
-  [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), $target)
+  $new = $parts -join ';'
+  if ($new -cne $cur) { $k.SetValue('Path', $new, 'ExpandString') }
+  $k.Close()
+  if (-not $suffix) {
+    # tell running programs, as SetEnvironmentVariable would
+    Add-Type -Namespace Eyescire -Name Env -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);'
+    $r = [UIntPtr]::Zero
+    [void][Eyescire.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 2000, [ref]$r)
+  }
 }
 function Read-InstalledVersion {
   if (Test-Path -LiteralPath $uninstKey) {
-    $v = (Get-Item -LiteralPath $uninstKey).GetValue('DisplayVersion')
-    if ($v) { [IO.File]::WriteAllText($Out, [string]$v); exit 0 }
+    $item = Get-Item -LiteralPath $uninstKey
+    $v = $item.GetValue('DisplayVersion')
+    $at = [string]$item.GetValue('InstallLocation')
+    if ($v -and $at -and (Test-Path -LiteralPath (Join-Path $at 'editor.exe'))) { [IO.File]::WriteAllText($Out, "$v|$at"); exit 0 }
   }
   $vf = Join-Path $Dir 'VERSION'
   if (Test-Path -LiteralPath $vf) { [IO.File]::WriteAllText($Out, (Get-Content -LiteralPath $vf -Raw).Trim()); exit 0 }
@@ -149,20 +171,25 @@ try {
       if ($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 } else { exit 1 }
     }
     'running' {
-      $hit = Get-Process -Name 'editor' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and ($_.Path -ieq $exe) }
+      $hit = Get-Process -Name 'editor', 'EyescirePlayer', 'EyescirePlayer3D' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and ((Split-Path $_.Path) -ieq $Dir.TrimEnd('\')) }
       if ($hit) { exit 1 } else { exit 0 }
     }
     'installed-version' { Read-InstalledVersion }
+    'for-all-users' {
+      $m = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Eyescire$suffix"
+      if (-not (Test-Path -LiteralPath $m)) { exit 1 }
+      if ([string](Get-Item -LiteralPath $m).GetValue('InstallLocation') -ine $Dir) { exit 1 }
+    }
     'register' {
       $kb = [int]((Get-ChildItem -LiteralPath $Dir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum / 1KB)
-      Set-Value $uninstKey 'DisplayName' 'Eyescire Engine'
+      Set-Value $uninstKey 'DisplayName' "Eyescire Engine$suffix"
       Set-Value $uninstKey 'DisplayVersion' $Version
       Set-Value $uninstKey 'Publisher' 'Eyescire'
       Set-Value $uninstKey 'DisplayIcon' "$exe,0"
       Set-Value $uninstKey 'InstallLocation' $Dir
-      Set-Value $uninstKey 'UninstallString' "`"$uninstaller`" --uninstall --scope $Scope"
-      Set-Value $uninstKey 'QuietUninstallString' "`"$uninstaller`" --uninstall --silent --scope $Scope"
+      Set-Value $uninstKey 'UninstallString' "`"$uninstaller`" --uninstall --scope $Scope$testArg"
+      Set-Value $uninstKey 'QuietUninstallString' "`"$uninstaller`" --uninstall --silent --scope $Scope$testArg"
       Set-Value $uninstKey 'URLInfoAbout' 'https://github.com/Bobism-2009/eyescire-engine'
       Set-Value $uninstKey 'NoModify' 1 'DWord'
       Set-Value $uninstKey 'NoRepair' 1 'DWord'
@@ -192,6 +219,7 @@ try {
     'unregister' {
       Remove-Key $appPathKey
       Remove-Key $uninstKey
+      if ($suffix) { Remove-Key "HKCU:\Software\Eyescire$suffix" }
       Notify-Shell
     }
     'browse' {
@@ -266,10 +294,12 @@ fn b01(v: bool): string {
 }
 
 fn helper(action: string): int {
+    let tid = "none";
+    if (test_id != "") tid = test_id;
     return os.spawn_wait("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                          "-File", helper_ps, "-Action", action, "-Dir", install_dir, "-Scope", scope,
                          "-Version", VERSION, "-Desktop", b01(opt_desktop), "-StartMenu", b01(opt_startmenu),
-                         "-Out", helper_out, "-Target", elevate_target, "-ArgList", elevate_args);
+                         "-Out", helper_out, "-Target", elevate_target, "-ArgList", elevate_args, "-TestId", tid);
 }
 
 fn join(a: string, b: string): string {
@@ -295,7 +325,9 @@ fn default_dir(): string {
 }
 
 fn package_dir(): string {
-    return join(join(os.getenv("USERPROFILE"), ".nexa"), "packages\\eyescire");
+    let name = "packages\\eyescire";
+    if (test_id != "") name = name + "-" + test_id;
+    return join(join(os.getenv("USERPROFILE"), ".nexa"), name);
 }
 
 fn load_payload(): bool {
@@ -340,6 +372,10 @@ fn pad12(n: int): string {
 fn uninstaller_image(): string {
     let data = payload("stub");
     let manifest = "stub|0|" + (string)len(data) + "\n";
+    /* names only: the uninstaller has to know which files are the engine's */
+    for (name in pk_names) {
+        if (name != "stub") manifest = manifest + name + "|0|0\n";
+    }
     return data + manifest + pad12(len(manifest)) + "NXPK1";
 }
 
@@ -470,9 +506,14 @@ fn ver_cmp(a: string, b: string): int {
 
 fn detect_installed() {
     installed_version = "";
+    installed_dir = "";
     update_needed = false;
     if (helper("installed-version") == 0) {
-        installed_version = file.read(helper_out).trim();
+        let found = file.read(helper_out).trim().split("|");
+        installed_version = found[0];
+        if (len(found) > 1) installed_dir = clean_dir(found[1]);
+        /* update the copy that is there, wherever it was put */
+        if (installed_dir != "" && !dir_edited) install_dir = installed_dir;
     }
     if (installed_version == "" && file.exists(join(install_dir, "VERSION")) == 1) {
         installed_version = file.read(join(install_dir, "VERSION")).trim();
@@ -508,7 +549,7 @@ fn plan_install() {
 }
 
 fn plan_uninstall() {
-    steps = ["check", "unshortcuts", "unregister", "unpath", "files", "package-remove"];
+    steps = ["check", "unshortcuts", "unpath", "unregister", "files", "package-remove"];
     if (opt_remove_settings) steps.push("settings");
     steps.push("cleanup");
     step_i = 0;
@@ -526,6 +567,42 @@ fn write_package(name: string, data: string): bool {
     let dir = package_dir();
     if (file.isdir(dir) == 0) file.mkdir(dir);
     return os.save(join(dir, name), data) == 1;
+}
+
+/* Folders the engine's files are in, inner ones first. */
+fn engine_dirs(): []string {
+    let out: []string;
+    for (name in pk_names) {
+        if (name.starts_with("package/")) continue;
+        let bits = name.split("/");
+        let n = len(bits) - 1;
+        while (n > 0) {
+            let d = bits[0];
+            let i = 1;
+            while (i < n) {
+                d = d + "\\" + bits[i];
+                i++;
+            }
+            let have = false;
+            for (o in out) if (o == d) have = true;
+            if (!have) out.push(d);
+            n--;
+        }
+    }
+    /* longer paths first, so a folder comes after the ones inside it */
+    let sorted: []string;
+    let longest = 0;
+    for (o in out) if (len(o) > longest) longest = len(o);
+    while (longest > 0) {
+        for (o in out) if (len(o) == longest) sorted.push(o);
+        longest--;
+    }
+    return sorted;
+}
+
+/* A % in a folder name would be read as a variable in a .cmd file. */
+fn bat_text(s: string): string {
+    return s.replace("%", "%%");
 }
 
 fn step_label(s: string): string {
@@ -563,8 +640,11 @@ fn run_step(s: string) {
                     let p = join(install_dir, name.replace("/", "\\"));
                     if (file.exists(p) == 1 && file.remove(p) == 0) warn("Could not remove " + p);
                 }
-                let vf = join(install_dir, "VERSION");
-                if (file.exists(vf) == 1) file.remove(vf);
+                /* what the editor itself wrote here (up to 0.16) */
+                for (name in ["VERSION", "_play_snapshot.scene", "eyescire_recent.txt"]) {
+                    let own = join(install_dir, name);
+                    if (file.exists(own) == 1) file.remove(own);
+                }
             } else {
                 for (name in pk_names) {
                     if (name == "stub" || name == "VERSION") continue;
@@ -638,12 +718,20 @@ fn run_step(s: string) {
             if (file.exists(pkg) == 1 && file.remove_all(pkg) == 0) warn("Could not remove " + pkg);
             break;
         case "settings":
-            let cfg = join(os.getenv("APPDATA"), "Eyescire");
+            let cfg = join(os.getenv("LOCALAPPDATA"), "Eyescire");
             if (file.exists(cfg) == 1 && file.remove_all(cfg) == 0) warn("Could not remove " + cfg);
             break;
         case "cleanup":
+            /* This program can not delete itself while it runs, so a small
+               script does once it has closed. rmdir only takes empty folders:
+               files somebody else put there stay. */
             let bat = join(os.getenv("TEMP"), "eyescire-uninstall-cleanup.cmd");
-            let body = "@echo off\r\n:wait\r\ntimeout /t 1 /nobreak >nul\r\ndel /f /q \"" + join(install_dir, "Uninstall.exe") + "\" 2>nul\r\nrmdir \"" + install_dir + "\" 2>nul\r\ndel /f /q \"%~f0\"\r\n";
+            let un = "\"" + bat_text(join(install_dir, "Uninstall.exe")) + "\"";
+            let body = "@echo off\r\nchcp 65001 >nul\r\ncd /d \"%TEMP%\"\r\nset n=0\r\n:wait\r\nping -n 2 127.0.0.1 >nul\r\ndel /f /q " + un + " 2>nul\r\nset /a n+=1\r\nif exist " + un + " if %n% lss 60 goto wait\r\n";
+            for (d in engine_dirs()) {
+                body = body + "rmdir \"" + bat_text(join(install_dir, d)) + "\" 2>nul\r\n";
+            }
+            body = body + "rmdir \"" + bat_text(install_dir) + "\" 2>nul\r\ndel /f /q \"%~f0\"\r\n";
             file.write(bat, body);
             os.spawn("cmd.exe", "/c", bat);
             break;
@@ -665,6 +753,7 @@ fn relaunch_elevated(): bool {
     elevate_args = "--elevated --scope Machine --dir \"" + install_dir + "\" --desktop " + b01(opt_desktop) +
                    " --startmenu " + b01(opt_startmenu) + " --path " + b01(opt_path) +
                    " --nexa " + b01(opt_nexa) + " --nexium " + b01(opt_nexium);
+    if (test_id != "") elevate_args = elevate_args + " --test-id " + test_id;
     if (silent) elevate_args = "--silent " + elevate_args;
     if (uninstall_mode) elevate_args = "--uninstall " + elevate_args;
     return helper("elevate") == 0;
@@ -672,6 +761,10 @@ fn relaunch_elevated(): bool {
 
 fn preflight(): bool {
     install_dir = clean_dir(install_dir);
+    if (uninstall_mode && file.exists(join(install_dir, "engine.dll")) == 0 && file.exists(join(install_dir, "editor.exe")) == 0) {
+        notice = "Eyescire was not found in " + install_dir + ".";
+        return false;
+    }
     if (scope == "Machine" && !is_admin()) {
         if (!relaunch_elevated()) {
             notice = "Administrator permission is required for an all-users install.";
@@ -681,7 +774,7 @@ fn preflight(): bool {
         return false;
     }
     if (helper("running") == 1) {
-        notice = "Close Eyescire (editor.exe) before installing.";
+        notice = "Close Eyescire and any game it is playing, then try again.";
         return false;
     }
     return true;
@@ -690,15 +783,16 @@ fn preflight(): bool {
 fn page_welcome() {
     page_title("Welcome to Eyescire", "Setup will install Eyescire Engine " + VERSION + ".");
     let y = 108;
-    y += para(CX, y, "The editor, the 3D player, and the eyescire Nexa package are always installed so #include <eyescire/engine> keeps working.", CW, 15, C_TEXT);
+    y += para(CX, y, "Make 2D and 3D games in a visual editor, with scripts or blueprints, and export them to Windows, Linux and the web.", CW, 15, C_TEXT);
     y += 18;
 
-    let list_h = 148;
+    let list_h = 176;
     ui.panel(CX, y, CW, list_h, "What you get");
-    let bullets = ["Eyescire editor and engine runtime",
-                   "Eyescire Nexa package under ~/.nexa/packages/eyescire",
-                   "Optional NexaC compiler if it is missing",
-                   "Optional Nexium IDE from its latest release"];
+    let bullets = ["The Eyescire editor and engine",
+                   "The eyescire package, which your scripts use",
+                   "Optional: NexaC, which builds your scripts",
+                   "Optional: Nexium, a code editor for Nexa",
+                   "Free and open source, under the MIT License"];
     let by = y + 52;
     for (bl in bullets) {
         check_mark(CX + 20, by + 4, C_ACCENT);
@@ -718,7 +812,7 @@ fn page_welcome() {
         if (nexa_path != "") {
             textc(CX + 20, status_y + 42, "NexaC found: " + fit(nexa_path, CW - 120, 14), 14, C_OK);
         } else {
-            textc(CX + 20, status_y + 42, "NexaC was not found. You can install it on the next page.", 14, C_WARN);
+            textc(CX + 20, status_y + 42, "NexaC was not found. Scripts need it; add it on the next page.", 14, C_WARN);
         }
     }
 
@@ -769,7 +863,7 @@ fn page_options() {
 
     /* Components card: 26px rows so checkbox labels do not sit on each other. */
     let cy = 268;
-    let ch = 190;
+    let ch = 196;
     ui.panel(CX, cy, CW, ch, "Components");
     ui.caption(CX + 20, cy + 42, "Eyescire Engine + eyescire package  (always)");
     let row = cy + 66;
@@ -793,7 +887,7 @@ fn page_options() {
         opt_nexium = false;
     }
 
-    let note_y = cy + ch + 12;
+    let note_y = cy + ch + 7;
     if (notice != "") {
         textc(CX, note_y, fit(notice, CW, 14), 14, C_ERROR);
     } else if (update_needed) {
@@ -861,10 +955,9 @@ fn page_finish() {
     }
     page_title("Eyescire is ready", "Setup finished installing Eyescire Engine " + VERSION + ".");
     let y = 108;
-    y += para(CX, y, "Installed to " + install_dir, CW, 15, C_TEXT);
-    y += 10;
-    y += para(CX, y, "Nexa package: " + package_dir(), CW, 14, C_MUTED);
-    y += 20;
+    textc(CX, y, "Installed to", 14, C_MUTED);
+    textc(CX, y + 20, fit(install_dir, CW, 15), 15, C_TEXT);
+    y += 60;
     opt_launch = ui.checkbox(CX, y, "Open Eyescire now", opt_launch);
     y += 40;
     y = draw_warnings(y);
@@ -883,11 +976,13 @@ fn page_error() {
 
 fn page_confirm_uninstall() {
     page_title("Uninstall Eyescire", "Remove Eyescire Engine " + VERSION + " from this computer.");
-    ui.panel(CX, 108, CW, 128, "This will remove");
+    ui.panel(CX, 108, CW, 138, "This will remove");
     textc(CX + 20, 160, "• The editor, players, and engine DLLs", 14, C_TEXT);
     textc(CX + 20, 186, "• The eyescire package under ~/.nexa/packages", 14, C_TEXT);
     textc(CX + 20, 212, "• Shortcuts and Apps & features entry", 14, C_TEXT);
-    opt_remove_settings = ui.checkbox(CX, 260, "Also delete saved editor settings", opt_remove_settings);
+    opt_remove_settings = ui.checkbox(CX, 260, "Also delete the recent projects list and the shader cache", opt_remove_settings);
+    textc(CX, 296, "Your projects are not touched.", 14, C_MUTED);
+    if (notice != "") textc(CX, 330, fit(notice, CW, 14), 14, C_ERROR);
     if (footer_button(1, "Cancel", "secondary")) quit = true;
     if (footer_button(0, "Uninstall", "danger")) {
         if (preflight()) {
@@ -906,12 +1001,13 @@ fn parse_args(args: []string) {
         if (a == "--uninstall") uninstall_mode = true;
         else if (a == "--silent") silent = true;
         else if (a == "--elevated") elevated = true;
-        else if (a == "--scope") { scope = v; if (v == "Machine") scope_i = 1; i++; }
+        else if (a == "--scope") { scope = v; scope_given = true; if (v == "Machine") scope_i = 1; i++; }
         else if (a == "--dir") { install_dir = clean_dir(v); dir_edited = true; i++; }
         else if (a == "--desktop") { opt_desktop = (v == "1"); i++; }
         else if (a == "--startmenu") { opt_startmenu = (v == "1"); i++; }
         else if (a == "--path") { opt_path = (v == "1"); i++; }
         else if (a == "--nexa") { opt_nexa = (v == "1"); i++; }
+        else if (a == "--test-id") { test_id = v; i++; }
         else if (a == "--nexium") { opt_nexium = (v == "1"); i++; }
         i++;
     }
@@ -947,6 +1043,17 @@ fn main(args: []string) {
     file.write(helper_ps, HELPER_SCRIPT);
 
     parse_args(args);
+    if (uninstall_mode) {
+        /* the copy this uninstaller belongs to */
+        if (install_dir == "") {
+            install_dir = clean_dir(file.dirname(os.executable()));
+            dir_edited = true;
+        }
+        if (!scope_given && helper("for-all-users") == 0) {
+            scope = "Machine";
+            scope_i = 1;
+        }
+    }
     if (install_dir == "") install_dir = default_dir();
     nexa_path = os.which("NexaC");
     if (nexa_path == "") nexa_path = os.which("NexaC.exe");
@@ -962,7 +1069,11 @@ fn main(args: []string) {
     if (silent) {
         if (uninstall_mode) plan_uninstall();
         else plan_install();
-        if (!preflight()) os.exit(1);
+        if (!preflight()) {
+            if (quit) os.exit(0);   /* went on in an administrator copy */
+            io.println(notice);
+            os.exit(1);
+        }
         run_all_steps();
         if (page == P_ERROR) {
             io.println(error_msg);

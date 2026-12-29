@@ -441,6 +441,24 @@ fn rel_folder(rel: string): string {
     return folder;
 }
 
+/* Where the editor keeps files of its own (recent projects, the scene as it was
+   before Play). Beside editor.exe while developing; an installed copy (it has a
+   VERSION file) may sit in Program Files, which can not be written to. */
+fn editor_data_dir(): string {
+    let dir: string = eng_exe_dir();
+    if (eng_fs_exists(dir + "\\VERSION") == 0) return dir;
+    let local: string = "";
+    inline_cpp! {
+        const char* v = std::getenv("LOCALAPPDATA");
+        if (v) local = v;
+    }
+    if (local.len() == 0) return dir;
+    let own: string = local + "\\Eyescire";
+    eng_fs_make_dir(own);
+    if (eng_fs_exists(own) == 0) return dir;
+    return own;
+}
+
 fn ensure_parent_dir(path: string) {
     let dir: string = path_dirname(path);
     if (dir.len() > 0) eng_fs_make_dir(dir);
@@ -20630,6 +20648,8 @@ fn web_splash_json(web_dir: string): string {
 }
 
 fn web_template_root(): string {
+    let beside: string = eng_exe_dir() + "\\export\\web";   /* installed copy */
+    if (eng_fs_exists(beside + "\\boot.js") == 1) return beside;
     return eng_exe_dir() + "\\..\\export\\web";
 }
 
@@ -23622,7 +23642,7 @@ fn enter_play() {
     /* Scripts are already built by the compile pipeline.
      * Load every DLL, fire script_init once, then flip into play state. */
     if (eng_splash_run() == 0) return;
-    play_snapshot_path = eng_exe_dir() + "\\_play_snapshot.scene";
+    play_snapshot_path = editor_data_dir() + "\\_play_snapshot.scene";
     play_saved_scene_idx = proj_active_scene();
     eng_scene_save(play_snapshot_path);
     eng_ui_play(1);
