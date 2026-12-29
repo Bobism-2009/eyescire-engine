@@ -17,6 +17,11 @@ static const int kShadDef[kShadCount] = { 100, 150, 1, 40 };
 static const int kShadLo[kShadCount] = { 0, 10, 0, 20 };
 static const int kShadHi[kShadCount] = { 400, 2000, 1, 300 };
 
+/* Bounce light everywhere (Filament): 0 on, 1 strength in %. */
+constexpr int kBounceCount = 2;
+static const int kBounceDef[kBounceCount] = { 0, 100 };
+static const int kBounceHi[kBounceCount] = { 1, 300 };
+
 /* Live sky clouds (Filament; skyMode 5), by index: 0 cover (0..100),
    1 density (0..100), 2 cloud base height in meters (200..6000), 3 drift
    speed (0..300 % of the wind), 4..6 tint, 7 quality (0 flat layer, 1
@@ -66,6 +71,7 @@ struct EnvState {
     /* Volumetric fog and light beams (Filament); see engine_vfog. */
     int vfog[kVfogCount] = { 0, 10, 20, 25, 0, 205, 212, 222, 100, 50, 40, 200 };
     int shad[kShadCount] = { 100, 150, 1, 40 };
+    int bounce[kBounceCount] = { 0, 100 };
     int cloud[kCloudCount] = { 45, 70, 1500, 100, 255, 255, 255, 1, 40, 70, -1 };
     int dayCount = 0;   /* whole days gone round since load (moon phases) */
     int wx[kWxCount] = { 50, 70, 50, 0, 40, 0, 120, 1, 50, 70 };
@@ -747,6 +753,7 @@ static void env_reset() {
     g_env.season = 30;
     for (int i = 0; i < kVfogCount; ++i) g_env.vfog[i] = kVfogDef[i];
     for (int i = 0; i < kShadCount; ++i) g_env.shad[i] = kShadDef[i];
+    for (int i = 0; i < kBounceCount; ++i) g_env.bounce[i] = kBounceDef[i];
     for (int i = 0; i < kCloudCount; ++i) g_env.cloud[i] = kCloudDef[i];
     g_env.dayCount = 0;
     for (int i = 0; i < kWxCount; ++i) g_env.wx[i] = kWxDef[i];
@@ -1013,6 +1020,11 @@ extern "C" void engine_shadow_set(int which, int v) {
     if (which < 0 || which >= kShadCount) return;
     g_env.shad[which] = v < kShadLo[which] ? kShadLo[which] : (v > kShadHi[which] ? kShadHi[which] : v);
 }
+extern "C" int engine_bounce_get(int which) { return which >= 0 && which < kBounceCount ? g_env.bounce[which] : 0; }
+extern "C" void engine_bounce_set(int which, int v) {
+    if (which < 0 || which >= kBounceCount) return;
+    g_env.bounce[which] = v < 0 ? 0 : (v > kBounceHi[which] ? kBounceHi[which] : v);
+}
 extern "C" int engine_cloud_get(int which) { return which >= 0 && which < kCloudCount ? g_env.cloud[which] : 0; }
 extern "C" void engine_cloud_set(int which, int v) {
     if (which < 0 || which >= kCloudCount) return;
@@ -1063,6 +1075,8 @@ static void env_save_header(std::ostream& f) {
         for (int i = 0; i < kShadCount; ++i) f << " " << g_env.shad[i];
         f << "\n";
     }
+    if (g_env.bounce[0] != kBounceDef[0] || g_env.bounce[1] != kBounceDef[1])
+        f << "BOUNCE " << g_env.bounce[0] << " " << g_env.bounce[1] << "\n";
 }
 
 static int env_try_load_line(const std::string& line) {
@@ -1123,6 +1137,15 @@ static int env_try_load_line(const std::string& line) {
             int v = kShadDef[i];
             if (!(ls >> v)) break;
             engine_shadow_set(i, v);
+        }
+        return 1;
+    }
+    if (line.rfind("BOUNCE ", 0) == 0) {
+        std::istringstream ls(line.substr(7));
+        for (int i = 0; i < kBounceCount; ++i) {
+            int v = kBounceDef[i];
+            if (!(ls >> v)) break;
+            engine_bounce_set(i, v);
         }
         return 1;
     }

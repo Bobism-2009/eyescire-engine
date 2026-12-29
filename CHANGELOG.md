@@ -18,7 +18,9 @@ The engine is now under the MIT License.
 - Glowing materials, sky and screen-space reflections, reflection probes and
   mirrors.
 - Soft sun shadows, lamp shadows and contact shadows.
-- Bounce light for indoor scenes, volumetric fog and light beams.
+- Bounce light for the whole scene with one switch: light picks up the color of
+  what it hits, so a wall on grass gets a hint of green.
+- Baked or live bounce light for single rooms, volumetric fog and light beams.
 - Built-in surfaces such as brick, stone and wood, with depth and wear.
 - Breakable glass that cracks and shatters.
 - Trails, tubes and laser beams.

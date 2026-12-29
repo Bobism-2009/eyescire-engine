@@ -1354,6 +1354,9 @@ EYESCIRE_API int  engine_terrain_brush(int slot, int x, int y, int tool, double 
    shadows (0/1), 3 contact reach in cm (5..300). Saved with the scene. */
 EYESCIRE_API int  engine_shadow_get(int which);
 EYESCIRE_API void engine_shadow_set(int which, int v);
+/* Bounce light for the whole scene (Filament): 0 on, 1 strength in %. */
+EYESCIRE_API int  engine_bounce_get(int which);
+EYESCIRE_API void engine_bounce_set(int which, int v);
 /* Live sky clouds (sky 5, Filament): which = 0 cover (0..100), 1 density
    (0..100), 2 cloud base height in meters (200..6000), 3 drift speed (0..300
    % of the wind), 4..6 tint red/green/blue, 7 quality (0 flat, 1 medium,

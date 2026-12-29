@@ -4169,6 +4169,37 @@ fn inspector_draw_no_selection() {
     th_font(14);
     yy = yy + 26;
 
+    if (is3d == 1) {
+        yy = chrome_section(x, yy, w, "BOUNCE LIGHT");
+        th_font(11);
+        draw_text(x, yy, "Light picks up the color of what it hits.", col_text_dim());
+        th_font(14);
+        yy = yy + 18;
+        let bon: int = bounce_light();
+        draw_text(x, th_text_y(yy, 24), "Bounce", col_text_main());
+        let bk0: string = "secondary";
+        let bk1: string = "secondary";
+        if (bon == 1) bk1 = "primary";
+        else bk0 = "primary";
+        let bhalf: int = (w - 92 - 8) / 2;
+        if (ui_button_kind(rect(x + 92, yy, bhalf, 24), "Off", bk0) == 1 && bon == 1) {
+            set_bounce_light(0);
+            save_active_scene();
+        }
+        if (ui_button_kind(rect(x + 92 + bhalf + 8, yy, bhalf, 24), "On", bk1) == 1 && bon == 0) {
+            set_bounce_light(1);
+            save_active_scene();
+        }
+        yy = yy + 34;
+        if (bounce_light() == 1) {
+            let bs0: int = bounce_strength();
+            let bs1: int = insp_plain_row("env_bounce", "Strength", x, yy, w, bs0, 0, 300, 100, "%");
+            if (bs1 != bs0) { set_bounce_strength(bs1); shadow_dirty = 1; }
+            yy = yy + 34;
+        }
+        yy = yy + 6;
+    }
+
     yy = chrome_section(x, yy, w, "SCENE PHYSICS");
 
     if (gravity_buf_ready == 0) {
@@ -4582,7 +4613,7 @@ fn inspector_draw_no_selection() {
         th_font(14);
         yy = yy + 22;
         if (shadow_dirty == 1 && ui_hslider_held("env_sh_soft") == 0 && ui_hslider_held("env_sh_dist") == 0
-            && ui_hslider_held("env_sh_reach") == 0) {
+            && ui_hslider_held("env_sh_reach") == 0 && ui_hslider_held("env_bounce") == 0) {
             shadow_dirty = 0;
             save_active_scene();
         }

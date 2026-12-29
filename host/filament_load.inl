@@ -73,6 +73,7 @@ static void (*p_fb_gi_load)(int, unsigned long long, const int*, const float*, i
 static int (*p_fb_gi_export)(int, unsigned long long*, int*, float*, int) = nullptr; /* optional */
 static int (*p_fb_gi_progress)(int) = nullptr;                                 /* optional */
 static void (*p_fb_gi_dirty)(int, const float*, const float*, float) = nullptr;   /* optional */
+static void (*p_fb_gi_follow)(int, const int*, const float*) = nullptr;         /* optional */
 static void (*p_fb_gi_show)(int) = nullptr;                                    /* optional */
 
 static int fil_bind() {
@@ -155,6 +156,7 @@ static int fil_bind() {
     p_fb_gi_export = (decltype(p_fb_gi_export))sym("fb_gi_export");
     p_fb_gi_progress = (decltype(p_fb_gi_progress))sym("fb_gi_progress");
     p_fb_gi_dirty = (decltype(p_fb_gi_dirty))sym("fb_gi_dirty");
+    p_fb_gi_follow = (decltype(p_fb_gi_follow))sym("fb_gi_follow");
     p_fb_gi_show = (decltype(p_fb_gi_show))sym("fb_gi_show");
     if (!p_fb_init || !p_fb_shutdown || !p_fb_begin || !p_fb_draw || !p_fb_prim || !p_fb_model) {
         FreeLibrary(g_filMod);

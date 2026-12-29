@@ -743,6 +743,8 @@ TOOLS: List[Dict[str, Any]] = [
                 "shadow_soft": {"type": "integer", "description": "Shadows (Filament): edge softness 0..400 (%), 100 = natural; soft edges need shadow_quality 1 or 2"},
                 "shadow_dist": {"type": "integer", "description": "Shadows (Filament): how far from the camera shadows reach, 10..2000 meters (32 px = 1 m); they fade out before it"},
                 "shadow_contact": {"type": "integer", "description": "Shadows (Filament): contact shadows where objects touch, 0 or 1"},
+                "bounce_light": {"type": "integer", "description": "Bounce light for the whole scene (Filament), 0 or 1: light picks up the color of what it hits and lights things nearby"},
+                "bounce_strength": {"type": "integer", "description": "Strength of the scene's bounce light, 0..300 percent (100 = natural)"},
                 "shadow_contact_reach": {"type": "integer", "description": "Shadows (Filament): contact shadow length 5..300 cm"},
                 "cloud_cover": {"type": "integer", "description": "Live sky: how much of the sky the clouds cover 0..100"},
                 "cloud_density": {"type": "integer", "description": "Live sky: how thick and solid the clouds are 0..100"},

@@ -608,13 +608,19 @@ static unsigned long long fil_gi_key(const Entity& vol, const float* xf) {
 /* Live volumes: what changed since last frame, as world boxes with how far
    the change reaches (a light: its range; something glowing: a room's
    worth; anything else: a little). Moving things count here, unlike in the
-   bake key. */
+   bake key. With the scene's Bounce Light on, things that appear or go away
+   and the ground count too, and a move counts once it adds up to something. */
 struct FilGiChange { float lo[3], hi[3], reach; };
-static std::unordered_map<int, unsigned long long> g_filGiEntHash;
+struct FilGiSeen { unsigned long long h = 0; int frame = 0; FilGiChange c; };
+static std::unordered_map<int, FilGiSeen> g_filGiEntHash;
+static int g_filGiFrame = 0;
 static unsigned long long g_filGiEnvHash = 0;
 
 static void fil_gi_changes(std::vector<FilGiChange>& out, bool& everything) {
     everything = false;
+    const bool bounce = g_env.bounce[0] != 0;
+    const bool begun = !g_filGiEntHash.empty();
+    ++g_filGiFrame;
     unsigned long long envH = 1469598103934665603ull;
     auto mixTo = [](unsigned long long& k, const void* d, size_t n) {
         const unsigned char* c = (const unsigned char*)d;
@@ -628,26 +634,48 @@ static void fil_gi_changes(std::vector<FilGiChange>& out, bool& everything) {
         if (!e.active) continue;
         bool light = e.kind.rfind("light_", 0) == 0;
         bool solid = e.kind == "cube" || e.kind == "sphere" || e.kind == "cylinder" || e.kind == "capsule"
-                  || e.kind == "model";
+                  || e.kind == "model" || (bounce && e.kind == "terrain");
         if (!light && !solid) continue;
         unsigned long long h = 1469598103934665603ull;
         int v[22] = { e.x, e.y, e.z, e.w, e.h, e.depth, e.rotDeg, e.rotX, e.rotY, e.r, e.g, e.b, e.a,
                       e.emisR, e.emisG, e.emisB, e.emisStr, e.lightIntensity, e.lightRange, e.lightTilt,
                       e.lightAngle, entity_shown(s) ? 1 : 0 };
+        if (bounce) {
+            for (int i = 0; i < 3; ++i) v[i] = (int)std::lround(v[i] / 8.f);
+            for (int i = 6; i < 9; ++i) v[i] = (int)std::lround(v[i] / 5.f);
+            int more[7] = { e.terrRev, e.terrSplatRev, e.matMetal, (int)std::hash<std::string>{}(e.texAlbedo),
+                            e.scatterOn ? e.scatterRev + 1 : 0, e.grassDensity, e.dryMix };
+            mixTo(h, more, sizeof more);
+        }
         mixTo(h, v, sizeof v);
         auto it = g_filGiEntHash.find(e.id);
-        if (it != g_filGiEntHash.end() && it->second == h) continue;
+        if (it != g_filGiEntHash.end() && it->second.h == h) { it->second.frame = g_filGiFrame; continue; }
         bool fresh = it == g_filGiEntHash.end();
-        g_filGiEntHash[e.id] = h;
-        if (fresh) continue;                 /* first sight is not a change */
-        if (light && (e.kind == "light_directional" || e.kind == "light_ambient")) { everything = true; continue; }
-        FilGiChange c;
+        FilGiSeen& seen = g_filGiEntHash[e.id];
+        seen.h = h;
+        seen.frame = g_filGiFrame;
+        FilGiChange& c = seen.c;
+        FilGiChange was = c;                 /* where it was matters as much */
         float d = fil_depth_px(e);
         c.lo[0] = e.x * kUnit;            c.hi[0] = (e.x + e.w) * kUnit;
         c.lo[1] = -(e.y + e.h) * kUnit;   c.hi[1] = -e.y * kUnit;
         c.lo[2] = -(e.z + d) * kUnit;     c.hi[2] = -e.z * kUnit;
         c.reach = light ? e.lightRange * kUnit : (e.emisStr > 0 ? 6.f + e.emisStr * 0.03f : 3.f);
+        bool sun = light && (e.kind == "light_directional" || e.kind == "light_ambient");
+        if (sun) c.reach = -1.f;
+        if (fresh && !(bounce && begun)) continue;   /* first sight is not a change */
+        if (fresh && !entity_shown(s)) continue;
+        if (sun) { everything = true; continue; }
         out.push_back(c);
+        if (!bounce || fresh) continue;
+        float gap = 0.f;
+        for (int a = 0; a < 3; ++a) gap = std::max(gap, std::fabs(was.lo[a] - c.lo[a]));
+        if (gap > 2.f) out.push_back(was);
+    }
+    for (auto it = g_filGiEntHash.begin(); it != g_filGiEntHash.end();) {
+        if (it->second.frame == g_filGiFrame) { ++it; continue; }
+        if (bounce) { if (it->second.c.reach < 0.f) everything = true; else out.push_back(it->second.c); }
+        it = g_filGiEntHash.erase(it);
     }
 }
 
@@ -664,7 +692,8 @@ static void fil_gi() {
     const bool frozen = jolt_active() || g.physWorld != nullptr;   /* Play / exported game */
     std::vector<FilGiChange> giChanges;
     bool giEverything = false;
-    bool anyVolume = false;
+    const bool bounce = g_env.bounce[0] && p_fb_gi_follow;
+    bool anyVolume = bounce;
     for (const Entity& e : g.entities) if (e.active && e.kind == "light_probe_volume") { anyVolume = true; break; }
     if (anyVolume) fil_gi_changes(giChanges, giEverything);
     for (int s = 0; s < (int)g.entities.size(); ++s) {
@@ -701,6 +730,26 @@ static void fil_gi() {
         g_filGiBoxes.push_back({ (float)e.x - pad, (float)e.y - pad, (float)e.z - pad,
                                  (float)(e.x + e.w) + pad, (float)(e.y + e.h) + pad,
                                  (float)e.z + fil_depth_px(e) + pad });
+    }
+    if (!bounce) return;
+    /* The scene's Bounce Light: three grids around the camera, fine to coarse. */
+    static const int n[3] = { 20, 8, 20 };
+    static const float cell[3] = { 2.f, 4.5f, 10.f };
+    for (int k = 0; k < 3; ++k) {
+        /* A little ahead of the eye, so more of the grid is in view. The editor
+           often looks from far away: there it sits where the view turns around. */
+        float ahead = 0.2f * n[0] * cell[k];
+        if (!frozen) { V3 t = C.target - C.eye; ahead = std::max(ahead, std::sqrt(dot(t, t))); }
+        V3 at = C.eye + C.fwd * ahead;
+        float p[6] = { g_env.bounce[1] / 100.f, cell[k], frozen ? 1.f : 0.f, at.x, at.y, at.z };
+        int id = -1 - k;                     /* no entity has these */
+        p_fb_gi_follow(id, n, p);
+        if (!p_fb_gi_dirty) continue;
+        if (giEverything) {
+            float at[3] = { C.eye.x, C.eye.y, C.eye.z };
+            p_fb_gi_dirty(id, at, at, 1e6f);
+        }
+        for (const FilGiChange& c : giChanges) p_fb_gi_dirty(id, c.lo, c.hi, c.reach);
     }
 }
 
@@ -860,7 +909,8 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
     float c0 = std::sqrt(shape[0] * shape[0] + shape[1] * shape[1] + shape[2] * shape[2]);
     float c1 = std::sqrt(shape[4] * shape[4] + shape[5] * shape[5] + shape[6] * shape[6]);
     float c2 = std::sqrt(shape[8] * shape[8] + shape[9] * shape[9] + shape[10] * shape[10]);
-    bool floorLike = fil_is_floor(c0, c1, c2) && !(g_filGiBoxes.size() && fil_in_gi_box(e));
+    bool floorLike = fil_is_floor(c0, c1, c2) && !(g_env.bounce[0] && p_fb_gi_follow)
+                  && !(g_filGiBoxes.size() && fil_in_gi_box(e));
     int cast = (!outline && a >= 250 && g_shadows && !floorLike) ? 1 : 0;
     int mode = outline ? 2 : 0;
     if (!outline && e.kind == "reflection_probe") {

@@ -277,13 +277,15 @@ FB_API void fb_sky_live(const float* p, int n);
    p = strength, live, detail 1..3, unused; key = what is in the volume, a new
    one re-bakes). fb_gi_load hands in a saved bake, fb_gi_export reads a
    finished one (kGiFloats = 24 floats a probe), fb_gi_progress is 0..100.
-   fb_gi_show(id) draws its probes (editor). */
+   fb_gi_show(id) draws its probes (editor). fb_gi_follow is a live grid that
+   stays around the camera. */
 FB_API void fb_gi_begin2(int serial, int bakeSerial);
 FB_API void fb_gi_volume2(int id, const float xform[16], const float p[4], unsigned long long key);
 FB_API void fb_gi_load(int id, unsigned long long key, const int n[3], const float* data, int floats);
 FB_API int fb_gi_export(int id, unsigned long long* key, int n[3], float* out, int cap);
 FB_API int fb_gi_progress(int id);
 FB_API void fb_gi_dirty(int id, const float lo[3], const float hi[3], float reach);
+FB_API void fb_gi_follow(int id, const int n[3], const float p[6]);
 FB_API void fb_gi_show(int id);
 
 /* Glass for this frame. kind 1..3 draws the unit box, sphere or cylinder

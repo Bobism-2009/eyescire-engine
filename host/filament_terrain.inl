@@ -20,11 +20,15 @@ constexpr int kTerrLods = 4;
 struct TerrRec {
     int N = 0, rev = -1, splatRev = -1, lastFrame = 0;
     float W = 0, D = 0, H = 0;
+    float3 org{ 0.f };                       /* world corner: x runs along +x, y along -z */
     std::vector<float> h;                    /* metres, N * N */
     std::vector<unsigned char> splatCopy;    /* the host's weights last uploaded, N * N * 8 */
     int cx = 0;                              /* chunks per side */
     std::vector<VertexBuffer*> vbs;
     std::vector<float> lo, hi;               /* height range per chunk */
+    std::shared_ptr<BkMesh> bounce;          /* for filament_bounce.inl */
+    int bounceRev = -1, bounceSplat = -1;
+    uint64_t bounceGrass = 0;
     Texture* splat = nullptr;                /* RGBA8: grass, dirt, rock, sand (snow is the rest) */
     Texture* hmap = nullptr;                 /* R32F heights, for grass */
     Texture* layers = nullptr;               /* 2D array of the user's layer pictures */
@@ -317,6 +321,23 @@ float terr_rec_h(const TerrRec& r, float u, float v) {
     return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
 }
 
+/* For bounce light: how far p is above the ground of a terrain drawn this
+   frame (negative: inside it). False when it is over none. */
+bool terr_above(const float3& p, float& up) {
+    bool any = false;
+    for (const auto& kv : g_terr.recs) {
+        const TerrRec& r = kv.second;
+        if (r.lastFrame != A->frameNo || r.N < 2) continue;
+        float u = (p.x - r.org.x) / r.W, w = (r.org.z - p.z) / r.D;
+        if (u < 0.f || u > 1.f || w < 0.f || w > 1.f || p.y < r.org.y) continue;
+        float d = p.y - r.org.y - terr_rec_h(r, u, w);
+        if (!any || d < up) up = d;
+        any = true;
+    }
+    return any;
+}
+bool terr_near(const float3& p, float dist) { float d; return terr_above(p, d) && std::abs(d) < dist * 1.5f; }
+
 /* For scatter: the terrain drawn under this id, if any (filament_scatter.inl). */
 const TerrRec* terr_find(int id) {
     auto it = g_terr.recs.find(id);
@@ -506,6 +527,47 @@ void terr_upload_layers(TerrRec& r, const unsigned char* const* tex, const int* 
     r.layers->generateMipmaps(*A->engine);
 }
 
+/* The ground as bounce light sees it: at most 96 squares a side, each in the
+   color of the layers painted there. */
+std::shared_ptr<BkMesh> terr_bounce_mesh(const TerrRec& r, const BkGrass* grass, const unsigned char* const* tex, const int* wh) {
+    static const float3 own[5] = { { 0.065f, 0.095f, 0.026f }, { 0.11f, 0.078f, 0.046f }, { 0.195f, 0.18f, 0.16f },
+                                   { 0.37f, 0.31f, 0.20f }, { 0.80f, 0.83f, 0.88f } };   /* about what kTerrFrag makes */
+    float3 col[5];
+    for (int l = 0; l < 5; ++l)
+        col[l] = tex && wh && tex[l] ? bk_average(tex[l], wh[l * 2], wh[l * 2 + 1]) : own[l];
+    auto m = std::make_shared<BkMesh>();
+    const int S = std::min(96, r.N - 1);
+    auto at = [&](int i, int j) {
+        float u = (float)i / S, v = (float)j / S;
+        return float3{ u * r.W, terr_rec_h(r, u, v), -v * r.D };
+    };
+    m->pos.reserve((size_t)S * S * 18);
+    m->col.reserve((size_t)S * S * 2);
+    auto tri = [&](const float3& a, const float3& b, const float3& c) {
+        for (const float3* p : { &a, &b, &c }) { m->pos.push_back(p->x); m->pos.push_back(p->y); m->pos.push_back(p->z); }
+    };
+    for (int j = 0; j < S; ++j)
+        for (int i = 0; i < S; ++i) {
+            float3 a = at(i, j), b = at(i + 1, j), c = at(i, j + 1), d = at(i + 1, j + 1);
+            tri(a, b, c);
+            tri(b, d, c);
+            float3 mix = col[0];
+            if (r.splatCopy.size() == (size_t)r.N * r.N * 8) {
+                int si = (2 * i + 1) * (r.N - 1) / (2 * S), sj = (2 * j + 1) * (r.N - 1) / (2 * S);
+                const unsigned char* w = r.splatCopy.data() + ((size_t)sj * r.N + si) * 8;
+                float sum = 0.f;
+                mix = float3{ 0.f };
+                for (int l = 0; l < 5; ++l) { mix += col[l] * (float)w[l]; sum += w[l]; }
+                mix = sum > 0.f ? mix / sum : col[0];
+            }
+            if (grass && !grass->cover.empty())
+                mix += (grass->color - mix) * grass->cover[(size_t)((2 * j + 1) * 16 / S) * 32 + (size_t)((2 * i + 1) * 16 / S)];
+            m->col.push_back(mix);
+            m->col.push_back(mix);
+        }
+    return m;
+}
+
 /* fb_terrain's body; the export is in filament_bridge.cpp. */
 void terrain_submit(int id, const float* xform, const float* heights, int N, int rev,
                     const unsigned char* splat, int splatRev, const float* p,
@@ -557,6 +619,19 @@ void terrain_submit(int id, const float* xform, const float* heights, int N, int
     terr_upload_layers(r, tex, wh);
 
     mat4f X = mat_from(xform);
+    r.org = X[3].xyz;
+    if (g_gi.following) {
+        auto gr = g_bk.grass.find(id);       /* from the frame before */
+        const BkGrass* grass = gr != g_bk.grass.end() && g_gi.frame - gr->second.lastFrame < 3 ? &gr->second : nullptr;
+        uint64_t gk = grass ? grass->key : 0;
+        if (!r.bounce || r.bounceGrass != gk || r.bounceRev != r.rev || r.bounceSplat != r.splatRev || resized) {
+            r.bounce = terr_bounce_mesh(r, grass, tex, wh);
+            r.bounceGrass = gk;
+            r.bounceRev = r.rev;
+            r.bounceSplat = r.splatRev;
+        }
+        bk_note(5, xform, float3{ 0.f, 0.f, -D }, float3{ W, std::max(H, 0.1f), 0.f }, 255, 255, 255, 255, true, float3{ 1.f }, r.bounce);
+    }
     MaterialInstance* mi = g_terr.mat->createInstance();
     A->mats.push_back(mi);
     mi->setParameter("splat", r.splat ? r.splat : A->white, A->sampSprite);

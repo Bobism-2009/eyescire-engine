@@ -58,6 +58,11 @@
 #include <vector>
 #include <thread>
 #include <future>
+#include <atomic>
+#include <condition_variable>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <semaphore>
 
 using namespace filament;
@@ -69,6 +74,7 @@ struct GpuMesh {
     VertexBuffer* vb = nullptr;
     IndexBuffer* ib = nullptr;
     uint32_t count = 0;
+    float3 lo{ 0.f }, hi{ 0.f };             /* bounds of its points */
 };
 
 struct TexRec {
@@ -1774,6 +1780,12 @@ bool cache_mesh(GpuMesh& dst, const float* pos, const float* nrm, const float* u
     dst.vb = make_vb(pos, q.data(), uv, count, uv != nullptr);
     dst.ib = make_ib((uint32_t)count);
     dst.count = (uint32_t)count;
+    dst.lo = dst.hi = float3{ pos[0], pos[1], pos[2] };
+    for (int i = 1; i < count; ++i) {
+        float3 p{ pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2] };
+        dst.lo = min(dst.lo, p);
+        dst.hi = max(dst.hi, p);
+    }
     if (!dst.vb || !dst.ib) {
         destroy_mesh(dst);
         return false;
@@ -2444,6 +2456,7 @@ void refl_shutdown() {
 #include "filament_trees.inl"
 #include "filament_gi.inl"
 #include "filament_vfog.inl"
+#include "filament_bounce.inl"
 #include "filament_trail.inl"
 #include "filament_terrain.inl"
 #include "filament_sky.inl"
@@ -3196,6 +3209,7 @@ extern "C" void fb_benders(const float* xyzr, int count) {
 extern "C" void fb_scatter(int id, const float xform[16], const unsigned char* mask,
                            int mw, int mh, int rev, const float p[8]) {
     if (!A || !A->engine || !xform || !p) return;
+    bk_grass(id, xform, mask, mw, mh, rev, p);
     scatter_draw(id, xform, mask, mw, mh, rev, p);
 }
 
@@ -3268,14 +3282,18 @@ extern "C" void fb_gi_begin2(int serial, int bakeSerial) {
     ++g_gi.frame;
     g_gi.show.clear();
     g_gi.solids.clear();
+    g_gi.boxes.clear();
+    g_gi.following = false;
+    bk_frame();
     if (serial != g_gi.serial) {
         for (GiRead* r : g_gi.reads) r->gen = -1;   /* still arriving: ignored */
         for (const GiVol& v : g_gi.vols) gi_stash(v);
         g_gi.vols.clear();
+        g_bk.batch.reset();                  /* light of the old scene */
         g_gi.serial = serial;
     }
     for (GiVol& v : g_gi.vols)
-        if (v.bakeSerial != bakeSerial) { if (v.bakeSerial >= 0) gi_restart(v); v.bakeSerial = bakeSerial; }
+        if (!v.follow && v.bakeSerial != bakeSerial) { if (v.bakeSerial >= 0) gi_restart(v); v.bakeSerial = bakeSerial; }
     /* volumes gone for a while are dropped (their bake kept aside) */
     for (const GiVol& v : g_gi.vols) if (g_gi.frame - v.lastFrame > 120) gi_stash(v);
     g_gi.vols.erase(std::remove_if(g_gi.vols.begin(), g_gi.vols.end(),
@@ -3324,6 +3342,30 @@ extern "C" void fb_gi_volume2(int id, const float xform[16], const float p[4], u
         v->contentKey = key;
         if (!gi_adopt_saved(*v) && !first) gi_restart(*v);
     }
+}
+
+/* A grid of n probes that stays around a point near the camera (the scene's Bounce Light).
+   p: strength (1 = 100%), units between probes, a game is running (0/1), the
+   point (x, y, z). */
+extern "C" void fb_gi_follow(int id, const int n[3], const float p[6]) {
+    if (!A || !A->engine || !n || !p || p[1] <= 0.f || !gi_ready()) return;
+    int active = 0;
+    for (const GiVol& v : g_gi.vols) if (v.lastFrame == g_gi.frame) ++active;
+    if (active >= kGiMaxVol) return;
+    GiVol* v = nullptr;
+    for (GiVol& x : g_gi.vols) if (x.id == id) { v = &x; break; }
+    if (!v) { g_gi.vols.push_back(GiVol{}); v = &g_gi.vols.back(); v->id = id; }
+    v->lastFrame = g_gi.frame;
+    v->follow = true;
+    v->live = 1;
+    v->strength = std::max(0.f, p[0]);
+    v->cell = p[1];
+    v->playing = p[2] > 0.5f;
+    for (int a = 0; a < 3; ++a) v->n[a] = std::clamp(n[a], 2, kGiAxis);
+    v->eye = float3{ p[3], p[4], p[5] };
+    if (v->zOff < 0 && !gi_place(*v)) return;
+    g_gi.following = true;
+    gi_follow_eye(*v);
 }
 
 extern "C" void fb_gi_load(int id, unsigned long long key, const int n[3], const float* data, int floats) {
@@ -3386,6 +3428,7 @@ extern "C" void fb_gi_dirty(int id, const float lo[3], const float hi[3], float 
         if (v.id != id || !v.live || v.pass < kGiDone) continue;
         float3 c{ (lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f };
         float r = 0.5f * length(float3{ hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2] }) + std::max(0.f, reach);
+        if (v.follow) { gi_change_follow(v, c, r); continue; }
         gi_mark_dirty(v, c, r);
     }
 }
@@ -3453,6 +3496,7 @@ extern "C" void fb_sun(float dx, float dy, float dz, float r, float g, float b, 
     so.maxPenumbraRatio = 25.f;
     so.normalBias = 1.5f;
     bool cast = shadows && A->shadows && want != 0;
+    bk_sun(d, r, g, b, lux, cast);
     LightManager::Builder(cast ? LightManager::Type::SUN : LightManager::Type::DIRECTIONAL)
         .color(LinearColor{ r, g, b })
         .intensity(lux > 1.f ? lux : 1.f)
@@ -3590,6 +3634,7 @@ extern "C" void fb_ambient(float r, float g, float b) {
     const float scale = 32000.0f / 3.14159265f;
     float3 base{ r, g, b };
     g_fog.amb[0] = r; g_fog.amb[1] = g; g_fog.amb[2] = b;
+    g_bk.ambient = base;
     float3 sh[4] = { base, base * 0.35f, float3{ 0, 0, 0 }, float3{ 0, 0, 0 } };
     if (A->ibl) {
         A->scene->setIndirectLight(nullptr);
@@ -3679,6 +3724,10 @@ extern "C" void fb_prim(int kind, const float xform[16], int r, int g, int b, in
     int cast = (mode == 0 && a >= 250) ? cast_shadow : 0;
     int pri = mode == 2 ? 3 : mode == 0 ? (a < 250 ? 5 : 4) : 6;
     if (mode == 0 && a >= 250 && (A->drawLayer & 1)) gi_note_solid(kind, xform);
+    if (mode == 0) {
+        gi_note_box(xform, float3{ -0.5f }, float3{ 0.5f });
+        bk_note(kind, xform, float3{ -0.5f }, float3{ 0.5f }, r, g, b, a, cast != 0, float3{ 1.f });
+    }
     A->meshCull = true;                      /* unit shapes sit inside the -1..1 bounds */
     add_mesh(A->unit[kind].vb, A->unit[kind].ib, A->unit[kind].count, mat_from(xform), mi, cast, pri, true,
              mode == 0 ? A->drawLayer : 2);
@@ -3715,6 +3764,8 @@ extern "C" void fb_prim_maps(int kind, const float xform[16], int r, int g, int 
     apply_maps(mi, albedo, aw, ah, normal, nw, nh, metal, mw, mh, rough, rw, rh, height, hw, hh);
     int cast = a >= 250 ? cast_shadow : 0;
     if (a >= 250 && (A->drawLayer & 1)) gi_note_solid(kind, xform);
+    gi_note_box(xform, float3{ -0.5f }, float3{ 0.5f });
+    if (g_gi.following) bk_note(kind, xform, float3{ -0.5f }, float3{ 0.5f }, r, g, b, a, cast != 0, bk_average(albedo, aw, ah));
     A->meshCull = true;
     add_mesh(A->unit[kind].vb, A->unit[kind].ib, A->unit[kind].count, mat_from(xform), mi, cast,
              a < 250 ? 5 : 4, true, A->drawLayer);
@@ -3745,6 +3796,10 @@ extern "C" void fb_model(const void* key,
     if (mapped)
         apply_maps(mi, albedo, aw, ah, normal, nw, nh, metal, mw, mh, rough, rw, rh, height, hw, hh);
     int cast = a >= 250 ? cast_shadow : 0;
+    gi_note_box(xform, mesh.lo, mesh.hi);
+    if (g_gi.following)
+        bk_note(5, xform, mesh.lo, mesh.hi, r, g, b, a, cast != 0, float3{ 1.f },
+                bk_mesh((uint64_t)(uintptr_t)key, pos, nrm, uv, count, mapped ? albedo : nullptr, aw, ah, std::max(g_matTile, 0.25f)));
     add_mesh(mesh.vb, mesh.ib, mesh.count, mat_from(xform), mi, cast, a < 250 ? 5 : 4, true, A->drawLayer);
 }
 
@@ -3755,6 +3810,7 @@ extern "C" void fb_model_forget(const void* key) {
     if (it == A->models.end()) return;
     destroy_mesh(it->second);
     A->models.erase(it);
+    g_bk.meshes.clear();                     /* a new model may get this address */
 }
 
 extern "C" void fb_tris(const float* pos, const float* nrm, int count, const float xform[16],
@@ -3791,6 +3847,16 @@ extern "C" void fb_tris(const float* pos, const float* nrm, int count, const flo
     g_triCache[key] = TriGeo{ vb, ib, A->frameNo };
     if (litMesh) {
         MaterialInstance* mi = lit_mi(r, g, b, a, 0);
+        if (g_gi.following) {
+            float3 lo{ pos[0], pos[1], pos[2] }, hi = lo;
+            for (int i = 1; i < count; ++i) {
+                float3 p{ pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2] };
+                lo = min(lo, p);
+                hi = max(hi, p);
+            }
+            gi_note_box(xform, lo, hi);
+            bk_note(5, xform, lo, hi, r, g, b, a, a >= 250 && cast_shadow, float3{ 1.f }, bk_mesh(key, pos, nrm, nullptr, count, nullptr, 0, 0, 1.f));
+        }
         add_mesh(vb, ib, (uint32_t)count, mat_from(xform), mi, a >= 250 ? cast_shadow : 0, a < 250 ? 5 : 4, cached,
                  A->drawLayer);
         return;
@@ -4069,6 +4135,7 @@ extern "C" void fb_overlay(const void* bgra, int w, int h) {
 
 extern "C" int fb_draw(int capture) {
     if (!A || !A->renderer || !A->swap) return 0;
+    bk_step();
     gi_collect();
     gi_draw_probes();
     fog_emit();
