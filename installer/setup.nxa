@@ -818,14 +818,7 @@ fn page_welcome() {
 
     if (footer_button(1, "Cancel", "secondary") || key_escape) quit = true;
     if (footer_button(0, "Next", "primary") || key_enter) {
-        if (update_needed && !silent) {
-            let a = ui.dialog("Update Eyescire?",
-                              "Eyescire " + installed_version + " is installed.\nUpdate to " + VERSION + "?",
-                              ["Update", "Cancel"]);
-            if (a == 0) page = P_OPTIONS;
-        } else {
-            page = P_OPTIONS;
-        }
+        page = P_OPTIONS;
     }
 }
 
