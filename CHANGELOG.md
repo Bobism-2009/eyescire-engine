@@ -40,6 +40,7 @@ The engine is now under the MIT License.
 - 2D and 3D physics run in fixed steps, so games play the same at every frame
   rate.
 - Raycasts for scripts, in 2D and 3D.
+- Fixed a crash when playing a 3D scene with a finely detailed model hitbox.
 - Navigation: walkable areas, pathfinding, waypoints and routes.
 - AI senses: sight and hearing.
 - Gamepad input.

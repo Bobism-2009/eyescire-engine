@@ -320,6 +320,7 @@ void fog_emit() {
         .culling(false)
         .castShadows(false)
         .receiveShadows(true)
+        .fog(false)   /* the material has no distance-fog variant; asking for it aborts */
         .lightChannel(0, false)   /* only the sun's fog channel lights it */
         .lightChannel(1, true)
         .screenSpaceContactShadows(true)   /* makes Filament bind its depth pass */

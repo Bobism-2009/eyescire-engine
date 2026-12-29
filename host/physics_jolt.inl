@@ -207,9 +207,13 @@ static ShapeRefC jolt_make_shape(const Entity& e, float ppm) {
                 if (hy < 0.01f) hy = 0.01f;
                 /* Piece offsets are scene px (Y down); flip Y into Jolt. */
                 Vec3 offset(p.cx / ppm, -p.cy / ppm, 0.f);
-                BoxShapeSettings box(Vec3(hx, hy, hz));
+                /* Jolt makes no box thinner than its edge rounding, and a
+                   failed result holds no shape */
+                float round = std::min(cDefaultConvexRadius, std::min({ hx, hy, hz }) * 0.5f);
+                BoxShapeSettings box(Vec3(hx, hy, hz), round);
                 box.SetEmbedded();
-                compound.AddShape(offset, Quat::sIdentity(), box.Create().Get());
+                ShapeSettings::ShapeResult piece = box.Create();
+                if (piece.IsValid()) compound.AddShape(offset, Quat::sIdentity(), piece.Get());
             }
             ShapeSettings::ShapeResult r = compound.Create();
             if (r.IsValid()) return r.Get();
