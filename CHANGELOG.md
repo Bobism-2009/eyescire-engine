@@ -31,8 +31,8 @@ The engine is now under the MIT License.
 
 - Terrain builder with sculpting and painting.
 - Grass, rocks, trees, bushes and ferns.
-- Water you can see into, with foam, ocean waves, floating objects, splashes
-  and ripples.
+- Water you can see into, with natural wind ripples up close, foam, ocean waves,
+  floating objects, splashes and rings.
 - Live sky with clouds, a sun and moon that follow the day, storms, puddles and
   snow that settles.
 

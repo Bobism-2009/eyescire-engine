@@ -48,6 +48,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <complex>
+#include <numeric>
+#include <random>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -904,6 +907,8 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
     return build_package_keyed(b, std::string("mat|") + name + opts + pkg_key_hash(code) + "|" + pkg_key_hash(vcode));
 }
 
+#include "filament_water.inl"
+
 /* Water: unlit, shaded by hand. The vertex stage lifts the grid into a few
    long swells; the fragment stage adds fine ripples that drift with the
    flow. Under the surface it shows the scene behind it (Filament's
@@ -1010,7 +1015,10 @@ Material* make_water_mat() {
         "}"
         "vec3 esSeen(vec2 uv) { return textureLod(sampler0_ssr, vec3(uvToRenderTargetUV(uv), 0.0), 0.0).rgb; }"
         "vec2 esPx() { return 1.0 / vec2(textureSize(sampler0_structure, 0).xy); }"
-        "\n#endif\n";
+        "\n#endif\n"
+        /* where this pixel is in those pictures: Filament pads them to whole
+           blocks, which getNormalizedViewportCoord leaves out */
+        "highp vec2 esUV() { return gl_FragCoord.xy * frameUniforms.resolution.zw; }";
     /* foam: drifting value noise, in meters on the surface */
     static const char* foamGlsl =
         "float esFH(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }"
@@ -1041,7 +1049,7 @@ Material* make_water_mat() {
         "  if (zs < sz - front) return 1e3;"
         "  return max(zs - sz, 0.0) * length(v) / sz * VoN;"
         "}";
-    std::string fcode = std::string(swell) + sceneZ + foamGlsl +
+    std::string fcode = std::string(swell) + sceneZ + foamGlsl + kWaterFine +
         "void material(inout MaterialInputs material) {"
         "  prepareMaterial(material);"
         "  vec2 p = variable_wavePos.xy;"
@@ -1049,8 +1057,13 @@ Material* make_water_mat() {
         "  vec2 g;"
         "  float ocFold = 0.0;"
         "  float ocSteep = 0.0;"
+        "  esDx = dFdx(p); esDy = dFdy(p);"
+        "  float pix = max(length(esDx), length(esDy));"
+        "  esFoamLod = log2(max(sqrt(length(esDx) * length(esDy)) * 256.0, 1e-3));"
+        "  float var = 0.0;"         /* slopes too fine to see one by one */
+        "  vec2 wdir = materialParams.flow.xy;"
         "  if (materialParams.ocean.x > 0.5) {"
-        "    float pix = max(length(dFdx(p)), length(dFdy(p)));"
+        "    wdir = materialParams.ocWaves[0].xy;"
         "    vec3 sl;"
         "    esOcean(p, t, pix * 1.2, esShoreAt(p), sl);"
         "    g = sl.xy / max(1.0 - sl.z, 0.2);"
@@ -1059,18 +1072,21 @@ Material* make_water_mat() {
         /* and only where the waves are steep at all (not in the shallows) */
         "    ocSteep = esFoldBig / max(materialParams.ocCam.w, 0.05);"
         "  } else {"
-        "    g = eyescireSwell(p, t).yz;"
+        /* the crests wander a little and rise and fall along their length */
+        "    vec2 wn = vec2(esFN(p * 0.11 + 3.7), esFN(p * 0.11 + 19.1)) - 0.5;"
+        "    g = eyescireSwell(p + wn * 3.0, t).yz * (0.55 + 0.9 * esFN(p * 0.07 + 41.0));"
+        "    g *= 1.0 - smoothstep(0.8, 3.0, pix);"
         "  }"
+        "  var += 0.012 * materialParams.wave.z * materialParams.wave.z * smoothstep(0.5, 3.0, pix);"
         "  vec2 q = p - materialParams.flow.xy * materialParams.flow.z * t;"
-        "  for (int i = 0; i < 7; ++i) {"
-        "    float fi = float(i);"
-        "    float ang = fi * 2.39996 + 0.3;"
-        "    vec2 d = vec2(cos(ang), sin(ang));"
-        "    float L = 3.2 / (1.0 + fi * 0.42);"
-        "    float k = 6.2831853 / L;"
-        "    float w = sqrt(9.8 * k) * materialParams.wave.y;"
-        "    float a = 0.11 * materialParams.wave.z / (1.0 + fi * 0.25);"
-        "    g += a * cos(k * dot(d, q) - w * t + fi * 2.1) * d;"
+        /* wind ripples in three sizes; gusts leave calmer and rougher patches */
+        "  {"
+        "    float gust = 0.6 * esFN(p * 0.045 - wdir * t * 0.03) + 0.4 * esFN(p * 0.17 - wdir * t * 0.09 + 7.0);"
+        "    float rms = (0.015 + 0.2 * materialParams.wave.z) * mix(0.55, 1.4, gust);"
+        "    float wa = atan(wdir.y, wdir.x);"
+        "    esRipLayer(q, 13.3, rms * 0.6, wa + 0.35, pix, g, var);"
+        "    esRipLayer(q, 4.7, rms * 0.6, wa - 0.45, pix, g, var);"
+        "    esRipLayer(q, 1.55, rms * 0.5, wa + 0.1, pix, g, var);"
         "  }"
         /* rings: from splashes and wakes (the engine's list), and rain */
         "  float ripFoam = 0.0;"
@@ -1143,22 +1159,61 @@ Material* make_water_mat() {
         "  }"
         "  vec3 N = normalize(materialParams.axisN - materialParams.axisX * g.x - materialParams.axisY * g.y);"
         "  vec3 V = normalize(getWorldCameraPosition() - getWorldPosition());"
-        "  if (dot(V, materialParams.axisN) < 0.0) N = -N;"
+        "  float side = dot(V, materialParams.axisN) < 0.0 ? -1.0 : 1.0;"
+        "  N *= side;"
+        /* a wave's far side cannot be seen: tip it just into view */
+        "  float nv = dot(N, V);"
+        "  if (nv < 0.04) N = normalize(N + V * (0.04 - nv));"
         "  float NoV = clamp(dot(N, V), 0.0, 1.0);"
-        "  float F = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);"
+        /* Fresnel, averaged over the waves too fine to see (Bruneton) */
+        "  float sig = sqrt(var);"
+        "  float F = 0.02 + 0.98 * pow(1.0 - NoV, 5.0 * exp(-2.69 * sig)) / (1.0 + 22.7 * sig * sqrt(sig));"
         "  vec3 refl = materialParams.sky.rgb;"
         "  if (materialParams.hasRefl > 0.5) {"
-        "    vec2 uv = getNormalizedViewportCoord().xy;"
+        /* follow the reflected ray a way out and see where the mirror view
+           has that point: this draws reflections long, toward the eye */
+        "    vec3 wn = materialParams.axisN * side;"
+        "    vec3 rr = reflect(-V, N);"
+        "    float up = dot(rr, wn);"
+        "    rr += wn * (max(abs(up), 0.01) - up);"
+        "    vec3 md = rr - 2.0 * dot(rr, wn) * wn;"
+        "    highp vec3 wp0 = getWorldPosition();"
+        "    float reach = 3.0 + 0.5 * length(getWorldCameraPosition() - wp0);"
+        "    highp vec4 rc = getClipFromWorldMatrix() * vec4(wp0 + md * reach, 1.0);"
+        "    vec2 uv0 = esUV();"
+        "    vec2 uv = rc.w > 0.05 ? rc.xy / rc.w * 0.5 + 0.5 : uv0;"
+        /* the mirror view knows no distance: when something nearer than this
+           water lies on the way there, it is that thing's reflection, which
+           belongs in front of it and not behind */
+        "    float myZ = -(getViewFromWorldMatrix() * vec4(wp0, 1.0)).z;"
+        "    for (int i = 1; i <= 4; ++i)"
+        "      if (esSceneZ(clamp(mix(uv0, uv, float(i) * 0.25), vec2(0.001), vec2(0.999))) < myZ * 0.98 - 0.05) { uv = uv0; break; }"
+        "    uv = uv * frameUniforms.logicalViewportScale + frameUniforms.logicalViewportOffset;"
         "    uv.x = 1.0 - uv.x;"
-        "    uv += vec2(dot(N, materialParams.axisX), dot(N, materialParams.axisY)) * 0.06;"
-        "    refl = texture(materialParams_image, clamp(uv, vec2(0.001), vec2(0.999))).rgb;"
+        "    float spread = 0.008 + min(sig * 0.3, 0.05);"
+        "    vec3 sum = vec3(0.0); float wsum = 0.0;"
+        "    for (int i = -2; i <= 2; ++i) {"
+        "      float o = float(i) * 0.5;"
+        "      float w = exp(-o * o * 1.8);"
+        "      vec2 u = uv + vec2(0.5 * o * (abs(o) > 0.5 ? 1.0 : -1.0), o) * spread;"
+        "      u = 1.0 - abs(1.0 - abs(u));"          /* fold back at the edges */
+        "      sum += w * textureLod(materialParams_image, clamp(u, vec2(0.001), vec2(0.999)), 0.0).rgb;"
+        "      wsum += w;"
+        "    }"
+        "    refl = sum / wsum;"
         "  }"
         "  vec3 L = -materialParams.sunDir.xyz;"
         "  float lit = 0.35 + 0.65 * clamp(dot(materialParams.axisN, L), 0.0, 1.0);"
         "  vec3 sunC = materialParams.sunCol.rgb;"
         "  float sunOn = step(1e-3, sunC.r + sunC.g + sunC.b);"
         "  vec3 H = normalize(L + V);"
-        "  vec3 spec = sunC * pow(clamp(dot(N, H), 0.0, 1.0), 600.0) * 6.0 * sunOn;"
+        /* the sun: sharp sparkles up close, one long glitter path far off */
+        "  float NoH = clamp(dot(N, H), 0.01, 1.0);"
+        "  float m2 = var + 0.0016;"
+        "  float tan2 = (1.0 - NoH * NoH) / (NoH * NoH);"
+        "  float FoH = 0.02 + 0.98 * pow(1.0 - clamp(dot(V, H), 0.0, 1.0), 5.0);"
+        "  float D = exp(-tan2 / m2) / (3.1416 * m2 * NoH * NoH * NoH * NoH);"
+        "  vec3 spec = sunC * min(FoH * D / (4.0 * max(NoV, 0.12)), 14.0) * sunOn;"
         /* how far the eye looks through water to what lies below */
         "  highp vec3 wp = getWorldPosition();"
         "  highp mat4 vw = getViewFromWorldMatrix();"
@@ -1167,7 +1222,7 @@ Material* make_water_mat() {
         "  float surfZ = max(-vp.z, 1e-3);"
         "  float toEye = length(vp) / surfZ;"
         "  bool above = dot(V, materialParams.axisN) > 0.0;"
-        "  vec2 uv = getNormalizedViewportCoord().xy;"
+        "  vec2 uv = esUV();"
         "  float z0 = esSceneZ(uv);"
         "  float thick0 = max(z0 - surfZ, 0.0);"
         /* the bend: the ripples' tilt, seen from the camera, pushes the
@@ -1190,7 +1245,14 @@ Material* make_water_mat() {
         "  vec3 T = exp(-ext * path);"
         "  vec3 deepLit = deep * mix(vec3(0.45), sunC * lit + materialParams.sky.rgb * 0.25, sunOn);"
         "  vec3 shallow = mix(vec3(1.0), materialParams.tint.rgb / max(max(materialParams.tint.r, materialParams.tint.g), max(materialParams.tint.b, 1e-3)), (1.0 - materialParams.flow.w) * 0.5);"
-        "  vec3 body = seen * T * shallow + deepLit * (1.0 - T);"
+        /* light inside the waves: brighter on slopes turned to the sun, and
+           glowing through the tops when the sun is behind them */
+        "  float facing = clamp(1.0 + 1.6 * (dot(N, L) - dot(materialParams.axisN, L)) * side, 0.4, 1.8);"
+        "  float facing0 = mix(1.0, facing, 0.35);"
+        "  float top = clamp(variable_wavePos.z / max(materialParams.ocean.x > 0.5 ? materialParams.ocCam.z * 0.5 : materialParams.wave.x * 2.0, 0.05), 0.0, 1.0);"
+        "  float thru = pow(clamp(dot(-V, L), 0.0, 1.0), 3.0) * (0.25 + top);"
+        "  vec3 glow = mix(deep, materialParams.tint.rgb, 0.6) * sunC * (0.35 * thru + 0.12 * top) * sunOn;"
+        "  vec3 body = seen * T * shallow + (deepLit * facing + glow) * (1.0 - T);"
         /* a soft shoreline: no sheen where the water is a film */
         "  float film = above ? smoothstep(0.0, 0.12, path) : 1.0;"
         "  F *= film; spec *= film;"
@@ -1203,12 +1265,13 @@ Material* make_water_mat() {
         "    float VoN = max(dot(V, materialParams.axisN), 0.0);"
         "    vec2 fp = p - materialParams.flow.xy * materialParams.flow.z * t;"
         "    float tex = esFoamTex(fp, t);"
+        "    float lap = 0.0;"
         "    float foam = 0.0;"
         "    if (above && z0 < 9e5) {"
         /* the bottom here: the deepest of a few nearby reads, past any blade
            tips; and whether this is a sliver of water seen between blades
            standing in it (a flooded meadow is not surf) */
-        "      vec2 suv = getNormalizedViewportCoord().xy;"
+        "      vec2 suv = esUV();"
         "      vec2 px = 3.0 * esPx();"
         "      float occ = 0.0;"
         "      float zf = z0;"
@@ -1222,7 +1285,7 @@ Material* make_water_mat() {
         /* how far to the nearest shore: here, or a step away where the
            bottom comes up or something stands through the surface */
         "      highp mat4 cwS = getClipFromWorldMatrix();"
-        "      float rot = esFH(gl_FragCoord.xy) * 6.2831853;"
+        "      float rot = esFN(p * 2.3) * 6.2831853;"
         /* how much of the ring is solid, not just the nearest sample, so a
            shore or a block counts in full and scattered blades barely */
         "      float ring = 0.0;"
@@ -1233,10 +1296,14 @@ Material* make_water_mat() {
         "        ring += 1.0 - clamp((r * 0.6 + esDepthAt(wp + off, vw, cwS, VoN, 0.6)) / fw, 0.0, 1.0);"
         "      }"
         "      ring = clamp(ring * 0.8, 0.0, 1.0);"
+        "      float dv0 = dv;"
         "      dv = min(fw * (1.0 - ring), max(dv, fw * (1.0 - ring) * 0.75));"
         "      float shore = 1.0 - clamp(dv / fw, 0.0, 1.0);"
-        "      foam = clamp((tex - (1.0 - shore * 1.25)) * 3.0, 0.0, 1.0) * smoothstep(0.0, 0.35, shore);"
-        "      foam = max(foam, (1.0 - smoothstep(0.0, 0.05 + fw * 0.08, dv)) * (0.6 + 0.4 * tex));"
+        /* thin lines of it wash in; the water's edge keeps a frothy rim */
+        "      lap = 0.5 + 0.5 * sin(6.2831853 * (shore * 1.4 - t * 0.16 + 0.8 * esFN(p * 0.6)));"
+        "      float cov = shore * sqrt(shore) * (0.2 + 0.45 * lap) * (0.5 + tex);"
+        "      cov = max(cov, 0.65 * (1.0 - smoothstep(0.0, 0.03 + fw * 0.08, dv0)) * (0.5 + tex));"
+        "      foam = esLace(fp, t, clamp(cov, 0.0, 0.9));"
         "      foam *= 1.0 - 0.9 * smoothstep(1.0, 3.0, occ);"
         "    }"
         "    float waveAmt = clamp((materialParams.wave.z - 0.12) / 0.88, 0.0, 1.0);"
@@ -1248,9 +1315,7 @@ Material* make_water_mat() {
         "      crestGate = smoothstep(0.25, 0.7, waveAmt);"
         "    }"
         "    float tex2 = esFoamTex(fp * 0.7 + 17.0, t * 1.3);"
-        "    float lace = esFoamTex(fp * 2.6 + 41.0, t * 1.7);"
-        "    float cf = clamp((tex2 - (1.0 - crest * 0.85)) * 2.0, 0.0, 1.0);"
-        "    cf *= smoothstep(0.25, 0.65, lace);"
+        "    float cf = esLace(fp, t, clamp((tex2 - (1.0 - crest * 0.85)) * 2.0, 0.0, 0.9));"
         "    foam = max(foam, cf * 0.9 * crestGate);"
         "    float fl = materialParams.flow.z;"
         "    if (fl > 0.02 && above) {"
@@ -1270,17 +1335,16 @@ Material* make_water_mat() {
         "      }"
         "      vec2 ax = vec2(dot(p, materialParams.flow.xy), dot(p, vec2(-materialParams.flow.y, materialParams.flow.x)));"
         "      float tex3 = esFoamTex(vec2((ax.x - fl * 1.5 * t) * 0.5, ax.y * 1.1), t) * 0.7 + tex * 0.3;"
-        "      foam = max(foam, clamp((tex3 - (1.0 - wake)) * 2.5, 0.0, 1.0) * smoothstep(0.0, 0.6, fl));"
+        "      foam = max(foam, esLace(fp, t, clamp((tex3 - (1.0 - wake)) * 2.5, 0.0, 0.9)) * smoothstep(0.0, 0.6, fl));"
         "    }"
         "    foam = clamp(foam * fAmt * 1.6, 0.0, 1.0);"
         "    vec3 foamLit = vec3(0.9) * mix(vec3(0.5), sunC * lit + materialParams.sky.rgb * 0.35, sunOn);"
-        "    col = mix(col, foamLit, foam * 0.92);"
+        "    col = mix(col, foamLit * (0.75 + 0.25 * foam) * facing0, foam * 0.92);"
         "  }"
         /* splash foam and ring foam */
         "  if (ripFoam > 0.002) {"
         "    vec3 rfl = vec3(0.9) * mix(vec3(0.5), sunC * lit + materialParams.sky.rgb * 0.35, sunOn);"
-        "    float rtx = esFoamTex(p * 1.4 + 5.0, t);"
-        "    col = mix(col, rfl, clamp(ripFoam * (0.4 + rtx) * 1.3, 0.0, 1.0) * 0.9);"
+        "    col = mix(col, rfl, max(esLace(p, t, clamp(ripFoam * 1.1, 0.0, 0.92)), 0.35 * clamp(ripFoam, 0.0, 1.0)) * 0.9);"
         "  }"
         "  material.baseColor = vec4(col, 1.0);"
         "}";
@@ -1300,6 +1364,8 @@ Material* make_water_mat() {
         .optimization(filamat::MaterialBuilder::Optimization::NONE)
         .variable(filamat::MaterialBuilder::Variable::CUSTOM0, "wavePos")
         .parameter("image", backend::SamplerType::SAMPLER_2D)
+        .parameter("ripTex", backend::SamplerType::SAMPLER_2D_ARRAY)
+        .parameter("foamTex", backend::SamplerType::SAMPLER_2D)
         .parameter("time", backend::UniformType::FLOAT)
         .parameter("halfSize", backend::UniformType::FLOAT2)
         .parameter("axisX", backend::UniformType::FLOAT3)
@@ -2238,7 +2304,7 @@ void mirror_fallback(const App::MirrorReq& m) {
 /* Adds a water surface (layer 4, so no reflection view sees it). refl is
    the live reflection of its plane, or nullptr to reflect a flat sky. */
 void water_draw(const App::MirrorReq& m, Texture* refl) {
-    if (!A->waterMat || !A->grid.vb) {
+    if (!A->waterMat || !A->grid.vb || !water_textures()) {
         if (!A->quad.vb) return;
         int a = 255 - (int)(m.clarity * 150.f);
         MaterialInstance* mi = lit_mi(m.r, m.g, m.b, a, 0);
@@ -2257,6 +2323,11 @@ void water_draw(const App::MirrorReq& m, Texture* refl) {
     auto lin = [](int c) { float v = c / 255.f; return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
     MaterialInstance* mi = A->waterMat->createInstance();
     mi->setParameter("image", refl ? refl : A->black, A->sampSprite);
+    TextureSampler rep(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR, TextureSampler::MagFilter::LINEAR,
+                       TextureSampler::WrapMode::REPEAT);
+    rep.setAnisotropy(2.f);
+    mi->setParameter("ripTex", g_wtex.rip, rep);
+    mi->setParameter("foamTex", g_wtex.foam, rep);
     mi->setParameter("time", t);
     mi->setParameter("halfSize", float2{ hx, hy });
     mi->setParameter("axisX", X / hx);
@@ -2864,6 +2935,7 @@ extern "C" void fb_shutdown(void) {
         for (Material* m : ms) if (m) A->engine->destroy(m);
         if (A->mirrorMat) A->engine->destroy(A->mirrorMat);
         if (A->waterMat) A->engine->destroy(A->waterMat);
+        water_textures_free();
         Texture* ts[] = { A->white, A->flatN, A->black, nullptr };
         for (int i = 0; ts[i]; ++i) A->engine->destroy(ts[i]);
         if (A->grading) { A->engine->destroy(A->grading); A->grading = nullptr; }
