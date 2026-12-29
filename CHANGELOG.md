@@ -9,6 +9,8 @@ new generation. A version ending in `-dev` is work toward that release.
 Everything since 0.1. Builds along the way were numbered up to 0.16; those
 numbers were never releases.
 
+The engine is now under the MIT License.
+
 ### 3D graphics
 
 - Filament renderer, with bloom, ambient occlusion, color grading and a choice

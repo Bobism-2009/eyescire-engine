@@ -1094,3 +1094,12 @@ Cursor config (`.cursor/mcp.json`):
 ```
 
 Start the editor first; the MCP server connects to it when it is called.
+
+## License
+
+Eyescire Engine is under the [MIT License](LICENSE): use it, change it and sell
+what you make with it. Games you make are yours.
+
+It includes other people's work under their own licenses: Box2D, Jolt Physics,
+ufbx, stb_image and planck.js (MIT), and Filament (Apache 2.0). Their license
+texts are with their code in `third_party/`, or inside the file itself.
