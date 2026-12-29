@@ -20,6 +20,8 @@ wider screens get more room across, narrower ones less.
   **Spacing**, **Padding**, **Align** start / center / end and **Fill
   across**. Children are placed in depth order; hidden ones leave no gap.
   Elements a layout places can't be dragged; change the panel instead.
+- **Resizing:** with the Scale tool (R), drag a side or corner. The text
+  keeps its size; hold Ctrl to scale the box and its text together.
 - **Scroll:** a panel with **Scroll** on clips its children and scrolls
   them with the mouse wheel (a Row panel scrolls sideways), with a thin
   scrollbar.
