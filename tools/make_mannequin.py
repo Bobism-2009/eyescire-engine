@@ -3,17 +3,19 @@
 Everything about it is worked out here, the body, the skeleton and the
 animations, so it belongs to Eyescire Engine and is under its MIT License.
 
-Run: python tools/make_mannequin.py [out.glb]
+Run: python tools/make_mannequin.py [out.glb]   (needs numpy and Pillow, takes about half a minute)
 
 Meters, y up, it looks along +z and its left is +x. All bones rest without a
 turn, so a turn about x swings a limb: minus is forward, plus is back.
 """
 
+import io
 import json
 import math
 import os
 import struct
 import sys
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
@@ -41,10 +43,6 @@ INDEX = {b[0]: i for i, b in enumerate(BONES)}
 AT = {b[0]: np.array(b[2], float) for b in BONES}
 UP = {b[0]: b[1] for b in BONES}
 
-# ----- body: every part is a smooth tube with closed ends, stuck to one bone ----
-parts = {PINK: [], JOINT: []}     # (points, triangles, bone)
-
-
 def smooth(xs, ys, x):
     """A curve through the points that does not swing past them."""
     xs, ys = np.asarray(xs, float), np.asarray(ys, float)
@@ -61,114 +59,416 @@ def smooth(xs, ys, x):
             + t * t * (3 - 2 * t) * ys[i + 1] + t * t * (t - 1) * h[i] * m[i + 1])
 
 
-def tube(bone, mat, rows, turn=None, move=(0, 0, 0), rings=26, around=28, square=2.0, cap=0.5):
-    """rows: (along, middle x, middle z, half width, half depth front, half depth back).
-    The tube runs up y; turn (3x3) and move put it elsewhere. cap: how long the
-    round ends are, as a share of the end's own size."""
-    r = np.array(sorted(rows), float)
-    a0, a1 = r[0, 0], r[-1, 0]
-    c0, c1 = cap * min(r[0, 3:].min(), (a1 - a0) * .5), cap * min(r[-1, 3:].min(), (a1 - a0) * .5)
-    u = [a0 + c0 * (1 - math.cos(k)) for k in np.linspace(0, math.pi / 2, 7)[1:]]
-    u += list(np.linspace(a0 + c0, a1 - c1, rings)[1:-1])
-    u += [a1 - c1 * (1 - math.cos(k)) for k in np.linspace(math.pi / 2, 0, 7)[:-1]]
-    u = np.array(u)
-    v = [smooth(r[:, 0], r[:, k], u) for k in range(1, 6)]
-    shrink = np.ones(len(u))
-    for i, y in enumerate(u):
-        if y < a0 + c0:
-            shrink[i] = math.sqrt(max(0, 1 - ((a0 + c0 - y) / c0) ** 2))
-        if y > a1 - c1:
-            shrink[i] = math.sqrt(max(0, 1 - ((y - a1 + c1) / c1) ** 2))
-    pts = []
-    for i, y in enumerate(u):
-        for k in range(around):
-            t = 2 * math.pi * k / around
-            c, s = math.cos(t), math.sin(t)
-            q = (abs(c) ** square + abs(s) ** square) ** (-1 / square) if square != 2 else 1
-            depth = v[3][i] if s > 0 else v[4][i]
-            pts.append((v[0][i] + c * q * v[2][i] * shrink[i], y, v[1][i] + s * q * depth * shrink[i]))
-    n = len(pts)
-    pts += [(v[0][0], a0, v[1][0]), (v[0][-1], a1, v[1][-1])]
-    tri = []
-    for i in range(len(u) - 1):
-        for k in range(around):
-            a, b = i * around + k, i * around + (k + 1) % around
-            tri += [(a, a + around, b), (b, a + around, b + around)]
-    last = (len(u) - 1) * around
-    for k in range(around):
-        tri += [(n, k, (k + 1) % around), (n + 1, last + (k + 1) % around, last + k)]
-    p = np.array(pts)
-    if turn is not None:
-        p = p @ np.asarray(turn).T
-    parts[mat].append((p + np.array(move, float), np.array(tri), bone))
+# ----- body -----------------------------------------------------------------------
+# Every part is a solid given by a function that is negative inside: a loft of
+# ovals, clay added or taken off, then cuts where it meets the next part. Rays
+# from the part's middle find its skin, once coarsely for the triangles and once
+# finely for the pictures (color, bumps, roughness).
+SHEET = 2048
+PARTS = []
 
 
-def ball(bone, r, at, squash=(1, 1, 1)):
-    x, y, z = squash
-    tube(bone, JOINT, [(-r * y, 0, 0, r * x, r * z, r * z), (r * y, 0, 0, r * x, r * z, r * z)], move=at, cap=1.0, rings=3, around=22)
+def soft_max(a, b, k):
+    h = np.maximum(k - np.abs(a - b), 0) / k
+    return np.maximum(a, b) + h * h * k * .25
 
 
-def turn_x(d):
-    c, s = math.cos(math.radians(d)), math.sin(math.radians(d))
-    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+def clay(at, size, amount):
+    """A soft lump (or dent, when negative) of up to `amount` meters."""
+    at, size = np.array(at, np.float32), np.array(size, np.float32)
+    return lambda f, x, y, z: f - amount * np.exp(-(((x - at[0]) / size[0]) ** 2 + ((y - at[1]) / size[1]) ** 2 + ((z - at[2]) / size[2]) ** 2))
 
 
-def turn_z(d):
-    c, s = math.cos(math.radians(d)), math.sin(math.radians(d))
-    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+def both(at, size, amount):
+    """The same lump left and right."""
+    c = clay(at, size, amount)
+    return lambda f, x, y, z: c(f, np.abs(x), y, z)
+
+
+def cut(keep, k):
+    """Takes away where keep(x, y, z) is above 0, with an edge rounded by k."""
+    return lambda f, x, y, z: soft_max(f, keep(x, y, z), k)
+
+
+def socket(at, r, k=.003):
+    return cut(lambda x, y, z: r - np.sqrt((x - at[0]) ** 2 + (y - at[1]) ** 2 + (z - at[2]) ** 2), k)
+
+
+def dome(at, size, k=.012, up=1):
+    """Rounds an end off like a ball around a joint."""
+    m = min(size)
+    return cut(lambda x, y, z: (np.sqrt(((x - at[0]) / size[0]) ** 2 + (np.maximum((y - at[1]) * up, 0) / size[1]) ** 2 + ((z - at[2]) / size[2]) ** 2) - 1) * m, k)
+
+
+def seam(where, wide=.0013, deep=.0016, only=None):
+    """A thin line pressed into the surface where where() is 0."""
+    def g(x, y, z):
+        v = np.exp(-(where(x, y, z) / wide) ** 2)
+        return v * deep if only is None else v * deep * only(x, y, z)
+    return g
+
+
+def fade(v, a, b):
+    t = np.clip((v - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+class Part:
+    def __init__(self, name, bone, rows, axis, mesh, ops=(), seams=(), mat=PINK, square=2.0, origin=(0, 0, 0), frame=None, near=(), fine=1.0, side=False):
+        """rows: (along, middle a, middle b, half width, half depth front, half depth back)
+        in the part's own frame, whose rows are: width, along, depth."""
+        self.name, self.bone, self.axis, self.mesh, self.ops, self.seams = name, bone, axis, mesh, list(ops), list(seams)
+        self.mat, self.square, self.near, self.fine, self.side = mat, square, near, fine, side
+        self.o = np.array(origin, np.float32)
+        self.R = np.eye(3, dtype=np.float32) if frame is None else np.array(frame, np.float32)
+        r = np.array(sorted(rows), float)
+        self.t = np.linspace(r[0, 0], r[-1, 0], 400)
+        self.tab = [smooth(r[:, 0], r[:, k], self.t) for k in range(1, 6)]
+        PARTS.append(self)
+
+    def solid(self, p, seams=False):
+        q = (p - self.o) @ self.R.T
+        cx, cz, w, df, db = (np.interp(q[..., 1], self.t, v).astype(np.float32) for v in self.tab)
+        a, b = q[..., 0] - cx, q[..., 2] - cz
+        d = np.where(b > 0, df, db)
+        n = self.square
+        rho = np.sqrt(a * a + b * b) + 1e-6
+        r = np.sqrt((a / w) ** 2 + (b / d) ** 2) if n == 2 else ((np.abs(a) / w) ** n + (np.abs(b) / d) ** n) ** (1 / n)
+        f = rho - rho / np.maximum(r, 1e-4)
+        x, y, z = p[..., 0], p[..., 1], p[..., 2]
+        for op in self.ops:
+            f = op(f, x, y, z)
+        if seams:
+            for s in self.seams:
+                f = f + s(x, y, z)
+        return f
+
+    def rays(self, u, v):
+        """u along the profile 0..1 (end, side, end), v around 0..1."""
+        a0, a1 = self.axis
+        ang = 2 * math.pi * v
+        lo, hi = np.clip(u / .25, 0, 1), np.clip((u - .75) / .25, 0, 1)
+        along = a0 + (a1 - a0) * np.clip((u - .25) / .5, 0, 1)
+        tilt = (lo - 1 + hi) * math.pi / 2
+        o = np.stack([np.interp(along, self.t, self.tab[0]), along, np.interp(along, self.t, self.tab[1])], -1)
+        d = np.stack([np.cos(ang) * np.cos(tilt), np.sin(tilt), np.sin(ang) * np.cos(tilt)], -1)
+        return (o @ self.R + self.o).astype(np.float32), (d @ self.R).astype(np.float32)
+
+    def skin(self, u, v, seams=False):
+        o, d = self.rays(u, v)
+        lo, hi = np.zeros(u.shape, np.float32), np.full(u.shape, .4, np.float32)
+        for _ in range(17):
+            m = (lo + hi) / 2
+            inside = self.solid(o + d * m[..., None], seams) < 0
+            lo, hi = np.where(inside, m, lo), np.where(inside, hi, m)
+        return o + d * ((lo + hi) / 2)[..., None]
+
+    def normal(self, p, seams=False, e=.0005):
+        n = 0
+        for k in ((1, -1, -1), (-1, -1, 1), (-1, 1, -1), (1, 1, 1)):
+            k = np.array(k, np.float32)
+            n = n + k * self.solid(p + k * e, seams)[..., None]
+        return n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
+
+    def spread(self):
+        """Puts more rows where the profile is long or bends, for even detail."""
+        u = np.linspace(0, 1, 420)
+        U, V = np.meshgrid(u, np.linspace(0, 1, 20, endpoint=False), indexing="ij")
+        p = self.skin(U, V)
+        n = self.normal(p)
+        self.long = np.linalg.norm(np.diff(p, axis=0), axis=-1).mean(1)
+        turn = np.arccos(np.clip((n[1:] * n[:-1]).sum(-1), -1, 1)).mean(1)
+        self.round = np.linalg.norm(np.diff(np.concatenate([p, p[:, :1]], 1), axis=1), axis=-1).sum(1).max()
+        w = self.long / self.long.sum() + .9 * turn / max(turn.sum(), 1e-6) + .1 / len(turn)
+        self.cdf, self.u = np.concatenate([[0], np.cumsum(w) / w.sum()]), u
+
+    def at(self, s):
+        return np.interp(s, self.cdf, self.u)
+
+
+def ball(name, bone, at, r, side=True, mesh=(12, 20), near=(), seams=(), fine=.6):
+    Part(name, bone, [(-r, 0, 0, r, r, r), (r, 0, 0, r, r, r)], (-r * .05, r * .05), mesh, mat=JOINT, origin=at, side=side, near=near, fine=fine, seams=seams,
+         ops=[lambda f, x, y, z: np.sqrt((x - at[0]) ** 2 + (y - at[1]) ** 2 + (z - at[2]) ** 2) - r])
 
 
 def body():
-    # hips, waist and chest
-    tube("Hips", PINK, [(0.835, 0, 0.0, .085, .070, .085), (0.89, 0, 0, .150, .092, .118), (0.945, 0, 0, .163, .098, .122),
-                        (1.0, 0, 0, .148, .096, .102), (1.068, 0, 0, .128, .088, .086)], cap=.22, square=2.25)
-    tube("Spine", JOINT, [(1.0, 0, 0, .108, .072, .070), (1.10, 0, 0, .100, .070, .066), (1.24, 0, 0, .112, .076, .072)], cap=.3)
-    tube("Spine", PINK, [(1.076, 0, 0, .122, .086, .080), (1.125, 0, 0, .123, .088, .081), (1.180, 0, 0, .130, .091, .086)], cap=.2, square=2.3, rings=12)
-    tube("Chest", PINK, [(1.188, 0, -.005, .134, .093, .087), (1.25, 0, -.008, .150, .106, .098), (1.33, 0, -.012, .168, .117, .108),
-                         (1.40, 0, -.018, .172, .106, .104), (1.455, 0, -.022, .140, .082, .086), (1.512, 0, -.022, .066, .058, .060)], cap=.3, square=2.35, rings=34, around=36)
-    # neck and head
-    tube("Neck", JOINT, [(1.47, 0, -.022, .058, .054, .054), (1.53, 0, -.016, .053, .052, .052), (1.61, 0, -.006, .052, .050, .052)], cap=.3)
-    tube("Head", PINK, [(1.538, 0, .026, .040, .046, .050), (1.575, 0, .014, .063, .080, .078), (1.63, 0, .004, .077, .095, .096),
-                        (1.695, 0, 0, .084, .099, .108), (1.75, 0, -.004, .077, .088, .098), (1.80, 0, -.008, .050, .060, .066)], cap=1.0, square=2.15, rings=34, around=36)
+    if PARTS:
+        return
+    P = Part
+    # The lines where chest, belly and hips meet.
+    rib = lambda x, z: 1.158 + .034 * np.exp(-(x / .058) ** 2) * fade(z, -.03, .06) - .012 * fade(-z, 0, .08)
+    crest = lambda x, z: 1.032 + .034 * np.clip(np.abs(x) / .13, 0, 1.2) ** 2 + .010 * fade(-z, 0, .08)
+    hip, HIP = (.094, .922, 0), (.0815, .094, .101)
+    arm, ARM = (.202, 1.425, -.015), (.0545, .0585, .0585)
 
-    for side, s in (("Left", 1), ("Right", -1)):
-        ax, az, lx = s * .204, -.015, s * .092
-        n = side + "UpperArm"
-        ball(n, .050, AT[n] + (-s * .012, 0, 0))
-        tube(n, PINK, [(1.175, ax, az, .036, .038, .038), (1.23, ax, az, .043, .046, .044), (1.31, ax, az, .047, .049, .048),
-                       (1.40, ax + s * .006, az, .058, .060, .060), (1.488, ax + s * .002, az, .046, .050, .050)], cap=1.0)
-        n = side + "LowerArm"
-        ball(n, .037, AT[n])
-        tube(n, PINK, [(.915, ax, az, .023, .026, .026), (.97, ax, az, .029, .031, .031), (1.05, ax, az, .038, .040, .038),
-                       (1.105, ax, az, .036, .038, .036)], cap=.6)
-        # hand: the palm looks at the thigh, the fingers curl a little forward
-        n = side + "Hand"
-        ball(n, .022, AT[n])
-        tube(n, PINK, [(.795, ax, az + .004, .013, .041, .037), (.83, ax, az + .003, .017, .043, .038), (.872, ax, az, .018, .027, .026)], cap=.7, square=2.5, rings=12)
-        for k, (fz, ln) in enumerate(((.034, .074), (.013, .083), (-.008, .078), (-.028, .062))):
-            y = .800
-            tube(n, PINK, [(y - ln, ax - s * .020, az + fz + .006, .0072, .0075, .0075), (y - ln * .5, ax - s * .007, az + fz + .002, .0085, .009, .009),
-                           (y + .008, ax, az + fz, .0095, .010, .010)], cap=.95, rings=10, around=12)
-        tube(n, PINK, [(-.066, 0, 0, .008, .0085, .0085), (-.03, 0, 0, .0105, .011, .011), (.008, 0, 0, .012, .013, .013)],
-             turn=turn_x(-38) @ turn_z(-s * 10), move=(ax - s * .004, .848, az + .030), cap=.95, rings=10, around=12)
+    P("pelvis", "Hips", [(.80, 0, 0, .040, .060, .070), (.86, 0, 0, .080, .078, .098), (.91, 0, 0, .125, .094, .117), (.965, 0, 0, .147, .100, .118),
+                         (1.02, 0, 0, .1385, .094, .098), (1.065, 0, 0, .1255, .088, .085), (1.10, 0, 0, .122, .086, .081)], (.915, 1.0), (46, 64), square=2.2, near=("belly", "thigh"),
+      ops=[both((.068, .915, -.112), (.05, .055, .05), .013), clay((0, .93, -.125), (.012, .06, .05), -.013), both((.112, 1.02, .062), (.03, .03, .04), .005),
+           clay((0, .965, .10), (.07, .05, .05), .005),
+           cut(lambda x, y, z: y - crest(x, z), .007), cut(lambda x, y, z: .838 - y, .035)],
+      seams=[seam(lambda x, y, z: y - crest(x, z) + .016)])
+    P("belly", "Spine", [(1.0, 0, 0, .124, .086, .080), (1.08, 0, 0, .1165, .083, .076), (1.15, 0, -.002, .121, .089, .082), (1.24, 0, -.006, .138, .100, .094)],
+      (1.10, 1.125), (30, 64), square=2.2, near=("pelvis", "chest", "core"),
+      ops=[clay((0, 1.10, .088), (.0075, .08, .04), -.005), both((.032, 1.135, .086), (.022, .020, .03), .0045), both((.031, 1.085, .084), (.022, .022, .03), .0045),
+           both((.095, 1.10, .045), (.03, .05, .04), .003), clay((0, 1.10, -.08), (.012, .1, .04), -.006), both((.034, 1.10, -.078), (.02, .1, .03), .004),
+           cut(lambda x, y, z: y - rib(x, z) + .0045, .006), cut(lambda x, y, z: crest(x, z) + .0045 - y, .006)])
+    P("core", "Spine", [(.98, 0, 0, .105, .072, .068), (1.10, 0, 0, .103, .071, .065), (1.23, 0, -.004, .118, .082, .078)], (1.06, 1.15), (14, 40), mat=JOINT, fine=.5,
+      ops=[cut(lambda x, y, z: y - 1.225, .01), cut(lambda x, y, z: .985 - y, .01)])
+    P("chest", "Chest", [(1.12, 0, -.002, .120, .087, .080), (1.20, 0, -.006, .137, .099, .094), (1.28, 0, -.010, .152, .110, .106), (1.36, 0, -.014, .165, .108, .110),
+                         (1.42, 0, -.018, .174, .092, .100), (1.462, 0, -.021, .160, .076, .086), (1.495, 0, -.022, .110, .064, .070), (1.54, 0, -.020, .066, .060, .062)],
+      (1.24, 1.42), (60, 72), square=2.25, near=("belly", "upperarm", "neck", "core"),
+      ops=[both((.066, 1.345, .098), (.052, .040, .045), .0135), both((.07, 1.288, .108), (.06, .012, .04), -.0045), clay((0, 1.345, .105), (.012, .055, .04), -.0085),
+           both((.072, 1.437, .062), (.062, .0095, .03), .005), clay((0, 1.462, .045), (.016, .016, .03), -.006), both((.068, 1.475, -.026), (.045, .03, .035), .010),
+           both((.074, 1.365, -.118), (.040, .055, .04), .0085), clay((0, 1.33, -.118), (.013, .13, .05), -.011), both((.128, 1.27, -.045), (.03, .06, .05), .008),
+           both((.10, 1.225, .075), (.028, .018, .04), .0035), clay((0, 1.215, .10), (.02, .02, .03), -.003),
+           cut(lambda x, y, z: rib(x, z) - y, .007), cut(lambda x, y, z: y - 1.510 - .25 * (-z - .02), .008), socket((0, 1.540, -.018), .0610, .005)],
+      seams=[seam(lambda x, y, z: y - rib(x, z) - .017), seam(lambda x, y, z: np.sqrt((np.abs(x) - .202) ** 2 + (y - 1.425) ** 2 + (.75 * (z + .015)) ** 2) - .083, only=lambda x, y, z: fade(y, 1.355, 1.375))])
+    rings = lambda period, at, deep: lambda x, y, z: deep * (.5 - .5 * np.cos((y - at) * 2 * math.pi / period)) ** 3
+    P("neck", "Neck", [(1.44, 0, -.024, .056, .054, .055), (1.53, 0, -.016, .0535, .0525, .054), (1.63, 0, -.006, .0535, .0515, .055)], (1.49, 1.58), (16, 36), mat=JOINT, near=("chest", "head"),
+      ops=[cut(lambda x, y, z: y - 1.625, .01), cut(lambda x, y, z: 1.45 - y, .01)], seams=[rings(.0125, 1.50, .0028)])
+    P("head", "Head", [(1.53, 0, .036, .030, .034, .036), (1.565, 0, .028, .042, .050, .054), (1.60, 0, .014, .0585, .073, .074), (1.645, 0, .004, .0700, .088, .092), (1.70, 0, -.002, .0765, .095, .102),
+                       (1.76, 0, -.004, .0760, .092, .100), (1.83, 0, -.004, .074, .09, .097)], (1.635, 1.72), (62, 64), square=2.12, near=("neck",), fine=1.25,
+      ops=[dome((0, 1.70, -.004), (.0785, .1, .1005), .02), both((.031, 1.676, .092), (.024, .016, .03), -.0024), clay((0, 1.6995, .095), (.045, .010, .03), .0012),
+           clay((0, 1.657, .098), (.013, .028, .03), .0040), both((.043, 1.645, .070), (.018, .014, .03), .0036), clay((0, 1.583, .080), (.022, .014, .03), .0040),
+           both((.052, 1.60, .035), (.02, .018, .04), .003),
+           cut(lambda x, y, z: 1.560 + .42 * np.maximum(.050 - z, 0) - y - .10 * np.maximum(-z - .02, 0), .014), socket((0, 1.548, -.014), .0600, .005)],
+      seams=[seam(lambda x, y, z: z - .004 - .22 * (y - 1.68)), seam(lambda x, y, z: np.sqrt((y - 1.672) ** 2 + (z + .004) ** 2) - .0245, only=lambda x, y, z: fade(np.abs(x), .03, .05))])
 
-        n = side + "UpperLeg"
-        ball(n, .058, AT[n])
-        tube(n, PINK, [(.548, lx, .004, .049, .054, .050), (.62, lx, .004, .060, .066, .060), (.74, lx, .004, .074, .080, .076),
-                       (.85, lx, 0, .081, .087, .092), (.965, lx - s * .002, 0, .062, .074, .080)], cap=1.0, rings=30)
-        n = side + "LowerLeg"
-        ball(n, .047, AT[n] + (0, 0, .002))
-        tube(n, PINK, [(.115, lx, 0, .031, .033, .034), (.20, lx, 0, .036, .037, .044), (.32, lx, -.002, .050, .046, .064),
-                       (.40, lx, 0, .052, .049, .062), (.466, lx, .004, .046, .048, .048)], cap=.6, rings=30)
-        # foot: these tubes run forward, so along is z and depth front is up
-        n = side + "Foot"
-        ball(n, .034, AT[n] + (0, .004, 0))
-        fwd = np.array([[1, 0, 0], [0, 0, 1], [0, 1, 0]], float)
-        flip = np.array([[-1, 0, 0], [0, 0, 1], [0, 1, 0]], float)
-        tube(n, PINK, [(-.068, 0, .036, .028, .026, .036), (-.03, 0, .038, .034, .040, .038), (.02, 0, .034, .036, .042, .034),
-                       (.075, 0, .026, .041, .030, .026), (.118, 0, .022, .045, .020, .022)], turn=flip, move=(lx, 0, 0), cap=.6, square=2.4)
-        tube(side + "Toes", PINK, [(.124, 0, .021, .045, .018, .021), (.155, 0, .018, .043, .015, .018), (.192, 0, .015, .032, .011, .015)],
-             turn=flip, move=(lx, 0, 0), cap=.8, square=2.5, rings=12)
+    S = dict(side=True)
+    out_x = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]])       # a part that runs along x
+    along_z = np.array([[1, 0, 0], [0, 0, 1], [0, 1, 0]])     # a part that runs along z, its front up
+    P("ear", "Head", [(.060, 0, 0, .0185, .0185, .0185), (.085, 0, 0, .0175, .0175, .0175)], (.071, .073), (12, 28), mat=JOINT, origin=(0, 1.672, -.004), frame=out_x, near=("head",), fine=1.2, **S,
+      ops=[cut(lambda x, y, z: x - .0785, .005), cut(lambda x, y, z: .062 - x, .003)],
+      seams=[seam(lambda x, y, z: np.sqrt((y - 1.672) ** 2 + (z + .004) ** 2) - .0105)])
+
+    # ----- leg
+    lx, knee, ank = .092, (.092, .50, .002), (.092, .087, 0)
+    P("thigh", "LeftUpperLeg", [(.47, .092, .004, .050, .053, .049), (.535, .092, .004, .0525, .057, .052), (.60, .093, .005, .061, .066, .059), (.70, .095, .005, .0735, .080, .074),
+                                (.80, .096, .003, .0800, .088, .087), (.88, .095, 0, .0815, .092, .098), (.96, .094, 0, .082, .096, .101), (1.03, .094, 0, .082, .096, .101)],
+      (.60, .90), (44, 46), square=2.1, near=("pelvis", "knee", "shin", "kneecap"), **S,
+      ops=[dome(hip, HIP, .012), clay((.136, .70, .035), (.03, .10, .04), .0065), clay((.062, .60, .042), (.022, .042, .03), .0075), clay((.100, .72, .080), (.022, .13, .03), .0045),
+           clay((.128, .585, .035), (.02, .035, .03), .004), clay((.070, .70, -.070), (.022, .11, .03), .005), clay((.112, .70, -.070), (.022, .11, .03), .005), clay((.091, .62, -.060), (.010, .07, .03), -.004),
+           clay((.155, .87, -.02), (.02, .05, .04), -.004), clay((.105, .885, -.095), (.05, .035, .04), .006),
+           cut(lambda x, y, z: .509 + .75 * np.maximum(-z, 0) + .10 * np.maximum(z, 0) - y, .006), socket(knee, .0485)],
+      seams=[seam(lambda x, y, z: y - .835 - .28 * (x - .095) + .10 * z), seam(lambda x, y, z: y - .553 - .55 * np.maximum(-z, 0) + .1 * np.maximum(z, 0))])
+    ball("knee", "LeftLowerLeg", knee, .0465, near=("thigh", "shin", "kneecap"))
+    P("kneecap", "LeftLowerLeg", [(.030, 0, 0, .034, .038, .036), (.070, 0, 0, .031, .036, .034)], (.0505, .0525), (14, 28), origin=(.092, .496, 0), frame=along_z, near=("knee", "shin", "thigh"), fine=1.2, **S,
+      ops=[cut(lambda x, y, z: np.sqrt((x - .092) ** 2 + (y - .498) ** 2 + (z - .002) ** 2) - .0585, .006), cut(lambda x, y, z: .040 - z, .004)],
+      seams=[seam(lambda x, y, z: np.sqrt(((x - .092) / .92) ** 2 + (y - .497) ** 2) - .0215, .0011, .0012)])
+    P("shin", "LeftLowerLeg", [(.08, .092, 0, .0300, .0320, .0330), (.14, .092, 0, .0315, .0335, .0365), (.21, .093, -.001, .0390, .0385, .0500), (.29, .094, -.003, .0500, .0440, .0640),
+                               (.36, .094, -.003, .0545, .0475, .0670), (.43, .092, 0, .0510, .0490, .0540), (.52, .092, .003, .0500, .0510, .0480)],
+      (.17, .41), (42, 40), square=2.08, near=("knee", "kneecap", "ankle", "foot", "thigh"), **S,
+      ops=[clay((.090, .32, .052), (.011, .13, .03), .0045), clay((.066, .335, -.050), (.022, .055, .035), .0085), clay((.119, .350, -.048), (.022, .050, .035), .0070), clay((.093, .30, -.068), (.008, .07, .03), -.005),
+           clay((.128, .36, .02), (.02, .08, .03), .003), clay((.092, .16, -.034), (.010, .05, .02), .004),
+           cut(lambda x, y, z: y - .491 + .75 * np.maximum(-z, 0) + .60 * np.maximum(z - .01, 0), .006), socket(knee, .0485),
+           cut(lambda x, y, z: .108 + .25 * np.maximum(z, 0) - y, .005), socket(ank, .0335)],
+      seams=[seam(lambda x, y, z: y - .148 - .2 * np.maximum(z, 0)), seam(lambda x, y, z: y - .432 + .55 * np.maximum(-z, 0) + .35 * np.maximum(z, 0))])
+    ball("ankle", "LeftFoot", ank, .0315, near=("shin", "foot"))
+    P("foot", "LeftFoot", [(-.082, .092, .034, .018, .020, .034), (-.066, .092, .038, .0275, .032, .038), (-.03, .092, .041, .0345, .047, .041), (.01, .092, .038, .0370, .050, .038), (.05, .093, .031, .0405, .042, .031),
+                           (.09, .095, .026, .0460, .029, .026), (.14, .095, .022, .0480, .020, .022)], (-.035, .085), (42, 40), square=2.35, frame=along_z, near=("ankle", "shin", "toes"), **S,
+      ops=[clay((.060, .024, .03), (.012, .014, .04), -.006), clay((.090, .066, .045), (.012, .02, .05), .004), cut(lambda x, y, z: .003 - y, .007), cut(lambda x, y, z: -.076 - z, .02),
+           cut(lambda x, y, z: .0245 - np.sqrt((y - .025) ** 2 + (np.minimum(z - .128, 0)) ** 2), .004), cut(lambda x, y, z: y - .083 + .35 * np.maximum(z, 0), .005), socket(ank, .0335)],
+      seams=[seam(lambda x, y, z: y - .0135, .0012, .0016), seam(lambda x, y, z: z + .045 - .35 * (y - .03), only=lambda x, y, z: fade(y, .012, .016))])
+    P("toejoint", "LeftToes", [(.050, 0, 0, .017, .017, .017), (.137, 0, 0, .017, .017, .017)], (.065, .122), (12, 20), mat=JOINT, origin=(0, .023, .126), frame=out_x, fine=.5, near=("foot", "toes"), **S,
+      ops=[cut(lambda x, y, z: x - .134, .01), cut(lambda x, y, z: .054 - x, .01)])
+    P("toes", "LeftToes", [(.10, .095, .022, .0480, .020, .022), (.15, .094, .020, .0475, .0175, .020), (.18, .091, .018, .0420, .0150, .018), (.215, .088, .016, .030, .011, .016)], (.150, .175), (26, 40), square=2.4, frame=along_z, near=("foot", "toejoint"), **S,
+      ops=[cut(lambda x, y, z: .003 - y, .006), cut(lambda x, y, z: z - .204 + 2.4 * (x - .078) ** 2 * 10 * .55, .020), cut(lambda x, y, z: .131 - z, .005), clay((.0775, .036, .185), (.0025, .02, .025), -.003),
+           clay((.0945, .036, .180), (.0022, .02, .02), -.0022), clay((.1085, .036, .173), (.0022, .02, .02), -.0022), clay((.1215, .034, .165), (.0022, .02, .02), -.0022)],
+      seams=[seam(lambda x, y, z: y - .0125, .0012, .0014)])
+
+    # ----- arm
+    ax, elbow, wrist = .204, (.204, 1.135, -.015), (.204, .886, -.015)
+    P("upperarm", "LeftUpperArm", [(1.11, .204, -.015, .0360, .0375, .0375), (1.165, .204, -.015, .0365, .0400, .0385), (1.225, .204, -.014, .0425, .0475, .0440), (1.29, .204, -.014, .0455, .0490, .0480),
+                                   (1.35, .205, -.015, .0500, .0520, .0530), (1.41, .204, -.015, .0560, .0580, .0580), (1.52, .202, -.015, .0560, .0580, .0580)],
+      (1.20, 1.415), (40, 38), square=2.06, near=("chest", "elbow", "forearm", "elbowcap"), **S,
+      ops=[dome(arm, ARM, .012), clay((.202, 1.250, .030), (.022, .045, .025), .0062), clay((.212, 1.285, -.060), (.022, .050, .025), .0060), clay((.196, 1.195, -.055), (.016, .03, .02), -.003),
+           clay((.250, 1.385, -.012), (.025, .038, .035), .0065), clay((.250, 1.315, -.012), (.02, .022, .03), -.0040), clay((.218, 1.37, .038), (.02, .03, .02), .003),
+           cut(lambda x, y, z: 1.143 + .70 * np.maximum(z + .015, 0) + .1 * np.maximum(-z - .015, 0) - y, .005), socket(elbow, .0355)],
+      seams=[seam(lambda x, y, z: y - 1.322 - .9 * np.abs(z + .013) + .1 * (x - .204), only=lambda x, y, z: fade(x, .195, .21)), seam(lambda x, y, z: y - 1.180 - .5 * np.maximum(z + .015, 0))])
+    ball("elbow", "LeftLowerArm", elbow, .0338, near=("upperarm", "forearm", "elbowcap"))
+    P("elbowcap", "LeftLowerArm", [(-.055, 0, 0, .021, .024, .024), (-.020, 0, 0, .023, .026, .026)], (-.0385, -.037), (12, 24), origin=(.204, 1.131, -.015), frame=along_z, near=("elbow", "forearm", "upperarm"), fine=1.2, **S,
+      ops=[cut(lambda x, y, z: np.sqrt((x - .204) ** 2 + (y - 1.133) ** 2 + (z + .015) ** 2) - .0425, .005), cut(lambda x, y, z: z + .015 + .029, .004)])
+    P("forearm", "LeftLowerArm", [(.88, .204, -.015, .0200, .0265, .0260), (.93, .204, -.015, .0215, .0275, .0265), (.98, .204, -.015, .0275, .0325, .0310), (1.04, .204, -.014, .0365, .0395, .0365),
+                                  (1.09, .204, -.014, .0385, .0410, .0385), (1.15, .204, -.015, .0360, .0385, .0375)], (.925, 1.085), (36, 32), square=2.1, near=("elbow", "elbowcap", "wrist", "palm", "upperarm"), **S,
+      ops=[clay((.232, 1.075, .005), (.02, .035, .025), .0050), clay((.184, 1.060, .010), (.018, .045, .025), .0045), clay((.206, 1.05, .024), (.006, .05, .015), -.0025), clay((.222, 1.02, -.040), (.012, .06, .015), .002),
+           cut(lambda x, y, z: y - 1.127 + .70 * np.maximum(z + .015, 0) + .5 * np.maximum(-z - .025, 0), .005), socket(elbow, .0355), cut(lambda x, y, z: .896 - y, .004), socket(wrist, .0215)],
+      seams=[seam(lambda x, y, z: y - .926), seam(lambda x, y, z: y - .938), seam(lambda x, y, z: y - 1.082 + .5 * np.maximum(z + .015, 0) + .3 * np.maximum(-z - .015, 0))])
+    ball("wrist", "LeftHand", wrist, .0200, mesh=(10, 16), near=("forearm", "palm"))
+    knuckles = [(.0325, .795, .0400, .0262, .0215, .0095), (.0110, .7915, .0440, .0290, .0225, .0097), (-.0105, .7935, .0410, .0270, .0220, .0093), (-.0310, .7985, .0330, .0205, .0195, .0083)]
+    P("palm", "LeftHand", [(.775, .2035, -.0135, .0105, .042, .041), (.80, .2035, -.0135, .0125, .0425, .0405), (.83, .204, -.0135, .0150, .0410, .0385), (.86, .204, -.0145, .0165, .0310, .0310), (.89, .204, -.015, .0170, .0230, .0230)],
+      (.815, .855), (30, 36), square=2.7, near=("wrist", "forearm", "f"), fine=1.2, **S,
+      ops=[clay((.190, .838, .012), (.012, .024, .016), .0065), clay((.189, .832, -.040), (.010, .026, .012), .0045), clay((.189, .825, -.012), (.010, .02, .016), -.0035)]
+          + [cut(lambda x, y, z: .7975 - y, .004), cut(lambda x, y, z: y - .8745, .004), socket(wrist, .0215)],
+      seams=[seam(lambda x, y, z: y - .823, .0010, .0012, only=lambda x, y, z: fade(x, .203, .207))])
+
+    def finger(tag, at, aim, bends, lengths, r):
+        """at: the knuckle. aim: which way it points and which way it folds."""
+        down, fold = (np.array(v, float) / np.linalg.norm(v) for v in aim)
+        a = 0
+        for i, (b, ln) in enumerate(zip(bends, lengths)):
+            a += math.radians(b)
+            d, g = down * math.cos(a) + fold * math.sin(a), fold * math.cos(a) - down * math.sin(a)
+            fr = np.array([np.cross(d, g), d, g])
+            k = r * (1 - .09 * i)
+            ball(tag + "j%d" % i, "LeftHand", tuple(at), k * .88, mesh=(5, 10), fine=.5)
+            tip = i == len(lengths) - 1
+            P(tag + "%d" % i, "LeftHand", [(-.002, 0, 0, k * .92, k * .96, k * .92), (ln * .3, 0, 0, k * .97, k * 1.04, k * .92), (ln * .75, 0, 0, k * .90, k * .95, k * .90), (ln + .004, 0, 0, k * (.80 if tip else .93), k * (.72 if tip else .93), k * (.72 if tip else .92))],
+              (ln * .36, ln * .62), (12, 12) if tip else (10, 12), origin=at, frame=fr, near=(tag + "j%d" % i, tag + "j%d" % (i + 1), "palm"), fine=1.1, **S,
+              ops=[cut(lambda x, y, z, at=np.array(at), d=d, k=k: k * .16 - ((x - at[0]) * d[0] + (y - at[1]) * d[1] + (z - at[2]) * d[2]), k * .4),
+                   cut(lambda x, y, z, at=np.array(at), d=d, e=ln - (0 if tip else k * .10): ((x - at[0]) * d[0] + (y - at[1]) * d[1] + (z - at[2]) * d[2]) - e, k * (1.5 if tip else .4))])
+            at = at + d * ln
+
+    for i, (z, y, a, b, c, r) in enumerate(knuckles):
+        finger("f%d" % i, np.array((.2035, y, z)), ((0, -1, .10 - .075 * i), (-1, 0, 0)), (9 + 2 * i, 17 + 2 * i, 13), (a, b, c), r)
+    finger("ft", np.array((.194, .848, .013)), ((-.26, -.80, .54), (-.60, -.45, -.35)), (0, 10, 16), (.042, .032, .026), .0118)
+
+
+# ----- pictures -------------------------------------------------------------------
+SHELL_RGB, JOINT_RGB = np.array((240, 152, 142)) / 255, np.array((86, 54, 56)) / 255
+
+
+def lay_out():
+    """Finds the finest detail at which all parts fit on one sheet."""
+    gap = 4
+
+    def fit(scale):
+        boxes = []
+        for i, p in enumerate(PARTS):
+            w, h = max(10, round(p.round * scale * p.fine)), max(10, round(p.long.sum() * 1.15 * scale * p.fine))
+            for k in range(2 if p.side else 1):
+                boxes.append((h, w, i, k))
+        boxes.sort(reverse=True)
+        x = y = row = 0
+        put = {}
+        for h, w, i, k in boxes:
+            if w + 2 * gap > SHEET:
+                return None
+            if x + w + 2 * gap > SHEET:
+                x, y, row = 0, y + row, 0
+            if y + h + 2 * gap > SHEET:
+                return None
+            put[i, k] = (x + gap, y + gap, w, h)
+            x, row = x + w + 2 * gap, max(row, h + 2 * gap)
+        return put
+    lo, hi = 100, 4000
+    while hi - lo > 5:
+        m = (lo + hi) / 2
+        lo, hi = (m, hi) if fit(m) else (lo, m)
+    return fit(lo), gap, lo
+
+
+def around_dir(p, u, v):
+    """Which way v grows on the skin."""
+    a = 2 * math.pi * v
+    d = np.stack([-np.sin(a), np.zeros_like(a), np.cos(a)], -1)
+    return d @ p.R
+
+
+def paint(i, box, gap):
+    """One part's triangles, and its patch of the three pictures."""
+    p, (_, _, w, h) = PARTS[i], box
+    rows, cols = p.mesh
+    s, v = np.meshgrid(np.linspace(0, 1, rows + 1), np.linspace(0, 1, cols + 1), indexing="ij")
+    P = p.skin(p.at(s), v)
+    P[:, -1] = P[:, 0]
+    P[0], P[-1] = P[0].mean(0), P[-1].mean(0)
+    N = p.normal(P)
+    N[:, -1] = N[:, 0]
+    grid = np.arange(P.shape[0] * P.shape[1]).reshape(P.shape[:2])
+    a, b, c, d = grid[:-1, :-1], grid[1:, :-1], grid[1:, 1:], grid[:-1, 1:]
+    tri = np.concatenate([np.stack([a, b, c], -1)[:-1].reshape(-1, 3), np.stack([a, c, d], -1)[1:].reshape(-1, 3)])
+    q, n = P.reshape(-1, 3), N.reshape(-1, 3)
+    face = np.cross(q[tri[:, 1]] - q[tri[:, 0]], q[tri[:, 2]] - q[tri[:, 0]])
+    if (face * n[tri].mean(1)).sum() < 0:
+        tri = tri[:, ::-1]
+
+    # the fine skin, one point per dot, a little past the edges
+    py, px = np.meshgrid((np.arange(-gap, h + gap) + .5) / h, (np.arange(-gap, w + gap) + .5) / w, indexing="ij")
+    py = np.clip(py, 0, 1)
+    u = p.at(py)
+    at = p.skin(u, px, True)
+    fine = p.normal(at, True, .00045)
+    gy, gx = py * rows, (px % 1) * cols
+    r0, c0 = np.minimum(gy.astype(int), rows - 1), np.minimum(gx.astype(int), cols - 1)
+    fy, fx = (gy - r0)[..., None], (gx - c0)[..., None]
+    n = (N[r0, c0] * (1 - fx) + N[r0, c0 + 1] * fx) * (1 - fy) + (N[r0 + 1, c0] * (1 - fx) + N[r0 + 1, c0 + 1] * fx) * fy
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    T = around_dir(p, u, px)
+    T = T - n * (T * n).sum(-1, keepdims=True)
+    T /= np.maximum(np.linalg.norm(T, axis=-1, keepdims=True), 1e-9)
+    B = np.cross(n, T)
+    # up on the picture is toward the first row
+    up = P[:-1] - P[1:]
+    if (np.cross(N[:-1], around_dir(p, p.at(s), v)[:-1]) * up).sum() < 0:
+        B = -B
+    bump = np.stack([(fine * T).sum(-1), (fine * B).sum(-1), np.maximum((fine * n).sum(-1), .05)], -1)
+    bump /= np.linalg.norm(bump, axis=-1, keepdims=True)
+
+    # how much of the sky the parts next to it and its own folds hide
+    others = [o for o in PARTS if o is not p and any(o.name == k or (k == "f" and o.name[0] == "f" and o.name[1:2].isdigit()) for k in p.near)]
+    hid, total = 0, 0
+    for step, weight in ((.0025, 1.0), (.006, .9), (.013, .7), (.026, .5)):
+        e = at + fine * step
+        f = p.solid(e, True)
+        for o in others:
+            m = e if p.side == o.side or p.side else np.concatenate([np.abs(e[..., :1]), e[..., 1:]], -1)
+            f = np.minimum(f, o.solid(m))
+        hid = hid + weight * np.clip(1 - f / step, 0, 1.6)
+        total += weight
+    open_ = np.clip(1 - hid / total * 1.05, 0, 1)
+    line = 0
+    for sm in p.seams:
+        line = np.maximum(line, sm(at[..., 0], at[..., 1], at[..., 2]) / .0016)
+    line = np.clip(line, 0, 1) if p.seams else np.zeros_like(open_)
+    base = (SHELL_RGB if p.mat == PINK else JOINT_RGB)[None, None]
+    shade = (.34 + .66 * open_ ** .9)[..., None]
+    # creases go to a warmer, deeper color instead of gray
+    col = base * shade ** np.array((.85, 1.12, 1.10)) * (1 - (.42 if p.mat == PINK else .25) * line[..., None])
+    rough = (.40 if p.mat == PINK else .50) + .22 * (1 - open_) + .15 * line
+    return q, N.reshape(-1, 3), np.stack([v, s], -1).reshape(-1, 2), tri, col, bump, rough
+
+
+def ready():
+    body()
+    for p in PARTS:
+        p.spread()
+
+
+def build(log=print):
+    """Points, normals, picture places, triangles and bones, and the pictures."""
+    ready()
+    put, gap, scale = lay_out()
+    log("sheet: one dot is %.2f mm" % (1000 / scale))
+    color = np.ones((SHEET, SHEET, 3), np.float32) * SHELL_RGB.astype(np.float32)
+    bumps = np.zeros((SHEET, SHEET, 3), np.float32); bumps[..., 2] = 1
+    rough = np.full((SHEET, SHEET), .5, np.float32)
+    P, N, U, T, J, base = [], [], [], [], [], 0
+    with ProcessPoolExecutor(min(6, os.cpu_count() or 1), initializer=ready) as pool:
+        painted = list(pool.map(paint, range(len(PARTS)), [put[i, 0] for i in range(len(PARTS))], [gap] * len(PARTS)))
+    for i, p in enumerate(PARTS):
+        q, n, uv, tri, col, bump, ro = painted[i]
+        for k in range(2 if p.side else 1):
+            x, y, w, h = put[i, k]
+            spot = np.s_[y - gap:y + h + gap, x - gap:x + w + gap]
+            bone, a, b, t, c, m, r = p.bone, q, n, uv, col, bump, ro
+            if k:           # the right one is the left one in a mirror
+                bone, t, tr = bone.replace("Left", "Right"), np.stack([1 - uv[:, 0], uv[:, 1]], -1), tri[:, ::-1]
+                a, b = q * (-1, 1, 1), n * (-1, 1, 1)
+                c, m, r = c[:, ::-1], m[:, ::-1] * (-1, 1, 1), r[:, ::-1]
+            else:
+                tr = tri
+            color[spot], bumps[spot], rough[spot] = c, m, r
+            P.append(a); N.append(b); T.append(tr + base)
+            U.append((t * (w, h) + (x, y)) / SHEET)
+            J.append(np.full(len(a), INDEX[bone])); base += len(a)
+    return (*map(np.concatenate, (P, N, U, T, J)), color, bumps, rough)
+
+
+def picture(a, quality):
+    from PIL import Image
+    f = io.BytesIO()
+    Image.fromarray((np.clip(a, 0, 1) * 255 + .5).astype(np.uint8)).save(f, "JPEG", quality=quality, subsampling=0)
+    return f.getvalue()
 
 
 # ----- animation ----------------------------------------------------------------
@@ -318,39 +618,33 @@ CLIPS = [("idle", 3.2, idle, True), ("walk", WALK["period"], cycle(**WALK), True
 
 # ----- the file -------------------------------------------------------------------
 def main(out):
-    body()
+    P, N, U, T, J, color, bumps, rough = build()
     data, views, accs = bytearray(), [], []
 
-    def add(arr, kind, ctype, target=None):
+    def view(raw, target=None):
         while len(data) % 4:
             data.append(0)
+        views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(raw), **({"target": target} if target else {})})
+        data.extend(raw)
+        return len(views) - 1
+
+    def add(arr, kind, ctype, target=None):
         a = np.asarray(arr, {5126: "<f4", 5125: "<u4", 5123: "<u2", 5121: "<u1"}[ctype])
-        views.append({"buffer": 0, "byteOffset": len(data), "byteLength": a.nbytes, **({"target": target} if target else {})})
-        data.extend(a.tobytes())
-        acc = {"bufferView": len(views) - 1, "componentType": ctype, "count": len(a), "type": kind}
+        acc = {"bufferView": view(a.tobytes(), target), "componentType": ctype, "count": len(a), "type": kind}
         if kind in ("VEC3", "SCALAR") and ctype == 5126:
             f = a.reshape(len(a), -1)
             acc["min"], acc["max"] = [float(x) for x in f.min(0)], [float(x) for x in f.max(0)]
         accs.append(acc)
         return len(accs) - 1
 
-    prims, count = [], 0
-    for mat in (PINK, JOINT):
-        P, N, J, T, base = [], [], [], [], 0
-        for p, tri, bone in parts[mat]:
-            f = np.cross(p[tri[:, 1]] - p[tri[:, 0]], p[tri[:, 2]] - p[tri[:, 0]])
-            if np.einsum("ij,ij->", p[tri[:, 0]] - p.mean(0), f) < 0:      # inside out
-                tri, f = tri[:, ::-1], -f
-            n = np.zeros_like(p)
-            for k in range(3):
-                np.add.at(n, tri[:, k], f)
-            P.append(p); N.append(n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12))
-            J.append(np.tile([INDEX[bone], 0, 0, 0], (len(p), 1))); T.append(tri + base); base += len(p)
-        P, N, J, T = map(np.concatenate, (P, N, J, T))
-        count += len(T)
-        prims.append({"attributes": {"POSITION": add(P, "VEC3", 5126, 34962), "NORMAL": add(N, "VEC3", 5126, 34962),
-                                     "JOINTS_0": add(J, "VEC4", 5121, 34962), "WEIGHTS_0": add(np.tile([1, 0, 0, 0], (len(P), 1)), "VEC4", 5126, 34962)},
-                      "indices": add(T.reshape(-1), "SCALAR", 5125, 34963), "material": mat})
+    count = len(T)
+    none = np.zeros((len(P), 3), int)
+    prims = [{"attributes": {"POSITION": add(P, "VEC3", 5126, 34962), "NORMAL": add(N, "VEC3", 5126, 34962), "TEXCOORD_0": add(U, "VEC2", 5126, 34962),
+                             "JOINTS_0": add(np.column_stack([J, none]), "VEC4", 5121, 34962), "WEIGHTS_0": add(np.column_stack([none[:, 0] + 1, none]), "VEC4", 5126, 34962)},
+              "indices": add(T.reshape(-1), "SCALAR", 5125, 34963), "material": 0}]
+    metal = np.zeros_like(rough)
+    images = [picture(color, 93), picture(bumps * .5 + .5, 95), picture(np.stack([metal, rough, metal], -1)[::2, ::2], 90)]
+    pics = [{"bufferView": view(i), "mimeType": "image/jpeg"} for i in images]
 
     nodes = []
     for n, up, at in BONES:
@@ -382,13 +676,12 @@ def main(out):
         a["channels"].append({"sampler": len(a["samplers"]) - 1, "target": {"node": 0, "path": "translation"}})
         anims.append(a)
 
-    def color(r, g, b):
-        return [round(((c / 255 + .055) / 1.055) ** 2.4, 4) for c in (r, g, b)] + [1]
     doc = {"asset": {"version": "2.0", "generator": "Eyescire Engine tools/make_mannequin.py", "copyright": "Eyescire Engine contributors, MIT License"},
            "scene": 0, "scenes": [{"nodes": [0, len(BONES)]}], "nodes": nodes, "skins": [skin], "animations": anims,
            "meshes": [{"name": "Mannequin", "primitives": prims}],
-           "materials": [{"name": "Shell", "pbrMetallicRoughness": {"baseColorFactor": color(224, 134, 120), "metallicFactor": 0, "roughnessFactor": .42}},
-                         {"name": "Joints", "pbrMetallicRoughness": {"baseColorFactor": color(122, 70, 64), "metallicFactor": 0, "roughnessFactor": .55}}],
+           "materials": [{"name": "Mannequin", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 2}},
+                          "normalTexture": {"index": 1}}],
+           "images": pics, "textures": [{"source": i, "sampler": 0} for i in range(3)], "samplers": [{"wrapS": 33071, "wrapT": 33071}],
            "accessors": accs, "bufferViews": views, "buffers": [{"byteLength": 0}]}
     while len(data) % 4:
         data.append(0)
