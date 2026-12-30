@@ -7604,6 +7604,14 @@ extern "C" int   engine_physics_active() {
 }
 
 extern "C" void engine_physics_begin() {
+    /* The clocks of keyframes run in the editor too: a game starts them over. */
+    for (Entity& e : g.entities) {
+        if (!e.active || e.animMotion.empty()) continue;
+        e.animTime = 0;
+        e.animHold = 0;
+        e.motionOn = 0;
+        e.motionRate = 1.f;
+    }
     engine_physics_end();
     g_physLead = 0.0;
     g_physAlpha = 1.f;
