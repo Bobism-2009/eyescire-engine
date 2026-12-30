@@ -417,6 +417,7 @@ let tip_dwell_ms: float = 0.0;
 #include "keys_dock.nxa"
 #include "shell.nxa"
 #include "details.nxa"
+#include "placing.nxa"
 
 // =============================================================================
 // Layout / colour helpers
@@ -1422,6 +1423,7 @@ fn save_active_scene() {
     if (app_state == "play") return;
     if (proj_loaded() == 0) return;
     if (proj_scene_count() == 0) return;
+    hold_off();   /* not placed yet, so not part of the scene */
     let p: string = proj_scene_abs(proj_active_scene());
     let ok: int = eng_scene_save(p);
     if (ok == 1) eng_log("[scene] saved " + p);
@@ -14121,7 +14123,7 @@ fn view3d_draw_grid() {
     let any: int = 0;
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if (ent_is_mesh3d(i) == 1 && ent_shown(i) == 1) {
+        if (i != hold_slot && ent_is_mesh3d(i) == 1 && ent_shown(i) == 1) {
             let b: int = ent_y(i) + ent_h(i);
             if (any == 0 || b > floor_y) floor_y = b;
             if (any == 0 || ent_x(i) < x0) x0 = ent_x(i);
@@ -15940,12 +15942,15 @@ fn hier_reparent(dragged: int, new_parent: int) {
 fn drag_is_active(): bool {
     if (drag_script_name.len() > 0) return true;
     if (drag_asset_path.len()  > 0) return true;
+    if (drag_prefab >= 0) return true;
     return false;
 }
 
 fn drag_update() {
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
+    if (key_pressed(VK_ESCAPE) && drag_is_active()) { drag_cancel(); return; }
+    hold_prefab_update(mx, my);
 
     /* ---- script drag ---- */
     if (drag_pending_name.len() > 0 && drag_script_name.len() == 0 && mouse_down(MOUSE_LEFT)) {
@@ -15977,7 +15982,7 @@ fn drag_update() {
         }
     }
     if (mouse_released(MOUSE_LEFT) && drag_pending_asset_path.len() > 0) {
-        if (drag_asset_path.len() > 0) drag_asset_drop_at(mx, my);
+        if (drag_asset_path.len() > 0 && hold_drop() == 0) drag_asset_drop_at(mx, my);
         /* short click = no drop, no fallback action right now */
         drag_pending_asset_path = "";
         drag_pending_asset_rel  = "";
@@ -15992,6 +15997,7 @@ fn drag_update() {
         drag_asset_path = "";
         drag_asset_rel  = "";
     }
+    hold_update(mx, my);
 }
 
 fn attach_asset_to(slot: int, path: string, rel: string) {
@@ -16257,7 +16263,7 @@ fn drag_script_drop_at(mx: int, my: int) {
 
 fn drag_drop_target_hint() {
     /* glow the entity under the cursor while dragging a script */
-    if (drag_is_active() == false) return;
+    if (drag_is_active() == false || hold_showing() == 1) return;
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
     let v: Rect = viewport_rect();
@@ -16283,10 +16289,12 @@ fn drag_drop_target_hint() {
 
 fn drag_preview_draw() {
     if (drag_is_active() == false) return;
+    if (hold_showing() == 1) return;   /* the object itself shows */
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
     let label: string = "";
     if (drag_script_name.len() > 0) label = "+ " + drag_script_name;
+    else if (drag_prefab >= 0)      label = "+ " + proj_prefab_name(drag_prefab);
     else                            label = "+ " + drag_asset_rel;
     eng_set_font_size(12);
     let tw: int = eng_text_width(label);
@@ -23089,7 +23097,7 @@ fn edit_frame() {
     dd_input();
     if (mouse_down(MOUSE_LEFT) == false && edit_target.len() == 0) am_flush();   /* model animation settings save themselves */
     text_watch();
-    edit_hotkeys();
+    if (drag_is_active() == false) edit_hotkeys();
     menu_dismiss_if_outside_click();
     if (menu_open.len() == 0 && context_menu_active == 0 && scene_picker_open == 0 && bp_new_open == 0 && settings_open == 0
         && export_open == 0 && export_modal_open == 0 && extbuild_open == 0 && extdev_open == 0 && viewport_mode != "anim") split_input();
@@ -23207,7 +23215,7 @@ fn edit_frame() {
 
     kf_end(0);
 
-    if (app_state != "play" && pref_int("autosave", 1) == 1 && proj_loaded() == 1 && proj_scene_count() > 0) {
+    if (app_state != "play" && hold_showing() == 0 && pref_int("autosave", 1) == 1 && proj_loaded() == 1 && proj_scene_count() > 0) {
         autosave_acc = autosave_acc + eng_dt_seconds();
         if (autosave_acc >= 20.0) {
             autosave_acc = 0.0;

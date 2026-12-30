@@ -546,6 +546,9 @@ extern "C" int    engine_r3d_project(double, double, double);
 extern "C" double engine_r3d_px();
 extern "C" double engine_r3d_py();
 extern "C" int    engine_r3d_plane_hit(int, int, double);
+extern "C" int    engine_r3d_surface(int, int, int, double, double);
+extern "C" double engine_r3d_surface_n(int);
+extern "C" double engine_r3d_model_size(int, int);
 extern "C" int    engine_r3d_axis_angle(int, int, int, double, double, double);
 extern "C" int    engine_r3d_basis_angle(int, int, double, double, double, double, double, double, double, double, double, double, double, double);
 extern "C" int    engine_r3d_ray_point(int, int, double);
@@ -2708,6 +2711,14 @@ fn r3d_basis_angle(x: int, y: int, cx: float, cy: float, cz: float, nx: float, n
 }
 /* point `dist` world units along the ray through a pixel; read with r3d_hx / hy / hz */
 fn r3d_ray_point(x: int, y: int, dist: float): int { let r: int = 0; inline_cpp! { r = engine_r3d_ray_point(x, y, dist); } return r; }
+/* What the ray through a pixel meets first, not counting object skip: a surface,
+   or the floor at scene height floor_y. far is the furthest it looks, in world
+   units. The point is in r3d_hx / hy / hz. */
+fn r3d_surface(x: int, y: int, skip: int, floor_y: float, far: float): int { let r: int = 0; inline_cpp! { r = engine_r3d_surface(x, y, skip, floor_y, far); } return r; }
+/* which way that surface faces: 0 along x, 1 up, 2 along z */
+fn r3d_surface_n(axis: int): float { let r: float = 0.0; inline_cpp! { r = engine_r3d_surface_n(axis); } return r; }
+/* a model's own width, height or depth (axis 0 1 2) when its longest side is 1; 0 without one */
+fn r3d_model_size(slot: int, axis: int): float { let r: float = 0.0; inline_cpp! { r = engine_r3d_model_size(slot, axis); } return r; }
 /* See-through HUD over the 3D view, for this frame: alpha 0..255 over a rect. */
 fn r3d_overlay_fade(x: int, y: int, w: int, h: int, alpha: int) { inline_cpp! { engine_r3d_overlay_fade(x, y, w, h, alpha); } }
 fn r3d_hz(): float { let r: float = 0.0; inline_cpp! { r = engine_r3d_hz(); } return r; }

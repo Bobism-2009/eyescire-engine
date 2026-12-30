@@ -377,9 +377,13 @@ extern "C" int engine_entity_anim_snap(int s) {
 extern "C" void engine_entity_anim_default(int s) {
     r3d::AnimSet* a = am_of(s);
     if (!a || a->clips.empty()) return;
-    int at = 0;
-    for (size_t i = a->clips.size(); i-- > 0;)
-        if (r3d::model_lower(a->clips[i].name).find("idle") != std::string::npos) at = (int)i;
+    /* the plainest idle: "Idle" rather than "Crouch_Idle" */
+    int at = -1;
+    for (size_t i = 0; i < a->clips.size(); ++i) {
+        if (r3d::model_lower(a->clips[i].name).find("idle") == std::string::npos) continue;
+        if (at < 0 || a->clips[i].name.size() < a->clips[(size_t)at].name.size()) at = (int)i;
+    }
+    if (at < 0) at = 0;
     g.entities[s].animPlay = a->states.empty() ? 1 : 2;
     g.entities[s].animClip = a->clips[(size_t)at].name;
 }

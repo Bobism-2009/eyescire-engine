@@ -1,0 +1,291 @@
+// Dragging a model, picture or prefab from the Content Browser into a view.
+// While the button is held the object is really there and follows the mouse, so
+// it looks just as it will. Letting go keeps it; Esc or leaving the view takes
+// it away again. A picture held over an object is tried on that object.
+
+let hold_prefab:   int = -1;      /* a prefab tile is pressed */
+let drag_prefab:   int = -1;      /* ...and being dragged */
+let hold_slot:     int = -1;      /* the object that follows the mouse */
+let hold_ui:       int = 0;       /* it sits on the UI canvas */
+let try_slot:      int = -1;      /* the object that tries the picture on */
+let try_was:       string = "";
+let try_surface:   int = 0;       /* on its 3D surface, not its 2D picture */
+
+fn hold_kind(): string {
+    if (drag_prefab >= 0) return "prefab";
+    if (drag_asset_path.len() == 0) return "";
+    if (path_is_model(drag_asset_rel) == 1 || path_is_model(drag_asset_path) == 1) return "model";
+    if (path_is_image(drag_asset_rel) == 1 || path_is_image(drag_asset_path) == 1) return "image";
+    return "";
+}
+
+/* 1 while something shows in the view that is not placed yet */
+fn hold_showing(): int {
+    if (hold_slot >= 0 || try_slot >= 0) return 1;
+    return 0;
+}
+
+/* Shows the dragged picture on an object: in the 3D view solid objects wear it
+   as their color map, everything else as its 2D picture. */
+fn try_on(s: int) {
+    try_slot = s;
+    try_surface = 0;
+    if (view3d_active() == 1 && ent_is_mesh3d(s) == 1) try_surface = 1;
+    if (try_surface == 1) {
+        try_was = ent_tex_albedo(s);
+        ent_set_tex_albedo(s, drag_asset_path);
+        return;
+    }
+    try_was = ent_sprite(s);
+    ent_set_sprite(s, drag_asset_path);
+}
+
+fn try_off() {
+    if (try_slot >= 0 && ent_active(try_slot) == 1) {
+        if (try_surface == 1) ent_set_tex_albedo(try_slot, try_was);
+        else ent_set_sprite(try_slot, try_was);
+    }
+    try_slot = -1;
+    try_was = "";
+}
+
+/* Takes away what is not placed yet. */
+fn hold_off() {
+    try_off();
+    if (hold_slot >= 0 && ent_active(hold_slot) == 1) ent_destroy(hold_slot);
+    hold_slot = -1;
+}
+
+/* A new object for what is dragged, or -1. */
+fn hold_make(kind: string): int {
+    let three: int = 0;
+    if (view3d_active() == 1) three = 1;
+    if (kind == "prefab") return proj_spawn_prefab(drag_prefab, 0, 0);
+    let path: string = drag_asset_path;
+    let name: string = path_basename(drag_asset_rel);
+    if (name.len() == 0) name = path_basename(path);
+    if (kind == "model") {
+        let s: int = ent_create("model", name, 0, 0, 64, 64, 200, 200, 210);
+        if (s < 0) return s;
+        if (path_is_rich_model(path) == 1) ent_set_color(s, 255, 255, 255);
+        ent_set_model(s, path);
+        ent_anim_default(s);
+        if (three == 1) {
+            /* the box takes the model's own proportions; its longest side stays 64 */
+            let mw: int = m3_round(r3d_model_size(s, 0) * 64.0);
+            let mh: int = m3_round(r3d_model_size(s, 1) * 64.0);
+            let md: int = m3_round(r3d_model_size(s, 2) * 64.0);
+            if (mw > 0 && mh > 0 && md > 0) {
+                if (mw < 64 && mh < 64) mw = 64;   /* width or height sets the scale */
+                ent_set_w(s, mw);
+                ent_set_h(s, mh);
+                ent_set_depth(s, md);
+            }
+        }
+        return s;
+    }
+    let iw: int = 64;
+    let ih: int = 64;
+    let img: int = eng_image_load_cached(path);
+    if (img != 0 && eng_image_w(img) > 0 && eng_image_h(img) > 0) {
+        iw = eng_image_w(img);
+        ih = eng_image_h(img);
+    }
+    let most_w: int = 0;
+    let most_h: int = 0;
+    if (hold_ui == 1) { most_w = UI_CANVAS_W; most_h = UI_CANVAS_H; }
+    else if (three == 1) { most_w = 256; most_h = 256; }
+    if (most_w > 0) {
+        let fit: float = 1.0;
+        if (iw > most_w) fit = most_w / (iw * 1.0);
+        if (ih * fit > most_h) fit = most_h / (ih * 1.0);
+        iw = m3_round(iw * fit);
+        ih = m3_round(ih * fit);
+        if (iw < 4) iw = 4;
+        if (ih < 4) ih = 4;
+    }
+    let what: string = "rect";
+    if (hold_ui == 1) what = "sprite2d";
+    let s: int = ent_create(what, name, 0, 0, iw, ih, 255, 255, 255);
+    if (s < 0) return s;
+    ent_set_sprite(s, path);
+    if (three == 1) {
+        ent_set_depth(s, 4);
+        ent_set_tex_albedo(s, path);
+        ent_set_mat_tile(s, 1);   /* the whole picture once */
+    }
+    return s;
+}
+
+/* The lowest bottom in the scene: where the grid lies. */
+fn hold_floor(): float {
+    let floor_y: int = 0;
+    let any: int = 0;
+    let i: int = ent_iter_next(0);
+    while (i >= 0) {
+        if (i != hold_slot && ent_is_mesh3d(i) == 1 && ent_shown(i) == 1) {
+            let b: int = ent_y(i) + ent_h(i);
+            if (any == 0 || b > floor_y) floor_y = b;
+            any = 1;
+        }
+        i = ent_iter_next(i + 1);
+    }
+    return floor_y;
+}
+
+/* Puts the object where the mouse points: standing on what is there, against
+   it on a wall, or on the grid. */
+fn hold_move(mx: int, my: int) {
+    let s: int = hold_slot;
+    let w: float = ent_w(s);
+    let h: float = ent_h(s);
+    if (hold_ui == 1) {
+        ent_set_x(s, m3_round(screen_to_ui_x(mx) - w / 2.0));
+        ent_set_y(s, m3_round(screen_to_ui_y(my) - h / 2.0));
+        return;
+    }
+    if (view3d_active() == 0) {
+        ent_set_x(s, snap_coord(m3_round(screen_to_world_x(mx) - w / 2.0)));
+        ent_set_y(s, snap_coord(m3_round(screen_to_world_y(my) - h / 2.0)));
+        return;
+    }
+    if (r3d_surface(mx, my, s, hold_floor(), orb_dist * 4.0 + 20.0) == 0) return;
+    let d: float = 0.0;
+    if (ent_is_mesh3d(s) == 1) d = ent_depth3d(s);
+    let cx: float = r3d_hx();
+    let y: float = r3d_hy() - h;
+    let cz: float = r3d_hz();
+    let up: float = r3d_surface_n(1);
+    if (up < -0.5) y = r3d_hy();
+    else if (up < 0.5) {
+        cx = cx + r3d_surface_n(0) * w / 2.0;
+        cz = cz + r3d_surface_n(2) * d / 2.0;
+    }
+    ent_set_x(s, snap_coord(m3_round(cx - w / 2.0)));
+    ent_set_y(s, m3_round(y));
+    ent_set_z(s, snap_coord(m3_round(cz - d / 2.0)));
+}
+
+/* Every frame of a drag, before the view is drawn. */
+fn hold_update(mx: int, my: int) {
+    let kind: string = hold_kind();
+    let ui: int = 0;
+    if (viewport_mode == "ui") ui = 1;
+    let v: Rect = viewport_rect();
+    let ok: int = 0;
+    if (kind.len() > 0 && app_state == "edit" && point_in_rect(mx, my, v)) {
+        if (viewport_mode == "scene") ok = 1;
+        if (ui == 1 && kind == "image") ok = 1;
+        if (view3d_active() == 1 && point_in_rect(mx, my, game_view_rect()) == false) ok = 0;
+    }
+    if (ok == 0 || ui != hold_ui) hold_off();
+    hold_ui = ui;
+    if (ok == 0) return;
+    if (ui == 1) ui_canvas_layout_game_view(game_view_rect());
+
+    if (kind == "image" && hold_slot < 0) {
+        let over: int = drag_target_at(mx, my);
+        if (over != try_slot) {
+            try_off();
+            if (over >= 0) try_on(over);
+        }
+        if (over >= 0) return;
+    }
+    if (kind == "image" && hold_slot >= 0) {
+        /* onto an object: from here on it is tried on instead */
+        ent_set_visible(hold_slot, 0);
+        let over: int = drag_target_at(mx, my);
+        ent_set_visible(hold_slot, 1);
+        if (over >= 0 && over != hold_slot) {
+            hold_off();
+            try_on(over);
+            return;
+        }
+    }
+    if (hold_slot < 0) hold_slot = hold_make(kind);
+    if (hold_slot >= 0) hold_move(mx, my);
+}
+
+/* The object a dropped picture would go on, or -1. */
+fn drag_target_at(mx: int, my: int): int {
+    if (viewport_mode == "ui") {
+        ui_canvas_layout_game_view(game_view_rect());
+        return ui_viewport_hit_at(mx, my);
+    }
+    if (viewport_mode == "scene" && view3d_active() == 1) {
+        let s: int = view3d_pick(mx, my);
+        if (s >= 0 && ent_is_mesh3d(s) == 0 && ent_kind(s) != "sprite2d") return -1;
+        return s;
+    }
+    return viewport_hit_at(mx, my);
+}
+
+/* The button was let go. 1 when what was shown is now placed. */
+fn hold_drop(): int {
+    if (try_slot >= 0) {
+        let s: int = try_slot;
+        let surface: int = try_surface;
+        try_off();
+        if (surface == 1) mat_apply_drop(s, "albedo", drag_asset_path);
+        else {
+            attach_asset_to(s, drag_asset_path, drag_asset_rel);
+            insp_buf_sprite = drag_asset_path;
+        }
+        sel_clear();
+        ent_set_selected(s, 1);
+        last_inspector_slot = -1;
+        return 1;
+    }
+    if (hold_slot < 0) return 0;
+    let s: int = hold_slot;
+    hold_slot = -1;
+    undo_save_create(s);
+    sel_clear();
+    ent_set_selected(s, 1);
+    last_inspector_slot = -1;
+    eng_log("[drop] placed " + ent_name(s));
+    return 1;
+}
+
+/* Prefab tiles: a click adds one in the middle, as before; a drag places it. */
+fn hold_prefab_update(mx: int, my: int) {
+    if (hold_prefab < 0) return;
+    if (drag_prefab < 0 && mouse_down(MOUSE_LEFT) && drag_moved(mx, my) == 1) drag_prefab = hold_prefab;
+    if (mouse_released(MOUSE_LEFT)) {
+        if (drag_prefab >= 0) hold_drop();
+        else {
+            let v: Rect = viewport_rect();
+            let wx: int = screen_to_world_x(v.x + v.w / 2);
+            let wy: int = screen_to_world_y(v.y + v.h / 2);
+            let made: int = proj_spawn_prefab(hold_prefab, wx, wy);
+            if (made >= 0) undo_save_create(made);
+        }
+    }
+    if (mouse_down(MOUSE_LEFT) == false) {
+        hold_prefab = -1;
+        drag_prefab = -1;
+    }
+}
+
+fn drag_moved(mx: int, my: int): int {
+    let dx: int = mx - drag_pending_x;
+    let dy: int = my - drag_pending_y;
+    if (dx > 4 || dx < -4 || dy > 4 || dy < -4) return 1;
+    return 0;
+}
+
+/* Esc: nothing is placed. */
+fn drag_cancel() {
+    hold_off();
+    hold_prefab = -1;
+    drag_prefab = -1;
+    drag_pending_asset_path = "";
+    drag_pending_asset_rel  = "";
+    drag_pending_asset_idx  = -1;
+    drag_asset_path = "";
+    drag_asset_rel  = "";
+    drag_pending_name = "";
+    drag_pending_idx  = -1;
+    drag_pending_bp   = -1;
+    drag_script_name  = "";
+}

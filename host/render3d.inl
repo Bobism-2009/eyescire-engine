@@ -3675,6 +3675,107 @@ extern "C" int engine_r3d_ray_point(int x, int y, double dist) {
     g_hz = -p.z / kUnit;
     return 1;
 }
+namespace r3d {
+static V3 g_sn = v3(0, 1, 0);
+
+/* Like ray_entity, but a model is met at its triangles, not its box. */
+static float ray_surface(const Entity& e, V3 o, V3 dir) {
+    float box = ray_entity(e, o, dir);
+    if (e.kind != "model" || e.model.empty()) return box;
+    const Model& m = model_load(model_path(e.model));
+    if (!m.ok) return box;
+    float w = (float)e.w, h = (float)e.h, d = (float)depth_of(e), sz = std::max(w, h) * kUnit;
+    if (sz <= 0) return -1;
+    V3 c = v3((e.x + w * 0.5f) * kUnit, -(e.y + h * 0.5f) * kUnit, -(e.z + d * 0.5f) * kUnit);
+    float om[16];
+    ::orient_matrix(om, e.rotX, e.rotY, e.rotDeg);
+    auto local = [&](V3 p) {
+        return v3((p.x * om[0] + p.y * om[1] + p.z * om[2]) / sz,
+                   (p.x * om[4] + p.y * om[5] + p.z * om[6]) / sz,
+                   (p.x * om[8] + p.y * om[9] + p.z * om[10]) / sz);
+    };
+    V3 lo = local(o - c), ld = local(dir);
+    if (box < 0 && std::max({ std::fabs(lo.x), std::fabs(lo.y), std::fabs(lo.z) }) > 0.5f) return -1;
+    float best = -1;
+    for (size_t k = 0; k + 2 < m.tri.size(); k += 3) {
+        V3 a = m.pos[m.tri[k]], e1 = m.pos[m.tri[k + 1]] - a, e2 = m.pos[m.tri[k + 2]] - a;
+        V3 p = cross(ld, e2);
+        float det = dot(e1, p);
+        if (std::fabs(det) < 1e-12f) continue;
+        V3 s = lo - a;
+        float u = dot(s, p) / det;
+        if (u < 0 || u > 1) continue;
+        V3 q = cross(s, e1);
+        float v = dot(ld, q) / det;
+        if (v < 0 || u + v > 1) continue;
+        float t = dot(e2, q) / det;
+        if (t > 0 && (best < 0 || t < best)) best = t;
+    }
+    return best;
+}
+} /* namespace r3d */
+
+/* Where something dragged over the view would stand: the nearest surface under
+   back-buffer pixel (x, y) apart from object skip, or the floor at scene y
+   floor_y. Never further than reach; past it, a spot on the floor that far out.
+   The point is read with engine_r3d_hx / hy / hz (scene px). */
+extern "C" int engine_r3d_surface(int x, int y, int skip, double floor_y, double reach) {
+    using namespace r3d;
+    if (!C.valid) return 0;
+    V3 dir = pixel_ray(x, y);
+    float best = (float)reach;
+    int hit = -1;
+    for (int s : g_drawn) {
+        if (s == skip || !active_slot(s)) continue;
+        const std::string& k = g.entities[s].kind;
+        if (k == "light_probe_volume" || k == "fog_volume" || k == "trail3d" || k == "nav_area"
+            || k == "waypoint" || k == "reflection_probe") continue;
+        float t = ray_surface(g.entities[s], C.eye, dir);
+        if (t > 0 && t < best) { best = t; hit = s; }
+    }
+    g_sn = v3(0, 1, 0);
+    float fy = -(float)floor_y * kUnit;
+    if (hit < 0 && std::fabs(dir.y) > 1e-5f) {
+        float t = (fy - C.eye.y) / dir.y;
+        if (t > 0 && t < best) best = t;
+    }
+    V3 p = C.eye + dir * best;
+    if (hit < 0) p.y = fy;
+    else {
+        /* the way it faces, from two more rays right beside this one */
+        const Entity& e = g.entities[hit];
+        const float nudge = 0.002f;
+        V3 d1 = norm(dir + C.right * nudge), d2 = norm(dir + C.up * nudge);
+        float t1 = ray_surface(e, C.eye, d1), t2 = ray_surface(e, C.eye, d2);
+        if (t1 > 0 && t2 > 0) {
+            V3 n = cross(C.eye + d1 * t1 - p, C.eye + d2 * t2 - p);
+            float l = std::sqrt(dot(n, n));
+            if (l > 1e-12f) {
+                n = n * (1.f / l);
+                g_sn = dot(n, dir) > 0 ? n * -1.f : n;
+            }
+        }
+    }
+    g_hx = p.x / kUnit;
+    g_hy = -p.y / kUnit;
+    g_hz = -p.z / kUnit;
+    return 1;
+}
+/* Which way the last surface faces, along scene x, up, and scene z. */
+extern "C" double engine_r3d_surface_n(int axis) {
+    const r3d::V3 n = r3d::g_sn;
+    return axis == 0 ? n.x : axis == 1 ? n.y : -n.z;
+}
+/* A model's width, height or depth when its longest side is 1. 0 without one. */
+extern "C" double engine_r3d_model_size(int s, int axis) {
+    using namespace r3d;
+    if (!active_slot(s) || g.entities[s].kind != "model" || g.entities[s].model.empty()) return 0;
+    const Model& m = model_load(model_path(g.entities[s].model));
+    if (!m.ok || m.pos.empty()) return 0;
+    float most = 0;   /* twice the furthest from the middle, so the box covers it */
+    for (const V3& p : m.pos) most = std::max(most, std::fabs(axis == 0 ? p.x : axis == 1 ? p.y : p.z));
+    return most * 2;
+}
 extern "C" double engine_r3d_hz() { return r3d::g_hz; }
 extern "C" double engine_r3d_hx() { return r3d::g_hx; }
 extern "C" double engine_r3d_hy() { return r3d::g_hy; }

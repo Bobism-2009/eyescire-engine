@@ -738,6 +738,8 @@ fn statusbar_draw() {
     let help: string = "";
     if (app_state == "edit" && (viewport_mode == "ui" || (viewport_mode == "scene" && view3d_active() == 0))) help = tool_help_text();
     if (app_state == "edit" && viewport_mode == "scene" && view3d_active() == 1) help = "Hold the right mouse button and use W A S D to fly. The wheel sets the speed.";
+    if (try_slot >= 0) help = "Let go to put the picture on this object. Esc cancels.";
+    else if (hold_slot >= 0) help = "Let go to place it here. Esc cancels.";
     if (help.len() > 0 && x + 16 + eng_text_width(help) < rx - 10) {
         draw_fill_rect(rect(x + 6, r.y + 7, 1, r.h - 14), rgb(64, 64, 64));
         draw_text(x + 18, ty, help, col_text_dim());
@@ -1567,15 +1569,11 @@ fn cb_tiles_prefabs() {
                 cb_tile(t, "prefab", "", rgb(74, 184, 92), 0, hover);
                 let renaming: int = cb_tile_name(t, "prefab", rel, full, path_basename(rel), "Prefab");
                 if (hover == 1 && renaming == 0) {
-                    tooltip_request("Click to add one to the scene", t);
+                    tooltip_request("Drag into the scene, or click to add one", t);
                     if (mouse_pressed(MOUSE_LEFT)) {
-                        let v: Rect = viewport_rect();
-                        let wxf: float = screen_to_world_x(v.x + v.w / 2);
-                        let wyf: float = screen_to_world_y(v.y + v.h / 2);
-                        let wxi: int = wxf;
-                        let wyi: int = wyf;
-                        let spawned: int = proj_spawn_prefab(i, wxi, wyi);
-                        if (spawned >= 0) undo_save_create(spawned);
+                        hold_prefab    = i;   /* placing.nxa */
+                        drag_pending_x = mx;
+                        drag_pending_y = my;
                     }
                     if (mouse_pressed(MOUSE_RIGHT)) assets_cm_open_item("prefab", rel, full, i, mx, my);
                 }

@@ -28,6 +28,12 @@
   folders. Double-click to open one, or drag it onto an object or into the
   scene. **Output Log**, **Find in Scripts** and **Keyframes** are the tabs
   beside it; the buttons at the bottom of the window open and close them.
+- **Placing by dragging:** a model, picture or prefab dragged from the Content
+  Browser is there in the scene while you still hold it, and follows the mouse.
+  In 3D it stands on whatever is under the mouse, or leans against a wall. Let
+  go to keep it; press Esc or leave the view to take it away. A picture held
+  over an object is shown on that object. To swap the model of an object, drop
+  the new one on its Outliner row or in its Details.
 - **Layout:** drag the edges between the panels to resize them. The editor
   remembers the sizes. **Window** lists every panel.
 - **Script editor:** select by dragging, Shift+click, Shift+arrows,

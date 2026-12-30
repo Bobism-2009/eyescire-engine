@@ -1639,6 +1639,9 @@ EYESCIRE_API int  engine_r3d_project(double wx, double wy, double wz);
 EYESCIRE_API double engine_r3d_px();
 EYESCIRE_API double engine_r3d_py();
 EYESCIRE_API int  engine_r3d_plane_hit(int x, int y, double scene_z);
+EYESCIRE_API int  engine_r3d_surface(int x, int y, int skip, double floor_y, double reach);
+EYESCIRE_API double engine_r3d_surface_n(int axis);
+EYESCIRE_API double engine_r3d_model_size(int s, int axis);
 /* Degrees of the mouse around a world axis through (wx, wy, wz).
    axis 1 = X, 2 = Y, 3 = Z. 100000 when the ray misses the plane. */
 EYESCIRE_API int  engine_r3d_axis_angle(int x, int y, int axis, double wx, double wy, double wz);
