@@ -51,6 +51,9 @@ The engine is now under the MIT License.
   and lifts carry what stands on them. `play_motion` and `play_motion_backward`
   run them from a script.
 - Blueprint nodes for animations and keyframes.
+- Third Person template on the New Project screen: a character that runs, jumps and
+  lands, a camera that follows, and an area to try it in. He comes with 42
+  animations and is in the public domain (CC0), so any game can use him.
 
 ### Worlds
 
