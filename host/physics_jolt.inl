@@ -610,7 +610,7 @@ static void jolt_entity_pose(const Entity& e, float ppm, RVec3& p, Quat& q) {
     /* on keyframes: the place with its fractions, or what stands on a slow
        platform would hop from pixel to pixel */
     float m[16];
-    if (e.poseOn && pose3d_exact_hook(e, m)) {
+    if (pose3d_exact_hook(e, m)) {
         const float toBody = 32.f / ppm;       /* the 3D view has 32 px to a unit */
         p = RVec3(m[12] * toBody, m[13] * toBody, m[14] * toBody);
         const Vec3 jx = Vec3(m[0], m[1], m[2]).Normalized();
@@ -742,6 +742,15 @@ static void jolt_step(float dt) {
             e.rotY = ry;
             e.rotDeg = rz;
         }
+
+        /* and the rest of the pixel and the degree, for drawing */
+        float axes[9];
+        const bool turns = !e.fixedRotation && !plainBall;
+        if (turns) {
+            const Vec3 a[3] = { q.RotateAxisX(), q.RotateAxisY(), q.RotateAxisZ() };
+            for (int c = 0; c < 3; ++c) for (int k = 0; k < 3; ++k) axes[c * 3 + k] = a[c][k];
+        }
+        pose3d_fine_hook(e, cx - w * 0.5f - nx, cy - h * 0.5f - ny, cz - d * 0.5f - nz, turns ? axes : nullptr);
     }
 }
 

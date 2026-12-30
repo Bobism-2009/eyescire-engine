@@ -787,6 +787,7 @@ static void nav_end_hook();
 static void anim_step_hook(float dt);
 static void pose3d_begin_hook(int only, int ms);
 static bool pose3d_exact_hook(const Entity& e, float* m16);
+static void pose3d_fine_hook(const Entity& e, float fx, float fy, float fz, const float* axes);
 static void anim_begin_hook();
 static void anim_end_hook();
 static int* sense_field(int s, int which, int* lo, int* hi);
@@ -5054,6 +5055,19 @@ static void entity_propagate_dz(int slot, int dz) {
         g.entities[s].z += dz;
         entity_propagate_dz(s, dz);
     }
+}
+/* Like set_x, set_y and set_z at once, with fractions of a pixel. The
+   fractions show in Play, in 3D scenes. */
+extern "C" void engine_entity_set_exact(int s, float x, float y, float z) {
+    if (!active_slot(s) || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
+    Entity& e = g.entities[s];
+    const int nx = (int)std::lround(x), ny = (int)std::lround(y), nz = (int)std::lround(z);
+    const int dx = nx - e.x, dy = ny - e.y, dz = nz - e.z;
+    e.x = nx; e.y = ny; e.z = nz;
+    if (dx || dy) entity_propagate_delta(s, dx, dy);
+    if (dz) entity_propagate_dz(s, dz);
+    if (jolt_active()) pose3d_fine_hook(e, x - nx, y - ny, z - nz, nullptr);
+    if (dx || dy || dz || jolt_active()) physics_apply_entity(e);
 }
 extern "C" void engine_entity_set_z(int s, int v) {
     if (!active_slot(s)) return;

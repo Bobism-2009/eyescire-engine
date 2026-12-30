@@ -35,6 +35,8 @@ The engine is now under the MIT License.
   one to the next.
 - Animation tab: look at a model on its own stage, scrub through its clips, cut
   them, set looping and speed, and mark events such as footsteps.
+- Things moved by physics in 3D glide instead of hopping from pixel to pixel, and
+  turn smoothly. Scripts can do the same with `set_exact_position`.
 - State graph: states joined by arrows with rules such as "speed above 50".
   A state can blend clips by a value, like idle, walk and run by speed.
 - Clips from other files play on any character with the same bones, so one set of

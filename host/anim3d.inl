@@ -681,7 +681,8 @@ static void anim_step(float dt) {
         AnimSet* a = anim_of(e);
         if (!a) continue;
         ARun& r = *anim_run(e, *a);
-        const V3 at = v3((float)e.x, (float)e.y, (float)e.z);
+        const Mat here = anim_frame(e);     /* with fractions, or the speed would flicker */
+        const V3 at = v3(here.m[12] / kUnit, -here.m[13] / kUnit, -here.m[14] / kUnit);
         if (r.moved && dt > 0) {
             const V3 d = (at - r.last) * (1.f / dt);
             const float k = 1.f - std::exp(-dt * 14.f);

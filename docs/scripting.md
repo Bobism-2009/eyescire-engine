@@ -38,6 +38,12 @@ fn script_update() {
 }
 ```
 
+- **Smooth following in 3D:** `ent_x`, `ent_y` and `ent_z` are whole pixels.
+  For a camera that follows something, read the object with `exact_x(slot)`,
+  `exact_y(slot)` and `exact_z(slot)`, and place the camera with
+  `set_exact_position(slot, x, y, z)`. `ent_set_look(slot, yaw, pitch)` turns
+  with fractions of a degree. These count while a 3D scene is playing.
+
 - Variables a script marks as public appear in the Inspector of the entity
   using it.
 - **Blueprints** are node graphs saved in their own format and translated

@@ -683,6 +683,7 @@ EYESCIRE_API double engine_motion_path(int s, int ms, int axis);
 EYESCIRE_API int engine_entity_motion_wait(int s);
 EYESCIRE_API void engine_entity_set_motion_wait(int s, int v);
 EYESCIRE_API double engine_entity_exact(int s, int which);
+EYESCIRE_API void   engine_entity_set_exact(int slot, float x, float y, float z);
 EYESCIRE_API void engine_motion_play(int s, int way);
 EYESCIRE_API void engine_motion_stop(int s);
 EYESCIRE_API int engine_motion_playing(int s);

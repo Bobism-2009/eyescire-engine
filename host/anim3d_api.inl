@@ -577,6 +577,11 @@ extern "C" double engine_entity_exact(int s, int which) {
     const Entity& e = g.entities[s];
     auto it = e.poseOn ? r3d::g_poseNow.find(e.id) : r3d::g_poseNow.end();
     if (it == r3d::g_poseNow.end()) {
+        const r3d::Mat* at = which >= 0 && which < 3 ? r3d::pose_exact(e) : nullptr;
+        if (at) return which == 0 ? at->m[12] / r3d::kUnit - e.w * 0.5
+                     : which == 1 ? -at->m[13] / r3d::kUnit - e.h * 0.5
+                                  : -at->m[14] / r3d::kUnit - r3d::depth_of(e) * 0.5;
+        if (which == 4 && e.lookFine) return e.lookYaw;
         const int v[6] = { e.x, e.y, e.z, e.rotDeg, e.rotY, e.rotX };
         return which >= 0 && which < 6 ? v[which] : 0;
     }
@@ -769,9 +774,18 @@ static bool pose3d_exact_hook(const Entity& e, float* m16) {
     if (at) std::memcpy(m16, at->m, 16 * sizeof(float));
     return at != nullptr;
 }
+static void pose3d_fine_hook(const Entity& e, float fx, float fy, float fz, const float* axes) {
+    r3d::Fine3d& f = r3d::g_fineNow[e.id];
+    f.x = e.x; f.y = e.y; f.z = e.z;
+    f.fx = fx; f.fy = fy; f.fz = fz;
+    f.turned = axes != nullptr;
+    if (!axes) return;
+    f.rx = e.rotX; f.ry = e.rotY; f.rz = e.rotDeg;
+    std::memcpy(f.axes, axes, sizeof(f.axes));
+}
 static void pose3d_begin_hook(int only, int ms) { r3d::pose3d_begin(only, ms); }
-static void anim_begin_hook() { r3d::anim_begin(); }
-static void anim_end_hook() { r3d::anim_end(); }
+static void anim_begin_hook() { r3d::g_fineNow.clear(); r3d::anim_begin(); }
+static void anim_end_hook() { r3d::g_fineNow.clear(); r3d::anim_end(); }
 static void anim_step_hook(float dt) { r3d::anim_step(dt); }
 
 }  // namespace

@@ -456,6 +456,7 @@ extern "C" double engine_motion_path(int s, int ms, int axis);
 extern "C" int engine_entity_motion_wait(int s);
 extern "C" void engine_entity_set_motion_wait(int s, int v);
 extern "C" double engine_entity_exact(int s, int which);
+extern "C" void   engine_entity_set_exact(int, float, float, float);
 extern "C" void engine_motion_play(int s, int way);
 extern "C" void engine_motion_stop(int s);
 extern "C" int engine_motion_playing(int s);
@@ -3160,6 +3161,13 @@ fn motion_change(s: int, what: int, i: int, v: int): int { let r: int = 0; inlin
 fn motion_path(s: int, ms: int, axis: int): float { let r: float = 0.0; inline_cpp! { r = engine_motion_path(s, ms, axis); } return r; }
 fn ent_motion_wait(s: int): int { let r: int = 0; inline_cpp! { r = engine_entity_motion_wait(s); } return r; }
 fn ent_set_motion_wait(s: int, v: int) { inline_cpp! { engine_entity_set_motion_wait(s, v); } }
+/* Where an object is, with fractions of a pixel, while playing a 3D scene.
+   ent_x and the others round. For a camera that follows something, read it
+   with these and place the camera with set_exact_position, and it glides. */
+fn exact_x(slot: int): float { return ent_exact(slot, 0); }
+fn exact_y(slot: int): float { return ent_exact(slot, 1); }
+fn exact_z(slot: int): float { return ent_exact(slot, 2); }
+fn set_exact_position(slot: int, x: float, y: float, z: float) { inline_cpp! { engine_entity_set_exact(slot, (float)x, (float)y, (float)z); } }
 fn ent_exact(s: int, which: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_exact(s, which); } return r; }
 
 /* For the editor's Animation tab (host/anim3d_api.inl says what the numbers mean). */

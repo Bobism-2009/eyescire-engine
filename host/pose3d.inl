@@ -9,8 +9,54 @@
 struct Pose3d { Mat at; float rx = 0, ry = 0, rz = 0; };
 static std::unordered_map<int, Pose3d> g_poseNow;       /* entity id -> exact place this frame */
 
+/* While playing: the part of a pixel that x, y and z of an object leave out.
+   Physics and engine_entity_set_exact write it, drawing adds it back, so slow
+   things glide instead of hopping from pixel to pixel. It only counts while
+   the object is still where it was written. */
+struct Fine3d {
+    int x, y, z;
+    float fx, fy, fz;
+    bool turned = false;                 /* the body's own turn, for these angles */
+    int rx = 0, ry = 0, rz = 0;
+    float axes[9];
+};
+static std::unordered_map<int, Fine3d> g_fineNow;       /* by entity id */
+
+static Mat m_euler(float rx, float ry, float rz);
+
+static const Fine3d* fine_at(const Entity& e) {
+    auto it = g_fineNow.find(e.id);
+    if (it == g_fineNow.end()) return nullptr;
+    const Fine3d& f = it->second;
+    return f.x == e.x && f.y == e.y && f.z == e.z ? &f : nullptr;
+}
+
+/* What is attached to an object moves by whole pixels along with it, so it
+   leaves out the same part. The result is good until the next call. */
+static const Mat* fine_exact(const Entity& e) {
+    const Fine3d* own = fine_at(e);
+    const Fine3d* f = own;
+    const Entity* up = &e;
+    for (int n = 0; !f && n < 64; ++n) {
+        if (up->hasBody && up->bodyType != 0) return nullptr;
+        if (!active_slot(up->parentSlot)) return nullptr;
+        up = &g.entities[(size_t)up->parentSlot];
+        f = fine_at(*up);
+    }
+    if (!f) return nullptr;
+    static Mat at;
+    if (e.lookFine) at = m_euler(e.lookPitch, e.lookYaw, (float)e.rotDeg);
+    else ::orient_matrix(at.m, e.rotX, e.rotY, e.rotDeg);
+    if (own && f->turned && f->rx == e.rotX && f->ry == e.rotY && f->rz == e.rotDeg)
+        for (int c = 0; c < 3; ++c) for (int r = 0; r < 3; ++r) at.m[c * 4 + r] = f->axes[c * 3 + r];
+    at.m[12] = (e.x + f->fx + e.w * 0.5f) * kUnit;
+    at.m[13] = -(e.y + f->fy + e.h * 0.5f) * kUnit;
+    at.m[14] = -(e.z + f->fz + depth_of(e) * 0.5f) * kUnit;
+    return &at;
+}
+
 static const Mat* pose_exact(const Entity& e) {
-    if (!e.poseOn) return nullptr;
+    if (!e.poseOn) return g_fineNow.empty() ? nullptr : fine_exact(e);
     auto it = g_poseNow.find(e.id);
     return it != g_poseNow.end() ? &it->second.at : nullptr;
 }
