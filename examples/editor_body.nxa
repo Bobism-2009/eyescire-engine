@@ -24527,7 +24527,7 @@ fn settings_post_section(x: int, y: int, w: int): int {
     settings_choice(rect(x + (third + 8) * 2, y, third, 28), "TAA", "aa_mode", 2, 0);
     y = y + 36;
     let mode: int = pref_int("aa_mode", 0);
-    if (mode == 0) y = settings_hint(x, y, w, "MSAA smooths the edges of objects. It is the default.");
+    if (mode == 0) y = settings_hint(x, y, w, "MSAA smooths the edges of objects, with a light FXAA pass over it for leaves and grass. It is the default.");
     else if (mode == 1) y = settings_hint(x, y, w, "FXAA is fast and also smooths texture edges, but softens the picture a little.");
     else y = settings_hint(x, y, w, "TAA gives the smoothest result. Fast motion can leave a faint trail.");
     y = settings_hint(x, y, w, "Used when Anti-aliasing is on, further down this page.");

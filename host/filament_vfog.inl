@@ -93,7 +93,7 @@ const char* kFogFragment =
     "  col /= dens;"
     /* drifting patches */
     "  vec2 wd = materialParams.wind.xy;"
-    "  float flow = tm * (0.15 + 1.6 * materialParams.wind.z);"
+    "  float flow = materialParams.wind.w;"
     "  vec3 q = wp * 0.07 - vec3(wd.x, 0.0, wd.y) * flow * 0.07 + vec3(0.0, tm * 0.01, 0.0);"
     "  float n = sNoise3(q) * 0.62 + sNoise3(q * 2.7 + 9.1) * 0.38;"
     "  float patchy = materialParams.misc.z;"
@@ -296,7 +296,7 @@ void fog_emit() {
     }
     mi->setParameter("lamps", lamps, kFogMaxLamp * 3);
     mi->setParameter("misc", float4{ tm, (float)g_fog.volCount, p[9], (float)nl });
-    mi->setParameter("wind", float4{ A->windDir[0], A->windDir[1], A->windStr, 0.f });
+    mi->setParameter("wind", float4{ A->windDir[0], A->windDir[1], A->windStr, (float)A->windFog });
     /* towards the sun: the reverse of the way its light travels */
     bool sun = A->sunCol[0] + A->sunCol[1] + A->sunCol[2] > 0.f;
     mi->setParameter("sun", float4{ -A->sunDir[0], -A->sunDir[1], -A->sunDir[2], sun ? p[8] : 0.f });

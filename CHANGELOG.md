@@ -14,7 +14,7 @@ The engine is now under the MIT License.
 ### 3D graphics
 
 - Filament renderer, with bloom, ambient occlusion, color grading and a choice
-  of anti-aliasing.
+  of anti-aliasing. The default also smooths leaves and far grass.
 - Glowing materials, sky and screen-space reflections, reflection probes and
   mirrors.
 - Soft sun shadows, lamp shadows and contact shadows.
@@ -30,7 +30,9 @@ The engine is now under the MIT License.
 ### Worlds
 
 - Terrain builder with sculpting and painting.
-- Grass, rocks, trees, bushes and ferns.
+- Grass, rocks, trees, bushes and ferns. Fixed trees and grass jerking back and
+  forth in gusts, stray dots around grass, and forests that stayed half empty
+  until the camera moved.
 - Water you can see into, with natural wind ripples up close, foam, ocean waves,
   floating objects, splashes and rings.
 - Live sky with clouds, a sun and moon that follow the day, storms, puddles and

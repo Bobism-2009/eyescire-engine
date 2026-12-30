@@ -103,14 +103,18 @@ Material* make_grass_mat() {
         "  float H = materialParams.p.y * (0.55 + 0.9 * c1.x) * (0.75 + 0.5 * patchN)"
         "          * mix(0.45, 1.0, m) * fade * vis * (1.0 + 0.4 * isF);"
         "  float W = materialParams.p.y * 0.055 * (0.6 + 0.8 * c1.y) * materialParams.cam.w * (1.0 - 0.55 * isF);"
+        /* a blade that is not there must be a point: flat but still wide, its
+           slivers light up lone pixels far outside the grass. Stubs that are
+           fading in or out get thinner too, or they stand there as dots. */
+        "  W *= clamp(H / max(materialParams.p.y * 0.3, 1e-3), 0.0, 1.0);"
         "  vec2 f = vec2(cos(yaw), sin(yaw));"
         "  vec2 s = vec2(-f.y, f.x);"
         "  float bend = (0.12 + 0.5 * c1.y) * (1.0 - 0.75 * isF);"
         /* Wind: slow gusts roll across the field, each blade flutters a little. */
-        "  vec2 wd = materialParams.wind.xy; float ws = materialParams.wind.z; float tm = materialParams.wind.w;"
-        "  float ph = dot(root, wd) * 0.3 - tm * (1.0 + 2.0 * ws);"
+        "  vec2 wd = materialParams.wind.xy; float ws = materialParams.wind.z;"
+        "  float ph = dot(root, wd) * 0.3 - materialParams.hp.z;"
         "  float gust = 0.5 + 0.5 * sin(ph) * (0.6 + 0.4 * sin(ph * 0.43 + 2.1));"
-        "  float flut = sin(tm * (3.0 + 4.0 * ws) + r0 * 37.0);"
+        "  float flut = sin(materialParams.hp.w + r0 * 37.0);"
         "  vec2 L = f * bend + wd * ws * (0.15 + 0.85 * gust) * 1.1 + s * flut * ws * 0.12;"
         /* Things standing in the grass push it outward and flatten it. */
         "  float flatK = 0.0;"
@@ -207,7 +211,7 @@ Material* make_grass_mat() {
         .parameter("mask", backend::SamplerType::SAMPLER_2D)
         .parameter("hmap", backend::SamplerType::SAMPLER_2D, backend::SamplerFormat::FLOAT,
                    filamat::MaterialBuilder::ParameterPrecision::HIGH)
-        .parameter("hp", backend::UniformType::FLOAT4)
+        .parameter("hp", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("grid", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cam", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("band", backend::UniformType::FLOAT4)
@@ -700,8 +704,6 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
     float3 wd = dirLocal(float3{ A->windDir[0], 0.f, A->windDir[1] });
     float wl = std::sqrt(wd.x * wd.x + wd.z * wd.z);
     float2 wind2 = wl > 1e-4f ? float2{ wd.x / wl, wd.z / wl } : float2{ 1, 0 };
-    double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - A->t0).count();
-    float tm = (float)std::fmod(secs, 3600.0);
     float4 bend[8];
     int nb = 0;
     for (int i = 0; i < A->benderCount && nb < 8; ++i) {
@@ -735,13 +737,13 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
         mi->setParameter("mask", r.mask ? r.mask : A->white, A->sampSprite);
         Texture* hm = terr ? terr_hmap_of(*terr) : nullptr;
         mi->setParameter("hmap", hm ? hm : g_scatterNoH, A->sampEdge);
-        mi->setParameter("hp", float4{ hm ? (float)terr_n_of(*terr) : 2.f, hm ? 1.f : 0.f, 0.f, 0.f });
+        mi->setParameter("hp", float4{ hm ? (float)terr_n_of(*terr) : 2.f, hm ? 1.f : 0.f, (float)A->windRoll, (float)A->windFlut });
         mi->setParameter("grid", float4{ (float)N, S, gx, gz });
         mi->setParameter("cam", float4{ cam.x, cam.y, cam.z, widen[lod] });
         mi->setParameter("band", float4{ radii[lod], radii[lod + 1], kGrassR3, round ? 1.f : 0.f });
         mi->setParameter("area", float4{ hx, hy, 0, 0 });
         mi->setParameter("p", float4{ p[0], p[1], p[2], p[3] });
-        mi->setParameter("wind", float4{ wind2.x, wind2.y, A->windStr, tm });
+        mi->setParameter("wind", float4{ wind2.x, wind2.y, A->windStr, 0.f });
         mi->setParameter("benders", bend, 8);
         mi->setParameter("nb", (float)nb);
         cloud_bind(mi);

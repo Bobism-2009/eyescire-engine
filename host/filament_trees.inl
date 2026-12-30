@@ -190,7 +190,7 @@ Material* make_tree_mat() {
         /* Wind: the grass's gusts, rolling across the ground. */
         "  vec2 wd = materialParams.wind.xy; float ws = materialParams.wind.z;"
         "  vec3 wdir = vec3(wd.x, 0.0, wd.y);"
-        "  float ph = dot(o.xz, wd) * 0.3 - tm * (1.0 + 2.0 * ws);"
+        "  float ph = dot(o.xz, wd) * 0.3 - materialParams.wind.w;"
         "  float gust = 0.5 + 0.5 * sin(ph) * (0.6 + 0.4 * sin(ph * 0.43 + 2.1));"
         "  float stiff = materialParams.sp.z;"
         "  mat3 NM = getWorldFromModelNormalMatrix();"
@@ -1252,6 +1252,7 @@ struct TreeState {
         /* per look and band: first instance and count in data */
         int start[kTreeSpecies][kTreeVariants][3] = {};
         int count[kTreeSpecies][kTreeVariants][3] = {};
+        bool wait[kTreeSpecies][kTreeVariants] = {};   /* looks still growing */
         int lastFrame = 0;
         int gen = -1;
     };
@@ -1399,7 +1400,7 @@ void tree_draw(TreeLook& L, int sp, int band, Texture* data, int start, int coun
     mi->setParameter("leaf", g_tree.leaf, A->samp);
     mi->setParameter("inst", float4{ (float)start, band == 2 ? 1.f : (band == 3 ? 2.f : 0.f), 0, 0 });
     mi->setParameter("cam", float4{ camLocal.x, camLocal.y, camLocal.z, tm });
-    mi->setParameter("wind", float4{ windLocal.x, windLocal.y, A->windStr, 0 });
+    mi->setParameter("wind", float4{ windLocal.x, windLocal.y, A->windStr, (float)A->windRoll });
     mi->setParameter("band", float4{ lo, hi, fw, fixedW >= 0.f ? 1.f : 0.f });
     mi->setParameter("fade", float4{ std::max(fixedW, 0.f), fixedLower, 0, 0 });
     mi->setParameter("season", float4{ g_tree.season, g_tree.snow, tree_fall_rate(g_tree.season) * S.deciduous, leaves });
@@ -1540,6 +1541,10 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev, 
     int count = (int)f.inst.size() / 7;
     if (count == 0) return;
     float3 cam = toLocal(float3{ (float)A->eye.x, (float)A->eye.y, (float)A->eye.z });
+    /* ask after the looks still growing: one that is in moves readyGen */
+    for (int sp = 0; sp < kTreeSpecies; ++sp)
+        for (int var = 0; var < kTreeVariants; ++var)
+            if (f.wait[sp][var] && (tree_look(sp, var) || !g_tree.look[sp][var].job.valid())) f.wait[sp][var] = false;
     /* bands are rebuilt when the camera has moved a little */
     /* also when a look finished building: its trees join the lists */
     if (changed || !f.data || length(cam - f.lastCam) > 1.5f || f.gen != g_tree.readyGen) {
@@ -1561,7 +1566,7 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev, 
                         if ((int)t[4] != sp || (int)t[5] != var) continue;
                         float s = t[2];
                         TreeLook* L = tree_look(sp, var);
-                        if (!L) continue;
+                        if (!L) { f.wait[sp][var] = true; continue; }
                         float3 base{ t[0], t[6], -t[1] };
                         float d = length(cam - (base + float3{ 0, L->H * s * 0.5f, 0 }));
                         if (d > hi + 0.5f * fw || (lo > 0.f && d < lo - 0.5f * fw)) continue;

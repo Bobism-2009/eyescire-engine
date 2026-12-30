@@ -192,15 +192,16 @@ vec2 esDx = vec2(0.0), esDy = vec2(0.0);   /* one pixel over, in metres on the s
 /* one size of ripples: tile metres across, amp its steepness, ang where its
    wind blows. Adds its slope to g and what the distance hides of it to var. */
 void esRipLayer(highp vec2 q, float tile, float amp, float ang, float pix, inout vec2 g, inout float var) {
-    float keep = 1.0 - smoothstep(0.035, 0.2, pix / tile);
+    float keep = 1.0 - smoothstep(0.03, 0.15, pix / tile);
     if (keep <= 0.0) { var += amp * amp; return; }
     float ca = cos(ang), sa = sin(ang);
     highp vec2 uv = vec2(ca * q.x + sa * q.y, -sa * q.x + ca * q.y) / tile;
     highp float fr = materialParams.time * materialParams.wave.y * 16.0 * sqrt(4.7 / tile) + ang * 40.0;
     fr = mod(fr, 64.0);
     float f0 = floor(fr);
-    vec2 gx = vec2(ca * esDx.x + sa * esDx.y, -sa * esDx.x + ca * esDx.y) / tile;
-    vec2 gy = vec2(ca * esDy.x + sa * esDy.y, -sa * esDy.x + ca * esDy.y) / tile;
+    /* a little coarser than a pixel: single-pixel ripples only look like grain */
+    vec2 gx = 2.0 * vec2(ca * esDx.x + sa * esDx.y, -sa * esDx.x + ca * esDx.y) / tile;
+    vec2 gy = 2.0 * vec2(ca * esDy.x + sa * esDy.y, -sa * esDy.x + ca * esDy.y) / tile;
     vec3 a = textureGrad(materialParams_ripTex, vec3(uv, f0), gx, gy).rgb;
     vec3 b = textureGrad(materialParams_ripTex, vec3(uv, mod(f0 + 1.0, 64.0)), gx, gy).rgb;
     vec3 r = mix(a, b, fr - f0);

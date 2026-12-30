@@ -254,6 +254,11 @@ struct App {
     std::unordered_map<int, ScatterRec> scatter;
     int frameNo = 0;
     float windStr = 0.f, windDir[2] = { 1.f, 0.f };
+    /* how far the gusts have rolled, the blades fluttered and the fog drifted:
+       summed frame by frame, since the wind's strength changes all the time
+       (time * speed would throw them back and forth with every change) */
+    double windRoll = 0.0, windFlut = 0.0, windFog = 0.0;
+    std::chrono::steady_clock::time_point windAt{};
     float benders[8][4] = {};
     int benderCount = 0;
 
@@ -371,9 +376,15 @@ float esCaustic(highp vec2 p, float t) {
 float esCausticAt(highp vec3 s, highp vec4 a, highp vec4 b, highp vec4 c, float t) {
     highp vec3 rel = s - a.xyz;
     highp vec2 q = vec2(dot(rel, b.xyz) / length(b.xyz), dot(rel, c.xyz) / length(c.xyz));
+    /* bent slowly and the layers turned apart, so the squares they repeat in
+       never line up; far off only their average is left */
+    highp vec2 wq = fract(q / 112.0);
+    q += 5.0 * (vec2(esVNoise(wq, 16, 21u), esVNoise(wq, 16, 22u)) - 0.5);
+    highp vec2 r = vec2(0.8 * q.x + 0.6 * q.y, -0.6 * q.x + 0.8 * q.y);
     highp vec2 p1 = mod(q * (6.2831853 / 4.0), 6.2831853) - 250.0;
-    highp vec2 p2 = mod(q.yx * (6.2831853 / 5.5) + 1.3, 6.2831853) - 250.0;
-    return (0.65 * esCaustic(p1, t) + 0.45 * esCaustic(p2, t * 0.8 + 11.0)) * 3.7;
+    highp vec2 p2 = mod(r * (6.2831853 / 5.5) + 1.3, 6.2831853) - 250.0;
+    float c12 = (0.65 * esCaustic(p1, t) + 0.45 * esCaustic(p2, t * 0.8 + 11.0)) * 3.7;
+    return mix(c12, 1.0, smoothstep(25.0, 90.0, distance(getWorldCameraPosition(), s)));
 }
 
 vec3 esWSun = vec3(1.0);   /* the sun's light reaching this point, through water */
@@ -1083,10 +1094,12 @@ Material* make_water_mat() {
         "  {"
         "    float gust = 0.6 * esFN(p * 0.045 - wdir * t * 0.03) + 0.4 * esFN(p * 0.17 - wdir * t * 0.09 + 7.0);"
         "    float rms = (0.015 + 0.2 * materialParams.wave.z) * mix(0.55, 1.4, gust);"
+        /* the ripple picture repeats: bend it slowly so its squares never line up */
+        "    vec2 rq = q + 7.0 * (vec2(esFN(q * 0.055 + 5.3), esFN(q * 0.055 + 27.9)) - 0.5);"
         "    float wa = atan(wdir.y, wdir.x);"
-        "    esRipLayer(q, 13.3, rms * 0.6, wa + 0.35, pix, g, var);"
-        "    esRipLayer(q, 4.7, rms * 0.6, wa - 0.45, pix, g, var);"
-        "    esRipLayer(q, 1.55, rms * 0.5, wa + 0.1, pix, g, var);"
+        "    esRipLayer(rq, 13.3, rms * 0.6, wa + 0.35, pix, g, var);"
+        "    esRipLayer(rq, 4.7, rms * 0.6, wa - 0.45, pix, g, var);"
+        "    esRipLayer(rq, 1.55, rms * 0.5, wa + 0.1, pix, g, var);"
         "  }"
         /* rings: from splashes and wakes (the engine's list), and rain */
         "  float ripFoam = 0.0;"
@@ -3107,7 +3120,7 @@ extern "C" void fb_post(const float* v, int n) {
     vo.feather = 0.5f;
     A->view->setVignetteOptions(vo);
 
-    /* fb_begin already set MSAA from the aa switch. FXAA and TAA replace it. */
+    /* fb_begin already set MSAA from the aa switch. FXAA alone and TAA replace it. */
     int mode = (int)std::lround(p[FB_POST_AA_MODE]);
     TemporalAntiAliasingOptions taa;
     taa.enabled = A->aa && mode == 2;
@@ -3117,7 +3130,9 @@ extern "C" void fb_post(const float* v, int n) {
         msaa.enabled = false;
         A->view->setMultiSampleAntiAliasingOptions(msaa);
     }
-    A->view->setAntiAliasing(A->aa && mode == 1 ? AntiAliasing::FXAA : AntiAliasing::NONE);
+    /* MSAA only smooths the edges of solid shapes. Leaves are cut out of
+       pictures and far grass is thinner than a pixel, so FXAA goes over it. */
+    A->view->setAntiAliasing(A->aa && mode != 2 ? AntiAliasing::FXAA : AntiAliasing::NONE);
 
     A->reflSky = p[FB_POST_REFL_SKY] > 0.5f ? 1 : 0;
     ScreenSpaceReflectionsOptions ssr;
@@ -3264,6 +3279,14 @@ extern "C" void fb_water_waves(const float* hdr, int nh, const float* waves, int
 extern "C" void fb_wind(float strength, float dir_x, float dir_z) {
     if (!A) return;
     A->windStr = std::clamp(strength, 0.f, 1.4f);   /* above 1 in gusts */
+    auto now = std::chrono::steady_clock::now();
+    double dt = A->windAt.time_since_epoch().count() ? std::chrono::duration<double>(now - A->windAt).count() : 0.0;
+    dt = std::min(dt, 0.25);
+    A->windAt = now;
+    /* wrapped where the shaders' waves (1 and 0.43 times the roll) both close */
+    A->windRoll = std::fmod(A->windRoll + dt * (1.0 + 2.0 * A->windStr), 6.283185307179586 * 100.0);
+    A->windFlut = std::fmod(A->windFlut + dt * (3.0 + 4.0 * A->windStr), 6.283185307179586);
+    A->windFog = std::fmod(A->windFog + dt * (0.15 + 1.6 * A->windStr), 3600.0);
     float l = std::sqrt(dir_x * dir_x + dir_z * dir_z);
     if (l > 1e-5f) { A->windDir[0] = dir_x / l; A->windDir[1] = dir_z / l; }
 }
