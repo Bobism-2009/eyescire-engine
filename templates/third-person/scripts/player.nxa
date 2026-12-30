@@ -1,0 +1,322 @@
+// Walk, run and jump, with a camera that follows.
+//
+//   W A S D      run            Mouse or arrow keys   look around
+//   Shift        walk           Space                 jump (hold for higher)
+//   R            start over     A gamepad works too
+//
+// The animations need no code beyond the two values it hands to the state
+// graph. Open assets/xbot.glb in the Animation tab to see that.
+#include <eyescire/script>
+
+let RUN: float = 420.0;          /* pixels per second */
+let WALK: float = 166.0;
+let JUMP: float = 1120.0;
+let SPEED_UP: float = 2600.0;    /* how fast it reaches full speed */
+let SLOW_DOWN: float = 3200.0;
+let AIR: float = 0.55;           /* how much of that is left in the air */
+let STEPS: float = 360.0;        /* the speed the run animation was made for */
+let FAR: float = 480.0;          /* the camera's distance */
+
+let ready: bool = false;
+let vx: float = 0.0;             /* own speed, without the platform's */
+let vz: float = 0.0;
+let face: float = 180.0;
+let in_air: float = 0.0;         /* seconds since the last ground */
+let since_jump: float = 9.0;
+let wanted: float = 9.0;         /* seconds since jump was pressed */
+let rising: bool = false;        /* in a jump that letting go can cut short */
+
+let ride: int = -1;              /* what it stands on, and where that was */
+let ride_x: float = 0.0;
+let ride_y: float = 0.0;
+let ride_z: float = 0.0;
+let ride_vx: float = 0.0;
+let ride_vy: float = 0.0;
+let ride_vz: float = 0.0;
+
+let look: float = 90.0;          /* the camera: 90 looks into the scene */
+let tilt: float = 16.0;
+let far: float = 480.0;
+let cam_x: float = 0.0;
+let cam_y: float = 0.0;
+let cam_z: float = 0.0;
+let was_x: float = 0.0;          /* the hero last frame */
+let was_z: float = 0.0;
+let was_dt: float = 0.0;
+
+let back_x: float = 0.0;
+let back_y: float = 0.0;
+let back_z: float = 0.0;
+let slope_x: float = 0.0;        /* which way the ground leans */
+let slope_y: float = -1.0;
+let slope_z: float = 0.0;
+let still: bool = false;         /* standing on a slope, right here: */
+let still_x: float = 0.0;
+let still_y: float = 0.0;
+let still_z: float = 0.0;
+
+fn toward(from: float, to: float, step: float): float {
+    if (from < to - step) return from + step;
+    if (from > to + step) return from - step;
+    return to;
+}
+
+fn start(me: int) {
+    ready = true;
+    back_x = exact_x(me);
+    back_y = exact_y(me);
+    back_z = exact_z(me);
+    cam_x = back_x + ent_w(me) / 2.0;
+    cam_y = back_y;
+    cam_z = back_z + ent_depth(me) / 2.0;
+    eng_mouse_lock(1);
+}
+
+// ----- what is under the feet ------------------------------------------------
+
+fn foot(me: int, dx: float, dz: float): int {
+    let x: float = exact_x(me) + ent_w(me) / 2.0 + dx;
+    let y: float = exact_y(me) + ent_h(me) - 20.0;
+    let z: float = exact_z(me) + ent_depth(me) / 2.0 + dz;
+    if (raycast(x, y, z, 0.0, 1.0, 0.0, 32.0)) {
+        slope_x = ray_hit_normal_x();
+        slope_y = ray_hit_normal_y();
+        slope_z = ray_hit_normal_z();
+        return ray_hit_object();
+    }
+    return -1;
+}
+
+fn ground(me: int): int {
+    let r: float = ent_w(me) * 0.42;
+    let g: int = foot(me, 0.0, 0.0);
+    if (g < 0) g = foot(me, r, r);
+    if (g < 0) g = foot(me, 0.0 - r, r);
+    if (g < 0) g = foot(me, r, 0.0 - r);
+    if (g < 0) g = foot(me, 0.0 - r, 0.0 - r);
+    return g;
+}
+
+/* How fast a lift or a sliding platform goes, from where it was last frame. */
+fn ride_along(g: int, dt: float) {
+    let x: float = exact_x(g);
+    let y: float = exact_y(g);
+    let z: float = exact_z(g);
+    if (g == ride && dt > 0.001) {
+        ride_vx = (x - ride_x) / dt;
+        ride_vy = (y - ride_y) / dt;
+        ride_vz = (z - ride_z) / dt;
+    } else {
+        ride_vx = 0.0;
+        ride_vy = 0.0;
+        ride_vz = 0.0;
+    }
+    ride = g;
+    ride_x = x;
+    ride_y = y;
+    ride_z = z;
+}
+
+// ----- running and jumping ---------------------------------------------------
+
+fn move(me: int, dt: float) {
+    let ahead: float = 0.0;
+    let side: float = 0.0;
+    if (key_down(VK_W)) ahead = ahead + 1.0;
+    if (key_down(VK_S)) ahead = ahead - 1.0;
+    if (key_down(VK_D)) side = side + 1.0;
+    if (key_down(VK_A)) side = side - 1.0;
+    if (pad_connected(-1)) {
+        let px: float = pad_axis(-1, PAD_LX);
+        let py: float = pad_axis(-1, PAD_LY);
+        if (px * px + py * py > 0.05) { side = px; ahead = 0.0 - py; }
+    }
+    let size: float = math.sqrt(ahead * ahead + side * side);
+    if (size > 1.0) { ahead = ahead / size; side = side / size; }
+
+    /* W is away from the camera, wherever that looks */
+    let top: float = RUN;
+    if (key_down(VK_SHIFT)) top = WALK;
+    let a: float = look * 0.01745329;
+    let want_x: float = (math.cos(a) * ahead + math.sin(a) * side) * top;
+    let want_z: float = (math.sin(a) * ahead - math.cos(a) * side) * top;
+
+    in_air = in_air + dt;
+    since_jump = since_jump + dt;
+    wanted = wanted + dt;
+    let vy: float = ent_velocity_y(me);
+    let g: int = -1;
+    if (since_jump > 0.15) g = ground(me);
+    if (g >= 0) {
+        in_air = 0.0;
+        rising = false;
+        ride_along(g, dt);
+        if (ride_vy > 0.0 && vy < ride_vy) vy = ride_vy;    /* stay on a lift going down */
+    } else {
+        ride = -1;          /* in the air it keeps the speed the platform gave it */
+    }
+
+    let step: float = SPEED_UP * dt;
+    if (size < 0.1) step = SLOW_DOWN * dt;
+    if (in_air > 0.0) step = step * AIR;
+    let go_x: float = want_x - vx;
+    let go_z: float = want_z - vz;
+    let go: float = math.sqrt(go_x * go_x + go_z * go_z);
+    if (go <= step) { vx = want_x; vz = want_z; }
+    else { vx = vx + go_x / go * step; vz = vz + go_z / go * step; }
+
+    /* A press just before landing counts, and so does one just after running
+       off an edge. */
+    if (key_pressed(VK_SPACE) || pad_pressed(-1, PAD_A)) wanted = 0.0;
+    if (wanted < 0.13 && in_air < 0.1 && since_jump > 0.2) {
+        vy = 0.0 - JUMP;
+        wanted = 9.0;
+        since_jump = 0.0;
+        in_air = 1.0;
+        rising = true;
+    }
+    let held: bool = key_down(VK_SPACE) || pad_down(-1, PAD_A);
+    if (rising && !held && vy < -420.0) { vy = -420.0; rising = false; }
+    if (vy > 1800.0) vy = 1800.0;
+
+    /* On a ramp, go along it instead of hopping down, and stay put when
+       standing instead of sliding. */
+    let leaning: bool = g >= 0 && since_jump > 0.2 && slope_y > -0.995 && slope_y < -0.5;
+    if (leaning) vy = 0.0 - (slope_x * vx + slope_z * vz) / slope_y;
+    if (leaning && size < 0.1 && vx == 0.0 && vz == 0.0) {
+        if (!still) { still_x = exact_x(me); still_y = exact_y(me); still_z = exact_z(me); }
+        still = true;
+        set_exact_position(me, still_x, still_y, still_z);
+        vy = 0.0;
+    } else {
+        still = false;
+    }
+    ent_set_velocity3(me, vx + ride_vx, vy, vz + ride_vz);
+
+    /* look where it runs, the short way round */
+    let speed: float = math.sqrt(vx * vx + vz * vz);
+    if (size > 0.1 && speed > 20.0) {
+        let turn: float = math.atan2(vx, 0.0 - vz) * 57.29578 - face;
+        while (turn > 180.0) turn = turn - 360.0;
+        while (turn < -180.0) turn = turn + 360.0;
+        let k: float = dt * 14.0;
+        if (k > 1.0) k = 1.0;
+        face = face + turn * k;
+    }
+    ent_set_look(me, face, 0.0);
+
+    /* The state graph picks the animation. The legs go as fast as the ground. */
+    set_animation_value(me, "speed", speed);
+    let grounded: float = 0.0;
+    if (in_air < 0.08) grounded = 1.0;
+    set_animation_value(me, "on_ground", grounded);
+    let rate: float = 1.0;
+    if (grounded > 0.5 && speed > STEPS) rate = speed / STEPS;
+    set_animation_speed(me, rate);
+}
+
+fn go_back(me: int) {
+    set_exact_position(me, back_x, back_y, back_z);
+    ent_set_velocity3(me, 0.0, 0.0, 0.0);
+    vx = 0.0;
+    vz = 0.0;
+    ride = -1;
+    ride_vx = 0.0;
+    ride_vz = 0.0;
+}
+
+// ----- the camera ------------------------------------------------------------
+
+/* It circles the hero at a distance and comes closer when something is in
+   between. The camera's text is "look", so it looks along its own angles. */
+fn follow(me: int, dt: float) {
+    let cam: int = ent_find_main_camera();
+    if (cam < 0) return;
+    eng_mouse_lock_poll();
+    look = look - eng_mouse_lock_dx() * 0.13;
+    tilt = tilt + eng_mouse_lock_dy() * 0.10;
+    if (key_down(VK_LEFT))  look = look + 110.0 * dt;
+    if (key_down(VK_RIGHT)) look = look - 110.0 * dt;
+    if (key_down(VK_UP))    tilt = tilt - 60.0 * dt;
+    if (key_down(VK_DOWN))  tilt = tilt + 60.0 * dt;
+    if (pad_connected(-1)) {
+        let px: float = pad_axis(-1, PAD_RX);
+        let py: float = pad_axis(-1, PAD_RY);
+        if (px > 0.15 || px < -0.15) look = look - px * 150.0 * dt;
+        if (py > 0.15 || py < -0.15) tilt = tilt + py * 90.0 * dt;
+    }
+    if (tilt > 65.0) tilt = 65.0;
+    if (tilt < -8.0) tilt = -8.0;
+
+    /* Sideways it stays right with the hero. Up and down it takes its time,
+       so a jump does not shake the whole picture. */
+    let hx: float = exact_x(me) + ent_w(me) / 2.0;
+    let hz: float = exact_z(me) + ent_depth(me) / 2.0;
+    let mx: float = hx - was_x;
+    let mz: float = hz - was_z;
+    was_x = hx;
+    was_z = hz;
+    /* Physics moves the hero after this script and before the picture. Aim at
+       where that will be, or the hero shakes when the frame rate changes. */
+    if (was_dt > 0.001 && mx * mx + mz * mz < 2500.0) {
+        hx = hx + mx / was_dt * dt;
+        hz = hz + mz / was_dt * dt;
+    }
+    was_dt = dt;
+    let k: float = 1.0 - math.exp(0.0 - dt * 18.0);
+    let ky: float = 1.0 - math.exp(0.0 - dt * 7.0);
+    cam_x = cam_x + (hx - cam_x) * k;
+    cam_z = cam_z + (hz - cam_z) * k;
+    cam_y = cam_y + (exact_y(me) + 30.0 - cam_y) * ky;
+
+    let a: float = look * 0.01745329;
+    let t: float = tilt * 0.01745329;
+    let dx: float = math.cos(t) * math.cos(a);
+    let dy: float = math.sin(t);
+    let dz: float = math.cos(t) * math.sin(a);
+    let free: float = FAR;
+    if (raycast(cam_x, cam_y, cam_z, 0.0 - dx, 0.0 - dy, 0.0 - dz, FAR + 30.0)) free = ray_hit_distance() - 30.0;
+    if (free < 90.0) free = 90.0;
+    if (free < far) far = free;
+    else far = toward(far, free, 500.0 * dt);
+
+    /* a "look" camera sees from 42 pixels in front of its middle */
+    let reach: float = far + 42.0;
+    set_exact_position(cam, cam_x - dx * reach - ent_w(cam) / 2.0,
+                            cam_y - dy * reach - ent_h(cam) / 2.0,
+                            cam_z - dz * reach - ent_depth(cam) / 2.0);
+    ent_set_look(cam, look, 0.0 - tilt);
+}
+
+fn fresh() {
+    ready = false;
+    still = false;
+    vx = 0.0;
+    vz = 0.0;
+    ride = -1;
+    ride_vx = 0.0;
+    ride_vz = 0.0;
+    face = 180.0;
+    look = 90.0;
+    tilt = 16.0;
+    since_jump = 9.0;
+    wanted = 9.0;
+}
+
+fn script_init() { fresh(); }
+
+fn script_update() {
+    let me: int = eng_self();
+    if (me < 0) return;
+    if (!ready) start(me);
+    if (key_pressed(VK_R)) {
+        eng_scene_load(proj_scene_abs(proj_active_scene()));
+        fresh();
+        return;
+    }
+    let dt: float = eng_dt_seconds();
+    if (dt > 0.05) dt = 0.05;
+    move(me, dt);
+    if (exact_y(me) + ent_h(me) > 1200.0) go_back(me);
+    follow(me, dt);
+}

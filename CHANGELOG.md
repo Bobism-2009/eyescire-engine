@@ -88,8 +88,8 @@ The engine is now under the MIT License.
 
 ### Editor
 
-- New Project screen with templates: empty 2D and 3D scenes, and two small games
-  to play and change, Topple (2D physics puzzle) and Marble Run (3D race).
+- New Project screen with templates: empty 2D and 3D scenes, and Third
+  Person, a character that runs and jumps with a camera that follows.
 - Script editor: undo and redo, selection, find and replace, go to line,
   matching brackets, search across every script, and build errors underlined
   and clickable. Scripts can open in VS Code or Cursor.

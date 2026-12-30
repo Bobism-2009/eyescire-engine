@@ -44,16 +44,12 @@ need on Windows and Linux.
 Windows has every feature. On Linux, the editor and 2D games run, but there is
 no 3D player yet. Web export shows 3D scenes in 2D.
 
-## Start from a small game
+## Start with a character
 
-**New Project** can start you from a finished game instead of an empty scene:
+**New Project > Third Person** gives you an animated character that runs and
+jumps, a camera that follows the mouse, and an area to try it in.
 
-- **Topple:** a 2D physics puzzle. Fling a ball at stacks of planks, stone and
-  ice to break the gems.
-- **Marble Run:** a 3D race. Roll a marble over ramps, gaps and moving platforms
-  against the clock.
-
-[How they work and how to change them](docs/projects.md#small-games-to-start-from).
+[How it works and how to change it](docs/projects.md#third-person).
 
 ## Documentation
 
@@ -86,3 +82,5 @@ send a pull request.
 Eyescire Engine includes Box2D, Jolt Physics, ufbx, cgltf, stb_image and planck.js
 (MIT), and Filament (Apache 2.0). Their license texts are with their code in
 `third_party/`, or inside the file itself.
+The character in the Third Person template is X Bot from
+[Mixamo](https://www.mixamo.com), under Adobe's terms.

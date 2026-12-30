@@ -31,48 +31,33 @@ project already exists there.
 |----------|--------------|
 | Empty 2D (`empty`) | a blank 2D scene |
 | Empty 3D (`empty3d`) | a 3D scene with a camera, sun, day sky, floor and one cube |
-| Topple (`topple`) | a finished 2D physics puzzle with five levels |
-| Marble Run (`marble-run`) | a finished 3D marble race with three courses |
+| Third Person (`third-person`) | an animated character that runs and jumps, a camera that follows, and an area to try it in |
 
 The MCP `create_project` call also takes the sample templates `topdown` and
 `3d`. Template pictures are `icons/tpl_*.png`, made by
 `python icons/make_template_previews.py`.
 
-### Small games to start from
+### Third Person
 
-Topple and Marble Run are copied into your project, so you can change anything
-in them. Everything in them was made for Eyescire Engine and is under its
-[MIT License](../LICENSE). Export them for Windows Desktop: the web export does
-not run game scripts, so they do not work there.
+A character in an open area with a ramp, blocks to jump on and cubes to push.
+It is copied into your project, so you can change anything in it.
 
-**Topple.** Break every gem before you run out of balls. The more balls you have
-left, the more stars you get.
+| Control | Keyboard and mouse | Gamepad |
+|---------|--------------------|---------|
+| Run | WASD | Left stick |
+| Look around | Mouse or arrow keys | Right stick |
+| Jump, hold for higher | Space | A |
+| Walk | Shift | |
+| Start over | R | |
 
-| Control | Mouse | Keyboard | Gamepad |
-|---------|-------|----------|---------|
-| Aim | Drag the ball back | Arrow keys | Left stick |
-| Shoot | Let go | Space | A |
-| Restart the level | Restart button | R | |
-
-The whole game is one script, `scripts/game.nxa`. It goes by the names of the
-objects in the scene: anything named `gem` has to break, and anything named
-`ice` breaks when hit hard. The text of the `game` object is the number of
-balls.
-
-**Marble Run.** Roll to the golden finish as fast as you can. If you fall in the
-sea, you go back to the last checkpoint.
-
-| Control | Keyboard | Gamepad |
-|---------|----------|---------|
-| Roll | WASD or arrow keys | Left stick |
-| Jump | Space | A |
-| Restart the course | R | |
-
-- `scripts/marble.nxa` sits on the marble and does everything else: rolling,
-  the camera, the clock, and objects named `gem`, `checkpoint`, `finish` and
-  `bounce`.
-- `scripts/mover.nxa` moves a platform back and forth. Set how far and how fast
-  in the Inspector, with Along X, Along Y, Along Z, Seconds and Start.
+- `scripts/player.nxa` does the moving, jumping and the camera. `RUN`, `WALK`
+  and `JUMP` near its top change how it feels.
+- `assets/xbot.glb` is the character. Open it in the **Animation** tab to see
+  its clips and the state graph that picks between them.
+- The character is X Bot from [Mixamo](https://www.mixamo.com). It is not under
+  the engine's MIT License: Adobe's terms for Mixamo apply to it.
+- It needs the Filament renderer to be animated, and does not run on the web:
+  the web export does not run game scripts.
 
 ## Scene format
 

@@ -1237,3 +1237,12 @@ planck.js (web export)
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
+
+==============================================================================
+X Bot (Mixamo)
+==============================================================================
+
+X Bot, the character in the Third Person template (templates/third-person/assets/
+xbot.glb), and its idle, walk and run animations are from Adobe Mixamo
+(https://www.mixamo.com). They are not under the MIT License: Adobe's terms for
+Mixamo apply. The jump animation was made for Eyescire Engine.

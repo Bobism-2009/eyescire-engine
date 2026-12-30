@@ -80,7 +80,7 @@ if exist build\icons (
 
 rem New Project copies its small games from here
 xcopy /e /i /q /y build\templates release\templates >nul
-if not exist release\templates\topple\project.eye (echo FAILED to copy templates - run build.cmd first & exit /b 1)
+if not exist release\templates\third-person\project.eye (echo FAILED to copy templates - run build.cmd first & exit /b 1)
 
 rem web export copies its player from here
 xcopy /e /i /q /y export\web release\export\web >nul

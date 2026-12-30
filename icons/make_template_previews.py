@@ -3,7 +3,7 @@
 Each template gets two pictures: tpl_<id>_card.png for its card in the
 template grid (wide) and tpl_<id>.png for the details panel (taller). Both
 are drawn at 2x and downscaled, with rounded corners baked into the alpha so
-the editor can blit them straight onto a card. The full games use a screenshot
+the editor can blit them straight onto a card. Third Person uses a screenshot
 from icons/template_shots, cropped to the part worth seeing.
 
 Run: python icons/make_template_previews.py
@@ -102,8 +102,7 @@ def shot(name, card, panel):
 KINDS = {
     "empty2d": empty2d,
     "empty3d": empty3d,
-    "topple": shot("topple", (0.08, 0.42, 0.92), (0.1, 0.145, 0.9)),
-    "marble-run": shot("marble-run", (0.2, 0.36, 0.8), (0.2, 0.1, 0.8)),
+    "third-person": shot("third-person", (0.2, 0.255, 0.86), (0.2, 0.18, 0.84)),
 }
 
 

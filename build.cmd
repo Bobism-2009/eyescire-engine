@@ -85,7 +85,7 @@ rem the small games on the New Project screen
 echo == copying project templates
 if exist build\templates rmdir /s /q build\templates
 xcopy /e /i /q /y templates build\templates >nul
-if not exist build\templates\topple\project.eye (echo failed to copy templates & exit /b 1)
+if not exist build\templates\third-person\project.eye (echo failed to copy templates & exit /b 1)
 
 echo == application icon resource
 if not exist icons\eyescire.ico (

@@ -11957,7 +11957,7 @@ static void proj_write_template_empty3d(const std::string& root) {
        << "ENTITY 4|Cube|cube|1800|1560|240|240|214|216|222||||0|0|0|1|0|1|0.8|0|1|0|-120|240|\n";
 }
 
-/* A template that is a whole small game: a project in templates/<id> beside
+/* A template that is a whole project: one in templates/<id> beside
    the program (or beside build/ when run from the source). "" if there is none. */
 static std::string proj_template_dir(const std::string& id) {
     if (id.empty() || id.find_first_of("/\\.:") != std::string::npos) return "";
@@ -11968,7 +11968,7 @@ static std::string proj_template_dir(const std::string& id) {
     return "";
 }
 
-/* Copy such a game into the new project, under the name that was typed. Files
+/* Copy such a project into the new project, under the name that was typed. Files
    that are already in the folder are left alone. */
 static int proj_copy_template(const std::string& from, const std::string& root, const char* name) {
     std::error_code ec;

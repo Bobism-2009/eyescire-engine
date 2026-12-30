@@ -1335,8 +1335,8 @@ fn mcp_op_create_project(path: string, name: string, template: string) {
     let why: string = mcp_block_reason();
     if (why.len() > 0) { eng_mcp_edit_done(0, why); return; }
     if (template != "empty" && template != "empty3d" && template != "topdown" && template != "3d" &&
-        template != "topple" && template != "marble-run") {
-        eng_mcp_edit_done(0, "unknown template '" + template + "' (use empty, empty3d, topple, marble-run, topdown or 3d)");
+        template != "third-person") {
+        eng_mcp_edit_done(0, "unknown template '" + template + "' (use empty, empty3d, third-person, topdown or 3d)");
         return;
     }
     /* proj_create overwrites project.eye, so refuse to touch an existing project. */
@@ -1978,30 +1978,27 @@ fn welcome_draw_recent(cx: int, cy: int, cw: int, ch: int) {
    the right shows the chosen template and takes the name and the folder the
    project folder goes into. Pictures are icons/tpl_<id>_card.png (cards) and
    icons/tpl_<id>.png (panel), made by icons/make_template_previews.py.
-   Topple and Marble Run are whole small games, copied from templates/<id>. */
+   Third Person is a whole project, copied from templates/<id>. */
 
-let NEW_TPL_COUNT: int = 4;
+let NEW_TPL_COUNT: int = 3;
 
 fn new_tpl_id(i: int): string {
     if (i == 1) return "empty3d";
-    if (i == 2) return "topple";
-    if (i == 3) return "marble-run";
+    if (i == 2) return "third-person";
     return "empty";
 }
 fn new_tpl_title(id: string): string {
     if (id == "empty3d") return "Empty 3D";
-    if (id == "topple") return "Topple";
-    if (id == "marble-run") return "Marble Run";
+    if (id == "third-person") return "Third Person";
     return "Empty 2D";
 }
 fn new_tpl_tag(id: string): string {
-    if (id == "empty3d" || id == "marble-run") return "3D";
+    if (id == "empty3d" || id == "third-person") return "3D";
     return "2D";
 }
 fn new_tpl_short(id: string): string {
     if (id == "empty3d") return "A blank 3D scene: sun, sky, floor, cube.";
-    if (id == "topple") return "A small physics puzzle game to change.";
-    if (id == "marble-run") return "A small marble racing game to change.";
+    if (id == "third-person") return "A character that runs and jumps.";
     return "A blank 2D scene with a camera.";
 }
 /* Details-panel description, one line per index ("" ends it). */
@@ -2012,16 +2009,10 @@ fn new_tpl_line(id: string, i: int): string {
         if (i == 2) return "No scripts yet.";
         return "";
     }
-    if (id == "topple") {
-        if (i == 0) return "A finished game with five levels: fling a ball";
-        if (i == 1) return "at stacks of planks, stone and ice to break";
-        if (i == 2) return "the gems. Move things around to make more.";
-        return "";
-    }
-    if (id == "marble-run") {
-        if (i == 0) return "A finished game with three courses: roll over";
-        if (i == 1) return "ramps, gaps and moving platforms against";
-        if (i == 2) return "the clock. Rearrange them to make your own.";
+    if (id == "third-person") {
+        if (i == 0) return "A character to walk, run and jump around with,";
+        if (i == 1) return "a camera that follows the mouse, and an area";
+        if (i == 2) return "with a ramp, blocks and cubes to push.";
         return "";
     }
     if (i == 0) return "An empty 2D scene with just a camera. Add";
@@ -2036,16 +2027,13 @@ fn new_tpl_chip(id: string, i: int): string {
         if (i == 2) return "Jolt physics";
         return "";
     }
-    if (id == "marble-run") {
+    if (id == "third-person") {
         if (i == 0) return "3D";
-        if (i == 1) return "Full game";
+        if (i == 1) return "Animated";
         if (i == 2) return "Jolt physics";
         return "";
     }
     if (i == 0) return "2D";
-    if (id == "topple" && i == 1) return "Full game";
-    if (id == "topple" && i == 2) return "Box2D physics";
-    if (id == "topple") return "";
     if (i == 1) return "Box2D physics";
     return "";
 }
