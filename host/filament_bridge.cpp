@@ -1629,7 +1629,8 @@ void add_mesh(VertexBuffer* vb, IndexBuffer* ib, uint32_t count, const mat4f& xf
     utils::Entity e = em.create();
     A->engine->getTransformManager().create(e, {}, xf);
     RenderableManager::Builder rb(1);
-    rb.boundingBox({ { -1, -1, -1 }, { 1, 1, 1 } })
+    /* middle and half size (not two corners): unit shapes reach 0.5 each way */
+    rb.boundingBox({ { 0, 0, 0 }, float3{ A->meshCull ? 0.51f : 1.f } })
         .material(0, mi)
         .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, vb, ib, 0, count)
         .culling(A->meshCull)
@@ -3904,7 +3905,7 @@ extern "C" void fb_prim(int kind, const float xform[16], int r, int g, int b, in
         gi_note_box(xform, float3{ -0.5f }, float3{ 0.5f });
         bk_note(kind, xform, float3{ -0.5f }, float3{ 0.5f }, r, g, b, a, cast != 0, float3{ 1.f });
     }
-    A->meshCull = true;                      /* unit shapes sit inside the -1..1 bounds */
+    A->meshCull = true;                      /* unit shapes fill the bounds add_mesh gives */
     add_mesh(A->unit[kind].vb, A->unit[kind].ib, A->unit[kind].count, mat_from(xform), mi, cast, pri, true,
              mode == 0 ? A->drawLayer : 2);
     A->meshCull = false;
