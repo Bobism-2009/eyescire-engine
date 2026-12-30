@@ -28,6 +28,15 @@
 //   78 On Arrived  79 Nav Status  80 On Sense  81 Senses  82 Make Noise
 //   83 Play Animation  84 Set Animation Value  85 Trigger Animation
 //   86 Play Keyframes
+//   87 On Event  88 Send Event  89 Send Event To Everyone  90 Call On Object
+//   91 Inputs  92 Outputs  93 one of the project's own nodes  94 Move Toward
+// Names shown to people are in blueprint_catalog.inl.
+//
+// Your own nodes live in <project>/nodes/<Name>.ebp: a graph between one
+// Inputs node and one Outputs node. A node of kind 93 names that file. The
+// pins of 91, 92 and 93 are lines of text, "id<tab>i|o type<tab>name<tab>default";
+// ids stay the same when a pin is renamed or moved, so wires survive.
+// Translating copies the inside of the node in place of it.
 // Kinds from 48 on keep the default of each unwired input in text, one line
 // per non-exec input in pin order. A Comment keeps its title in text and its
 // size in a/b. A Reroute's pins take the type stored in op.
@@ -129,11 +138,22 @@ enum BpKind {
     BP_ANIMVALUE = 84,
     BP_ANIMTRIGGER = 85,
     BP_MOTION = 86,
-    BP_LAST = 86
+    BP_ONEVENT = 87,
+    BP_SEND = 88,
+    BP_SENDALL = 89,
+    BP_CALLON = 90,
+    BP_NODEIN = 91,
+    BP_NODEOUT = 92,
+    BP_USE = 93,
+    BP_TOWARD = 94,
+    BP_LAST = 94
 };
 
 /* Kinds that keep their unwired input defaults as lines of text. */
-inline bool bp_line_defaults(int kind) { return kind >= BP_KEYEVENT && kind <= BP_LAST; }
+inline bool bp_own_pins(int kind) { return kind == BP_NODEIN || kind == BP_NODEOUT || kind == BP_USE; }
+inline bool bp_line_defaults(int kind) { return kind >= BP_KEYEVENT && kind <= BP_LAST && !bp_own_pins(kind); }
+
+#include "blueprint_catalog.inl"
 
 enum BpType { BP_EXEC = 0, BP_BOOL = 1, BP_FLOAT = 2, BP_STRING = 3, BP_ENTITY = 4 };
 
@@ -184,6 +204,7 @@ struct BpVar {
     int type = 2; /* bool 1, float 2, string 3 */
     float num = 0.f;
     std::string text;
+    bool shown = false; /* the Inspector offers it on every object */
 };
 
 struct BpDoc {
@@ -198,6 +219,8 @@ struct BpDoc {
     std::vector<BpFn> fns;
     std::vector<BpVar> vars;
     int edit_fn = -1;
+    /* On Start runs for every object. Older files: once, before the game, with no object. */
+    bool start_each = false;
 };
 
 struct BpHeld {
@@ -630,7 +653,37 @@ PinSet pins_for(int kind) {
         { 0, BP_BOOL, "backward" },
         { 1, BP_EXEC, "then" }
     };
+    static const PinDef onevent[] = {
+        { 1, BP_EXEC, "then" },
+        { 1, BP_FLOAT, "value" },
+        { 1, BP_ENTITY, "from" }
+    };
+    static const PinDef sendev[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "to" },
+        { 0, BP_FLOAT, "value" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef sendall[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_FLOAT, "value" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef toward[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "entity" },
+        { 0, BP_FLOAT, "x" },
+        { 0, BP_FLOAT, "y" },
+        { 0, BP_FLOAT, "z" },
+        { 0, BP_FLOAT, "speed" },
+        { 1, BP_EXEC, "then" },
+        { 1, BP_BOOL, "there" }
+    };
     switch (kind) {
+    case BP_ONEVENT:    return { onevent, 3 };
+    case BP_SEND:       return { sendev, 4 };
+    case BP_SENDALL:    return { sendall, 3 };
+    case BP_TOWARD:     return { toward, 8 };
     case BP_ANIMPLAY:   return { animplay, 4 };
     case BP_ANIMVALUE:  return { animvalue, 5 };
     case BP_ANIMTRIGGER: return { animplay, 4 };
@@ -713,103 +766,11 @@ PinSet pins_for(int kind) {
     }
 }
 
-const char* kind_name_of(int kind) {
-    switch (kind) {
-    case BP_INIT:       return "Init";
-    case BP_UPDATE:     return "Update";
-    case BP_BRANCH:     return "Branch";
-    case BP_SEQUENCE:   return "Sequence";
-    case BP_LOG:        return "Log";
-    case BP_GET:        return "Get Position";
-    case BP_SET:        return "Set Position";
-    case BP_KEY:        return "Key Pressed";
-    case BP_SPAWN:      return "Spawn";
-    case BP_DESTROY:    return "Destroy";
-    case BP_MATH:       return "Math";
-    case BP_OBJECT:     return "Object";
-    case BP_ENTRY:      return "Function";
-    case BP_RETURN:     return "Return";
-    case BP_CALL:       return "Call";
-    case BP_GETVAR:     return "Get Value";
-    case BP_SETVAR:     return "Set Value";
-    case BP_IF:         return "If";
-    case BP_VEL:        return "Set Velocity";
-    case BP_GETVEL:     return "Get Velocity";
-    case BP_MOUSE:      return "Mouse";
-    case BP_HIT:        return "Overlap";
-    case BP_SPAWN3:     return "Spawn Actor";
-    case BP_YAW:        return "Set Yaw";
-    case BP_GETYAW:     return "Get Yaw";
-    case BP_AXIS:       return "Axis";
-    case BP_LOOK:       return "Mouse Look";
-    case BP_PITCH:      return "Set Pitch";
-    case BP_GETPITCH:   return "Get Pitch";
-    case BP_VIEW:       return "View Offset";
-    case BP_WALK:       return "Walk";
-    case BP_NUDGE:      return "Move By";
-    case BP_DT:         return "Delta Time";
-    case BP_SFX:        return "Play Sound";
-    case BP_MUSIC:      return "Play Music";
-    case BP_MUSIC_STOP: return "Stop Music";
-    case BP_FORCE:      return "Apply Force";
-    case BP_IMPULSE:    return "Apply Impulse";
-    case BP_VISIBLE:    return "Set Visible";
-    case BP_COLOR:      return "Set Color";
-    case BP_SIZE:       return "Set Size";
-    case BP_SETTEXT:    return "Set Text";
-    case BP_SCENE:      return "Load Scene";
-    case BP_TWEEN:      return "Tween Pose";
-    case BP_FADE:       return "Tween Fade";
-    case BP_COMMENT:    return "Comment";
-    case BP_REROUTE:    return "Reroute";
-    case BP_KEYEVENT:   return "Key Event";
-    case BP_EVERY:      return "Every";
-    case BP_COLLIDE:    return "On Collision";
-    case BP_FOR:        return "For Loop";
-    case BP_DELAY:      return "Delay";
-    case BP_ONCE:       return "Do Once";
-    case BP_FLIPFLOP:   return "Flip Flop";
-    case BP_RANDOM:     return "Random";
-    case BP_COMPARE:    return "Compare";
-    case BP_LOGIC:      return "And / Or";
-    case BP_NOT:        return "Not";
-    case BP_FUNC1:      return "Math Function";
-    case BP_FUNC2:      return "Min / Max / Power";
-    case BP_CLAMP:      return "Clamp";
-    case BP_LERP:       return "Lerp";
-    case BP_JOIN:       return "Join Text";
-    case BP_TOTEXT:     return "Number To Text";
-    case BP_FIND:       return "Find Entity";
-    case BP_DISTANCE:   return "Distance";
-    case BP_ENTPOS:     return "Entity Position";
-    case BP_SETENTPOS:  return "Set Entity Position";
-    case BP_GETROT:     return "Get Rotation";
-    case BP_SETROT:     return "Set Rotation";
-    case BP_GETSIZE:    return "Get Size";
-    case BP_SELF:       return "Self";
-    case BP_MOVETO:     return "Move To";
-    case BP_FOLLOW:     return "Follow";
-    case BP_PATROL:     return "Patrol";
-    case BP_NAVSTOP:    return "Stop Moving";
-    case BP_WANDER:     return "Wander";
-    case BP_ARRIVED:    return "On Arrived";
-    case BP_NAVSTATUS:  return "Nav Status";
-    case BP_SENSEEV:    return "On Sense";
-    case BP_SENSES:     return "Senses";
-    case BP_NOISE:      return "Make Noise";
-    case BP_ANIMPLAY:   return "Play Animation";
-    case BP_ANIMVALUE:  return "Set Animation Value";
-    case BP_ANIMTRIGGER: return "Trigger Animation";
-    case BP_MOTION:     return "Play Keyframes";
-    default:            return "";
-    }
-}
-
 struct PinInfo {
     bool ok = false;
     int dir = 0;
     int type = 0;
-    const char* name = "";
+    std::string name;
 };
 
 int clamp_argc(int a) {
@@ -831,6 +792,57 @@ const char* vtype_pin_name(int t) {
 
 const PinDef* pin_def(int kind, int pin);
 
+/* A pin kept as a line of text, on Inputs, Outputs and the project's own nodes. */
+struct OwnPin {
+    int id = 0;
+    int dir = 0;
+    int type = BP_FLOAT;
+    std::string name;
+    std::string def;
+};
+
+std::vector<OwnPin> own_pins(const std::string& text) {
+    std::vector<OwnPin> out;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? text.size() : nl + 1;
+        std::string part[4];
+        size_t p = 0;
+        for (int i = 0; i < 4; ++i) {
+            size_t tab = i < 3 ? line.find('\t', p) : std::string::npos;
+            part[i] = line.substr(p, tab == std::string::npos ? std::string::npos : tab - p);
+            if (tab == std::string::npos) break;
+            p = tab + 1;
+        }
+        if (part[1].size() < 2) continue;
+        OwnPin o;
+        o.id = atoi(part[0].c_str());
+        o.dir = part[1][0] == 'o' ? 1 : 0;
+        o.type = part[1][1] - '0';
+        if (o.type < BP_EXEC || o.type > BP_ENTITY) o.type = BP_FLOAT;
+        o.name = part[2];
+        o.def = part[3];
+        out.push_back(o);
+        if (out.size() >= 24) break;
+    }
+    return out;
+}
+
+std::string own_text(const std::vector<OwnPin>& pins) {
+    auto clean = [](std::string s) {
+        for (char& c : s) if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+        return s;
+    };
+    std::string out;
+    for (const OwnPin& p : pins) {
+        if (!out.empty()) out += '\n';
+        out += std::to_string(p.id) + "\t" + (p.dir ? "o" : "i") + (char)('0' + p.type) + "\t" + clean(p.name) + "\t" + clean(p.def);
+    }
+    return out;
+}
+
 PinInfo pin_info(const BpNode& n, int pin) {
     if (n.kind == BP_REROUTE) {
         int t = n.op;
@@ -840,6 +852,21 @@ PinInfo pin_info(const BpNode& n, int pin) {
         return {};
     }
     if (n.kind == BP_COMMENT) return {};
+    if (bp_own_pins(n.kind)) {
+        std::vector<OwnPin> own = own_pins(n.text);
+        if (pin < 0 || pin >= (int)own.size()) return {};
+        int dir = n.kind == BP_NODEIN ? 1 : n.kind == BP_NODEOUT ? 0 : own[pin].dir;
+        return { true, dir, own[pin].type, own[pin].name };
+    }
+    if (n.kind == BP_CALLON) {
+        int argc = clamp_argc(n.op);
+        if (pin == 0) return { true, 0, BP_EXEC, "" };
+        if (pin == 1) return { true, 0, BP_ENTITY, "entity" };
+        if (pin >= 2 && pin <= argc + 1) return { true, 0, BP_FLOAT, "" };
+        if (pin == argc + 2) return { true, 1, BP_EXEC, "then" };
+        if (pin == argc + 3) return { true, 1, BP_FLOAT, "result" };
+        return {};
+    }
     if (n.kind == BP_ENTRY) {
         int argc = clamp_argc(n.op);
         if (pin == 0) return { true, 1, BP_EXEC, "then" };
@@ -890,6 +917,8 @@ PinInfo pin_info(const BpNode& n, int pin) {
 int pin_count_of(const BpNode& n) {
     if (n.kind == BP_REROUTE) return 2;
     if (n.kind == BP_COMMENT) return 0;
+    if (bp_own_pins(n.kind)) return (int)own_pins(n.text).size();
+    if (n.kind == BP_CALLON) return 4 + clamp_argc(n.op);
     if (n.kind == BP_ENTRY) return 1 + clamp_argc(n.op);
     if (n.kind == BP_RETURN) return 2;
     if (n.kind == BP_CALL) return 3 + clamp_argc(n.op);
@@ -1139,6 +1168,7 @@ void default_nodes(BpDoc& d) {
     d.fns.clear();
     d.vars.clear();
     d.edit_fn = -1;
+    d.start_each = true;
     d.pan_x = 40;
     d.pan_y = 40;
     BpNode init;
@@ -1274,9 +1304,12 @@ std::string unique_var_name(const BpDoc& d, const std::string& base, int except)
     return b;
 }
 
+const BpFn* remote_fn(const BpNode& n);
+
 std::string arg_name_of(const BpDoc& d, const BpNode& n, int arg) {
     if (arg < 0 || arg > 3) return "";
     const BpFn* f = nullptr;
+    if (n.kind == BP_CALLON) f = remote_fn(n);
     if (n.kind == BP_ENTRY && d.edit_fn >= 0 && d.edit_fn < (int)d.fns.size())
         f = &d.fns[d.edit_fn];
     if (n.kind == BP_CALL) {
@@ -1519,7 +1552,7 @@ bool read_node(Rdr& r, BpNode& n) {
     if (n.kind == BP_KEY && (n.op < 1 || n.op > 254)) n.op = 32;
     if (n.kind == BP_MATH && (n.op < 0 || n.op > 3)) n.op = 0;
     if (n.kind == BP_IF && (n.op < 0 || n.op > 5)) n.op = 0;
-    if (n.kind == BP_ENTRY || n.kind == BP_CALL) n.op = clamp_argc(n.op);
+    if (n.kind == BP_ENTRY || n.kind == BP_CALL || n.kind == BP_CALLON) n.op = clamp_argc(n.op);
     if (n.kind == BP_GETVAR || n.kind == BP_SETVAR) n.op = clamp_vtype(n.op);
     if (n.kind == BP_REROUTE && (n.op < BP_EXEC || n.op > BP_ENTITY)) n.op = BP_FLOAT;
     if ((n.kind == BP_KEYEVENT) && (n.op < 1 || n.op > 254)) n.op = 32;
@@ -1566,6 +1599,9 @@ bool read_links_into(Rdr& r, std::vector<BpNode>& nodes, std::vector<BpLink>& li
     return true;
 }
 
+const uint32_t kBpTailMark = 0x32504245u; /* "EBP2" */
+void bp_cache_drop(const std::string& path);
+
 bool save_doc(BpDoc& d) {
     if (d.path.empty()) return 0;
     flush_active(d);
@@ -1593,7 +1629,13 @@ bool save_doc(BpDoc& d) {
         w_f32(o, v.num);
         w_str(o, v.text);
     }
+    /* What came later goes last, where older builds do not look. */
+    w_u32(o, kBpTailMark);
+    w_u32(o, d.start_each ? 1u : 0u);
+    w_u32(o, (uint32_t)d.vars.size());
+    for (const BpVar& v : d.vars) w_u32(o, v.shown ? 1u : 0u);
     if (!write_file_safe(d.path, o.str())) return 0;
+    bp_cache_drop(d.path);
     d.dirty = false;
     return 1;
 }
@@ -1641,6 +1683,16 @@ bool load_var_tail(Rdr& r, BpDoc& d) {
     return r.ok;
 }
 
+void load_mark_tail(Rdr& r, BpDoc& d) {
+    if (!r.ok || r.p + 12 > r.end || r.u32() != kBpTailMark) return;
+    uint32_t flags = r.u32();
+    uint32_t n = r.u32();
+    d.start_each = (flags & 1u) != 0;
+    for (uint32_t i = 0; i < n && i < d.vars.size(); ++i) d.vars[i].shown = (r.u32() & 1u) != 0;
+}
+
+void sync_outside_nodes(std::vector<BpNode>& nodes, std::vector<BpLink>& links);
+
 void sync_var_nodes(BpDoc& d, std::vector<BpNode>& nodes, std::vector<BpLink>& links) {
     bool changed = false;
     for (BpNode& n : nodes) {
@@ -1679,12 +1731,15 @@ bool load_into(BpDoc& d, const std::string& path) {
     if (!read_links_into(r, next.nodes, next.links)) return false;
     if (!load_fn_tail(r, next)) next.fns.clear();
     else if (!load_var_tail(r, next)) next.vars.clear();
+    else load_mark_tail(r, next);
     sync_sig_nodes(next, next.nodes, next.links, -1);
     for (int i = 0; i < (int)next.fns.size(); ++i)
         sync_sig_nodes(next, next.fns[i].g.nodes, next.fns[i].g.links, i);
     sync_var_nodes(next, next.nodes, next.links);
     for (int i = 0; i < (int)next.fns.size(); ++i)
         sync_var_nodes(next, next.fns[i].g.nodes, next.fns[i].g.links);
+    sync_outside_nodes(next.nodes, next.links);
+    for (BpFn& f : next.fns) sync_outside_nodes(f.g.nodes, f.g.links);
     next.edit_fn = -1;
     next.event.pan_x = next.pan_x;
     next.event.pan_y = next.pan_y;
@@ -1747,7 +1802,9 @@ std::string node_title_s(const BpNode& n) {
         if (n.op == 3) return "Divide";
         return "Add";
     }
-    if (n.kind == BP_KEY) return "Key " + key_label_s(n.op);
+    if (n.kind == BP_KEY) return key_label_s(n.op) + " Is Held";
+    if (n.kind == BP_MOUSE) return n.op == 1 ? "Right Mouse Is Held" : n.op == 2 ? "Middle Mouse Is Held" : "Left Mouse Is Held";
+    if (n.kind == BP_AXIS) return "Axis: " + key_label_s(n.op > 0 ? n.op : 87) + " / " + key_label_s(n.a >= 1.f ? (int)n.a : 83);
     if (n.kind == BP_ENTRY) return n.name.empty() ? "Function" : n.name;
     if (n.kind == BP_RETURN) return "Return";
     if (n.kind == BP_CALL) return n.name.empty() ? "Call" : n.name;
@@ -1762,27 +1819,36 @@ std::string node_title_s(const BpNode& n) {
         return "If equal";
     }
     if (n.kind == BP_COMMENT) return n.text.empty() ? "Comment" : n.text;
-    if (n.kind == BP_KEYEVENT) return "Key " + key_label_s(n.op);
+    if (n.kind == BP_KEYEVENT) return "On Key: " + key_label_s(n.op);
     if (n.kind == BP_EVERY) {
         float s = n.a > 0.01f ? n.a : 1.f;
         std::string t = nxa_float(s);
         if (t.size() > 2 && t.compare(t.size() - 2, 2, ".0") == 0) t.resize(t.size() - 2);
-        return "Every " + t + " s";
+        return "Every " + t + (t == "1" ? " Second" : " Seconds");
     }
-    if (n.kind == BP_COLLIDE && !n.text.empty()) return "On Collision: " + n.text;
+    if (n.kind == BP_COLLIDE && !n.text.empty()) return "On Touch: " + n.text;
+    if (n.kind == BP_ONEVENT) return n.name.empty() ? "On Event" : "On Event: " + n.name;
+    if (n.kind == BP_SEND) return n.name.empty() ? "Send Event" : "Send: " + n.name;
+    if (n.kind == BP_SENDALL) return n.name.empty() ? "Send Event To Everyone" : "Send to all: " + n.name;
+    if (n.kind == BP_CALLON) {
+        size_t bar = n.name.find('|');
+        return bar == std::string::npos ? "Call On Object" : stem_of(n.name.substr(0, bar)) + ": " + n.name.substr(bar + 1);
+    }
+    if (n.kind == BP_USE) return n.name.empty() ? "My Node" : n.name;
+    if (n.kind == BP_HIT && !n.text.empty()) return "If Touching: " + n.text;
     if (n.kind == BP_COMPARE) {
         static const char* names[] = { "Equal", "Not Equal", "Greater", "Less", "At Least", "At Most" };
         int c = n.op < 0 || n.op > 5 ? 0 : n.op;
-        return std::string("Compare: ") + names[c];
+        return std::string("Is ") + names[c] + "?";
     }
-    if (n.kind == BP_LOGIC) return n.op == 1 ? "Or" : n.op == 2 ? "Xor" : "And";
+    if (n.kind == BP_LOGIC) return n.op == 1 ? "Or" : n.op == 2 ? "Only One" : "And";
     if (n.kind == BP_FUNC1) {
-        static const char* names[] = { "Abs", "Square Root", "Round", "Floor", "Ceil", "Sin", "Cos", "Tan", "Negate" };
+        static const char* names[] = { "Drop The Minus", "Square Root", "Round", "Round Down", "Round Up", "Sine", "Cosine", "Tangent", "Flip The Sign" };
         int c = n.op < 0 || n.op > 8 ? 0 : n.op;
         return names[c];
     }
     if (n.kind == BP_FUNC2) {
-        static const char* names[] = { "Min", "Max", "Power", "Modulo", "Atan2" };
+        static const char* names[] = { "Smallest Of", "Largest Of", "Power", "Remainder", "Angle Of" };
         int c = n.op < 0 || n.op > 4 ? 0 : n.op;
         return names[c];
     }
@@ -1828,12 +1894,13 @@ std::string set_text_line(const std::string& t, int i, const std::string& v) {
 /* Which text line holds the default of an input pin (-1: none). */
 int default_line_of(const BpNode& n, int pin) {
     if (!bp_line_defaults(n.kind)) return -1;
-    PinSet ps = pins_for(n.kind);
-    if (pin < 0 || pin >= ps.count) return -1;
-    if (ps.pins[pin].dir != 0 || ps.pins[pin].type == BP_EXEC || ps.pins[pin].type == BP_ENTITY) return -1;
+    PinInfo at = pin_info(n, pin);
+    if (!at.ok || at.dir != 0 || at.type == BP_EXEC || at.type == BP_ENTITY) return -1;
     int line = 0;
-    for (int i = 0; i < pin; ++i)
-        if (ps.pins[i].dir == 0 && ps.pins[i].type != BP_EXEC) ++line;
+    for (int i = 0; i < pin; ++i) {
+        PinInfo p = pin_info(n, i);
+        if (p.ok && p.dir == 0 && p.type != BP_EXEC) ++line;
+    }
     return line;
 }
 
@@ -1851,7 +1918,12 @@ int trace_hash_of(const std::string& path) {
     return (int)(h & 0x7fffffffu);
 }
 
-int state_key(int node) { return g_genGid * 1024 + node; }
+/* Nodes that came out of one of the project's own nodes point back at it here. */
+std::vector<int> g_genOwner;
+int gen_owner(int node) { return node >= 0 && node < (int)g_genOwner.size() ? g_genOwner[node] : -1; }
+
+const int kGraphStride = 65536;
+int state_key(int node) { return g_genGid * kGraphStride + node; }
 
 void indent_nxa(std::ostringstream& o, int n) {
     for (int i = 0; i < n; ++i) o << "    ";
@@ -1860,7 +1932,7 @@ void indent_nxa(std::ostringstream& o, int n) {
 std::string expr_out(const BpDoc& d, int node, int pin, int depth);
 
 std::string expr_in_raw(const BpDoc& d, int node, int pin, int depth) {
-    if (depth > 32 || node < 0 || node >= (int)d.nodes.size()) return "0";
+    if (depth > 48 || node < 0 || node >= (int)d.nodes.size()) return "0";
     for (const BpLink& L : d.links) {
         if (L.to_node == node && L.to_pin == pin)
             return expr_out(d, L.from_node, L.from_pin, depth + 1);
@@ -1868,6 +1940,12 @@ std::string expr_in_raw(const BpDoc& d, int node, int pin, int depth) {
     const BpNode& n = d.nodes[node];
     if (n.kind == BP_REROUTE) {
         int t = n.op < BP_EXEC || n.op > BP_ENTITY ? BP_FLOAT : n.op;
+        if (n.name == "=") { /* a pin of an own node with nothing wired in */
+            float v = 0.f;
+            if (t == BP_BOOL) return n.text == "1" || eq_i(n.text, "true") ? "true" : "false";
+            if (t == BP_STRING) return nxa_str(n.text);
+            if (t == BP_FLOAT) return nxa_float(parse_f(n.text.c_str(), &v) ? v : 0.f);
+        }
         if (t == BP_BOOL) return "false";
         if (t == BP_STRING) return "\"\"";
         if (t == BP_ENTITY) return "me";
@@ -1927,6 +2005,8 @@ std::string expr_in_raw(const BpDoc& d, int node, int pin, int depth) {
             || (n.kind == BP_COLOR && pin == 2) || (n.kind == BP_TWEEN && pin == 2))
             return nxa_float(n.b);
         if (n.kind == BP_VEL) return nxa_float(pin == 2 ? n.b : n.a);
+        /* a is their speed, not a place to go */
+        if (n.kind == BP_NUDGE || n.kind == BP_WALK) return n.kind == BP_WALK && pin == 1 ? "bp_yaw(me)" : "0.0";
         if (n.kind == BP_YAW) return nxa_float(n.a);
         if (n.kind == BP_VIEW) {
             if (pin == 2) return nxa_float(n.a);
@@ -2002,6 +2082,11 @@ std::string expr_new_kind(const BpDoc& d, int node, int pin, int depth) {
         if (pin == 2) return "(nav_arrived(" + in(0) + ") == 1)";
         return "nav_distance_left(" + in(0) + ")";
     case BP_SENSEEV: return "sense_target(me)";
+    case BP_ONEVENT:
+        if (pin == 2) return "((int)(bp_sget(" + std::to_string(state_key(node) + kGraphStride / 2) + ")) - 1)";
+        return "bp_sget(" + K + ")";
+    case BP_CALLON: return "bp_c" + std::to_string(node);
+    case BP_TOWARD: return "(bp_w" + std::to_string(node) + " != 0)";
     case BP_SENSES:
         if (pin == 1) return "(sense_can_see(" + in(0) + ") == 1)";
         if (pin == 2) return "bp_sstate(" + in(0) + ")";
@@ -2012,7 +2097,7 @@ std::string expr_new_kind(const BpDoc& d, int node, int pin, int depth) {
 }
 
 std::string expr_out_raw(const BpDoc& d, int node, int pin, int depth) {
-    if (depth > 32 || node < 0 || node >= (int)d.nodes.size()) return "0";
+    if (depth > 48 || node < 0 || node >= (int)d.nodes.size()) return "0";
     const BpNode& n = d.nodes[node];
     if (n.kind == BP_REROUTE || bp_line_defaults(n.kind)) return expr_new_kind(d, node, pin, depth);
     if (n.kind == BP_GETVAR) {
@@ -2025,6 +2110,11 @@ std::string expr_out_raw(const BpDoc& d, int node, int pin, int depth) {
             return "0.0";
         }
         std::string slot = std::to_string(vi);
+        if (d.vars[vi].shown && !path_is_extension_ebp(d.path)) {
+            std::string pub = ", bp_pub" + slot + "())";
+            if (ty == BP_BOOL) return "bp_read_b(" + slot + pub + " != 0";
+            return (ty == BP_STRING ? "bp_read_s(" : "bp_read_f(") + slot + pub;
+        }
         if (ty == BP_BOOL)
             return "bp_read_b(" + slot + ", " + (d.vars[vi].num != 0.f ? "1" : "0") + ") != 0";
         if (ty == BP_STRING)
@@ -2099,12 +2189,83 @@ std::string expr_out_raw(const BpDoc& d, int node, int pin, int depth) {
     return "0";
 }
 
-/* Output expression, wrapped so Play can show the value on the pin. */
+/* NexaC runs out of stack on an expression with about 15 brackets inside each
+   other, which a few number nodes in a row reach. A part that gets deep becomes
+   a named step: the text says "bp_h3#", and steps_out() writes the step on a
+   line of its own just before the line that uses it. */
+struct GenStep { const char* type; std::string expr; };
+std::vector<GenStep> g_genSteps;
+
+int bracket_depth(const std::string& s) {
+    int now = 0, most = 0;
+    bool quoted = false;
+    for (size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (quoted) {
+            if (c == '\\') ++i;
+            else if (c == '"') quoted = false;
+        } else if (c == '"') quoted = true;
+        else if (c == '(') most = std::max(most, ++now);
+        else if (c == ')') --now;
+    }
+    return most;
+}
+
+std::string shallow(std::string expr, int type) {
+    if (bracket_depth(expr) < 6) return expr;
+    g_genSteps.push_back({ type == BP_BOOL ? "bool" : type == BP_STRING ? "string" : type == BP_ENTITY ? "int" : "float", std::move(expr) });
+    return "bp_h" + std::to_string(g_genSteps.size() - 1) + "#";
+}
+
+/* Gives every step used in line its own name and its line above. */
+void steps_line(std::string line, const std::string& pad, int& made, std::string& out) {
+    for (size_t at; (at = line.find("bp_h")) != std::string::npos; ) {
+        size_t end = at + 4, from = at;
+        while (end < line.size() && isdigit((unsigned char)line[end])) ++end;
+        if (end == at + 4 || end >= line.size() || line[end] != '#') { /* some other name */
+            from = std::string::npos;
+            for (size_t k = at + 4; (k = line.find("bp_h", k)) != std::string::npos; k += 4) {
+                size_t e = k + 4;
+                while (e < line.size() && isdigit((unsigned char)line[e])) ++e;
+                if (e > k + 4 && e < line.size() && line[e] == '#') { from = k; end = e; break; }
+            }
+            if (from == std::string::npos) break;
+        }
+        const GenStep& step = g_genSteps[std::atoi(line.c_str() + from + 4)];
+        std::string name = "bp_step" + std::to_string(++made);
+        steps_line(pad + "let " + name + ": " + step.type + " = " + step.expr + ";", pad, made, out);
+        line = line.substr(0, from) + name + line.substr(end + 1);
+    }
+    out += line + "\n";
+}
+
+std::string steps_out(const std::string& text) {
+    if (g_genSteps.empty()) return text;
+    std::string out, line;
+    std::istringstream in(text);
+    int made = 0;
+    while (std::getline(in, line)) {
+        if (line.find('#') == std::string::npos) { out += line + "\n"; continue; }
+        steps_line(line, line.substr(0, line.find_first_not_of(' ')), made, out);
+    }
+    g_genSteps.clear();
+    return out;
+}
+
+std::string expr_out_wrapped(const BpDoc& d, int node, int pin, int depth);
+
 std::string expr_out(const BpDoc& d, int node, int pin, int depth) {
+    std::string e = expr_out_wrapped(d, node, pin, depth);
+    if (g_genHash == 0 || node < 0 || node >= (int)d.nodes.size()) return e;
+    return shallow(e, pin_info(d.nodes[node], pin).type);
+}
+
+/* Output expression, wrapped so Play can show the value on the pin. */
+std::string expr_out_wrapped(const BpDoc& d, int node, int pin, int depth) {
     std::string raw = expr_out_raw(d, node, pin, depth);
     if (g_genHash == 0 || node < 0 || node >= (int)d.nodes.size()) return raw;
     const BpNode& n = d.nodes[node];
-    if (n.kind == BP_REROUTE) return raw;
+    if (n.kind == BP_REROUTE || gen_owner(node) >= 0) return raw;
     PinInfo p = pin_info(n, pin);
     if (!p.ok || p.dir != 1) return raw;
     std::string args = std::to_string(g_genHash) + ", " + std::to_string(state_key(node)) + ", " + std::to_string(pin) + ", ";
@@ -2147,12 +2308,13 @@ void emit_from(Emit& e, int node, int out_pin, int ind);
 void emit_trace(std::ostringstream& o, int node, int ind) {
     if (g_genHash == 0) return;
     indent_nxa(o, ind);
-    o << "bp_tr(" << g_genHash << ", " << state_key(node) << ");\n";
+    int own = gen_owner(node);
+    o << "bp_tr(" << g_genHash << ", " << state_key(own >= 0 ? own : node) << ");\n";
 }
 
 void emit_node(Emit& e, int node, int ind, int in_pin = 0) {
     if (!e.d || node < 0 || node >= (int)e.d->nodes.size()) return;
-    if (stack_has(e.stack, node) || (int)e.stack.size() > 64) {
+    if (stack_has(e.stack, node) || (int)e.stack.size() > 256) {
         indent_nxa(*e.o, ind);
         *e.o << "// cycle skipped\n";
         return;
@@ -2195,6 +2357,30 @@ void emit_node(Emit& e, int node, int ind, int in_pin = 0) {
             o << "if (bp_sget(" << K << ") <= 0.0) { bp_sset(" << K << ", bp_now() + ("
               << expr_in_raw(*e.d, node, 1, 0) << ") * 1000.0 + 0.5); }\n";
         }
+    } else if (n.kind == BP_SEND || n.kind == BP_SENDALL) {
+        indent_nxa(o, ind);
+        if (n.kind == BP_SEND)
+            o << "send_event(" << expr_in_raw(*e.d, node, 1, 0) << ", " << nxa_str(n.name) << ", " << expr_in_raw(*e.d, node, 2, 0) << ");\n";
+        else
+            o << "send_event_to_all(" << nxa_str(n.name) << ", " << expr_in_raw(*e.d, node, 1, 0) << ");\n";
+        emit_from(e, node, n.kind == BP_SEND ? 3 : 2, ind);
+    } else if (n.kind == BP_CALLON) {
+        int argc = clamp_argc(n.op);
+        size_t bar = n.name.find('|');
+        indent_nxa(o, ind);
+        if (bar == std::string::npos) o << "// no function picked\n";
+        else {
+            o << "bp_c" << N << " = call_blueprint(" << expr_in_raw(*e.d, node, 1, 0) << ", " << nxa_str(n.name.substr(bar + 1));
+            for (int a = 0; a < 4; ++a) o << ", " << (a < argc ? expr_in_raw(*e.d, node, a + 2, 0) : std::string("0.0"));
+            o << ");\n";
+        }
+        emit_from(e, node, argc + 2, ind);
+    } else if (n.kind == BP_TOWARD) {
+        indent_nxa(o, ind);
+        o << "bp_w" << N << " = bp_toward(";
+        for (int a = 1; a <= 5; ++a) o << (a > 1 ? ", " : "") << expr_in_raw(*e.d, node, a, 0);
+        o << ");\n";
+        emit_from(e, node, 6, ind);
     } else if (n.kind == BP_ONCE) {
         indent_nxa(o, ind);
         if (in_pin == 1) {
@@ -2717,8 +2903,109 @@ void emit_locals(const BpDoc& d, std::ostringstream& o) {
         }
         if (d.nodes[i].kind == BP_WALK)
             o << "    let bp_g" << i << ": int = 0;\n";
-        if (d.nodes[i].kind == BP_CALL)
+        if (d.nodes[i].kind == BP_TOWARD)
+            o << "    let bp_w" << i << ": int = 0;\n";
+        if (d.nodes[i].kind == BP_CALL || d.nodes[i].kind == BP_CALLON)
             o << "    let bp_c" << i << ": float = 0.0;\n";
+    }
+}
+
+/* On Start for every object: the first time one of them runs anything. */
+void emit_start_each(const BpDoc& d, std::ostringstream& o) {
+    o << "fn bp_start() {\n";
+    o << "    let me: int = eng_self();\n";
+    emit_locals(d, o);
+    g_genGid = 0;
+    Emit e;
+    e.d = &d;
+    e.o = &o;
+    e.seen.assign(d.nodes.size(), 0);
+    int ev = find_kind(d, BP_INIT);
+    if (ev >= 0) {
+        emit_trace(o, ev, 1);
+        emit_from(e, ev, 0, 1);
+    }
+    o << "}\n\n";
+    o << "fn bp_begin() {\n";
+    o << "    if (bp_sget(-7) != 0.0) return;\n";
+    o << "    bp_sset(-7, 1.0);\n";
+    o << "    bp_start();\n";
+    o << "}\n\n";
+    o << "fn script_init() {\n";
+    o << "}\n";
+}
+
+/* What this blueprint does with events sent to its object. */
+void emit_event_door(const BpDoc& d, std::ostringstream& o) {
+    bool any = false;
+    for (const BpNode& n : d.nodes) if (n.kind == BP_ONEVENT && !n.name.empty()) any = true;
+    if (!any) return;
+    o << "\nfn script_event() {\n";
+    o << "    let me: int = eng_self();\n";
+    emit_locals(d, o);
+    o << "    if (me < 0) return;\n";
+    if (d.start_each) o << "    bp_begin();\n";
+    g_genGid = 0;
+    Emit e;
+    e.d = &d;
+    e.o = &o;
+    e.seen.assign(d.nodes.size(), 0);
+    for (int i = 0; i < (int)d.nodes.size(); ++i) {
+        const BpNode& n = d.nodes[i];
+        if (n.kind != BP_ONEVENT || n.name.empty()) continue;
+        o << "    if (event_is(" << nxa_str(n.name) << ")) {\n";
+        o << "        bp_sset(" << state_key(i) << ", event_value());\n";
+        o << "        bp_sseti(" << state_key(i) + kGraphStride / 2 << ", event_sender() + 1);\n";
+        emit_trace(o, i, 2);
+        emit_from(e, i, 0, 2);
+        o << "    }\n";
+    }
+    o << "}\n";
+}
+
+/* Lets other blueprints and scripts call the functions of this one by name. */
+void emit_call_door(const BpDoc& d, std::ostringstream& o) {
+    if (d.fns.empty()) return;
+    o << "\ninline_cpp! {\n";
+    o << "extern \"C\" int engine_talk_call_is(const char*);\n";
+    o << "extern \"C\" double engine_talk_call_value(int);\n";
+    o << "extern \"C\" void engine_talk_call_answer(double);\n";
+    o << "}\n";
+    o << "fn bp_asked(name: string): bool {\n";
+    o << "    let r: int = 0;\n";
+    o << "    inline_cpp! { r = engine_talk_call_is(name.c_str()); }\n";
+    o << "    return r != 0;\n";
+    o << "}\n";
+    o << "fn bp_given(i: int): float {\n";
+    o << "    let r: float = 0.0;\n";
+    o << "    inline_cpp! { r = engine_talk_call_value(i); }\n";
+    o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_answer(v: float) {\n";
+    o << "    inline_cpp! { engine_talk_call_answer(v); }\n";
+    o << "}\n";
+    o << "fn script_call() {\n";
+    if (d.start_each) o << "    bp_begin();\n";
+    for (int i = 0; i < (int)d.fns.size(); ++i) {
+        o << "    if (bp_asked(" << nxa_str(d.fns[i].name) << ")) {\n";
+        o << "        bp_answer(" << fn_ident(d, i) << "(";
+        for (int a = 0; a < d.fns[i].argc; ++a) o << (a ? ", " : "") << "bp_given(" << a << ")";
+        o << "));\n";
+        o << "        return;\n";
+        o << "    }\n";
+    }
+    o << "}\n";
+}
+
+/* Values the Inspector shows: what this object has, else what the value starts at. */
+void emit_shown_values(const BpDoc& d, std::ostringstream& o) {
+    for (int i = 0; i < (int)d.vars.size(); ++i) {
+        const BpVar& v = d.vars[i];
+        if (!v.shown) continue;
+        const char* ty = v.type == BP_BOOL ? "int" : v.type == BP_STRING ? "string" : "float";
+        const char* fn = v.type == BP_BOOL ? "pub_bool" : v.type == BP_STRING ? "pub_string" : "pub_float";
+        std::string start = v.type == BP_BOOL ? (v.num != 0.f ? "1" : "0") : v.type == BP_STRING ? nxa_str(v.text) : nxa_float(v.num);
+        o << "fn bp_pub" << i << "(): " << ty << " {\n    return " << fn << "(" << nxa_str(v.name) << ", " << start << ");\n}\n\n";
     }
 }
 
@@ -2729,6 +3016,7 @@ void emit_fn(const BpDoc& d, int event_kind, std::ostringstream& o, bool update,
     else o << "    let me: int = eng_self();\n";
     emit_locals(d, o);
     if (update && !as_ext) o << "    if (me < 0) return;\n";
+    if (update && !as_ext && d.start_each) o << "    bp_begin();\n";
     g_genGid = 0;
     Emit e;
     e.d = &d;
@@ -2744,7 +3032,7 @@ void emit_fn(const BpDoc& d, int event_kind, std::ostringstream& o, bool update,
        Otherwise a key wired only into If never prints. */
     if (update) {
         for (int i = 0; i < (int)d.nodes.size(); ++i) {
-            if (e.seen[i]) continue;
+            if (e.seen[i] || gen_owner(i) >= 0) continue;
             if (!runs_on_its_own(d.nodes[i].kind)) continue;
             if (exec_in_linked(d, i)) continue;
             emit_node(e, i, 1);
@@ -2753,6 +3041,8 @@ void emit_fn(const BpDoc& d, int event_kind, std::ostringstream& o, bool update,
     o << "}\n";
 }
 
+void expand_own_nodes(BpDoc& d);
+
 void emit_user(const BpDoc& full, int index, std::ostringstream& o) {
     if (index < 0 || index >= (int)full.fns.size()) return;
     const BpFn& fn = full.fns[index];
@@ -2760,6 +3050,7 @@ void emit_user(const BpDoc& full, int index, std::ostringstream& o) {
     walk.nodes = fn.g.nodes;
     walk.links = fn.g.links;
     walk.edit_fn = index;
+    expand_own_nodes(walk);
     g_genGid = index + 1;
     o << "fn " << fn_ident(full, index) << "(";
     for (int a = 0; a < fn.argc; ++a) {
@@ -2952,6 +3243,8 @@ void emit_flow_api(std::ostringstream& o) {
     o << "}\n\n";
 }
 
+#include "blueprint_nodes.inl"
+
 std::string generate_nxa(const BpDoc& src) {
     BpDoc d = src;
     flush_active(d);
@@ -2961,6 +3254,9 @@ std::string generate_nxa(const BpDoc& src) {
     sync_var_nodes(d, d.event.nodes, d.event.links);
     for (int i = 0; i < (int)d.fns.size(); ++i)
         sync_var_nodes(d, d.fns[i].g.nodes, d.fns[i].g.links);
+    sync_outside_nodes(d.event.nodes, d.event.links);
+    for (BpFn& f : d.fns) sync_outside_nodes(f.g.nodes, f.g.links);
+    g_genSteps.clear();
     std::ostringstream o;
     g_genHash = trace_hash_of(d.path);
     if (g_genHash == 0) g_genHash = 1;
@@ -3058,18 +3354,25 @@ std::string generate_nxa(const BpDoc& src) {
     o << "    inline_cpp! { r = engine_fps_move(slot, yaw, fwd, strafe, jump, speed, jump_speed); }\n";
     o << "    return r;\n";
     o << "}\n";
+    o << "inline_cpp! {\n";
+    o << "extern \"C\" void engine_move_by(int, double, double, double);\n";
+    o << "extern \"C\" int engine_move_toward(int, double, double, double, double);\n";
+    o << "}\n";
     o << "fn bp_nudge(slot: int, x: float, y: float, z: float, speed: float) {\n";
-    o << "    inline_cpp! {\n";
-    o << "        float dt = (float)engine_dt_seconds();\n";
-    o << "        if (dt < 0.001f) dt = 0.016f;\n";
-    o << "        float scale = speed > 0.f ? speed * dt : 1.f;\n";
-    o << "        engine_entity_set_x(slot, engine_entity_x(slot) + (int)(x * scale));\n";
-    o << "        engine_entity_set_y(slot, engine_entity_y(slot) + (int)(y * scale));\n";
-    o << "        engine_entity_set_z(slot, engine_entity_z(slot) + (int)(z * scale));\n";
-    o << "    }\n";
+    o << "    let k: float = 1.0;\n";
+    o << "    if (speed > 0.0) { k = speed * eng_dt_seconds(); }\n";
+    o << "    inline_cpp! { engine_move_by(slot, x * k, y * k, z * k); }\n";
+    o << "}\n";
+    o << "fn bp_toward(slot: int, x: float, y: float, z: float, speed: float): int {\n";
+    o << "    let step: float = speed * eng_dt_seconds();\n";
+    o << "    let r: int = 0;\n";
+    o << "    inline_cpp! { r = engine_move_toward(slot, x, y, z, step); }\n";
+    o << "    return r;\n";
     o << "}\n\n";
     emit_flow_api(o);
     if (!d.vars.empty()) emit_value_api(o);
+    bool as_ext = path_is_extension_ebp(d.path);
+    if (!as_ext) emit_shown_values(d, o);
     for (int i = 0; i < (int)d.fns.size(); ++i) {
         emit_user(d, i, o);
         o << "\n";
@@ -3077,10 +3380,16 @@ std::string generate_nxa(const BpDoc& src) {
     BpDoc ev = d;
     ev.nodes = d.event.nodes;
     ev.links = d.event.links;
-    bool as_ext = path_is_extension_ebp(d.path);
-    emit_fn(ev, BP_INIT, o, false, as_ext);
+    expand_own_nodes(ev);
+    if (as_ext) ev.start_each = false;
+    if (ev.start_each) emit_start_each(ev, o);
+    else emit_fn(ev, BP_INIT, o, false, as_ext);
     o << "\n";
     emit_fn(ev, BP_UPDATE, o, true, as_ext);
+    if (!as_ext) {
+        emit_event_door(ev, o);
+        emit_call_door(ev, o);
+    }
     if (as_ext) {
         o << "\n";
         o << "fn ext_editor() {\n";
@@ -3090,7 +3399,8 @@ std::string generate_nxa(const BpDoc& src) {
     }
     g_genHash = 0;
     g_genGid = 0;
-    return o.str();
+    g_genOwner.clear();
+    return steps_out(o.str());
 }
 
 int translate_doc(const BpDoc& d, bool force = false) {
@@ -3375,7 +3685,7 @@ extern "C" int engine_bp_node_op(int i) {
 extern "C" void engine_bp_node_set_op(int i, int op) {
     BpNode* n = node_at(i);
     if (!n) return;
-    if (n->kind == BP_ENTRY || n->kind == BP_CALL || n->kind == BP_GETVAR || n->kind == BP_SETVAR) return;
+    if (n->kind == BP_ENTRY || n->kind == BP_CALL || n->kind == BP_CALLON || n->kind == BP_GETVAR || n->kind == BP_SETVAR) return;
     if (n->kind == BP_MATH) {
         if (op < 0) op = 0;
         if (op > 3) op = 3;
@@ -3485,6 +3795,8 @@ extern "C" int engine_bp_add_node(int kind, int x, int y) {
     if (kind < BP_INIT || kind > BP_LAST) return -1;
     if (kind == BP_ENTRY) return -1;
     if (kind == BP_RETURN && g_bp.edit_fn < 0) return -1;
+    if (kind == BP_NODEIN || kind == BP_NODEOUT) return -1;
+    if (path_is_own_node(g_bp.path) && !kind_fits_own_node(kind)) return -1;
     if ((kind == BP_INIT || kind == BP_UPDATE) && g_bp.edit_fn >= 0) return -1;
     if ((kind == BP_INIT || kind == BP_UPDATE) && find_kind(g_bp, kind) >= 0) return -1;
     if (g_bp.nodes.size() >= 512) return -1;
@@ -3533,6 +3845,12 @@ extern "C" int engine_bp_add_node(int kind, int x, int y) {
     if (kind == BP_ANIMVALUE) n.text = "0\nspeed\n0";
     if (kind == BP_ANIMTRIGGER) n.text = "0\njump";
     if (kind == BP_MOTION) n.text = "0\n0";
+    if (kind == BP_ONEVENT || kind == BP_SEND || kind == BP_SENDALL) n.name = "my event";
+    if (kind == BP_SEND) n.text = "0\n0";
+    if (kind == BP_SENDALL) n.text = "0";
+    if (kind == BP_CALLON) n.text = "0\n0\n0\n0\n0";
+    if (kind == BP_TOWARD) n.text = "0\n0\n0\n0\n200";
+    if (kind == BP_AXIS) { n.op = 68; n.a = 65.f; }
     g_bp.nodes.push_back(n);
     touch();
     return (int)g_bp.nodes.size() - 1;
@@ -3541,7 +3859,7 @@ extern "C" int engine_bp_add_node(int kind, int x, int y) {
 extern "C" void engine_bp_remove_node(int i) {
     BpNode* n = node_at(i);
     if (!n) return;
-    if (n->kind == BP_INIT || n->kind == BP_UPDATE || n->kind == BP_ENTRY) return;
+    if (kind_stays(n->kind)) return;
     erase_node_at(g_bp.nodes, g_bp.links, i);
     touch();
 }
@@ -3607,6 +3925,17 @@ extern "C" const char* engine_bp_pin_name(int kind, int pin) {
     return p && p->name ? p->name : "";
 }
 extern "C" const char* engine_bp_kind_name(int kind) { return kind_name_of(kind); }
+extern "C" const char* engine_bp_kind_help(int kind) {
+    const BpKindInfo* k = kind_info(kind);
+    return k ? k->help : "";
+}
+/* The colour of the node's group, as 0xRRGGBB. */
+extern "C" int engine_bp_kind_color(int kind) {
+    const BpKindInfo* k = kind_info(kind);
+    if (!k) return 0x828EB0;
+    const BpCatInfo& c = kBpCats[k->cat];
+    return (c.r << 16) | (c.g << 8) | c.b;
+}
 
 extern "C" int engine_bp_node_pin_count(int node) {
     BpNode* n = node_at(node);
@@ -3634,7 +3963,12 @@ extern "C" const char* engine_bp_node_pin_name(int node, int pin) {
         g_bpRet = arg_name_of(g_bp, *n, pin - 1);
         return g_bpRet.c_str();
     }
-    return p.name ? p.name : "";
+    if (n->kind == BP_CALLON && pin >= 2 && pin <= argc + 1) {
+        g_bpRet = arg_name_of(g_bp, *n, pin - 2);
+        return g_bpRet.c_str();
+    }
+    g_bpRet = bp_own_pins(n->kind) ? p.name : std::string(pin_word(n->kind, p.name.c_str()));
+    return g_bpRet.c_str();
 }
 
 extern "C" int engine_bp_fn_count() { return g_bp.open ? (int)g_bp.fns.size() : 0; }
@@ -3958,7 +4292,7 @@ static const BpTraceHit* trace_of_open(int node) {
     if (!g_bp.open || node < 0) return nullptr;
     int h = trace_hash_of(g_bp.path);
     if (h == 0) h = 1;
-    int k = (g_bp.edit_fn + 1) * 1024 + node;
+    int k = (g_bp.edit_fn + 1) * kGraphStride + node;
     auto it = g_bpTrace.find(trace_key(h, k));
     return it == g_bpTrace.end() ? nullptr : &it->second;
 }
@@ -4139,6 +4473,7 @@ extern "C" void engine_bp_var_set_name(int i, const char* s) {
     flush_active(g_bp);
     std::string old = g_bp.vars[i].name;
     g_bp.vars[i].name = want;
+    if (g_bp.vars[i].shown) shown_value_renamed(old, want);
     rename_var_nodes(g_bp.event.nodes, old, want);
     for (BpFn& f : g_bp.fns) rename_var_nodes(f.g.nodes, old, want);
     reload_active(g_bp);
@@ -4182,6 +4517,25 @@ extern "C" void engine_bp_var_set_bool(int i, int v) {
     float n = v ? 1.f : 0.f;
     if (g_bp.vars[i].num == n) return;
     g_bp.vars[i].num = n;
+    touch();
+}
+
+extern "C" int engine_bp_var_shown(int i) {
+    return g_bp.open && i >= 0 && i < (int)g_bp.vars.size() && g_bp.vars[i].shown ? 1 : 0;
+}
+
+extern "C" void engine_bp_var_set_shown(int i, int on) {
+    if (!g_bp.open || i < 0 || i >= (int)g_bp.vars.size() || g_bp.vars[i].shown == (on != 0)) return;
+    g_bp.vars[i].shown = on != 0;
+    touch();
+}
+
+/* On Start: 1 for every object, 0 once before the game (older blueprints). */
+extern "C" int engine_bp_start_each() { return g_bp.open && g_bp.start_each ? 1 : 0; }
+
+extern "C" void engine_bp_set_start_each(int on) {
+    if (!g_bp.open || g_bp.start_each == (on != 0)) return;
+    g_bp.start_each = on != 0;
     touch();
 }
 

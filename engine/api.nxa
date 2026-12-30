@@ -1144,6 +1144,54 @@ extern "C" int         engine_bp_issue_count(int);
 extern "C" int         engine_bp_pin_has_default(int, int);
 extern "C" const char* engine_bp_node_default(int, int);
 extern "C" int         engine_bp_node_set_default(int, int, const char*);
+extern "C" const char* engine_bp_kind_help(int);
+extern "C" int         engine_bp_kind_color(int);
+extern "C" int         engine_bp_var_shown(int);
+extern "C" void        engine_bp_var_set_shown(int, int);
+extern "C" int         engine_bp_start_each();
+extern "C" void        engine_bp_set_start_each(int);
+extern "C" int         engine_bp_menu_build(const char*, int, int, int);
+extern "C" int         engine_bp_menu_type(int);
+extern "C" int         engine_bp_menu_cat(int);
+extern "C" int         engine_bp_menu_count(int);
+extern "C" const char* engine_bp_menu_label(int);
+extern "C" const char* engine_bp_menu_help(int);
+extern "C" const char* engine_bp_cat_name(int);
+extern "C" int         engine_bp_cat_color(int);
+extern "C" int         engine_bp_menu_pick(int, int, int);
+extern "C" int         engine_bp_collapse(const char*);
+extern "C" int         engine_bp_is_own_node();
+extern "C" const char* engine_bp_own_file(const char*);
+extern "C" int         engine_bp_own_uses(const char*);
+extern "C" const char* engine_bp_own_rename(const char*, const char*);
+extern "C" int         engine_bp_own_delete(const char*);
+extern "C" int         engine_bp_own_pin_add(int, int);
+extern "C" void        engine_bp_own_pin_remove(int, int);
+extern "C" void        engine_bp_own_pin_set(int, int, int, const char*);
+extern "C" const char* engine_bp_own_pin_def(int, int);
+extern "C" int         engine_bp_events_find();
+extern "C" const char* engine_bp_event_at(int);
+extern "C" int         engine_bp_remote_count(int);
+extern "C" const char* engine_bp_remote_name(int, int);
+extern "C" void        engine_bp_callon_set(int, const char*, const char*);
+extern "C" void        engine_bp_calls_renamed(const char*, const char*);
+extern "C" int         engine_bp_tidy();
+extern "C" int         engine_bp_example_count();
+extern "C" const char* engine_bp_example_name(int);
+extern "C" const char* engine_bp_example_help(int);
+extern "C" int         engine_bp_create_example(const char*, int);
+extern "C" int         engine_talk_send(int, const char*, double);
+extern "C" int         engine_talk_send_all(const char*, double);
+extern "C" int         engine_talk_event_is(const char*);
+extern "C" const char* engine_talk_event_name();
+extern "C" double      engine_talk_event_value();
+extern "C" int         engine_talk_event_from();
+extern "C" double      engine_talk_call(int, const char*, double, double, double, double);
+extern "C" int         engine_talk_call_is(const char*);
+extern "C" double      engine_talk_call_value(int);
+extern "C" void        engine_talk_call_answer(double);
+extern "C" void        engine_move_by(int, double, double, double);
+extern "C" int         engine_move_toward(int, double, double, double, double);
 extern "C" int         engine_project_prefab_count();
 extern "C" const char* engine_project_prefab_name(int);
 extern "C" const char* engine_project_prefab_path(int);
@@ -3985,6 +4033,127 @@ fn bp_node_set_default(i: int, pin: int, v: string): int {
     return r;
 }
 fn bp_node_set_ab(i: int, a: float, b: float) { inline_cpp! { engine_bp_node_set_ab(i, a, b); } }
+fn bp_kind_help(kind: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_kind_help(kind); }
+    return s;
+}
+fn bp_kind_color(kind: int): int { let r: int = 0; inline_cpp! { r = engine_bp_kind_color(kind); } return r; }
+fn bp_var_shown(i: int): int { let r: int = 0; inline_cpp! { r = engine_bp_var_shown(i); } return r; }
+fn bp_var_set_shown(i: int, on: int) { inline_cpp! { engine_bp_var_set_shown(i, on); } }
+fn bp_start_each(): int { let r: int = 0; inline_cpp! { r = engine_bp_start_each(); } return r; }
+fn bp_set_start_each(on: int) { inline_cpp! { engine_bp_set_start_each(on); } }
+fn bp_menu_build(query: string, cat: int, wire_node: int, wire_pin: int): int { let r: int = 0; inline_cpp! { r = engine_bp_menu_build(query.c_str(), cat, wire_node, wire_pin); } return r; }
+fn bp_menu_type(i: int): int { let r: int = 0; inline_cpp! { r = engine_bp_menu_type(i); } return r; }
+fn bp_menu_cat_at(i: int): int { let r: int = 0; inline_cpp! { r = engine_bp_menu_cat(i); } return r; }
+fn bp_menu_count(i: int): int { let r: int = 0; inline_cpp! { r = engine_bp_menu_count(i); } return r; }
+fn bp_menu_label(i: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_menu_label(i); }
+    return s;
+}
+fn bp_menu_help(i: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_menu_help(i); }
+    return s;
+}
+fn bp_cat_name(c: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_cat_name(c); }
+    return s;
+}
+fn bp_cat_color(c: int): int { let r: int = 0; inline_cpp! { r = engine_bp_cat_color(c); } return r; }
+fn bp_menu_pick(i: int, x: int, y: int): int { let r: int = 0; inline_cpp! { r = engine_bp_menu_pick(i, x, y); } return r; }
+fn bp_collapse(name: string): int { let r: int = 0; inline_cpp! { r = engine_bp_collapse(name.c_str()); } return r; }
+fn bp_is_own_node(): int { let r: int = 0; inline_cpp! { r = engine_bp_is_own_node(); } return r; }
+fn bp_own_file(name: string): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_own_file(name.c_str()); }
+    return s;
+}
+fn bp_own_uses(name: string): int { let r: int = 0; inline_cpp! { r = engine_bp_own_uses(name.c_str()); } return r; }
+fn bp_own_rename(from: string, to: string): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_own_rename(from.c_str(), to.c_str()); }
+    return s;
+}
+fn bp_own_delete(name: string): int { let r: int = 0; inline_cpp! { r = engine_bp_own_delete(name.c_str()); } return r; }
+fn bp_own_pin_add(node: int, type: int): int { let r: int = 0; inline_cpp! { r = engine_bp_own_pin_add(node, type); } return r; }
+fn bp_own_pin_remove(node: int, pin: int) { inline_cpp! { engine_bp_own_pin_remove(node, pin); } }
+fn bp_own_pin_set(node: int, pin: int, what: int, text: string) { inline_cpp! { engine_bp_own_pin_set(node, pin, what, text.c_str()); } }
+fn bp_own_pin_def(node: int, pin: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_own_pin_def(node, pin); }
+    return s;
+}
+fn bp_events_find(): int { let r: int = 0; inline_cpp! { r = engine_bp_events_find(); } return r; }
+fn bp_event_at(i: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_event_at(i); }
+    return s;
+}
+fn bp_remote_count(i: int): int { let r: int = 0; inline_cpp! { r = engine_bp_remote_count(i); } return r; }
+fn bp_remote_name(i: int, f: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_remote_name(i, f); }
+    return s;
+}
+fn bp_callon_set(node: int, blueprint: string, fn_name: string) { inline_cpp! { engine_bp_callon_set(node, blueprint.c_str(), fn_name.c_str()); } }
+fn bp_calls_renamed(from: string, to: string) { inline_cpp! { engine_bp_calls_renamed(from.c_str(), to.c_str()); } }
+fn bp_tidy(): int { let r: int = 0; inline_cpp! { r = engine_bp_tidy(); } return r; }
+fn bp_example_count(): int { let r: int = 0; inline_cpp! { r = engine_bp_example_count(); } return r; }
+fn bp_example_name(i: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_example_name(i); }
+    return s;
+}
+fn bp_example_help(i: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_bp_example_help(i); }
+    return s;
+}
+fn bp_create_example(name: string, which: int): int { let r: int = 0; inline_cpp! { r = engine_bp_create_example(name.c_str(), which); } return r; }
+
+/* Events: one object tells another that something happened. A script hears them
+   in `export fn script_event()`, a blueprint in its On Event node. */
+fn send_event(object: int, name: string, value: float): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_talk_send(object, name.c_str(), value); }
+    return r;
+}
+/* Every object that has a script or a blueprint hears this one. */
+fn send_event_to_all(name: string, value: float): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_talk_send_all(name.c_str(), value); }
+    return r;
+}
+/* These four are for inside script_event(). */
+fn event_is(name: string): bool {
+    let r: int = 0;
+    inline_cpp! { r = engine_talk_event_is(name.c_str()); }
+    return r == 1;
+}
+fn event_name(): string {
+    let s: string = "";
+    inline_cpp! { s = engine_talk_event_name(); }
+    return s;
+}
+fn event_value(): float {
+    let r: float = 0.0;
+    inline_cpp! { r = engine_talk_event_value(); }
+    return r;
+}
+fn event_sender(): int {
+    let r: int = -1;
+    inline_cpp! { r = engine_talk_event_from(); }
+    return r;
+}
+/* Runs a function of the blueprint on `object` and gives back its answer. */
+fn call_blueprint(object: int, name: string, a: float, b: float, c: float, d: float): float {
+    let r: float = 0.0;
+    inline_cpp! { r = engine_talk_call(object, name.c_str(), a, b, c, d); }
+    return r;
+}
 
 fn proj_prefab_count(): int { let r: int = 0; inline_cpp! { r = engine_project_prefab_count(); } return r; }
 fn proj_rescan_prefabs() { inline_cpp! { engine_project_rescan_prefabs(); } }

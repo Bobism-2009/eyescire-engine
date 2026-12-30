@@ -57,7 +57,8 @@ jumps, a camera that follows the mouse, and an area to try it in.
 
 - [The editor](docs/editor.md)
 - [Projects and scenes](docs/projects.md)
-- [Scripting and blueprints](docs/scripting.md)
+- [Blueprints: making games without code](docs/blueprints.md)
+- [Scripting](docs/scripting.md)
 - [3D graphics and worlds](docs/3d.md)
 - [Animation](docs/animation.md)
 - [Game UI](docs/game-ui.md)

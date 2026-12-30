@@ -46,29 +46,42 @@ fn script_update() {
 
 - Variables a script marks as public appear in the Inspector of the entity
   using it.
-- **Blueprints** are node graphs saved in their own format and translated
-  into Nexa when the game runs or is built.
-  - **Nodes:** events (Key pressed/released/held, Every N seconds,
-    Collision start/end), flow (For Loop, Delay, Do Once, Flip Flop), math
-    and logic (Random, Compare, And/Or/Xor, Not, Abs/Sqrt/Round/Sin/...,
-    Min/Max/Power/Modulo/Atan2, Clamp, Lerp), text (Join, Number To Text),
-    objects (Find by name, Distance, position/rotation/size, Self),
-    navigation (Move To, Follow, Patrol, Wander, Stop Moving, On Arrived,
-    Nav Status), plus comment boxes and reroute points.
-  - **Editing:** Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y), Ctrl+C / X / V, Ctrl+D,
-    Ctrl+A, Delete. Drag on empty space to box-select; Ctrl-click adds or
-    removes a node. C wraps the selection in a comment, which carries its
-    nodes when dragged by its title. Double-click a wire to add a reroute.
-    Ctrl+F finds a node by name; the minimap jumps the view.
-  - **Problems:** nodes that never run, unused results, missing functions or
-    values and loops get a badge; the chip next to the title jumps to the
-    first one.
-  - **Debugging:** during Play, nodes and wires that run light up and value
-    pins show their current numbers.
-  - **MCP:** `eyescire_bp_list`, `bp_node_types`, `bp_create`, `bp_delete`,
-    `bp_get` / `bp_set` (whole graph as JSON), `bp_add_node`, `bp_set_node`,
-    `bp_remove_node`, `bp_connect`, `bp_disconnect`, `bp_set_variable`,
-    `bp_remove_variable`, `bp_set_function`, `bp_remove_function`,
-    `bp_validate`, `bp_build` (translate and compile without Play) and
-    `bp_attach`. Edits to the blueprint open in the editor show at once and
-    can be undone there.
+
+## Blueprints
+
+Blueprints are scripts made of nodes and wires, with no code to write. They are
+translated into Nexa when the game runs or is built.
+**[The blueprint guide](blueprints.md)** explains them from the start.
+
+### Talking to blueprints
+
+A script can send events to blueprints and other scripts, hear them, and call a
+blueprint's functions. The object is a slot, as `ent_find_by_name` returns it.
+
+| Function | Does |
+| --- | --- |
+| `send_event(object, "open", 1.0)` | Sends an event, with a number, to one object. Gives 1 if the object has a script or blueprint |
+| `send_event_to_all("alarm", 0.0)` | Sends it to every object |
+| `call_blueprint(object, "Take Damage", 10.0, 0.0, 0.0, 0.0)` | Runs a function of the object's blueprint and gives back its answer |
+
+To hear events, add `script_event` to the script:
+
+```nexa
+fn script_event() {
+    if (event_is("open")) {
+        eng_log("opened by " + ent_name(event_sender()));
+    }
+}
+```
+
+Inside it, `event_name()`, `event_value()` and `event_sender()` tell you more.
+
+### For AI agents (MCP)
+
+`eyescire_bp_list`, `bp_node_types`, `bp_create` (also from an example),
+`bp_delete`, `bp_get` / `bp_set` (whole graph as JSON), `bp_add_node`,
+`bp_set_node`, `bp_remove_node`, `bp_connect`, `bp_disconnect`,
+`bp_set_variable`, `bp_remove_variable`, `bp_set_function`,
+`bp_remove_function`, `bp_tidy`, `bp_collapse`, `bp_validate`, `bp_build`
+(translate and compile without Play) and `bp_attach`. Edits to the blueprint
+open in the editor show at once and can be undone there.

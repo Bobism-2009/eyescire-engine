@@ -1517,10 +1517,7 @@ fn create_new_folder() {
 
 fn create_new_blueprint() {
     if (proj_loaded() == 0) return;
-    let base: string = bp_pick_name("blueprint");
-    let name: string = base;
-    if (browse_scripts.len() > 0) name = browse_scripts + "/" + base;
-    if (bp_create_named(name) == 0) dock_tab = "console";
+    bp_new_begin(eng_mouse_x(), eng_mouse_y(), "");
 }
 
 fn cycle_scene(dir: int) {
@@ -3215,6 +3212,7 @@ fn rename_script_rel(old_nxa: string, new_base: string): int {
         te_load(new_abs);
         viewport_show("script");
     }
+    bp_calls_renamed(old_ebp_rel, new_ebp_rel);
     eng_log("[script] renamed " + old_nxa + " -> " + new_nxa);
     return 1;
 }
@@ -3618,10 +3616,7 @@ fn assets_grid_scripts(b: Rect) {
         if (edit_target == "new_script_name") typed = edit_buf;
         if (edit_target == "new_script_name") edit_target = "";
         new_script_name = "";
-        if (typed.len() == 0) typed = bp_pick_name("blueprint");
-        if (bp_open_existing(typed) == 0) {
-            if (bp_create_named(typed) == 0) dock_tab = "console";
-        }
+        if (typed.len() == 0 || bp_open_existing(typed) == 0) bp_new_begin(sx + 210, sy - 200, typed);
     }
     if (ui_pill(rect(sx + 102, sy, bw, bh), "Build All", 1) == 1) compile_begin("idle");
     sy = sy + 26;
@@ -4741,7 +4736,7 @@ fn inspector_draw_public(s: int, x: int, yy: int, w: int): int {
     let n: int = eng_pub_scan(s);
     if (n <= 0) return yy;
     if (n > 16) n = 16;
-    yy = chrome_section(x, yy, w, "PUBLIC");
+    yy = chrome_section(x, yy, w, "VALUES");
     let i: int = 0;
     while (i < n) {
         let nm: string = eng_pub_decl_name(i);
@@ -5056,7 +5051,7 @@ fn btn_cut_line(line: string): string {
 }
 
 fn btn_skip_name(name: string): int {
-    if (name == "script_init" || name == "script_update" || name == "script_draw") return 1;
+    if (name == "script_init" || name == "script_update" || name == "script_draw" || name == "script_event" || name == "script_call") return 1;
     /* Blueprint helpers are always emitted as bp_*; only bpfn_* is a user On click target. */
     if (name.len() >= 5 && name.substring(0, 5) == "bpfn_") return 0;
     if (name.len() >= 3 && name.substring(0, 3) == "bp_") return 1;
@@ -24912,6 +24907,7 @@ fn edit_frame() {
     if (menu_open.len() > 0)         menu_capturing = 1;
     if (context_menu_active == 1)    menu_capturing = 1;
     if (scene_picker_open == 1)      menu_capturing = 1;
+    if (bp_new_open == 1)            menu_capturing = 1;
     if (drag_is_active())            menu_capturing = 1;
     if (hier_drag_active == 1)       menu_capturing = 1;
     if (settings_open == 1)          menu_capturing = 1;
@@ -24999,6 +24995,7 @@ fn edit_frame() {
         menu_draw_dropdown_overlay();
         scene_picker_draw();
         scene_picker_dismiss_outside();
+        bp_new_draw();
         drag_preview_draw();
         hier_drag_preview_draw();
         dd_draw();

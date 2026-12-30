@@ -36,6 +36,13 @@ host/                       native engine (C++17)
   physics_jolt.inl          Jolt Physics for 3D scenes
   blueprint.inl             blueprint graph -> Nexa code generator
   blueprint_tools.inl       blueprint undo, clipboard, problem checks, MCP calls
+  blueprint_catalog.inl     name, group and explanation of every blueprint node
+  blueprint_menu.inl        what the Add Node menu lists and its search
+  blueprint_nodes.inl, blueprint_own.inl
+                            the project's own nodes: made, edited, built in
+  blueprint_talk.inl        events and calls between blueprints and scripts
+  blueprint_tidy.inl        lines a graph up
+  blueprint_examples.inl    the ready-made example blueprints
   content_crypt.inl         export encryption (see docs/exporting.md)
   raycast.inl               raycasts for scripts
   fbx_model.inl             loads .fbx models (with ufbx)

@@ -36,6 +36,25 @@ let bp_menu_bx: int = 0;
 let bp_menu_by: int = 0;
 let bp_menu_bw: int = 0;
 let bp_menu_bh: int = 0;
+let bp_menu_at: int = 0;         /* the row the keys are on */
+let bp_menu_see: int = 0;        /* scroll to that row */
+let bp_menu_mx: int = 0;
+let bp_menu_my: int = 0;
+let bp_menu_wire: int = -1;      /* the node a dropped wire came from */
+let bp_menu_wire_pin: int = -1;
+/* The side panel scrolls; bp_prop_id is what it showed last. */
+let bp_prop_scroll: int = 0;
+let bp_prop_tall: int = 0;
+let bp_prop_id: string = "";
+/* Nodes of the project's own. */
+let bp_back_path: string = "";
+let bp_own_typed: string = "";
+let bp_own_for: string = "";
+let bp_new_node_name: string = "";
+let bp_del_ask: int = 0;
+let bp_uses_of: string = "";
+let bp_uses_n: int = 0;
+let bp_uses_t: float = 0.0;
 let bp_tab_scroll: int = 0;
 let bp_var_edit: int = -1;
 /* When set, the graph draws inside a host rect (Extension Develop) instead of the viewport. */
@@ -87,6 +106,10 @@ fn bp_ui_reset() {
     bp_menu_query = "";
     bp_menu_scroll = 0;
     bp_menu_cat = -1;
+    bp_menu_wire = -1;
+    bp_prop_scroll = 0;
+    bp_del_ask = 0;
+    bp_new_node_name = "";
     bp_tab_scroll = 0;
     bp_var_edit = -1;
     bp_find_open = 0;
@@ -241,6 +264,70 @@ fn bp_open_path(path: string) {
     eng_log("[blueprint] open " + path_basename(path));
 }
 
+/* Opens one of the project's own nodes; Back returns to where it was opened. */
+fn bp_open_own(name: string) {
+    let bfile: string = bp_own_file(name);
+    if (bfile.len() == 0) {
+        eng_log("[blueprint] the node " + name + " is gone");
+        return;
+    }
+    let from: string = bp_path();
+    if (bp_is_own_node() == 0) bp_back_path = from;
+    bp_open_path(bfile);
+}
+
+fn bp_go_back() {
+    let to: string = bp_back_path;
+    bp_back_path = "";
+    if (to.len() > 0 && eng_fs_exists(to) == 1) bp_open_path(to);
+    else {
+        if (bp_dirty() == 1) bp_save();
+        bp_close();
+        bp_ui_reset();
+        viewport_mode = "scene";
+    }
+}
+
+/* Moves (and if needed shrinks) the view until the whole graph is in it. */
+fn bp_view_all() {
+    let n: int = bp_node_count();
+    if (n == 0) return;
+    let c: Rect = bp_canvas();
+    let vw: int = c.w - BP_PROP;
+    if (vw < 100) vw = c.w;
+    bp_zoom = 100;
+    let x0: int = 0;
+    let y0: int = 0;
+    let x1: int = 0;
+    let y1: int = 0;
+    let i: int = 0;
+    while (i < n) {
+        let x: int = bp_node_x(i);
+        let y: int = bp_node_y(i);
+        let r: int = x + bp_node_w(i);
+        let b: int = y + bp_node_h(i);
+        if (i == 0 || x < x0) x0 = x;
+        if (i == 0 || y < y0) y0 = y;
+        if (i == 0 || r > x1) x1 = r;
+        if (i == 0 || b > y1) y1 = b;
+        i = i + 1;
+    }
+    let w: int = x1 - x0 + 80;
+    let h: int = y1 - y0 + 90;
+    let z: int = vw * 100 / w;
+    if (c.h * 100 / h < z) z = c.h * 100 / h;
+    z = z / 10 * 10;
+    if (z > 100) z = 100;
+    if (z < 50) z = 50;
+    bp_zoom = z;
+    bp_set_pan(40 - x0 * z / 100, 40 - y0 * z / 100);
+}
+
+fn bp_tidy_now() {
+    bp_clear_edit();
+    if (bp_tidy() == 2) bp_view_all();
+}
+
 fn bp_file_taken(base: string): int {
     let ebp: string = base + ".ebp";
     let nxa: string = base + ".nxa";
@@ -361,55 +448,6 @@ fn bp_over_props(mx: int, my: int): int {
     return 0;
 }
 
-fn bp_palette_count(): int { return 78; }
-
-fn bp_palette_kind(i: int): int {
-    if (i >= 64) return 73 + (i - 64);
-    if (i >= 37) {
-        let j: int = i - 37;
-        if (j < 25) return 48 + j;
-        if (j == 25) return 46;
-        return 47;
-    }
-    if (i == 0) return 18;
-    if (i == 1) return 3;
-    if (i == 2) return 4;
-    if (i == 3) return 5;
-    if (i == 4) return 6;
-    if (i == 5) return 7;
-    if (i == 6) return 8;
-    if (i == 7) return 9;
-    if (i == 8) return 10;
-    if (i == 9) return 11;
-    if (i == 10) return 19;
-    if (i == 11) return 20;
-    if (i == 12) return 21;
-    if (i == 13) return 22;
-    if (i == 14) return 23;
-    if (i == 15) return 24;
-    if (i == 16) return 25;
-    if (i == 17) return 26;
-    if (i == 18) return 27;
-    if (i == 19) return 28;
-    if (i == 20) return 29;
-    if (i == 21) return 30;
-    if (i == 22) return 31;
-    if (i == 23) return 32;
-    if (i == 24) return 33;
-    if (i == 25) return 34;
-    if (i == 26) return 35;
-    if (i == 27) return 36;
-    if (i == 28) return 37;
-    if (i == 29) return 38;
-    if (i == 30) return 39;
-    if (i == 31) return 40;
-    if (i == 32) return 41;
-    if (i == 33) return 42;
-    if (i == 34) return 43;
-    if (i == 35) return 44;
-    return 45;
-}
-
 fn bp_font_px(): int {
     let px: int = 14 * bp_zoom / 100;
     if (px < 8) px = 8;
@@ -417,19 +455,31 @@ fn bp_font_px(): int {
     return px;
 }
 
+/* Asked for every pin and wire of every frame, so each zoom is measured once. */
+let bp_hdr_zoom: int = 0;
+let bp_hdr_is: int = 0;
+let bp_row_zoom: int = 0;
+let bp_row_is: int = 0;
+
 fn bp_hdr(): int {
+    if (bp_hdr_zoom == bp_zoom) return bp_hdr_is;
     th_font(bp_font_px());
     let h: int = BP_HDR * bp_zoom / 100;
     let need: int = eng_text_height() + 6;
     if (h < need) h = need;
+    bp_hdr_zoom = bp_zoom;
+    bp_hdr_is = h;
     return h;
 }
 
 fn bp_row(): int {
+    if (bp_row_zoom == bp_zoom) return bp_row_is;
     th_font(bp_font_px());
     let h: int = BP_ROW * bp_zoom / 100;
     let need: int = eng_text_height() + 4;
     if (h < need) h = need;
+    bp_row_zoom = bp_zoom;
+    bp_row_is = h;
     return h;
 }
 
@@ -650,29 +700,10 @@ fn bp_find_link(mx: int, my: int): int {
     return -1;
 }
 
-fn bp_head_color(kind: int): Color {
-    if (kind == 1 || kind == 2 || kind == 48 || kind == 49 || kind == 50 || kind == 78 || kind == 80) return rgb(168, 124, 48);
-    if (kind >= 73 && kind <= 82) return rgb(52, 140, 92);
-    if (kind >= 83 && kind <= 86) return rgb(168, 84, 120);
-    if (kind >= 51 && kind <= 54) return rgb(56, 104, 168);
-    if (kind >= 55 && kind <= 62) return rgb(108, 78, 158);
-    if (kind == 63 || kind == 64) return rgb(176, 128, 56);
-    if (kind >= 65 && kind <= 72) return rgb(64, 112, 168);
-    if (kind == 46) return rgb(84, 104, 146);
-    if (kind == 3 || kind == 4) return rgb(56, 104, 168);
-    if (kind == 18) return rgb(72, 96, 184);
-    if (kind == 6 || kind == 8 || kind == 11 || kind == 20 || kind == 21 || kind == 25 || kind == 26 || kind == 29 || kind == 30 || kind == 33) return rgb(108, 78, 158);
-    if (kind == 12) return rgb(64, 112, 168);
-    if (kind == 13) return rgb(46, 140, 96);
-    if (kind == 14) return rgb(176, 96, 48);
-    if (kind == 15) return rgb(96, 78, 168);
-    if (kind == 16) return rgb(48, 150, 132);
-    if (kind == 17) return rgb(36, 116, 138);
-    if (kind == 34 || kind == 35 || kind == 36) return rgb(140, 88, 48);
-    if (kind == 37 || kind == 38) return rgb(72, 120, 140);
-    if (kind == 44 || kind == 45) return rgb(88, 132, 112);
-    return rgb(48, 122, 96);
-}
+fn bp_int_color(v: int): Color { return rgb(v / 65536 % 256, v / 256 % 256, v % 256); }
+
+/* Every node wears the colour of its group in the Add Node menu. */
+fn bp_head_color(kind: int): Color { return bp_int_color(bp_kind_color(kind)); }
 
 fn bp_type_color(t: int): Color {
     if (t == 1) return rgb(220, 96, 96);
@@ -748,18 +779,6 @@ fn bp_drop_object(slot: int, mx: int, my: int) {
     bp_clear_edit();
     bp_select_only(idx);
     eng_log("[blueprint] " + label + " — wire Then into it; X/Y/Z/Rotation are written when it runs");
-}
-
-fn bp_add_at(kind: int, gx: int, gy: int) {
-    let idx: int = bp_add_node(kind, gx, gy);
-    if (idx < 0) {
-        eng_log("[blueprint] could not add that node");
-        return;
-    }
-    bp_menu_open = 0;
-    bp_key_open = 0;
-    bp_clear_edit();
-    bp_select_only(idx);
 }
 
 fn bp_menu_over(mx: int, my: int): int {
@@ -863,6 +882,10 @@ fn bp_try_tab(mx: int, my: int): int {
     if (mouse_pressed(MOUSE_LEFT) == 0) return 0;
     let bar: Rect = bp_tabs();
     if (point_in_rect(mx, my, bar) == 0) return 0;
+    if (bp_is_own_node() == 1) {
+        if (point_in_rect(mx, my, rect(bar.x + 8, bar.y + 2, 90, 24)) == 1) bp_go_back();
+        return 1;
+    }
     let n: int = bp_tab_n();
     let i: int = 0;
     while (i < n) {
@@ -894,6 +917,17 @@ fn bp_draw_tabs() {
     if (bp_tab_scroll < 0) bp_tab_scroll = 0;
     draw_fill_rect(t, rgb(24, 26, 30));
     draw_fill_rect(rect(t.x, t.y + t.h - 1, t.w, 1), col_border_soft());
+    if (bp_is_own_node() == 1) {
+        let br: Rect = rect(t.x + 8, t.y + 2, 90, 24);
+        if (point_in_rect(eng_mouse_x(), eng_mouse_y(), br) == 1) draw_fill_rect(br, rgb(46, 52, 64));
+        else draw_fill_rect(br, rgb(34, 38, 46));
+        th_font(13);
+        draw_text(br.x + 12, th_text_y(br.y, br.h), "<  Back", col_text_main());
+        let to: string = "One of your own nodes. Changing it changes it everywhere it is used.";
+        draw_text(br.x + 104, th_text_y(br.y, br.h), to, col_text_dim());
+        th_font(14);
+        return;
+    }
     eng_set_clip(t.x, t.y, t.w, t.h);
     th_font(13);
     let n: int = bp_tab_n();
@@ -945,19 +979,7 @@ fn bp_editor_input() {
         }
     }
 
-    if (bp_menu_open == 1 && key_pressed(VK_ESCAPE)) {
-        if (bp_menu_query.len() > 0) {
-            bp_menu_query = "";
-            bp_menu_scroll = 0;
-            if (edit_target == "bp_node_find") edit_buf = "";
-        } else if (bp_menu_cat >= 0) {
-            bp_menu_cat = -1;
-            bp_menu_scroll = 0;
-        } else {
-            bp_menu_open = 0;
-            if (edit_target == "bp_node_find") edit_target = "";
-        }
-    }
+    if (bp_menu_open == 1) bp_menu_keys();
     if (edit_target.len() == 0 && (key_pressed(VK_DELETE) || key_pressed(VK_BACK))) bp_delete_selected();
     if (edit_target.len() == 0 && bp_mode == 0) {
         if (ctrl_held()) {
@@ -984,6 +1006,7 @@ fn bp_editor_input() {
             if (key_pressed(VK_F)) bp_find_begin();
         } else {
             if (key_pressed(VK_C)) bp_comment_selection();
+            if (key_pressed(VK_T)) bp_tidy_now();
         }
     }
     if (ctrl_held() && key_pressed(VK_S)) {
@@ -995,18 +1018,13 @@ fn bp_editor_input() {
 
     let tab_hit: int = 0;
     if (bp_menu_open == 0 || bp_menu_over(mx, my) == 0) tab_hit = bp_try_tab(mx, my);
-    if (tab_hit == 1 && bp_menu_open == 1) {
-        bp_menu_open = 0;
-        if (edit_target == "bp_node_find") edit_target = "";
-    }
+    if (bp_is_open() == 0) return;
+    if (tab_hit == 1 && bp_menu_open == 1) bp_menu_close();
 
     let menu_click: int = 0;
     if (bp_menu_open == 1 && mouse_pressed(MOUSE_LEFT)) {
         menu_click = 1;
-        if (bp_menu_over(mx, my) == 0) {
-            bp_menu_open = 0;
-            if (edit_target == "bp_node_find") edit_target = "";
-        }
+        if (bp_menu_over(mx, my) == 0) bp_menu_close();
     }
 
     if (bp_over_props(mx, my) == 0 && bp_mode == 0 && inside == 1 && mouse_pressed(MOUSE_MIDDLE)) {
@@ -1037,17 +1055,7 @@ fn bp_editor_input() {
         if (bp_find_pin(mx, my) == 1) {
             bp_clear_pin(bp_found_node, bp_found_pin);
         } else {
-            bp_menu_open = 1;
-            bp_menu_sx = mx;
-            bp_menu_sy = my;
-            bp_menu_gx = (mx - bp_origin_x()) * 100 / bp_zoom;
-            bp_menu_gy = (my - bp_origin_y()) * 100 / bp_zoom;
-            bp_menu_query = "";
-            bp_menu_scroll = 0;
-            bp_menu_cat = -1;
-            bp_key_open = 0;
-            edit_target = "bp_node_find";
-            edit_buf = "";
+            bp_menu_begin(mx, my, -1, -1);
         }
     }
 
@@ -1080,6 +1088,14 @@ fn bp_editor_input() {
             if (bp_sel_get(bp_found_node) == 0) bp_select_only(bp_found_node);
         } else {
             let hit: int = bp_find_node(mx, my);
+            if (hit >= 0 && dbl == 1 && ctrl_held() == false && bp_host_on == 0 && bp_node_kind(hit) == 93) {
+                bp_open_own(bp_node_name(hit));
+                return;
+            }
+            if (hit >= 0 && dbl == 1 && ctrl_held() == false && bp_node_kind(hit) == 15 && bp_fn_find(bp_node_name(hit)) >= 0) {
+                bp_switch_graph(bp_fn_find(bp_node_name(hit)));
+                return;
+            }
             if (hit >= 0) {
                 if (hit != bp_sel) bp_key_open = 0;
                 bp_clear_edit();
@@ -1151,6 +1167,9 @@ fn bp_editor_input() {
                 if (bp_add_link(bp_wire_node, bp_wire_pin, bp_found_node, bp_found_pin) == 0)
                     eng_log("[blueprint] those pins don't connect");
             }
+        } else if (inside == 1 && bp_over_props(mx, my) == 0 && bp_find_node(mx, my) < 0) {
+            /* Let go over empty space: offer what this wire fits into. */
+            bp_menu_begin(mx, my, bp_wire_node, bp_wire_pin);
         }
         bp_mode = 0;
     }
@@ -1159,15 +1178,18 @@ fn bp_editor_input() {
     if (bp_menu_open == 1 && bp_menu_over(mx, my) == 1) {
         let w: int = eng_mouse_wheel();
         if (w != 0) {
-            bp_menu_scroll = bp_menu_scroll - w;
+            bp_menu_scroll = bp_menu_scroll - w * 3;
             if (bp_menu_scroll < 0) bp_menu_scroll = 0;
         }
-    } else if (bp_key_open == 1 && point_in_rect(mx, my, rect(bp_key_bx, bp_key_by, bp_key_bw, bp_key_bh))) {
+    } else if (bp_key_open > 0 && point_in_rect(mx, my, rect(bp_key_bx, bp_key_by, bp_key_bw, bp_key_bh))) {
         let w: int = eng_mouse_wheel();
         if (w != 0) {
             bp_key_scroll = bp_key_scroll - w;
             if (bp_key_scroll < 0) bp_key_scroll = 0;
         }
+    } else if (bp_over_props(mx, my) == 1) {
+        let w: int = eng_mouse_wheel();
+        if (w != 0) bp_prop_scroll = bp_prop_scroll - w * 48;
     } else if (point_in_rect(mx, my, bp_tabs()) == 1) {
         let w: int = eng_mouse_wheel();
         if (w != 0) {
@@ -1477,6 +1499,29 @@ fn bp_wrap_draw(x: int, y: int, w: int, t: string, col: Color): int {
     return y;
 }
 
+fn bp_wrap_lines(w: int, t: string): int {
+    let line: string = "";
+    let word: string = "";
+    let n: int = t.len();
+    let i: int = 0;
+    let c: int = 1;
+    while (i <= n) {
+        let ch: string = " ";
+        if (i < n) ch = t.substring(i, 1);
+        if (ch == " ") {
+            let cand: string = word;
+            if (line.len() > 0) cand = line + " " + word;
+            if (line.len() > 0 && eng_text_width(cand) > w) {
+                c = c + 1;
+                line = word;
+            } else line = cand;
+            word = "";
+        } else word = word + ch;
+        i = i + 1;
+    }
+    return c;
+}
+
 fn bp_draw_tip() {
     if (bp_tip.len() == 0) return;
     th_font(13);
@@ -1561,6 +1606,16 @@ fn bp_draw_wires() {
         let at: Rect = bp_pin_at(bp_wire_node, bp_wire_pin);
         let col: Color = bp_type_color(bp_node_pin_type(bp_wire_node, bp_wire_pin));
         bp_wire(at.x, at.y, eng_mouse_x(), eng_mouse_y(), col);
+    }
+    if (bp_menu_open == 1 && bp_menu_wire >= 0 && bp_menu_wire < bp_node_count()) {
+        /* The dropped wire waits for its node. */
+        let at: Rect = bp_pin_at(bp_menu_wire, bp_menu_wire_pin);
+        let col: Color = bp_type_color(bp_node_pin_type(bp_menu_wire, bp_menu_wire_pin));
+        let ex: int = bp_origin_x() + bp_menu_gx * bp_zoom / 100;
+        let ey: int = bp_origin_y() + bp_menu_gy * bp_zoom / 100;
+        if (bp_node_pin_dir(bp_menu_wire, bp_menu_wire_pin) == 1) bp_wire(at.x, at.y, ex, ey, col);
+        else bp_wire(ex, ey, at.x, at.y, col);
+        eng_fill_round_a(ex - 4, ey - 4, 8, 8, 4, col.r, col.g, col.b, 249);
     }
 }
 
@@ -1653,6 +1708,7 @@ fn bp_draw_nodes() {
     if (rad < 4) rad = 4;
     if (rad > 12) rad = 12;
     let playing: int = bp_playing();
+    let view: Rect = bp_canvas();
 
     /* Comments sit behind wires and nodes. */
     let ci: int = 0;
@@ -1673,6 +1729,10 @@ fn bp_draw_nodes() {
         let nw: int = bp_node_w(i);
         let nh: int = bp_node_h(i);
         let hh: int = bp_hdr();
+        if (nx > view.x + view.w + 20 || nx + nw < view.x - 20 || ny > view.y + view.h + 20 || ny + nh < view.y - 20) {
+            i = i + 1;
+            continue;
+        }
         if (kind == 46) {
             bp_draw_badge(i, nx, ny, nw);
             i = i + 1;
@@ -1715,7 +1775,7 @@ fn bp_draw_nodes() {
         let title_x: int = nx + bar_pad + bar_w + 7;
         let title: string = bp_node_title(i);
         if (kind == 5 && bp_node_text(i).len() > 0) title = bp_node_text(i);
-        draw_text(title_x, th_text_y(ny, hh), title, rgb(236, 240, 246));
+        draw_text(title_x, th_text_y(ny, hh), ui_field_fit_text(title, nx + nw - title_x - 8), rgb(236, 240, 246));
 
         /* card border or selection outline */
         if (bp_sel_get(i) == 1) {
@@ -1891,23 +1951,30 @@ fn bp_key_name_for_vk(vk: int): string {
     return "" + vk;
 }
 
-fn bp_draw_key_picker(fx: int, y: int, fw: int): int {
+/* which 0: the node's key. 1: the second key of a Two-Key Axis. */
+fn bp_draw_key_picker(fx: int, y: int, fw: int, which: int): int {
+    let mine: int = 0;
+    if (bp_key_open == which + 1) mine = 1;
+    let vk: int = bp_node_op(bp_sel);
+    if (which == 1) vk = parse_int_or(bp_before_dot(bp_a_text(bp_sel)), 0);
     let opener: Rect = rect(fx, y, fw, 28);
     let hv: int = 0;
     if (point_in_rect(eng_mouse_x(), eng_mouse_y(), opener)) hv = 1;
     let focused: int = 0;
-    if (bp_key_open == 1) focused = 1;
+    if (mine == 1) focused = 1;
     th_field(opener, focused, hv);
     th_font(14);
-    let shown: string = bp_key_name_for_vk(bp_node_op(bp_sel));
+    let shown: string = bp_key_name_for_vk(vk);
     draw_text(fx + 10, th_text_y(y, 28), shown, col_text_main());
     draw_text(fx + fw - 18, th_text_y(y, 28), "v", col_text_dim());
     if (hv == 1 && mouse_pressed(MOUSE_LEFT)) {
-        if (bp_key_open == 1) {
+        if (mine == 1) {
             bp_key_open = 0;
+            mine = 0;
             if (edit_target == "bp_key_find") edit_target = "";
         } else {
-            bp_key_open = 1;
+            bp_key_open = which + 1;
+            mine = 1;
             bp_key_ignore = 1;
             bp_key_query = "";
             bp_key_scroll = 0;
@@ -1916,7 +1983,7 @@ fn bp_draw_key_picker(fx: int, y: int, fw: int): int {
     }
 
     let box_h: int = 28;
-    if (bp_key_open == 1) {
+    if (mine == 1) {
         let sy: int = y + 32;
         let search: Rect = rect(fx, sy, fw, 28);
         th_font(14);
@@ -1940,7 +2007,8 @@ fn bp_draw_key_picker(fx: int, y: int, fw: int): int {
             th_font(14);
             if (idx >= 0) draw_text(fx + 10, th_text_y(rr.y, rr.h), bp_key_name(idx), col_text_main());
             if (hot == 1 && bp_key_ignore == 0 && mouse_pressed(MOUSE_LEFT) && idx >= 0) {
-                bp_node_set_op(bp_sel, bp_key_vk_at(idx));
+                if (which == 1) bp_set_a_text(bp_sel, "" + bp_key_vk_at(idx));
+                else bp_node_set_op(bp_sel, bp_key_vk_at(idx));
                 bp_key_open = 0;
                 bp_key_query = "";
                 if (edit_target == "bp_key_find") edit_target = "";
@@ -1961,28 +2029,62 @@ fn bp_draw_key_picker(fx: int, y: int, fw: int): int {
             }
         }
     }
-    bp_key_bx = fx;
-    bp_key_by = y;
-    bp_key_bw = fw;
-    bp_key_bh = box_h;
+    if (mine == 1) {
+        bp_key_bx = fx;
+        bp_key_by = y;
+        bp_key_bw = fw;
+        bp_key_bh = box_h;
+    }
     return y + box_h;
 }
 
+fn bp_before_dot(t: string): string {
+    let i: int = 0;
+    while (i < t.len()) {
+        if (t.substring(i, 1) == ".") return t.substring(0, i);
+        i = i + 1;
+    }
+    return t;
+}
+
+/* ---- side panel ---- */
+
 fn bp_type_label(t: int): string {
-    if (t == 1) return "Bool";
+    if (t == 0) return "Flow";
+    if (t == 1) return "True/False";
     if (t == 3) return "Text";
-    return "Float";
+    if (t == 4) return "Object";
+    return "Number";
+}
+
+/* One labelled field; the caller stores what comes back. */
+fn bp_field(id: string, label: string, fx: int, y: int, fw: int, step: int, value: string): string {
+    th_font(14);
+    draw_text(fx, y, label, col_text_dim());
+    let v: string = ui_field(id + bp_sel, rect(fx, y + step, fw, 28), value);
+    th_font(14);
+    return v;
+}
+/* How far the next thing sits under a bp_field. */
+fn bp_field_h(step: int): int { return step + 38; }
+
+fn bp_note(fx: int, y: int, fw: int, t: string): int {
+    th_font(13);
+    y = bp_wrap_draw(fx, y, fw, t, col_text_dim());
+    th_font(14);
+    return y + 6;
 }
 
 fn bp_draw_var_fields(vi: int, fx: int, y: int, fw: int, step: int): int {
     if (vi < 0 || vi >= bp_var_count()) return y;
     draw_text(fx, y, "Name", col_text_dim());
     y = y + step;
-    let nm: string = ui_field("bp_vname" + vi, rect(fx, y, fw, 28), bp_var_name(vi));
-    bp_var_set_name(vi, nm);
+    let was: string = bp_var_name(vi);
+    let nm: string = ui_field("bp_vname" + vi, rect(fx, y, fw, 28), was);
+    if (nm != was) bp_var_set_name(vi, nm);
     th_font(14);
     y = y + 36;
-    draw_text(fx, y, "Type", col_text_dim());
+    draw_text(fx, y, "Kind", col_text_dim());
     y = y + step;
     let ty: int = bp_var_type(vi);
     let onf: int = 0;
@@ -1991,9 +2093,9 @@ fn bp_draw_var_fields(vi: int, fx: int, y: int, fw: int, step: int): int {
     if (ty == 2) onf = 1;
     if (ty == 1) onb = 1;
     if (ty == 3) ont = 1;
-    if (ui_pill(rect(fx, y, 72, 28), "Float", onf) == 1) bp_var_set_type(vi, 2);
-    if (ui_pill(rect(fx + 78, y, 72, 28), "Bool", onb) == 1) bp_var_set_type(vi, 1);
-    if (ui_pill(rect(fx + 156, y, 72, 28), "Text", ont) == 1) bp_var_set_type(vi, 3);
+    if (ui_pill(rect(fx, y, 72, 28), "Number", onf) == 1) bp_var_set_type(vi, 2);
+    if (ui_pill(rect(fx + 77, y, 90, 28), "True/False", onb) == 1) bp_var_set_type(vi, 1);
+    if (ui_pill(rect(fx + 172, y, 64, 28), "Text", ont) == 1) bp_var_set_type(vi, 3);
     y = y + 40;
     th_font(14);
     ty = bp_var_type(vi);
@@ -2005,22 +2107,30 @@ fn bp_draw_var_fields(vi: int, fx: int, y: int, fw: int, step: int): int {
         let on: int = 0;
         if (b == 0) off = 1;
         if (b == 1) on = 1;
-        if (ui_pill(rect(fx, y, 72, 28), "Off", off) == 1) bp_var_set_bool(vi, 0);
-        if (ui_pill(rect(fx + 78, y, 72, 28), "On", on) == 1) bp_var_set_bool(vi, 1);
-        y = y + 40;
+        if (ui_pill(rect(fx, y, 72, 28), "False", off) == 1) bp_var_set_bool(vi, 0);
+        if (ui_pill(rect(fx + 78, y, 72, 28), "True", on) == 1) bp_var_set_bool(vi, 1);
     } else if (ty == 3) {
-        let tx: string = ui_field("bp_vtext" + vi, rect(fx, y, fw, 28), bp_var_text(vi));
-        bp_var_set_text(vi, tx);
-        th_font(14);
-        y = y + 40;
+        let tx0: string = bp_var_text(vi);
+        let tx: string = ui_field("bp_vtext" + vi, rect(fx, y, fw, 28), tx0);
+        if (tx != tx0) bp_var_set_text(vi, tx);
     } else {
-        let nx: string = ui_field("bp_vnum" + vi, rect(fx, y, fw, 28), bp_var_num(vi));
-        bp_var_set_num(vi, nx);
-        th_font(14);
-        y = y + 40;
+        let nx0: string = bp_var_num(vi);
+        let nx: string = ui_field("bp_vnum" + vi, rect(fx, y, fw, 28), nx0);
+        if (nx != nx0) bp_var_set_num(vi, nx);
     }
     th_font(14);
-    if (ui_button_danger(rect(fx, y, fw, 28), "Delete value") == 1) {
+    y = y + 40;
+    if (bp_host_on == 0) {
+        let shown: int = bp_var_shown(vi);
+        let lab: string = "Show In Inspector";
+        if (shown == 1) lab = "Shown In Inspector";
+        if (ui_pill(rect(fx, y, fw, 28), lab, shown) == 1) bp_var_set_shown(vi, 1 - shown);
+        y = y + 34;
+        if (shown == 1) y = bp_note(fx, y, fw, "Each object can start with its own. Pick an object and look under Script.");
+        else y = bp_note(fx, y, fw, "Turn this on to give each object its own start.");
+        y = y + 4;
+    }
+    if (ui_button_danger(rect(fx, y, fw, 28), "Delete Value") == 1) {
         bp_clear_edit();
         bp_remove_var(vi);
         bp_var_edit = -1;
@@ -2031,19 +2141,8 @@ fn bp_draw_var_fields(vi: int, fx: int, y: int, fw: int, step: int): int {
     return y + 36;
 }
 
-fn bp_draw_values(p: Rect) {
-    draw_fill_rect(p, col_panel_dark());
-    draw_fill_rect(rect(p.x, p.y, 1, p.h), col_border_soft());
-    th_font(14);
-    draw_text(p.x + 14, th_text_y(p.y, 36), "Values", col_text_main());
-    let y: int = p.y + 44;
-    let fx: int = p.x + 12;
-    let fw: int = p.w - 24;
-    let step: int = eng_text_height() + 8;
-    draw_text(fx, y, "Buttons share one copy.", col_text_dim());
-    y = y + step;
-    draw_text(fx, y, "A script on an object keeps its own.", col_text_dim());
-    y = y + step + 6;
+fn bp_draw_values(fx: int, y: int, fw: int, step: int): int {
+    y = bp_note(fx, y, fw, "What this blueprint remembers, such as lives or a speed. Every object with this blueprint keeps its own.");
     if (ui_pill(rect(fx, y, fw, 28), "+ Value", 0) == 1) {
         let added: int = bp_add_var(2);
         if (added >= 0) bp_var_edit = added;
@@ -2056,32 +2155,79 @@ fn bp_draw_values(p: Rect) {
     while (i < n) {
         let on: int = 0;
         if (i == bp_var_edit) on = 1;
-        let label: string = bp_var_name(i) + "  " + bp_type_label(bp_var_type(i));
-        if (ui_pill(rect(fx, y, fw, 26), label, on) == 1) bp_var_edit = i;
+        let label: string = bp_var_name(i) + "  -  " + bp_type_label(bp_var_type(i));
+        if (ui_pill(rect(fx, y, fw, 26), label, on) == 1) {
+            if (on == 1) bp_var_edit = -1;
+            else bp_var_edit = i;
+        }
         y = y + 30;
         i = i + 1;
     }
-    if (bp_var_edit >= 0) {
-        y = y + 8;
-        bp_draw_var_fields(bp_var_edit, fx, y, fw, step);
-    }
-    th_font(14);
+    if (bp_var_edit >= 0) y = bp_draw_var_fields(bp_var_edit, fx, y + 8, fw, step);
+    return y;
 }
 
-fn bp_draw_multi(p: Rect) {
-    draw_fill_rect(p, col_panel_dark());
-    draw_fill_rect(rect(p.x, p.y, 1, p.h), col_border_soft());
+/* The new name counts once its field is left, also by a click on the graph. */
+fn bp_own_name_done() {
+    if (bp_own_typed.len() == 0 || edit_target == "bp_ownname") return;
+    let to: string = bp_own_typed;
+    bp_own_typed = "";
+    if (to == bp_own_for) return;
+    if (bp_dirty() == 1) bp_save();
+    let made: string = bp_own_rename(bp_own_for, to);
+    if (made.len() == 0) eng_log("[blueprint] could not rename it to " + to);
+    else eng_log("[blueprint] renamed " + bp_own_for + " to " + made);
+}
+
+/* The panel of one of the project's own nodes, when nothing is picked in it. */
+fn bp_draw_own_node(fx: int, y: int, fw: int, step: int): int {
+    let me: string = script_stem(path_basename(bp_path()));
+    y = bp_note(fx, y, fw, "A node of your own. Whatever is wired between Inputs and Outputs runs wherever the node is used. Changing it here changes it everywhere.");
+    draw_text(fx, y, "Name", col_text_dim());
+    y = y + step;
+    let was: string = edit_target;
+    let nm: string = ui_field("bp_ownname", rect(fx, y, fw, 28), me);
+    if (was == "bp_ownname" || edit_target == "bp_ownname") {
+        bp_own_for = me;
+        bp_own_typed = nm;   /* Esc gives the old name back */
+    }
     th_font(14);
-    let n: int = bp_sel_count();
-    draw_text(p.x + 14, th_text_y(p.y, 36), "" + n + " nodes picked", col_text_main());
-    let fx: int = p.x + 12;
-    let fw: int = p.w - 24;
-    let y: int = p.y + 44;
-    th_font(13);
-    y = bp_wrap_draw(fx, y, fw, "Drag any of them to move them together. Ctrl-click adds or removes one.", col_text_dim());
-    y = y + 10;
-    th_font(14);
-    if (ui_pill(rect(fx, y, fw, 28), "Comment around them  (C)", 0) == 1) bp_comment_selection();
+    y = y + 40;
+    let now: float = eng_now_ms();
+    if (bp_uses_of != me || now - bp_uses_t > 1000.0) {
+        bp_uses_of = me;
+        bp_uses_t = now;
+        bp_uses_n = bp_own_uses(me);
+    }
+    let where: string = "Not used anywhere yet.";
+    if (bp_uses_n == 1) where = "Used in 1 place.";
+    if (bp_uses_n > 1) where = "Used in " + bp_uses_n + " places.";
+    if (bp_del_ask == 0) {
+        y = bp_note(fx, y, fw, where);
+        if (ui_button_danger(rect(fx, y, fw, 28), "Delete This Node") == 1) bp_del_ask = 1;
+        return y + 34;
+    }
+    let ask: string = "Delete the node for good? This cannot be undone.";
+    if (bp_uses_n > 0) ask = where + " Those will stop working. Delete it for good?";
+    y = bp_note(fx, y, fw, ask);
+    if (ui_button_danger(rect(fx, y, 114, 28), "Delete") == 1) {
+        let back: string = bp_back_path;
+        bp_del_ask = 0;
+        if (bp_own_delete(me) == 1) eng_log("[blueprint] deleted the node " + me);
+        bp_ui_reset();
+        if (back.len() > 0 && eng_fs_exists(back) == 1) bp_open_path(back);
+        else viewport_mode = "scene";
+        return y;
+    }
+    if (ui_pill(rect(fx + 122, y, 114, 28), "Keep It", 0) == 1) bp_del_ask = 0;
+    return y + 34;
+}
+
+fn bp_draw_multi(fx: int, y: int, fw: int, step: int): int {
+    y = bp_note(fx, y, fw, "Drag any of them to move them together. Ctrl-click adds or removes one.");
+    if (ui_pill(rect(fx, y, fw, 28), "Tidy These  (T)", 0) == 1) bp_tidy_now();
+    y = y + 34;
+    if (ui_pill(rect(fx, y, fw, 28), "Comment Around Them  (C)", 0) == 1) bp_comment_selection();
     y = y + 34;
     if (ui_pill(rect(fx, y, fw, 28), "Copy  (Ctrl+C)", 0) == 1) bp_copy();
     y = y + 34;
@@ -2089,57 +2235,41 @@ fn bp_draw_multi(p: Rect) {
         bp_duplicate();
         bp_sel = -1;
     }
-    y = y + 40;
-    if (ui_button_danger(rect(fx, y, fw, 28), "Delete them") == 1) bp_delete_selected();
-    th_font(14);
-}
-
-fn bp_kind_help(kind: int): string {
-    if (kind == 46) return "A note box. Drag its title to move it with everything inside; drag its corner to resize it.";
-    if (kind == 47) return "A bend in a wire. Double-click any wire to add one.";
-    if (kind == 48) return "Runs Pressed once when the key goes down, Released once when it comes up, and Held every frame while it is down.";
-    if (kind == 49) return "Runs Tick again and again, this many seconds apart.";
-    if (kind == 50) return "Runs Start when this object starts touching another and End when they part. Other is the object touched.";
-    if (kind == 51) return "Runs Body once for each whole number from First to Last, then Done. Index is the number.";
-    if (kind == 52) return "Waits, then runs Then. Event graph only. Running it again while it waits does nothing.";
-    if (kind == 53) return "Runs Then the first time only. Run Reset to let it through again.";
-    if (kind == 54) return "Runs A, then B, then A again, each time it runs.";
-    if (kind == 55) return "A new random number between Min and Max each time it is read.";
-    if (kind == 56) return "True when A and B compare this way.";
-    if (kind == 57) return "Combines two true/false values.";
-    if (kind == 58) return "True when the input is false.";
-    if (kind == 59) return "Sin, Cos and Tan take degrees.";
-    if (kind == 60) return "Atan2 gives degrees. Modulo keeps the sign of B.";
-    if (kind == 61) return "Keeps Value between Min and Max.";
-    if (kind == 62) return "Blends from A to B: T of 0 gives A, 1 gives B.";
-    if (kind == 63) return "Puts B straight after A.";
-    if (kind == 64) return "Writes a number as text.";
-    if (kind == 65) return "The first object with this name. Found is false when there is none.";
-    if (kind == 66) return "Straight-line distance between two objects.";
-    if (kind == 67) return "Where an object is. Unwired: this one.";
-    if (kind == 68) return "Moves an object. Unwired: this one.";
-    if (kind == 69) return "Rotation, yaw and pitch of an object. Unwired: this one.";
-    if (kind == 70) return "Turns an object, in degrees. Unwired: this one.";
-    if (kind == 71) return "Width and height of an object. Unwired: this one.";
-    if (kind == 72) return "The object this blueprint runs on.";
-    if (kind == 73) return "Walks an object (unwired: this one) to x, y, z, finding its way round walls inside a Nav Area. In 3D, y is where to stand.";
-    if (kind == 74) return "Keeps walking after Target, stopping at the stop distance (Navigation settings).";
-    if (kind == 75) return "Walks the object's route of waypoints from the first one, as set in its Navigation settings.";
-    if (kind == 76) return "Stops the object walking.";
-    if (kind == 77) return "Walks to a random spot it can reach within Radius meters.";
-    if (kind == 78) return "Runs Arrived when this object gets where it was walking (or reaches a waypoint), Failed when it cannot get there.";
-    if (kind == 79) return "Whether the object is walking or has arrived, and how far it still has to go.";
-    if (kind == 80) return "Runs Seen when this object (with Senses on) is sure it sees what it watches for, Lost when it loses it, Heard when it hears a noise. Who is what it noticed.";
-    if (kind == 81) return "What an object's senses report: can it see its target, its state (0 calm, 1 suspicious, 2 alert, 3 searching), the target and how sure it is (0 to 1).";
-    if (kind == 82) return "Makes a noise at x, y, z. Objects with Senses hear it within Radius meters (less through walls).";
-    if (kind == 83) return "Plays a clip (or a state of its graph) on a model, fading over from what it was doing. Unwired: this one.";
-    if (kind == 84) return "Sets a value the model's state graph looks at, such as speed.";
-    if (kind == 85) return "Fires a trigger of the model's state graph once, such as jump.";
-    if (kind == 86) return "Plays an object's keyframes. Backward runs them back to the start: a door that closes.";
-    return "";
+    y = y + 42;
+    if (bp_host_on == 0) {
+        draw_text(fx, y, "Make them one node", col_text_main());
+        y = y + step;
+        let field: Rect = rect(fx, y, fw, 28);
+        bp_new_node_name = ui_field("bp_collapse_name", field, bp_new_node_name);
+        let foc: int = 0;
+        if (edit_target == "bp_collapse_name") foc = 1;
+        ui_field_placeholder(field, bp_new_node_name, foc, "Name of the new node");
+        th_font(14);
+        y = y + 34;
+        if (ui_pill(rect(fx, y, fw, 28), "Collapse Into One Node", 1) == 1) {
+            let nm: string = bp_new_node_name;
+            if (edit_target == "bp_collapse_name") nm = edit_buf;
+            bp_clear_edit();
+            bp_new_node_name = "";
+            let at: int = bp_collapse(nm);
+            if (at >= 0) {
+                bp_select_only(at);
+                eng_log("[blueprint] made the node " + bp_node_name(at) + ". Find it under My Nodes in every blueprint.");
+            } else dock_tab = "console";
+        }
+        y = y + 34;
+        y = bp_note(fx, y, fw, "You can use it again in every blueprint, under My Nodes. Double-click it to open it.");
+        y = y + 6;
+    }
+    if (ui_button_danger(rect(fx, y, fw, 28), "Delete Them") == 1) bp_delete_selected();
+    return y + 34;
 }
 
 fn bp_choice_count(kind: int): int {
+    if (kind == 18) return 6;
+    if (kind == 11) return 4;
+    if (kind == 21) return 3;
+    if (kind == 35 || kind == 39) return 2;
     if (kind == 47) return 5;
     if (kind == 56) return 6;
     if (kind == 57) return 3;
@@ -2150,52 +2280,68 @@ fn bp_choice_count(kind: int): int {
 }
 
 fn bp_choice_label(kind: int, k: int): string {
-    if (kind == 47) {
-        if (k == 0) return "Exec";
-        if (k == 1) return "Bool";
-        if (k == 2) return "Float";
-        if (k == 3) return "Text";
-        return "Entity";
+    if (kind == 47) return bp_type_label(k);
+    if (kind == 11) {
+        if (k == 0) return "Add";
+        if (k == 1) return "Subtract";
+        if (k == 2) return "Multiply";
+        return "Divide";
     }
-    if (kind == 56) {
+    if (kind == 21) {
+        if (k == 0) return "Left";
+        if (k == 1) return "Right";
+        return "Middle";
+    }
+    if (kind == 35) {
+        if (k == 0) return "Once";
+        return "Again And Again";
+    }
+    if (kind == 39) {
+        if (k == 0) return "Hide";
+        return "Show";
+    }
+    if (kind == 18 || kind == 56) {
         if (k == 0) return "Equal";
-        if (k == 1) return "Not equal";
+        if (k == 1) return "Not Equal";
         if (k == 2) return "Greater";
         if (k == 3) return "Less";
-        if (k == 4) return "At least";
-        return "At most";
+        if (k == 4) return "At Least";
+        return "At Most";
     }
     if (kind == 57) {
         if (k == 0) return "And";
         if (k == 1) return "Or";
-        return "Xor";
+        return "Only One";
     }
     if (kind == 59) {
-        if (k == 0) return "Abs";
-        if (k == 1) return "Sqrt";
+        if (k == 0) return "Drop The Minus";
+        if (k == 1) return "Square Root";
         if (k == 2) return "Round";
-        if (k == 3) return "Floor";
-        if (k == 4) return "Ceil";
-        if (k == 5) return "Sin";
-        if (k == 6) return "Cos";
-        if (k == 7) return "Tan";
-        return "Negate";
+        if (k == 3) return "Round Down";
+        if (k == 4) return "Round Up";
+        if (k == 5) return "Sine";
+        if (k == 6) return "Cosine";
+        if (k == 7) return "Tangent";
+        return "Flip The Sign";
     }
     if (kind == 60) {
-        if (k == 0) return "Min";
-        if (k == 1) return "Max";
+        if (k == 0) return "Smallest";
+        if (k == 1) return "Largest";
         if (k == 2) return "Power";
-        if (k == 3) return "Modulo";
-        return "Atan2";
+        if (k == 3) return "Remainder";
+        return "Angle";
     }
     return "" + k;
 }
 
 fn bp_choice_title(kind: int): string {
     if (kind == 47) return "Carries";
-    if (kind == 56) return "Compare";
+    if (kind == 18 || kind == 56) return "True when it is";
     if (kind == 64) return "Decimals";
-    return "Operation";
+    if (kind == 21) return "Button";
+    if (kind == 35) return "Plays";
+    if (kind == 39) return "When not wired";
+    return "What it does";
 }
 
 fn bp_draw_choices(kind: int, fx: int, y: int, fw: int, step: int): int {
@@ -2203,8 +2349,9 @@ fn bp_draw_choices(kind: int, fx: int, y: int, fw: int, step: int): int {
     if (n == 0) return y;
     draw_text(fx, y, bp_choice_title(kind), col_text_dim());
     y = y + step;
-    let per: int = 3;
+    let per: int = 2;
     if (kind == 64) per = 5;
+    if (kind == 21 || kind == 57) per = 3;
     let gap: int = 6;
     let w: int = (fw - gap * (per - 1)) / per;
     let cur: int = bp_node_op(bp_sel);
@@ -2222,54 +2369,22 @@ fn bp_draw_choices(kind: int, fx: int, y: int, fw: int, step: int): int {
     return y + rows * 34 + 6;
 }
 
-/* Side panel for the nodes added with comments, loops, events and the rest. */
-fn bp_draw_props_new(kind: int, fx: int, y: int, fw: int, step: int): int {
-    th_font(13);
-    y = bp_wrap_draw(fx, y, fw, bp_kind_help(kind), col_text_dim());
-    th_font(14);
-    y = y + 8;
-    if (kind == 46) {
-        draw_text(fx, y, "Title", col_text_dim());
-        y = y + step;
-        let ct: string = ui_field("bp_ctitle" + bp_sel, rect(fx, y, fw, 28), bp_node_text(bp_sel));
-        if (ct != bp_node_text(bp_sel)) bp_node_set_text(bp_sel, ct);
-        th_font(14);
-        y = y + 40;
-    }
-    if (kind == 48) {
-        draw_text(fx, y, "Key", col_text_dim());
-        y = y + step;
-        y = bp_draw_key_picker(fx, y, fw);
-        th_font(14);
-        y = y + 8;
-    }
-    if (kind == 49) {
-        draw_text(fx, y, "Seconds between ticks", col_text_dim());
-        y = y + step;
-        let es: string = ui_field("bp_every" + bp_sel, rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, es);
-        th_font(14);
-        y = y + 40;
-    }
-    if (kind == 50) {
-        draw_text(fx, y, "Only names starting with", col_text_dim());
-        y = y + step;
-        let cp: string = ui_field("bp_colpre" + bp_sel, rect(fx, y, fw, 28), bp_node_text(bp_sel));
-        if (cp != bp_node_text(bp_sel)) bp_node_set_text(bp_sel, cp);
-        th_font(14);
-        y = y + 32;
-        draw_text(fx, y, "Empty: any object.", col_text_dim());
-        y = y + step + 4;
-    }
-    y = bp_draw_choices(kind, fx, y, fw, step);
+/* Every input that keeps a value for when nothing is wired into it. */
+fn bp_draw_unwired(fx: int, y: int, fw: int, step: int): int {
     let pc: int = bp_node_pin_count(bp_sel);
+    let kd: int = bp_node_kind(bp_sel);
     let any: int = 0;
     let p: int = 0;
     while (p < pc) {
-        if (bp_node_pin_dir(bp_sel, p) == 0 && bp_pin_has_default(bp_sel, p) == 1) {
+        let show: int = 0;
+        if (bp_node_pin_dir(bp_sel, p) == 0 && bp_pin_has_default(bp_sel, p) == 1 && kd != 39) show = 1;
+        /* Log, sounds, Set Text and Load Scene have this text in a field above. */
+        if (kd == 5 || kd == 34 || kd == 35 || kd == 42 || kd == 43) {
+            if (bp_node_pin_type(bp_sel, p) == 3 && bp_pin_connected(bp_sel, p) == 0) show = 0;
+        }
+        if (show == 1) {
             if (any == 0) {
-                draw_text(fx, y, "Used when a pin is not wired.", col_text_dim());
-                y = y + step + 2;
+                y = bp_note(fx, y, fw, "Used when nothing is wired in:");
                 any = 1;
             }
             let lab: string = bp_node_pin_name(bp_sel, p);
@@ -2283,7 +2398,7 @@ fn bp_draw_props_new(kind: int, fx: int, y: int, fw: int, step: int): int {
                 let cur: string = bp_node_default(bp_sel, p);
                 if (bp_node_pin_type(bp_sel, p) == 1) {
                     let on: int = 0;
-                    if (cur == "1" || cur == "true") on = 1;
+                    if (cur == "1" || cur == "1.0" || cur == "true") on = 1;
                     let off: int = 1 - on;
                     if (ui_pill(rect(fx, y, 72, 28), "False", off) == 1) bp_node_set_default(bp_sel, p, "0");
                     if (ui_pill(rect(fx + 78, y, 72, 28), "True", on) == 1) bp_node_set_default(bp_sel, p, "1");
@@ -2300,245 +2415,187 @@ fn bp_draw_props_new(kind: int, fx: int, y: int, fw: int, step: int): int {
     return y;
 }
 
-fn bp_draw_props() {
-    if (bp_sel_count() > 1) {
-        bp_draw_multi(bp_props());
-        return;
+/* The name of an event, and the names other blueprints already use. */
+fn bp_draw_event_name(fx: int, y: int, fw: int, step: int): int {
+    let nm: string = bp_node_name(bp_sel);
+    let got: string = bp_field("bp_event", "Name of the event", fx, y, fw, step, nm);
+    if (got != nm) bp_node_set_name(bp_sel, got);
+    y = y + bp_field_h(step);
+    let n: int = bp_events_find();
+    let list: string = "";
+    let i: int = 0;
+    while (i < n) {
+        if (i > 0) list = list + "\n";
+        list = list + bp_event_at(i);
+        i = i + 1;
     }
-    if (bp_sel < 0 || bp_sel >= bp_node_count()) {
-        bp_draw_values(bp_props());
-        return;
+    if (n > 0) {
+        draw_text(fx, y, "Or pick one in use", col_text_dim());
+        y = y + step;
+        let pick: string = dd_button("bpev" + bp_sel, rect(fx, y, fw, 28), nm, list);
+        if (pick != nm && got == nm) {
+            bp_clear_edit();
+            bp_node_set_name(bp_sel, pick);
+        }
+        y = y + 38;
     }
-    let p: Rect = bp_props();
-    draw_fill_rect(p, col_panel_dark());
-    draw_fill_rect(rect(p.x, p.y, 1, p.h), col_border_soft());
-    let kind: int = bp_node_kind(bp_sel);
-    th_font(14);
-    draw_text(p.x + 14, th_text_y(p.y, 36), bp_kind_name(kind), col_text_main());
-    th_font(14);
-    let y: int = p.y + 44;
-    let step: int = eng_text_height() + 8;
-    let fx: int = p.x + 12;
-    let fw: int = p.w - 24;
-    let lv: int = bp_issue_level(bp_sel);
-    if (lv > 0) {
-        /* What is wrong with this node, in a tinted box. */
-        th_font(13);
-        let msg: string = bp_issue_text(bp_sel);
-        let lines: int = (eng_text_width(msg) + fw - 21) / (fw - 20);
-        if (lines < 1) lines = 1;
-        let bh: int = lines * (eng_text_height() + 4) + 14;
-        if (lv >= 2) eng_fill_round_a(fx, y, fw, bh, 6, 120, 40, 44, 200);
-        else eng_fill_round_a(fx, y, fw, bh, 6, 116, 84, 30, 200);
-        bp_wrap_draw(fx + 10, y + 7, fw - 20, msg, rgb(250, 236, 232));
-        y = y + bh + 10;
-        th_font(14);
-    }
+    return bp_note(fx, y, fw, "The name has to be the same where it is sent and where it is heard.");
+}
 
-    if (kind >= 46) {
-        y = bp_draw_props_new(kind, fx, y, fw, step);
-    } else if (kind == 1) {
-        draw_text(fx, y, "Runs once when play starts.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "The entity may not be set yet.", col_text_dim());
-    } else if (kind == 2) {
-        draw_text(fx, y, "Runs every frame on the", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "entity this blueprint is on.", col_text_dim());
-    } else if (kind == 3) {
-        draw_text(fx, y, "True and false are separate paths.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "Wire a bool, such as Key Pressed.", col_text_dim());
-    } else if (kind == 18) {
-        let cmp: int = bp_node_op(bp_sel);
-        let q0: int = 0;
-        let q1: int = 0;
-        let q2: int = 0;
-        let q3: int = 0;
-        let q4: int = 0;
-        let q5: int = 0;
-        if (cmp == 0) q0 = 1;
-        if (cmp == 1) q1 = 1;
-        if (cmp == 2) q2 = 1;
-        if (cmp == 3) q3 = 1;
-        if (cmp == 4) q4 = 1;
-        if (cmp == 5) q5 = 1;
-        if (ui_pill(rect(fx, y, 108, 28), "Is", q0) == 1) bp_node_set_op(bp_sel, 0);
-        if (ui_pill(rect(fx + 116, y, 108, 28), "Is not", q1) == 1) bp_node_set_op(bp_sel, 1);
-        y = y + 34;
-        if (ui_pill(rect(fx, y, 108, 28), "Greater", q2) == 1) bp_node_set_op(bp_sel, 2);
-        if (ui_pill(rect(fx + 116, y, 108, 28), "Less", q3) == 1) bp_node_set_op(bp_sel, 3);
-        y = y + 34;
-        if (ui_pill(rect(fx, y, 108, 28), "At least", q4) == 1) bp_node_set_op(bp_sel, 4);
-        if (ui_pill(rect(fx + 116, y, 108, 28), "At most", q5) == 1) bp_node_set_op(bp_sel, 5);
-        y = y + 40;
+/* Call On Object: which blueprint, and which of its functions. */
+fn bp_draw_callon(fx: int, y: int, fw: int, step: int): int {
+    let full: string = bp_node_name(bp_sel);
+    let bfile: string = bp_before_bar(full);
+    let func: string = bp_after_bar(full);
+    let list: string = "";
+    let n: int = proj_bp_count();
+    let i: int = 0;
+    let at: int = -1;
+    while (i < n) {
+        if (bp_remote_count(i) > 0) {
+            if (list.len() > 0) list = list + "\n";
+            list = list + script_stem(proj_bp_name(i));
+        }
+        if (proj_bp_name(i) == bfile) at = i;
+        i = i + 1;
+    }
+    if (list.len() == 0) return bp_note(fx, y, fw, "No blueprint in this project has a function yet. Open the other blueprint and press + next to Event to make one.");
+    draw_text(fx, y, "Blueprint on that object", col_text_dim());
+    y = y + step;
+    let cur: string = script_stem(bfile);
+    let pick: string = dd_button("bpcb" + bp_sel, rect(fx, y, fw, 28), cur, list);
+    if (pick != cur) {
+        i = 0;
+        while (i < n) {
+            if (script_stem(proj_bp_name(i)) == pick) bp_callon_set(bp_sel, proj_bp_name(i), bp_remote_name(i, 0));
+            i = i + 1;
+        }
+        return y + 38;
+    }
+    y = y + 38;
+    if (at < 0) return bp_note(fx, y, fw, "Pick a blueprint to see its functions.");
+    list = "";
+    i = 0;
+    while (i < bp_remote_count(at)) {
+        if (i > 0) list = list + "\n";
+        list = list + bp_remote_name(at, i);
+        i = i + 1;
+    }
+    draw_text(fx, y, "Function", col_text_dim());
+    y = y + step;
+    pick = dd_button("bpcf" + bp_sel, rect(fx, y, fw, 28), func, list);
+    if (pick != func) bp_callon_set(bp_sel, bfile, pick);
+    y = y + 38;
+    if (ui_pill(rect(fx, y, fw, 28), "Open That Blueprint", 0) == 1) {
+        bp_open_path(proj_bp_path(at));
+        bp_edit_fn(bp_fn_find(func));
+        return y;
+    }
+    return y + 38;
+}
+
+/* The pins of an Inputs or Outputs node. */
+fn bp_draw_own_pins(kind: int, fx: int, y: int, fw: int, step: int): int {
+    let i: int = 0;
+    while (i < bp_node_pin_count(bp_sel)) {
+        let ty: int = bp_node_pin_type(bp_sel, i);
+        let tc: Color = bp_type_color(ty);
+        eng_fill_round_a(fx, y + 9, 10, 10, 5, tc.r, tc.g, tc.b, 249);
+        let nm: string = bp_node_pin_name(bp_sel, i);
+        let has_def: int = 0;
+        if (kind == 91 && ty >= 1 && ty <= 3) has_def = 1;
+        let nw: int = fw - 18 - 32;
+        if (has_def == 1) nw = nw - 72;
+        let got: string = ui_field("bp_opn" + bp_sel + "_" + i, rect(fx + 18, y, nw, 28), nm);
+        if (got != nm) bp_own_pin_set(bp_sel, i, 0, got);
+        if (has_def == 1) {
+            let dr: Rect = rect(fx + 18 + nw + 6, y, 66, 28);
+            let df: string = bp_own_pin_def(bp_sel, i);
+            if (ty == 1) {
+                let on: int = 0;
+                if (df == "1" || df == "true") on = 1;
+                let lab: string = "False";
+                if (on == 1) lab = "True";
+                if (ui_pill(dr, lab, on) == 1) bp_own_pin_set(bp_sel, i, 1, "" + (1 - on));
+            } else {
+                let dv: string = ui_field("bp_opd" + bp_sel + "_" + i, dr, df);
+                if (dv != df) bp_own_pin_set(bp_sel, i, 1, dv);
+            }
+        }
         th_font(14);
-        draw_text(fx, y, "Used when a pin is empty.", col_text_dim());
+        if (ui_pill(rect(fx + fw - 26, y, 26, 28), "x", 0) == 1) {
+            bp_clear_edit();
+            bp_own_pin_remove(bp_sel, i);
+            return y;
+        }
+        y = y + 34;
+        i = i + 1;
+    }
+    if (kind == 91 && i > 0) y = bp_note(fx, y, fw, "The box beside a name is what it uses when nothing is wired in.");
+    y = y + 4;
+    draw_text(fx, y, "Add a pin", col_text_dim());
+    y = y + step;
+    let t: int = 0;
+    while (t < 5) {
+        let r: Rect = rect(fx + (t % 2) * 121, y + (t / 2) * 34, 115, 28);
+        if (ui_pill(r, "+ " + bp_type_label(t), 0) == 1) bp_own_pin_add(bp_sel, t);
+        t = t + 1;
+    }
+    th_font(14);
+    return y + 106;
+}
+
+/* What only this kind of node has: a name, a key, a message. */
+fn bp_draw_kind_fields(kind: int, fx: int, y: int, fw: int, step: int): int {
+    let i: int = bp_sel;
+    let fh: int = bp_field_h(step);
+    if (kind == 1 && bp_host_on == 0) {
+        draw_text(fx, y, "Runs for", col_text_dim());
         y = y + step;
-        draw_text(fx, y, "Value", col_text_dim());
-        y = y + step;
-        let ia: string = ui_field("bp_ifa", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, ia);
-        th_font(14);
+        let each: int = bp_start_each();
+        if (ui_pill(rect(fx, y, 114, 28), "Every Object", each) == 1) bp_set_start_each(1);
+        if (ui_pill(rect(fx + 122, y, 114, 28), "Once In All", 1 - each) == 1) bp_set_start_each(0);
         y = y + 36;
-        let blab: string = "Is";
-        if (cmp == 1) blab = "Is not";
-        if (cmp == 2) blab = "Greater than";
-        if (cmp == 3) blab = "Less than";
-        if (cmp == 4) blab = "At least";
-        if (cmp == 5) blab = "At most";
-        draw_text(fx, y, blab, col_text_dim());
-        y = y + step;
-        let ib: string = ui_field("bp_ifb", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, ib);
-        th_font(14);
-    } else if (kind == 4) {
-        draw_text(fx, y, "Runs First, then Second.", col_text_main());
+        if (each == 1) y = bp_note(fx, y, fw, "Each object with this blueprint runs it when it starts.");
+        else y = bp_note(fx, y, fw, "It runs one time when Play starts, however many objects have this blueprint, and it does not know which object it is on.");
     } else if (kind == 5) {
-        draw_text(fx, y, "Message", col_text_dim());
-        y = y + step;
-        let msg: string = ui_field("bp_log", rect(fx, y, fw, 28), bp_node_text(bp_sel));
-        bp_node_set_text(bp_sel, msg);
-        th_font(14);
-    } else if (kind == 6) {
-        draw_text(fx, y, "X and Y of this entity.", col_text_main());
-    } else if (kind == 7) {
-        draw_text(fx, y, "Used when a pin is not wired.", col_text_dim());
-        y = y + step;
-        draw_text(fx, y, "X", col_text_dim());
-        y = y + step;
-        let ax: string = ui_field("bp_ax", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, ax);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Y", col_text_dim());
-        y = y + step;
-        let ay: string = ui_field("bp_ay", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, ay);
-        th_font(14);
-    } else if (kind == 8) {
+        let t: string = bp_node_text(i);
+        let v: string = bp_field("bp_log", "Message", fx, y, fw, step, t);
+        if (v != t) bp_node_set_text(i, v);
+        y = y + fh;
+    } else if (kind == 8 || kind == 48) {
         draw_text(fx, y, "Key", col_text_dim());
-        y = y + step;
-        y = bp_draw_key_picker(fx, y, fw);
-        th_font(14);
-    } else if (kind == 9) {
-        draw_text(fx, y, "Kind", col_text_dim());
-        y = y + step;
-        let kd: string = ui_field("bp_kind", rect(fx, y, fw, 28), bp_node_text(bp_sel));
-        bp_node_set_text(bp_sel, kd);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Name", col_text_dim());
-        y = y + step;
-        let nm: string = ui_field("bp_name", rect(fx, y, fw, 28), bp_node_name(bp_sel));
-        bp_node_set_name(bp_sel, nm);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "X, if that pin is empty", col_text_dim());
-        y = y + step;
-        let sx: string = ui_field("bp_sx", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, sx);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Y, if that pin is empty", col_text_dim());
-        y = y + step;
-        let sy: string = ui_field("bp_sy", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, sy);
-        th_font(14);
-    } else if (kind == 10) {
-        draw_text(fx, y, "An empty Entity pin destroys", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "this entity. Or wire Spawn.", col_text_dim());
-    } else if (kind == 11) {
-        let op: int = bp_node_op(bp_sel);
-        let a0: int = 0;
-        let a1: int = 0;
-        let a2: int = 0;
-        let a3: int = 0;
-        if (op == 0) a0 = 1;
-        if (op == 1) a1 = 1;
-        if (op == 2) a2 = 1;
-        if (op == 3) a3 = 1;
-        if (ui_pill(rect(fx, y, 108, 28), "Add", a0) == 1) bp_node_set_op(bp_sel, 0);
-        if (ui_pill(rect(fx + 116, y, 108, 28), "Subtract", a1) == 1) bp_node_set_op(bp_sel, 1);
-        y = y + 34;
-        if (ui_pill(rect(fx, y, 108, 28), "Multiply", a2) == 1) bp_node_set_op(bp_sel, 2);
-        if (ui_pill(rect(fx + 116, y, 108, 28), "Divide", a3) == 1) bp_node_set_op(bp_sel, 3);
-        y = y + 40;
-        th_font(14);
-        draw_text(fx, y, "A and B when a pin is empty.", col_text_dim());
-        y = y + step;
-        draw_text(fx, y, "A", col_text_dim());
-        y = y + step;
-        let ma: string = ui_field("bp_ma", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, ma);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "B", col_text_dim());
-        y = y + step;
-        let mb: string = ui_field("bp_mb", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, mb);
-        th_font(14);
+        y = bp_draw_key_picker(fx, y + step, fw, 0) + 8;
+    } else if (kind == 26) {
+        draw_text(fx, y, "Key for 1", col_text_dim());
+        y = bp_draw_key_picker(fx, y + step, fw, 0) + 10;
+        draw_text(fx, y, "Key for -1", col_text_dim());
+        y = bp_draw_key_picker(fx, y + step, fw, 1) + 8;
+    } else if (kind == 9 || kind == 23) {
+        let t: string = bp_node_text(i);
+        let v: string = bp_field("bp_kind", "Shape", fx, y, fw, step, t);
+        if (v != t) bp_node_set_text(i, v);
+        y = y + step + 34;
+        if (kind == 9) y = bp_note(fx, y, fw, "Such as rect, circle or text.");
+        else y = bp_note(fx, y, fw, "Such as cube or sphere. Write sphere|bullet.nxa to put a blueprint or script on it.");
+        t = bp_node_name(i);
+        v = bp_field("bp_name", "Name", fx, y, fw, step, t);
+        if (v != t) bp_node_set_name(i, v);
+        y = y + fh;
+        if (kind == 23) {
+            t = "" + bp_node_op(i);
+            v = bp_field("bp_ssize", "Size", fx, y, fw, step, t);
+            if (v != t) bp_node_set_op(i, parse_int_or(v, bp_node_op(i)));
+            y = y + fh;
+        }
     } else if (kind == 12) {
-        draw_text(fx, y, bp_node_title(bp_sel), col_text_main());
-        y = y + step;
-        draw_text(fx, y, "Wire the left pin to run it.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "These numbers are written when it runs.", col_text_dim());
-        y = y + step;
-        draw_text(fx, y, "Right pins read where it is now.", col_text_dim());
-        y = y + step + 4;
-        draw_text(fx, y, "X", col_text_dim());
-        y = y + step;
-        let oxnow: string = bp_a_text(bp_sel);
-        let ox: string = ui_field("bp_ox" + bp_sel, rect(fx, y, fw, 28), oxnow);
-        if (ox != oxnow) bp_set_a_text(bp_sel, ox);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Y", col_text_dim());
-        y = y + step;
-        let oynow: string = bp_b_text(bp_sel);
-        let oy: string = ui_field("bp_oy" + bp_sel, rect(fx, y, fw, 28), oynow);
-        if (oy != oynow) bp_set_b_text(bp_sel, oy);
-        th_font(14);
-        y = y + 36;
-        let full: string = bp_node_text(bp_sel);
-        let packed: string = bp_before_bar(full);
-        let twnow: string = bp_after_bar(full);
-        draw_text(fx, y, "Z", col_text_dim());
-        y = y + step;
-        let hz: string = bp_text_head(packed);
-        let oz: string = ui_field("bp_oz" + bp_sel, rect(fx, y, fw, 28), hz);
-        if (oz != hz) bp_node_set_text(bp_sel, bp_pack_zr_tween(oz + " " + bp_text_tail(packed), twnow));
-        th_font(14);
-        y = y + 36;
-        packed = bp_before_bar(bp_node_text(bp_sel));
-        twnow = bp_after_bar(bp_node_text(bp_sel));
-        draw_text(fx, y, "Rotation", col_text_dim());
-        y = y + step;
-        let hrot: string = bp_text_tail(packed);
-        let oro: string = ui_field("bp_orot" + bp_sel, rect(fx, y, fw, 28), hrot);
-        if (oro != hrot) bp_node_set_text(bp_sel, bp_pack_zr_tween(bp_text_head(packed) + " " + oro, twnow));
-        th_font(14);
-        y = y + 36;
-        packed = bp_before_bar(bp_node_text(bp_sel));
-        twnow = bp_after_bar(bp_node_text(bp_sel));
-        draw_text(fx, y, "Tween (sec)", col_text_dim());
-        y = y + step;
-        let otw: string = ui_field("bp_otw" + bp_sel, rect(fx, y, fw, 28), twnow);
-        if (otw != twnow) bp_node_set_text(bp_sel, bp_pack_zr_tween(packed, otw));
-        th_font(14);
-        y = y + 20;
-        draw_text(fx, y, "0 snaps. Above 0 eases to the pose.", col_text_dim());
-        th_font(14);
+        y = bp_note(fx, y, fw, bp_node_title(i));
     } else if (kind == 13) {
-        draw_text(fx, y, "Name", col_text_dim());
-        y = y + step;
-        let fnm: string = ui_field("bp_fnname", rect(fx, y, fw, 28), bp_fn_name(bp_editing()));
-        bp_fn_set_name(fnm);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Arguments", col_text_dim());
+        let t: string = bp_fn_name(bp_editing());
+        let v: string = bp_field("bp_fnname", "Name", fx, y, fw, step, t);
+        if (v != t) bp_fn_set_name(v);
+        y = y + fh;
+        draw_text(fx, y, "Numbers it takes in", col_text_dim());
         y = y + step;
         let ac: int = bp_fn_argc();
         let ai: int = 0;
@@ -2553,19 +2610,14 @@ fn bp_draw_props() {
         ac = bp_fn_argc();
         ai = 0;
         while (ai < ac) {
-            draw_text(fx, y, "Argument " + (ai + 1), col_text_dim());
-            y = y + step;
-            let an: string = ui_field("bp_arg" + ai, rect(fx, y, fw, 28), bp_fn_arg(ai));
-            bp_fn_set_arg(ai, an);
-            th_font(14);
-            y = y + 36;
+            t = bp_fn_arg(ai);
+            v = bp_field("bp_arg" + ai + "_", "Number " + (ai + 1), fx, y, fw, step, t);
+            if (v != t) bp_fn_set_arg(ai, v);
+            y = y + fh;
             ai = ai + 1;
         }
-        draw_text(fx, y, "Wire from the entry pin.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "Add a Return to send a value back.", col_text_dim());
-        y = y + 28;
-        if (ui_button_danger(rect(fx, y, fw, 28), "Delete function") == 1) {
+        y = bp_note(fx, y, fw, "Add a Return node to send a number back.");
+        if (ui_button_danger(rect(fx, y, fw, 28), "Delete Function") == 1) {
             let which: int = bp_editing();
             bp_clear_edit();
             bp_remove_fn(which);
@@ -2573,779 +2625,593 @@ fn bp_draw_props() {
             bp_mode = 0;
             bp_wire_node = -1;
         }
-    } else if (kind == 19) {
-        draw_text(fx, y, "Pixels per second. Empty pins use these.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "X speed", col_text_dim());
-        y = y + step;
-        let vx: string = ui_field("bp_vx", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, vx);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Y speed", col_text_dim());
-        y = y + step;
-        let vy: string = ui_field("bp_vy", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, vy);
-        th_font(14);
-    } else if (kind == 20) {
-        draw_text(fx, y, "This entity's physics speed.", col_text_main());
-    } else if (kind == 21) {
-        draw_text(fx, y, "Mouse button", col_text_dim());
-        y = y + step;
-        let mb: int = bp_node_op(bp_sel);
-        let ml: int = 0;
-        let mr: int = 0;
-        let mm: int = 0;
-        if (mb == 1) mr = 1;
-        else if (mb == 2) mm = 1;
-        else ml = 1;
-        if (ui_pill(rect(fx, y, 72, 28), "Left", ml) == 1) bp_node_set_op(bp_sel, 0);
-        if (ui_pill(rect(fx + 80, y, 72, 28), "Right", mr) == 1) bp_node_set_op(bp_sel, 1);
-        if (ui_pill(rect(fx + 160, y, 80, 28), "Middle", mm) == 1) bp_node_set_op(bp_sel, 2);
-        th_font(14);
-    } else if (kind == 22) {
-        draw_text(fx, y, "Name prefix", col_text_dim());
-        y = y + step;
-        let hp: string = ui_field("bp_hit", rect(fx, y, fw, 28), bp_node_text(bp_sel));
-        bp_node_set_text(bp_sel, hp);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Hit runs when something with that name overlaps this entity.", col_text_dim());
-    } else if (kind == 23) {
-        draw_text(fx, y, "Kind", col_text_dim());
-        y = y + step;
-        let sk: string = ui_field("bp_skind", rect(fx, y, fw, 28), bp_node_text(bp_sel));
-        bp_node_set_text(bp_sel, sk);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Name", col_text_dim());
-        y = y + step;
-        let sn: string = ui_field("bp_sname", rect(fx, y, fw, 28), bp_node_name(bp_sel));
-        bp_node_set_name(bp_sel, sn);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Size", col_text_dim());
-        y = y + step;
-        let ss: string = ui_field("bp_ssize", rect(fx, y, fw, 28), "" + bp_node_op(bp_sel));
-        bp_node_set_op(bp_sel, parse_int_or(ss, bp_node_op(bp_sel)));
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Kind can be sphere|bullet.nxa to give the new actor a script.", col_text_dim());
-    } else if (kind == 24) {
-        draw_text(fx, y, "Yaw, if that pin is empty", col_text_dim());
-        y = y + step;
-        let yw: string = ui_field("bp_yaw", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, yw);
-        th_font(14);
-    } else if (kind == 25) {
-        draw_text(fx, y, "Which way this entity is turned.", col_text_main());
-    } else if (kind == 26) {
-        draw_text(fx, y, "Positive key adds 1, negative key subtracts 1.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "Positive key", col_text_dim());
-        y = y + step;
-        let pk: string = ui_field("bp_axis_p", rect(fx, y, fw, 28), "" + bp_node_op(bp_sel));
-        bp_node_set_op(bp_sel, parse_int_or(pk, bp_node_op(bp_sel)));
-        y = y + 36;
-        draw_text(fx, y, "Negative key", col_text_dim());
-        y = y + step;
-        let nk: string = ui_field("bp_axis_n", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, nk);
-    } else if (kind == 27) {
-        draw_text(fx, y, "Locks the mouse and turns the view.", col_text_main());
-    } else if (kind == 28) {
-        draw_text(fx, y, "Pitch, if that pin is empty", col_text_dim());
-        y = y + step;
-        let pt: string = ui_field("bp_pitch", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, pt);
-    } else if (kind == 29) {
-        draw_text(fx, y, "How far this entity is looking up.", col_text_main());
-    } else if (kind == 30) {
-        draw_text(fx, y, "Offsets along the look, when a pin is empty.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "Forward", col_text_dim());
-        y = y + step;
-        let vf: string = ui_field("bp_view_f", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, vf);
-        y = y + 36;
-        draw_text(fx, y, "Right", col_text_dim());
-        y = y + step;
-        let vr: string = ui_field("bp_view_r", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, vr);
-        y = y + 36;
-        draw_text(fx, y, "Down", col_text_dim());
-        y = y + step;
-        let vd: string = ui_field("bp_view_d", rect(fx, y, fw, 28), "" + bp_node_op(bp_sel));
-        bp_node_set_op(bp_sel, parse_int_or(vd, bp_node_op(bp_sel)));
-    } else if (kind == 31) {
-        draw_text(fx, y, "Walk speed", col_text_dim());
-        y = y + step;
-        let ws: string = ui_field("bp_walk_s", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, ws);
-        y = y + 36;
-        draw_text(fx, y, "Jump speed", col_text_dim());
-        y = y + step;
-        let wj: string = ui_field("bp_walk_j", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, wj);
-    } else if (kind == 32) {
-        draw_text(fx, y, "Speed. Empty means the offsets are already pixels.", col_text_main());
-        y = y + step;
-        let ns: string = ui_field("bp_nudge", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, ns);
-    } else if (kind == 33) {
-        draw_text(fx, y, "Seconds since the last frame.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "Wire into Math to move by speed * dt.", col_text_dim());
-    } else if (kind == 34) {
-        draw_text(fx, y, "Sound path", col_text_dim());
-        y = y + step;
-        let sp: string = ui_field("bp_sfx", rect(fx, y, fw, 28), bp_node_text(bp_sel));
-        bp_node_set_text(bp_sel, sp);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Relative to the project, such as sfx/click.wav.", col_text_dim());
-    } else if (kind == 35) {
-        draw_text(fx, y, "Music path", col_text_dim());
-        y = y + step;
-        let mp: string = ui_field("bp_music", rect(fx, y, fw, 28), bp_node_text(bp_sel));
-        bp_node_set_text(bp_sel, mp);
-        th_font(14);
-        y = y + 36;
-        let loop_on: int = 0;
-        if (bp_node_op(bp_sel) != 0) loop_on = 1;
-        let loop_off: int = 0;
-        if (loop_on == 0) loop_off = 1;
-        if (ui_pill(rect(fx, y, 108, 28), "Loop", loop_on) == 1) bp_node_set_op(bp_sel, 1);
-        if (ui_pill(rect(fx + 116, y, 108, 28), "Once", loop_off) == 1) bp_node_set_op(bp_sel, 0);
-        th_font(14);
-    } else if (kind == 36) {
-        draw_text(fx, y, "Stops the music that is playing.", col_text_main());
-    } else if (kind == 37) {
-        draw_text(fx, y, "Continuous force on this entity.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "X", col_text_dim());
-        y = y + step;
-        let fxv: string = ui_field("bp_force_x", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, fxv);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Y", col_text_dim());
-        y = y + step;
-        let fyv: string = ui_field("bp_force_y", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, fyv);
-        th_font(14);
-    } else if (kind == 38) {
-        draw_text(fx, y, "One-shot impulse on this entity.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "X", col_text_dim());
-        y = y + step;
-        let ixv: string = ui_field("bp_imp_x", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, ixv);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Y", col_text_dim());
-        y = y + step;
-        let iyv: string = ui_field("bp_imp_y", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, iyv);
-        th_font(14);
-    } else if (kind == 39) {
-        draw_text(fx, y, "Show or hide this entity.", col_text_main());
-        y = y + step;
-        let von: int = 0;
-        let voff: int = 0;
-        if (bp_node_op(bp_sel) != 0) von = 1;
-        else voff = 1;
-        if (ui_pill(rect(fx, y, 108, 28), "Show", von) == 1) bp_node_set_op(bp_sel, 1);
-        if (ui_pill(rect(fx + 116, y, 108, 28), "Hide", voff) == 1) bp_node_set_op(bp_sel, 0);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Or wire a bool into On.", col_text_dim());
-    } else if (kind == 40) {
-        draw_text(fx, y, "RGB 0 to 255 when a pin is empty.", col_text_dim());
-        y = y + step;
-        draw_text(fx, y, "R", col_text_dim());
-        y = y + step;
-        let cr: string = ui_field("bp_col_r", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, cr);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "G", col_text_dim());
-        y = y + step;
-        let cg: string = ui_field("bp_col_g", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, cg);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "B", col_text_dim());
-        y = y + step;
-        let cb: string = ui_field("bp_col_b", rect(fx, y, fw, 28), "" + bp_node_op(bp_sel));
-        bp_node_set_op(bp_sel, parse_int_or(cb, bp_node_op(bp_sel)));
-        th_font(14);
-    } else if (kind == 41) {
-        draw_text(fx, y, "Width and height when a pin is empty.", col_text_dim());
-        y = y + step;
-        draw_text(fx, y, "W", col_text_dim());
-        y = y + step;
-        let sw: string = ui_field("bp_size_w", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, sw);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "H", col_text_dim());
-        y = y + step;
-        let sh: string = ui_field("bp_size_h", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, sh);
-        th_font(14);
-    } else if (kind == 42) {
-        draw_text(fx, y, "Label text", col_text_dim());
-        y = y + step;
-        let tx: string = ui_field("bp_settext", rect(fx, y, fw, 28), bp_node_text(bp_sel));
-        bp_node_set_text(bp_sel, tx);
-        th_font(14);
-    } else if (kind == 43) {
-        draw_text(fx, y, "Scene path", col_text_dim());
-        y = y + step;
-        let sc: string = ui_field("bp_scene", rect(fx, y, fw, 28), bp_node_text(bp_sel));
-        bp_node_set_text(bp_sel, sc);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Relative to the project, such as scenes/main.scene.", col_text_dim());
-    } else if (kind == 44) {
-        draw_text(fx, y, "Eases this entity to a pose.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "X", col_text_dim());
-        y = y + step;
-        let twx: string = ui_field("bp_tw_x", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, twx);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Y", col_text_dim());
-        y = y + step;
-        let twy: string = ui_field("bp_tw_y", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, twy);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Z, rotation, seconds", col_text_dim());
-        y = y + step;
-        let twz: string = ui_field("bp_tw_zrs", rect(fx, y, fw, 28), bp_node_text(bp_sel));
-        bp_node_set_text(bp_sel, twz);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Example: 0 90 0.5", col_text_dim());
-    } else if (kind == 45) {
-        draw_text(fx, y, "Fades this entity's alpha.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "Alpha", col_text_dim());
-        y = y + step;
-        let fda: string = ui_field("bp_fade_a", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, fda);
-        th_font(14);
-        y = y + 36;
-        draw_text(fx, y, "Seconds", col_text_dim());
-        y = y + step;
-        let fds: string = ui_field("bp_fade_s", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-        bp_set_b_text(bp_sel, fds);
-        th_font(14);
-    } else if (kind == 14) {
-        draw_text(fx, y, "Sends this value back and stops", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "the function.", col_text_dim());
-        y = y + step + 4;
-        draw_text(fx, y, "Result, if that pin is empty", col_text_dim());
-        y = y + step;
-        let rv: string = ui_field("bp_retv", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-        bp_set_a_text(bp_sel, rv);
-        th_font(14);
+        y = y + 34;
     } else if (kind == 15) {
-        draw_text(fx, y, "Runs that function. The result", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "pin is what it returns.", col_text_dim());
-        y = y + step + 4;
-        let called: string = bp_node_name(bp_sel);
+        let list: string = "";
         let fi: int = 0;
-        let fc: int = bp_fn_count();
-        while (fi < fc) {
-            let on: int = 0;
-            if (bp_fn_name(fi) == called) on = 1;
-            if (ui_pill(rect(fx, y, fw, 26), bp_fn_name(fi), on) == 1) bp_call_set_fn(bp_sel, fi);
-            y = y + 30;
+        while (fi < bp_fn_count()) {
+            if (fi > 0) list = list + "\n";
+            list = list + bp_fn_name(fi);
             fi = fi + 1;
         }
-        th_font(14);
-        let argc: int = bp_node_op(bp_sel);
-        if (argc >= 1) {
-            draw_text(fx, y, "A, if that pin is empty", col_text_dim());
-            y = y + step;
-            let ca: string = ui_field("bp_ca", rect(fx, y, fw, 28), bp_a_text(bp_sel));
-            bp_set_a_text(bp_sel, ca);
-            th_font(14);
-            y = y + 36;
-        }
-        if (argc >= 2) {
-            draw_text(fx, y, "B, if that pin is empty", col_text_dim());
-            y = y + step;
-            let cb: string = ui_field("bp_cb", rect(fx, y, fw, 28), bp_b_text(bp_sel));
-            bp_set_b_text(bp_sel, cb);
-            th_font(14);
-            y = y + 36;
-        }
-        if (argc >= 3) {
-            let cpack: string = bp_node_text(bp_sel);
-            draw_text(fx, y, "C, if that pin is empty", col_text_dim());
-            y = y + step;
-            let cc: string = ui_field("bp_cc", rect(fx, y, fw, 28), bp_text_head(cpack));
-            if (cc != bp_text_head(cpack)) bp_node_set_text(bp_sel, cc + " " + bp_text_tail(cpack));
-            th_font(14);
-            y = y + 36;
-        }
-        if (argc >= 4) {
-            let packed4: string = bp_node_text(bp_sel);
-            draw_text(fx, y, "D, if that pin is empty", col_text_dim());
-            y = y + step;
-            let cd: string = ui_field("bp_cd", rect(fx, y, fw, 28), bp_text_tail(packed4));
-            if (cd != bp_text_tail(packed4)) bp_node_set_text(bp_sel, bp_text_head(packed4) + " " + cd);
-            th_font(14);
-            y = y + 36;
-        }
-        let open_i: int = bp_fn_find(bp_node_name(bp_sel));
+        draw_text(fx, y, "Function", col_text_dim());
+        y = y + step;
+        let called: string = bp_node_name(i);
+        let pick: string = dd_button("bpfn" + i, rect(fx, y, fw, 28), called, list);
+        if (pick != called) bp_call_set_fn(i, bp_fn_find(pick));
+        y = y + 34;
+        let open_i: int = bp_fn_find(bp_node_name(i));
         if (open_i >= 0) {
-            y = y + 8;
-            if (ui_pill(rect(fx, y, fw, 26), "Open function", 0) == 1) bp_switch_graph(open_i);
+            if (ui_pill(rect(fx, y, fw, 28), "Open Function", 0) == 1) {
+                bp_switch_graph(open_i);
+                return y;
+            }
+            y = y + 38;
         }
-    } else if (kind == 16) {
-        draw_text(fx, y, "Reads this object's value.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "Until something sets it, you get the start.", col_text_dim());
-        y = y + step + 6;
-        let vi: int = bp_var_find(bp_node_name(bp_sel));
-        if (vi < 0) {
-            draw_text(fx, y, "This value was removed.", col_text_dim());
-        } else {
-            y = bp_draw_var_fields(vi, fx, y, fw, step);
-        }
-    } else if (kind == 17) {
-        draw_text(fx, y, "Wire the left pin to write it.", col_text_main());
-        y = y + step;
-        draw_text(fx, y, "This number belongs to this block.", col_text_dim());
-        y = y + step + 6;
-        let svname: string = bp_node_name(bp_sel);
-        draw_text(fx, y, "Writes " + svname, col_text_main());
-        y = y + step + 4;
-        let svi: int = bp_var_find(svname);
-        let svty: int = bp_node_op(bp_sel);
-        if (svi >= 0) svty = bp_var_type(svi);
-        if (svi < 0) {
-            draw_text(fx, y, "This value was removed.", col_text_dim());
-        } else if (svty == 1) {
-            let svcur: string = bp_a_text(bp_sel);
-            let svon: int = 1;
-            if (svcur == "0.0" || svcur == "0") svon = 0;
-            let svoff: int = 0;
-            if (svon == 0) svoff = 1;
-            if (ui_pill(rect(fx, y, 72, 28), "Off", svoff) == 1) bp_set_a_text(bp_sel, "0");
-            if (ui_pill(rect(fx + 78, y, 72, 28), "On", svon) == 1) bp_set_a_text(bp_sel, "1");
-        } else if (svty == 3) {
-            let svnow: string = bp_node_text(bp_sel);
-            let svtx: string = ui_field("bp_sett" + bp_sel, rect(fx, y, fw, 28), svnow);
-            if (svtx != svnow) bp_node_set_text(bp_sel, svtx);
-            th_font(14);
-        } else {
-            let svnnow: string = bp_a_text(bp_sel);
-            let svn: string = ui_field("bp_setn" + bp_sel, rect(fx, y, fw, 28), svnnow);
-            if (svn != svnnow) bp_set_a_text(bp_sel, svn);
-            th_font(14);
+    } else if (kind == 22 || kind == 50) {
+        let t: string = bp_node_text(i);
+        let v: string = bp_field("bp_hit", "Only names starting with", fx, y, fw, step, t);
+        if (v != t) bp_node_set_text(i, v);
+        y = y + step + 34;
+        y = bp_note(fx, y, fw, "Leave it empty for any object.");
+    } else if (kind == 31) {
+        let t: string = bp_a_text(i);
+        let v: string = bp_field("bp_walk_s", "Walk speed", fx, y, fw, step, t);
+        if (v != t) bp_set_a_text(i, v);
+        y = y + fh;
+        t = bp_b_text(i);
+        v = bp_field("bp_walk_j", "Jump speed", fx, y, fw, step, t);
+        if (v != t) bp_set_b_text(i, v);
+        y = y + fh;
+    } else if (kind == 32) {
+        let t: string = bp_a_text(i);
+        let v: string = bp_field("bp_nudge", "Speed (pixels a second)", fx, y, fw, step, t);
+        if (v != t) bp_set_a_text(i, v);
+        y = y + step + 34;
+        y = bp_note(fx, y, fw, "0: X, Y and Z are pixels, moved at once.");
+    } else if (kind == 34 || kind == 35) {
+        let t: string = bp_node_text(i);
+        let v: string = bp_field("bp_sfx", "Sound file", fx, y, fw, step, t);
+        if (v != t) bp_node_set_text(i, v);
+        y = y + step + 34;
+        y = bp_note(fx, y, fw, "Inside the project, such as sfx/click.wav.");
+    } else if (kind == 42) {
+        let t: string = bp_node_text(i);
+        let v: string = bp_field("bp_settext", "Text", fx, y, fw, step, t);
+        if (v != t) bp_node_set_text(i, v);
+        y = y + fh;
+    } else if (kind == 43) {
+        let t: string = bp_node_text(i);
+        let v: string = bp_field("bp_scene", "Scene file", fx, y, fw, step, t);
+        if (v != t) bp_node_set_text(i, v);
+        y = y + step + 34;
+        y = bp_note(fx, y, fw, "Inside the project, such as scenes/main.scene.");
+    } else if (kind == 46) {
+        let t: string = bp_node_text(i);
+        let v: string = bp_field("bp_ctitle", "Title", fx, y, fw, step, t);
+        if (v != t) bp_node_set_text(i, v);
+        y = y + fh;
+    } else if (kind == 49) {
+        let t: string = bp_a_text(i);
+        let v: string = bp_field("bp_every", "Seconds in between", fx, y, fw, step, t);
+        if (v != t) bp_set_a_text(i, v);
+        y = y + fh;
+    } else if (kind >= 87 && kind <= 89) {
+        y = bp_draw_event_name(fx, y, fw, step);
+    } else if (kind == 90) {
+        y = bp_draw_callon(fx, y, fw, step);
+    } else if (kind == 91 || kind == 92) {
+        y = bp_draw_own_pins(kind, fx, y, fw, step);
+    } else if (kind == 93) {
+        let bfile: string = bp_own_file(bp_node_name(i));
+        if (bfile.len() > 0) {
+            if (ui_pill(rect(fx, y, fw, 28), "Open It", 1) == 1) {
+                bp_open_own(bp_node_name(i));
+                return y;
+            }
+            y = y + 38;
         }
     }
-    if (kind != 1 && kind != 2 && kind != 13) {
-        y = y + 22;
+    return y;
+}
+
+fn bp_draw_one(kind: int, fx: int, y: int, fw: int, step: int): int {
+    let lv: int = bp_issue_level(bp_sel);
+    if (lv > 0) {
+        /* What is wrong with this node, in a tinted box. */
+        th_font(13);
+        let msg: string = bp_issue_text(bp_sel);
+        let lines: int = bp_wrap_lines(fw - 20, msg);
+        let bh: int = lines * (eng_text_height() + 4) + 14;
+        if (lv >= 2) eng_fill_round_a(fx, y, fw, bh, 6, 120, 40, 44, 200);
+        else eng_fill_round_a(fx, y, fw, bh, 6, 116, 84, 30, 200);
+        bp_wrap_draw(fx + 10, y + 7, fw - 20, msg, rgb(250, 236, 232));
+        y = y + bh + 10;
         th_font(14);
+    }
+    y = bp_note(fx, y, fw, bp_kind_help(kind));
+    y = y + 6;
+    let node: int = bp_sel;
+    y = bp_draw_kind_fields(kind, fx, y, fw, step);
+    if (bp_sel != node || bp_node_kind(bp_sel) != kind) return y;   /* it went away under us */
+    y = bp_draw_choices(kind, fx, y, fw, step);
+    if (kind == 12) y = bp_draw_object_tween(fx, y, fw, step);
+    if (kind == 16) {
+        let vi: int = bp_var_find(bp_node_name(bp_sel));
+        if (vi < 0) y = bp_note(fx, y, fw, "This value was removed.");
+        else y = bp_draw_var_fields(vi, fx, y, fw, step);
+        if (bp_sel != node) return y;
+    } else if (kind == 17 && bp_var_find(bp_node_name(bp_sel)) < 0) y = bp_note(fx, y, fw, "This value was removed.");
+    else y = bp_draw_unwired(fx, y, fw, step);
+    if (kind != 1 && kind != 2 && kind != 13 && kind != 91 && kind != 92) {
+        y = y + 14;
         if (kind != 46) {
-            if (ui_pill(rect(fx, y, fw, 28), "Comment around it  (C)", 0) == 1) bp_comment_selection();
+            if (ui_pill(rect(fx, y, fw, 28), "Comment Around It  (C)", 0) == 1) {
+                bp_comment_selection();
+                return y;
+            }
             y = y + 34;
         }
-        if (ui_button_danger(rect(fx, y, fw, 28), "Delete node") == 1) bp_delete_selected();
+        if (ui_button_danger(rect(fx, y, fw, 28), "Delete Node") == 1) bp_delete_selected();
+        y = y + 34;
+    }
+    return y;
+}
+
+/* Scene Object: how long the change takes. */
+fn bp_draw_object_tween(fx: int, y: int, fw: int, step: int): int {
+    let full: string = bp_node_text(bp_sel);
+    let now: string = bp_after_bar(full);
+    let v: string = bp_field("bp_otw", "Takes this many seconds", fx, y, fw, step, now);
+    if (v != now) bp_node_set_text(bp_sel, bp_pack_zr_tween(bp_before_bar(full), v));
+    return bp_note(fx, y + step + 34, fw, "0: it jumps there at once.");
+}
+
+fn bp_draw_props() {
+    bp_own_name_done();
+    let p: Rect = bp_props();
+    draw_fill_rect(p, col_panel_dark());
+    draw_fill_rect(rect(p.x, p.y, 1, p.h), col_border_soft());
+    let what: string = "Values";
+    let id: string = "v";
+    let many: int = 0;
+    let one: int = 0;
+    if (bp_sel_count() > 1) {
+        many = 1;
+        what = "" + bp_sel_count() + " Nodes Picked";
+        id = "m";
+    } else if (bp_sel >= 0 && bp_sel < bp_node_count()) {
+        one = 1;
+        what = bp_kind_name(bp_node_kind(bp_sel));
+        if (bp_node_kind(bp_sel) == 93) what = ui_field_fit_text(bp_node_name(bp_sel), p.w - 40);
+        id = "" + bp_sel;
+        let hc: Color = bp_head_color(bp_node_kind(bp_sel));
+        eng_fill_round_a(p.x + 12, p.y + 11, 4, 16, 2, hc.r, hc.g, hc.b, 249);
+    } else if (bp_is_own_node() == 1) {
+        what = "This Node";
+        id = "o";
+    }
+    let tx: int = p.x + 12;
+    if (one == 1) tx = p.x + 24;
+    th_font_semi(14);
+    draw_text(tx, th_text_y(p.y, 36), what, col_text_main());
+    th_font(14);
+
+    /* The rest scrolls when it is taller than the panel. */
+    let body: Rect = rect(p.x + 1, p.y + 36, p.w - 1, p.h - 36);
+    if (id != bp_prop_id) {
+        bp_prop_id = id;
+        bp_prop_scroll = 0;
+    }
+    let most: int = bp_prop_tall - body.h;
+    if (most < 0) most = 0;
+    if (bp_prop_scroll > most) bp_prop_scroll = most;
+    if (bp_prop_scroll < 0) bp_prop_scroll = 0;
+    let was_block: int = settings_block_ui;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), body) == false || bp_menu_open == 1) settings_block_ui = 1;
+    eng_set_clip(body.x, body.y, body.w, body.h);
+    let y0: int = p.y + 42 - bp_prop_scroll;
+    let step: int = eng_text_height() + 8;
+    let fx: int = p.x + 12;
+    let fw: int = p.w - 24;
+    let y: int = y0;
+    if (many == 1) y = bp_draw_multi(fx, y0, fw, step);
+    else if (one == 1) y = bp_draw_one(bp_node_kind(bp_sel), fx, y0, fw, step);
+    else if (bp_is_own_node() == 1) y = bp_draw_own_node(fx, y0, fw, step);
+    else y = bp_draw_values(fx, y0, fw, step);
+    eng_clear_clip();
+    settings_block_ui = was_block;
+    bp_prop_tall = y - y0 + 14;
+    if (bp_prop_tall > body.h) {
+        let th: int = body.h * body.h / bp_prop_tall;
+        if (th < 24) th = 24;
+        let ty: int = body.y + (body.h - th) * bp_prop_scroll / (bp_prop_tall - body.h);
+        eng_fill_round_a(p.x + p.w - 6, ty, 4, th, 2, 92, 100, 120, 200);
     }
     th_font(14);
 }
 
-fn bp_menu_var_at(): int { return bp_palette_count() + 1; }
+/* ---- the Add Node menu ----
+   What is in it, the order and the search live in the engine
+   (host/blueprint_menu.inl). This draws the rows and what each node does. */
 
-fn bp_menu_fn_at(): int { return bp_menu_var_at() + bp_var_count() * 2; }
+let BP_MENU_ROW: int = 28;
+let BP_MENU_W: int = 286;
+let BP_MENU_INFO: int = 264;
 
-fn bp_menu_total(): int {
-    let n: int = bp_menu_fn_at();
-    if (bp_editing() >= 0) n = n + 1;
-    n = n + bp_fn_count();
-    return n;
-}
-
-fn bp_menu_var_index(i: int): int {
-    let k: int = i - bp_menu_var_at();
-    let vi: int = 0;
-    while (k >= 2) {
-        k = k - 2;
-        vi = vi + 1;
-    }
-    return vi;
-}
-
-fn bp_menu_var_is_set(i: int): int {
-    let k: int = i - bp_menu_var_at();
-    while (k >= 2) k = k - 2;
-    if (k == 1) return 1;
-    return 0;
-}
-
-fn bp_place_bound(idx: int) {
-    if (idx < 0) {
-        eng_log("[blueprint] could not add that node");
-        return;
-    }
-    bp_menu_open = 0;
+/* wire_node -1: anything goes. Else only nodes that wire fits into. */
+fn bp_menu_begin(mx: int, my: int, wire_node: int, wire_pin: int) {
+    bp_menu_open = 1;
+    bp_menu_sx = mx;
+    bp_menu_sy = my;
+    bp_menu_gx = (mx - bp_origin_x()) * 100 / bp_zoom;
+    bp_menu_gy = (my - bp_origin_y()) * 100 / bp_zoom;
+    bp_menu_query = "";
+    bp_menu_scroll = 0;
+    bp_menu_cat = -1;
+    bp_menu_at = 0;
+    bp_menu_wire = wire_node;
+    bp_menu_wire_pin = wire_pin;
     bp_key_open = 0;
+    edit_target = "bp_node_find";
+    edit_buf = "";
+}
+
+fn bp_menu_close() {
+    bp_menu_open = 0;
+    bp_menu_query = "";
+    bp_menu_cat = -1;
+    bp_menu_wire = -1;
+    if (edit_target == "bp_node_find") edit_target = "";
+}
+
+fn bp_menu_rows(): int {
+    return bp_menu_build(bp_menu_query, bp_menu_cat, bp_menu_wire, bp_menu_wire_pin);
+}
+
+fn bp_menu_go(cat: int) {
+    let from: int = bp_menu_cat;
+    bp_menu_cat = cat;
+    bp_menu_scroll = 0;
+    bp_menu_at = 0;
+    if (cat >= 0) bp_menu_at = 1;
+    else {
+        /* back on the group it came from */
+        let n: int = bp_menu_rows();
+        let i: int = 0;
+        while (i < n) {
+            if (bp_menu_cat_at(i) == from) bp_menu_at = i;
+            i = i + 1;
+        }
+    }
+}
+
+fn bp_menu_take(i: int) {
+    let t: int = bp_menu_type(i);
+    if (t == 0) {
+        bp_menu_go(bp_menu_cat_at(i));
+        return;
+    }
+    if (t == 2) {
+        bp_menu_go(-1);
+        return;
+    }
+    if (t != 1) return;
+    let had: int = bp_node_count();
+    let vars: int = bp_var_count();
+    let label: string = bp_menu_label(i);
+    let idx: int = bp_menu_pick(i, bp_menu_gx, bp_menu_gy);
+    bp_menu_close();
     bp_clear_edit();
-    bp_select_only(idx);
-}
-
-fn bp_menu_label(i: int): string {
-    if (i < bp_palette_count()) return bp_kind_name(bp_palette_kind(i));
-    if (i == bp_palette_count()) return "New Value";
-    if (i < bp_menu_fn_at()) {
-        let vi: int = bp_menu_var_index(i);
-        if (bp_menu_var_is_set(i) == 1) return "Set " + bp_var_name(vi);
-        return "Get " + bp_var_name(vi);
-    }
-    let j: int = i - bp_menu_fn_at();
-    if (bp_editing() >= 0) {
-        if (j == 0) return "Return";
-        j = j - 1;
-    }
-    return "Call " + bp_fn_name(j);
-}
-
-fn bp_menu_swatch(i: int): int {
-    if (i < bp_palette_count()) return bp_palette_kind(i);
-    if (i == bp_palette_count()) return 16;
-    if (i < bp_menu_fn_at()) {
-        if (bp_menu_var_is_set(i) == 1) return 17;
-        return 16;
-    }
-    let j: int = i - bp_menu_fn_at();
-    if (bp_editing() >= 0 && j == 0) return 14;
-    return 15;
-}
-
-fn bp_menu_place(i: int) {
-    if (i < bp_palette_count()) {
-        bp_add_at(bp_palette_kind(i), bp_menu_gx, bp_menu_gy);
+    if (idx < 0) {
+        eng_log("[blueprint] could not add " + label);
         return;
     }
-    if (i == bp_palette_count()) {
-        let vi: int = bp_add_var(2);
-        if (vi < 0) {
-            eng_log("[blueprint] could not add a value");
-            return;
-        }
-        bp_var_edit = vi;
-        bp_place_bound(bp_add_get(vi, bp_menu_gx, bp_menu_gy));
+    if (bp_var_count() > vars) bp_var_edit = bp_var_count() - 1;
+    if (bp_node_count() == had) {
+        /* On Start and Every Frame exist once: show the one there is. */
+        eng_log("[blueprint] " + label + " is already here");
+        bp_jump_to(idx);
+    } else bp_select_only(idx);
+}
+
+fn bp_menu_keys() {
+    let n: int = bp_menu_rows();
+    if (key_pressed(VK_ESCAPE)) {
+        if (bp_menu_query.len() > 0) {
+            bp_menu_query = "";
+            bp_menu_scroll = 0;
+            bp_menu_at = 0;
+            edit_buf = "";
+            edit_target = "bp_node_find";
+        } else if (bp_menu_cat >= 0) {
+            bp_menu_go(-1);
+            edit_target = "bp_node_find";
+        } else bp_menu_close();
         return;
     }
-    if (i < bp_menu_fn_at()) {
-        let vi: int = bp_menu_var_index(i);
-        if (bp_menu_var_is_set(i) == 1) bp_place_bound(bp_add_set(vi, bp_menu_gx, bp_menu_gy));
-        else bp_place_bound(bp_add_get(vi, bp_menu_gx, bp_menu_gy));
-        return;
+    if (n <= 0) return;
+    if (key_pressed(VK_DOWN)) {
+        bp_menu_at = bp_menu_at + 1;
+        bp_menu_see = 1;
     }
-    let j: int = i - bp_menu_fn_at();
-    if (bp_editing() >= 0 && j == 0) {
-        bp_add_at(14, bp_menu_gx, bp_menu_gy);
-        return;
+    if (key_pressed(VK_UP)) {
+        bp_menu_at = bp_menu_at - 1;
+        bp_menu_see = 1;
     }
-    if (bp_editing() >= 0) j = j - 1;
-    bp_place_bound(bp_add_call(bp_fn_name(j), bp_menu_gx, bp_menu_gy));
-}
-
-fn bp_menu_match(i: int, q: string): int {
-    return bp_has(bp_lower(bp_menu_label(i)), bp_lower(q));
-}
-
-fn bp_menu_match_count(q: string): int {
-    let n: int = 0;
-    let i: int = 0;
-    while (i < bp_menu_total()) {
-        if (bp_menu_match(i, q) == 1) n = n + 1;
-        i = i + 1;
-    }
-    return n;
-}
-
-fn bp_menu_match_at(q: string, nth: int): int {
-    let n: int = 0;
-    let i: int = 0;
-    while (i < bp_menu_total()) {
-        if (bp_menu_match(i, q) == 1) {
-            if (n == nth) return i;
-            n = n + 1;
+    if (bp_menu_at < 0) bp_menu_at = n - 1;
+    if (bp_menu_at >= n) bp_menu_at = 0;
+    if (key_pressed(VK_RETURN)) {
+        bp_menu_take(bp_menu_at);
+        if (bp_menu_open == 1) {
+            edit_target = "bp_node_find";
+            edit_buf = bp_menu_query;
         }
-        i = i + 1;
     }
-    return -1;
 }
 
-fn bp_cat_count(): int { return 13; }
-
-fn bp_cat_name(c: int): string {
-    if (c == 0) return "Events";
-    if (c == 1) return "Flow";
-    if (c == 2) return "Math";
-    if (c == 3) return "Logic";
-    if (c == 4) return "Text";
-    if (c == 5) return "Vectors";
-    if (c == 6) return "Scene";
-    if (c == 7) return "Objects";
-    if (c == 8) return "Layout";
-    if (c == 9) return "Values";
-    if (c == 10) return "Functions";
-    if (c == 11) return "Navigation";
-    if (c == 12) return "Animation";
-    return "";
-}
-
-fn bp_menu_cat_of(i: int): int {
-    if (i < bp_palette_count()) {
-        let k: int = bp_palette_kind(i);
-        if (k >= 73 && k <= 82) return 11;
-        if (k >= 83 && k <= 86) return 12;
-        if (k == 48 || k == 49 || k == 50) return 0;
-        if (k == 18 || k == 3 || k == 4 || (k >= 51 && k <= 54)) return 1;
-        if (k == 11 || k == 33 || k == 55 || (k >= 59 && k <= 62)) return 2;
-        if (k >= 56 && k <= 58) return 3;
-        if (k == 63 || k == 64) return 4;
-        if (k == 6 || k == 7 || k == 20 || k == 25 || k == 26 || k == 29 || k == 30) return 5;
-        if (k >= 65 && k <= 72) return 7;
-        if (k == 46 || k == 47) return 8;
-        return 6;
+/* The card beside the list: what the row under the mouse does. */
+fn bp_draw_menu_info(x: int, y: int, h: int, row: int) {
+    let w: int = BP_MENU_INFO;
+    eng_fill_round_a(x, y, w, h, 10, 24, 27, 34, 252);
+    eng_outline_round_a(x, y, w, h, 10, 1, 56, 62, 76, 255);
+    if (row < 0) return;
+    let t: int = bp_menu_type(row);
+    let c: Color = bp_int_color(bp_cat_color(bp_menu_cat_at(row)));
+    eng_fill_round_a(x + 14, y + 14, 4, 18, 2, c.r, c.g, c.b, 249);
+    th_font_semi(14);
+    let title: string = bp_menu_label(row);
+    if (t == 2) title = bp_cat_name(bp_menu_cat_at(row));
+    draw_text(x + 26, th_text_y(y + 12, 22), title, rgb(238, 242, 248));
+    let yy: int = y + 42;
+    th_font(13);
+    if (t == 1) {
+        th_font(11);
+        draw_text(x + 26, y + 34, bp_cat_name(bp_menu_cat_at(row)), rgb(132, 142, 160));
+        yy = y + 58;
+        th_font(13);
     }
-    if (i < bp_menu_fn_at()) return 9;
-    return 10;
-}
-
-fn bp_cat_item_count(c: int): int {
-    let n: int = 0;
-    let i: int = 0;
-    while (i < bp_menu_total()) {
-        if (bp_menu_cat_of(i) == c) n = n + 1;
-        i = i + 1;
-    }
-    return n;
-}
-
-fn bp_cat_item(c: int, nth: int): int {
-    let n: int = 0;
-    let i: int = 0;
-    while (i < bp_menu_total()) {
-        if (bp_menu_cat_of(i) == c) {
-            if (n == nth) return i;
-            n = n + 1;
-        }
-        i = i + 1;
-    }
-    return -1;
-}
-
-fn bp_cat_shown_count(): int {
-    let n: int = 0;
-    let c: int = 0;
-    while (c < bp_cat_count()) {
-        if (bp_cat_item_count(c) > 0) n = n + 1;
-        c = c + 1;
-    }
-    return n;
-}
-
-fn bp_cat_shown_at(nth: int): int {
-    let n: int = 0;
-    let c: int = 0;
-    while (c < bp_cat_count()) {
-        if (bp_cat_item_count(c) > 0) {
-            if (n == nth) return c;
-            n = n + 1;
-        }
-        c = c + 1;
-    }
-    return -1;
-}
-
-fn bp_menu_list_count(): int {
-    if (bp_menu_query.len() > 0) return bp_menu_match_count(bp_menu_query);
-    if (bp_menu_cat < 0) return bp_cat_shown_count();
-    return bp_cat_item_count(bp_menu_cat) + 1;
-}
-
-fn bp_cat_color(c: int): Color {
-    if (c == 0) return rgb(222, 150, 56);
-    if (c == 1) return rgb(196, 68, 78);
-    if (c == 2) return rgb(72, 168, 120);
-    if (c == 3) return rgb(150, 110, 230);
-    if (c == 4) return rgb(214, 176, 80);
-    if (c == 5) return rgb(168, 118, 240);
-    if (c == 6) return rgb(56, 138, 232);
-    if (c == 7) return rgb(80, 160, 220);
-    if (c == 8) return rgb(130, 146, 176);
-    if (c == 9) return rgb(228, 168, 68);
-    if (c == 11) return rgb(96, 200, 120);
-    return rgb(90, 198, 206);
+    bp_wrap_draw(x + 14, yy, w - 28, bp_menu_help(row), rgb(196, 204, 218));
+    th_font(14);
 }
 
 fn bp_draw_add_menu() {
     if (bp_menu_open == 0) return;
     let view: Rect = bp_host_rect();
-    let mw: int = 252;
-    let row_h: int = 32;
-    let hdr_h: int = 26;
-    th_font(14);
-    let prev_q: string = bp_menu_query;
-    let matches: int = bp_menu_list_count();
-    let vis: int = matches;
-    if (vis > 8) vis = 8;
-    if (matches == 0) vis = 1;
-    if (bp_menu_scroll > matches - vis) bp_menu_scroll = matches - vis;
-    if (bp_menu_scroll < 0) bp_menu_scroll = 0;
-    let list_y_off: int = hdr_h + 44;
-    let mh: int = list_y_off + vis * row_h + 10;
+    let mw: int = BP_MENU_W;
+    let row_h: int = BP_MENU_ROW;
+    let list_off: int = 66;
+    /* Always the same height, so typing does not make it jump. */
+    let vis: int = 14;
+    let fits: int = (view.h - 100 - list_off) / row_h;
+    if (vis > fits) vis = fits;
+    if (vis < 4) vis = 4;
+    let mh: int = list_off + vis * row_h + 8;
     let x: int = bp_menu_sx;
     let y: int = bp_menu_sy;
-    if (x + mw > view.x + view.w - 8) x = view.x + view.w - 8 - mw;
+    let all: int = mw + 6 + BP_MENU_INFO;
+    if (x + all > view.x + view.w - 8) x = view.x + view.w - 8 - all;
     if (y + mh > view.y + view.h - 8) y = view.y + view.h - 8 - mh;
     if (x < view.x + 4) x = view.x + 4;
     if (y < view.y + 64) y = view.y + 64;
     bp_menu_bx = x;
     bp_menu_by = y;
-    bp_menu_bw = mw;
+    bp_menu_bw = all;
     bp_menu_bh = mh;
 
-    /* soft drop shadow + rounded dark card */
-    eng_fill_round_a(x - 1, y + 5, mw + 2, mh + 2, 10, 0, 0, 0, 120);
-    eng_fill_round_a(x, y, mw, mh, 10, 29, 32, 40, 249);
+    eng_fill_round_a(x - 1, y + 5, all + 2, mh + 2, 10, 0, 0, 0, 110);
+    eng_fill_round_a(x, y, mw, mh, 10, 29, 32, 40, 252);
     eng_outline_round_a(x, y, mw, mh, 10, 1, 56, 62, 76, 255);
 
-    /* ADD NODE / ESC micro-header */
     th_font(11);
-    let hdr_title: string = "ADD NODE";
-    if (bp_menu_query.len() == 0 && bp_menu_cat >= 0) hdr_title = bp_cat_name(bp_menu_cat);
-    draw_text(x + 14, y + 8, hdr_title, rgb(134, 144, 162));
+    let head: string = "ADD NODE";
+    if (bp_menu_wire >= 0) head = "ADD A NODE TO THIS WIRE";
+    if (bp_menu_query.len() == 0 && bp_menu_cat >= 0) head = bp_cat_name(bp_menu_cat);
+    draw_text(x + 14, y + 8, head, rgb(134, 144, 162));
     let esc_r: Rect = rect(x + mw - 42, y + 6, 30, 16);
     let esc_hot: bool = point_in_rect(eng_mouse_x(), eng_mouse_y(), esc_r);
     if (esc_hot) eng_fill_round_a(esc_r.x, esc_r.y, esc_r.w, esc_r.h, 4, 54, 62, 78, 249);
     else eng_fill_round_a(esc_r.x, esc_r.y, esc_r.w, esc_r.h, 4, 38, 42, 54, 249);
-    let etw: int = eng_text_width("ESC");
-    draw_text(esc_r.x + (esc_r.w - etw) / 2, esc_r.y + 2, "ESC", rgb(148, 158, 176));
+    draw_text(esc_r.x + (esc_r.w - eng_text_width("ESC")) / 2, esc_r.y + 2, "ESC", rgb(148, 158, 176));
     if (esc_hot && mouse_pressed(MOUSE_LEFT)) {
-        bp_menu_open = 0;
-        bp_menu_cat = -1;
-        bp_menu_query = "";
+        bp_menu_close();
         th_font(14);
         return;
     }
 
-    /* Search field */
     th_font(14);
-    let search: Rect = rect(x + 10, y + hdr_h + 4, mw - 20, 28);
+    let search: Rect = rect(x + 10, y + 28, mw - 20, 28);
+    let prev_q: string = bp_menu_query;
+    if (edit_target != "bp_node_find") {
+        edit_target = "bp_node_find";
+        edit_buf = bp_menu_query;
+    }
     bp_menu_query = ui_field("bp_node_find", search, bp_menu_query);
-    if (bp_menu_query != prev_q) bp_menu_scroll = 0;
+    if (bp_menu_query != prev_q) {
+        bp_menu_scroll = 0;
+        bp_menu_at = 0;
+        if (bp_menu_query.len() == 0) bp_menu_cat = -1;
+    }
     th_font(13);
-    if (bp_menu_query.len() == 0) draw_text(search.x + 10, th_text_y(search.y, search.h), "Search", rgb(116, 126, 144));
+    if (bp_menu_query.len() == 0) draw_text(search.x + 10, th_text_y(search.y, search.h), "Search: jump, sound, distance...", rgb(116, 126, 144));
 
-    matches = bp_menu_list_count();
-    vis = matches;
-    if (vis > 8) vis = 8;
-    if (bp_menu_scroll > matches - vis) bp_menu_scroll = matches - vis;
+    let n: int = bp_menu_rows();
+    if (bp_menu_at >= n) bp_menu_at = n - 1;
+    if (bp_menu_at < 0) bp_menu_at = 0;
+    if (bp_menu_see == 1) {
+        if (bp_menu_at < bp_menu_scroll) bp_menu_scroll = bp_menu_at;
+        if (bp_menu_at >= bp_menu_scroll + vis) bp_menu_scroll = bp_menu_at - vis + 1;
+        bp_menu_see = 0;
+    }
+    if (bp_menu_scroll > n - vis) bp_menu_scroll = n - vis;
     if (bp_menu_scroll < 0) bp_menu_scroll = 0;
-    if (matches == 0) {
-        draw_text(x + 16, th_text_y(y + list_y_off, row_h), "No matching nodes", rgb(116, 126, 144));
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let moved: int = 0;
+    if (mx != bp_menu_mx || my != bp_menu_my) moved = 1;
+    bp_menu_mx = mx;
+    bp_menu_my = my;
+    if (n == 0) {
+        let none: string = "No node matches that.";
+        if (bp_menu_wire >= 0) none = "Nothing that fits this wire matches.";
+        draw_text(x + 16, th_text_y(y + list_off, row_h), none, rgb(116, 126, 144));
+        bp_draw_menu_info(x + mw + 6, y, mh, -1);
         th_font(14);
         return;
     }
-
-    let show_cats: int = 0;
-    if (bp_menu_query.len() == 0 && bp_menu_cat < 0) show_cats = 1;
-    let show_back: int = 0;
-    if (bp_menu_query.len() == 0 && bp_menu_cat >= 0) show_back = 1;
+    let take: int = -1;
     let row: int = 0;
-    while (row < vis) {
-        let slot: int = bp_menu_scroll + row;
-        let rr: Rect = rect(x + 8, y + list_y_off + row * row_h, mw - 16, row_h - 2);
-        let hot: int = 0;
-        if (point_in_rect(eng_mouse_x(), eng_mouse_y(), rr)) hot = 1;
-        if (hot == 1) eng_fill_round_a(rr.x, rr.y, rr.w, rr.h, 6, 44, 54, 74, 249);
-        th_font(13);
-        if (show_cats == 1) {
-            let cat: int = bp_cat_shown_at(slot);
-            if (cat >= 0) {
-                let cc: Color = bp_cat_color(cat);
-                let dy: int = rr.y + rr.h / 2;
-                /* glowing soft dot */
-                eng_fill_round_a(rr.x + 8, dy - 6, 12, 12, 6, cc.r, cc.g, cc.b, 58);
-                eng_fill_round_a(rr.x + 11, dy - 3, 6, 6, 3, cc.r, cc.g, cc.b, 249);
-                let tc: Color = rgb(212, 218, 230);
-                if (hot == 1) tc = rgb(244, 247, 252);
-                draw_text(rr.x + 28, th_text_y(rr.y, rr.h), bp_cat_name(cat), tc);
-
-                /* pill count badge */
-                let cnt_s: string = "" + bp_cat_item_count(cat);
-                th_font(11);
-                let cw: int = eng_text_width(cnt_s) + 12;
-                if (cw < 22) cw = 22;
-                let pill_x: int = rr.x + rr.w - 22 - cw;
-                let pill_y: int = dy - 8;
-                if (hot == 1) eng_fill_round_a(pill_x, pill_y, cw, 16, 8, 56, 70, 96, 249);
-                else eng_fill_round_a(pill_x, pill_y, cw, 16, 8, 38, 42, 54, 249);
-                let ctw: int = eng_text_width(cnt_s);
-                let cnt_c: Color = rgb(142, 152, 170);
-                if (hot == 1) cnt_c = rgb(214, 226, 244);
-                draw_text(pill_x + (cw - ctw) / 2, pill_y + 2, cnt_s, cnt_c);
-
-                /* chevron */
-                th_font(13);
-                let ch_c: Color = rgb(106, 116, 134);
-                if (hot == 1) ch_c = rgb(200, 214, 238);
-                draw_text(rr.x + rr.w - 14, th_text_y(rr.y, rr.h), ">", ch_c);
-                if (hot == 1 && mouse_pressed(MOUSE_LEFT)) {
-                    bp_menu_cat = cat;
-                    bp_menu_scroll = 0;
-                }
-            }
-        } else if (show_back == 1 && slot == 0) {
-            let bc: Color = rgb(148, 158, 176);
-            if (hot == 1) bc = rgb(232, 238, 248);
-            draw_text(rr.x + 12, th_text_y(rr.y, rr.h), "<  All Categories", bc);
-            if (hot == 1 && mouse_pressed(MOUSE_LEFT)) {
-                bp_menu_cat = -1;
-                bp_menu_scroll = 0;
-            }
-        } else {
-            let idx: int = -1;
-            if (bp_menu_query.len() > 0) idx = bp_menu_match_at(bp_menu_query, slot);
-            else idx = bp_cat_item(bp_menu_cat, slot - 1);
-            if (idx >= 0) {
-                let hc: Color = bp_head_color(bp_menu_swatch(idx));
-                let dy: int = rr.y + rr.h / 2;
-                eng_fill_round_a(rr.x + 8, dy - 6, 12, 12, 6, hc.r, hc.g, hc.b, 58);
-                eng_fill_round_a(rr.x + 11, dy - 3, 6, 6, 3, hc.r, hc.g, hc.b, 249);
-                let lab: string = bp_menu_label(idx);
-                let tc: Color = rgb(214, 220, 232);
-                if (hot == 1) tc = rgb(244, 247, 252);
-                draw_text(rr.x + 28, th_text_y(rr.y, rr.h), lab, tc);
-                if (bp_menu_query.len() > 0) {
-                    let cn: string = bp_cat_name(bp_menu_cat_of(idx));
-                    th_font(11);
-                    let room: int = rr.w - 36 - eng_text_width(lab) - eng_text_width(cn);
-                    if (room > 12) draw_text(rr.x + rr.w - eng_text_width(cn) - 10, th_text_y(rr.y, rr.h), cn, rgb(132, 142, 160));
-                }
-                if (hot == 1 && mouse_pressed(MOUSE_LEFT)) bp_menu_place(idx);
+    while (row < vis && bp_menu_scroll + row < n) {
+        let i: int = bp_menu_scroll + row;
+        let rr: Rect = rect(x + 8, y + list_off + row * row_h, mw - 20, row_h - 2);
+        if (point_in_rect(mx, my, rr)) {
+            if (moved == 1) bp_menu_at = i;
+            if (mouse_pressed(MOUSE_LEFT)) {
+                bp_menu_at = i;
+                take = i;
             }
         }
+        let hot: int = 0;
+        if (i == bp_menu_at) hot = 1;
+        if (hot == 1) eng_fill_round_a(rr.x, rr.y, rr.w, rr.h, 6, 44, 54, 74, 252);
+        let t: int = bp_menu_type(i);
+        let cat: int = bp_menu_cat_at(i);
+        let tc: Color = rgb(214, 220, 232);
+        if (hot == 1) tc = rgb(246, 249, 253);
+        th_font(13);
+        let lx: int = rr.x + 28;
+        if (t == 2) {
+            tc = rgb(148, 158, 176);
+            lx = rr.x + 10;
+        } else {
+            let c: Color = bp_int_color(bp_cat_color(cat));
+            let dy: int = rr.y + rr.h / 2;
+            eng_fill_round_a(rr.x + 8, dy - 6, 12, 12, 6, c.r, c.g, c.b, 58);
+            eng_fill_round_a(rr.x + 11, dy - 3, 6, 6, 3, c.r, c.g, c.b, 249);
+        }
+        let lab: string = bp_menu_label(i);
+        let room: int = rr.w - (lx - rr.x) - 8;
+        if (t == 0) {
+            let cnt: string = "" + bp_menu_count(i) + "  >";
+            draw_text(rr.x + rr.w - eng_text_width(cnt) - 8, th_text_y(rr.y, rr.h), cnt, rgb(126, 136, 154));
+        } else if (t == 1 && bp_menu_query.len() > 0) {
+            let cn: string = bp_cat_name(cat);
+            let lw: int = eng_text_width(lab);
+            th_font(11);
+            let cw: int = eng_text_width(cn);
+            if (lw + cw + 14 < room) draw_text(rr.x + rr.w - cw - 8, th_text_y(rr.y, rr.h), cn, rgb(122, 132, 150));
+            th_font(13);
+        }
+        draw_text(lx, th_text_y(rr.y, rr.h), ui_field_fit_text(lab, room), tc);
         row = row + 1;
     }
+    if (n > vis) {
+        let track: int = vis * row_h - 4;
+        let th: int = track * vis / n;
+        if (th < 20) th = 20;
+        let ty: int = y + list_off + (track - th) * bp_menu_scroll / (n - vis);
+        eng_fill_round_a(x + mw - 8, ty, 4, th, 2, 84, 92, 112, 220);
+    }
+    bp_draw_menu_info(x + mw + 6, y, mh, bp_menu_at);
     th_font(14);
+    if (take >= 0) bp_menu_take(take);
+}
+
+/* ---- the kinds a new blueprint can start as ---- */
+
+let bp_new_open: int = 0;
+let bp_new_fresh: int = 0;
+let bp_new_x: int = 0;
+let bp_new_y: int = 0;
+let bp_new_name: string = "";
+
+/* name "": it is called after what is picked. */
+fn bp_new_begin(x: int, y: int, name: string) {
+    bp_new_open = 1;
+    bp_new_fresh = 1;
+    bp_new_x = x;
+    bp_new_y = y;
+    bp_new_name = name;
+}
+
+fn bp_new_box(): Rect {
+    let w: int = 420;
+    let h: int = 42 + bp_example_count() * 58 + 8;
+    let x: int = bp_new_x;
+    let y: int = bp_new_y;
+    if (x + w > WIN_W - 6) x = WIN_W - 6 - w;
+    if (y + h > WIN_H - 6) y = WIN_H - 6 - h;
+    if (y < 6) y = 6;
+    return rect(x, y, w, h);
+}
+
+fn bp_new_make(which: int) {
+    let nm: string = bp_new_name;
+    if (nm.len() == 0) {
+        let base: string = "blueprint";
+        if (which > 0) base = bp_slug(bp_example_name(which));
+        nm = bp_pick_name(rel_join(browse_scripts, base));
+    }
+    if (bp_is_open() == 1 && bp_dirty() == 1) bp_save();
+    if (te_dirty() == 1) te_save();
+    if (bp_create_example(nm, which) == 0) {
+        dock_tab = "console";
+        return;
+    }
+    te_clear();
+    bp_ui_reset();
+    viewport_mode = "script";
+    bp_view_all();
+}
+
+fn bp_slug(s: string): string {
+    let t: string = bp_lower(s);
+    let o: string = "";
+    let i: int = 0;
+    while (i < t.len()) {
+        let ch: string = t.substring(i, 1);
+        if (ch == " ") ch = "_";
+        o = o + ch;
+        i = i + 1;
+    }
+    return o;
+}
+
+fn bp_new_draw() {
+    if (bp_new_open == 0) return;
+    if (proj_loaded() == 0 || key_pressed(VK_ESCAPE)) {
+        bp_new_open = 0;
+        return;
+    }
+    let b: Rect = bp_new_box();
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    chrome_popup(b);
+    th_font_semi(14);
+    draw_text(b.x + 16, th_text_y(b.y + 6, 30), "New blueprint: start with", col_text_main());
+    let i: int = 0;
+    let pick: int = -1;
+    while (i < bp_example_count()) {
+        let rr: Rect = rect(b.x + 6, b.y + 40 + i * 58, b.w - 12, 56);
+        let hot: int = 0;
+        if (point_in_rect(mx, my, rr)) hot = 1;
+        th_menu_row(rr, hot);
+        th_font_semi(13);
+        draw_text(rr.x + 12, rr.y + 6, bp_example_name(i), col_text_main());
+        th_font(12);
+        bp_wrap_draw(rr.x + 12, rr.y + 23, rr.w - 24, bp_example_help(i), col_text_dim());
+        if (hot == 1 && bp_new_fresh == 0 && mouse_pressed(MOUSE_LEFT)) pick = i;
+        i = i + 1;
+    }
+    th_font(14);
+    if (bp_new_fresh == 1) {
+        bp_new_fresh = 0;
+        return;
+    }
+    if (pick >= 0) {
+        bp_new_open = 0;
+        bp_new_make(pick);
+    } else if (mouse_pressed(MOUSE_LEFT) && point_in_rect(mx, my, b) == false) bp_new_open = 0;
 }
 
 fn bp_editor_draw() {
@@ -3424,6 +3290,9 @@ fn bp_editor_draw() {
     let zx: int = bx - eng_text_width(zlabel) - 16;
     draw_text(zx, th_text_y(strip.y, strip.h), zlabel, col_text_dim());
     let ux: int = zx - 12 - 64 - 6 - 64;
+    if (ux - 74 > r.x + 300) {
+        if (ui_pill(rect(ux - 74, r.y + 3, 60, strip.h - 6), "Tidy", 0) == 1) bp_tidy_now();
+    }
     if (ux > r.x + 300) {
         let uh: int = strip.h - 6;
         if (bp_can_undo() == 1) {
@@ -3462,11 +3331,12 @@ fn bp_editor_draw() {
     eng_clear_clip();
 
     bp_draw_props();
+    if (bp_is_open() == 0) return;
     th_font(14);
     if (bp_menu_open == 0) {
         let hx: int = c.x + 12;
         if (bp_mini_shown() == 1) hx = c.x + 214;
-        let hint: string = "Right-click to add. Drag to select, C to comment, Ctrl+F to find.";
+        let hint: string = "Right-click, or drag a wire into empty space, to add a node. T tidies, C comments, Ctrl+F finds.";
         if (bp_editing() >= 0) hint = "Function graph. " + hint;
         if (bp_playing() == 1) hint = "Playing: nodes that run light up, and outputs show their values.";
         th_font(13);

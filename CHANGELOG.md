@@ -111,6 +111,29 @@ The engine is now under the MIT License.
 - Labels no longer cut off the bottom of their own words.
 - More control for AI agents over MCP.
 
+### Blueprints
+
+- Drag a wire into empty space to add a node that fits it.
+- Every node says what it does, in the add menu and in the side panel.
+- The add menu is sorted into clear groups, and its search knows everyday words.
+- Clearer names, such as Every Frame, Wait, If True and Walk To. Older blueprints
+  open as before.
+- Tidy button (or T) that lines up a graph.
+- Values can be shown in the Inspector and set for each object.
+- Named events between blueprints, and Call On Object to run a function of another
+  object's blueprint. Scripts can use `send_event`, `send_event_to_all`,
+  `call_blueprint` and `script_event`.
+- Collapse several nodes into one of your own, and use it in every blueprint of the
+  project.
+- Ready-made blueprints to start from: Door, Pickup, Enemy, Moving Platform and
+  Player.
+- A [blueprint guide](docs/blueprints.md).
+- New blueprints run On Start for each object. Older ones still run it once in all,
+  and a button switches between the two.
+- Large graphs draw about twice as fast.
+- Fixed blueprints with long chains of math failing to build, and Move By and Walk
+  moving by their speed number when a direction had no wire.
+
 ### Export and platforms
 
 - Linux: the editor and the 2D player run there, and there is a Linux export

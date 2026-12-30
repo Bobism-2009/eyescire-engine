@@ -288,7 +288,7 @@ struct BpTypeInfo {
 };
 
 const BpTypeInfo kBpTypes[] = {
-    { BP_INIT, "init", "events", "Runs once when Play starts. One per blueprint, event graph only." },
+    { BP_INIT, "init", "events", "Runs once for each object with this blueprint, when it starts (older blueprints: once before the game, see start_runs). One per blueprint, event graph only." },
     { BP_UPDATE, "update", "events", "Runs every frame. One per blueprint, event graph only." },
     { BP_KEYEVENT, "key_event", "events", "key: key name (Space, W, Left, F1...). Runs 'pressed' once, 'released' once, 'held' every frame." },
     { BP_EVERY, "every", "events", "Runs 'tick' every a seconds (a: interval, default 1)." },
@@ -359,7 +359,7 @@ const BpTypeInfo kBpTypes[] = {
     { BP_CALL, "call", "functions", "Calls a blueprint function. function: its name. Inputs are its arguments." },
     { BP_RETURN, "return", "functions", "Ends a function with 'result'. Function graphs only." },
     { BP_ENTRY, "function_entry", "functions", "Start of a function graph. Made for you; give it in bp_set only to place it." },
-    { BP_COMMENT, "comment", "layout", "A titled box behind nodes. text: title, a/b: width/height. No pins." },
+    { BP_COMMENT, "comment", "layout", "A titled box behind nodes. text: title, a/b: width/height, or around: [node ids] to draw it round those nodes. No pins." },
     { BP_REROUTE, "reroute", "layout", "A bend in a wire. carries: exec, bool, float, text or entity." },
     { BP_MOVETO, "move_to", "navigation", "Walks an entity (unwired: this one) to x, y, z along a path round walls, inside a Nav Area. In 3D y is where to stand." },
     { BP_FOLLOW, "follow", "navigation", "Makes an entity (unwired: this one) keep walking after target, stopping at its stop distance." },
@@ -373,6 +373,14 @@ const BpTypeInfo kBpTypes[] = {
     { BP_ANIMPLAY, "play_animation", "animation", "Plays a clip or graph state of a model, fading from what it was doing." },
     { BP_ANIMVALUE, "set_animation_value", "animation", "Sets a value the model's state graph looks at, such as speed." },
     { BP_ANIMTRIGGER, "trigger_animation", "animation", "Fires a trigger of the model's state graph once, such as jump." },
+    { BP_ONEVENT, "on_event", "events", "Runs 'then' when an event of this name is sent to this object. event: its name. Outputs 'value' (number sent along) and 'from' (who sent it)." },
+    { BP_SEND, "send_event", "messages", "Sends an event to one object ('to', unwired: this one). event: its name. Every on_event of that name in the object's blueprint, or script_event() of its script, runs right away." },
+    { BP_SENDALL, "send_event_to_all", "messages", "Sends an event to every object in the scene. event: its name." },
+    { BP_CALLON, "call_on_object", "messages", "Runs a function of another object's blueprint and gives its result. blueprint: e.g. 'door', function: its name, 'entity': the object. Inputs are the function's arguments." },
+    { BP_TOWARD, "move_toward", "entity", "Moves an entity (unwired: this one) in a straight line toward x, y, z at speed pixels a second. Run it every frame. 'there' is true once it has arrived." },
+    { BP_USE, "my_node", "nodes", "One of the project's own reusable nodes. node: its name (bp_list lists them). Pins follow its inputs and outputs." },
+    { BP_NODEIN, "inputs", "nodes", "Start of an own node's graph (path nodes/<name>). ports: [{name, type, default}] are the pins on the left of the finished node." },
+    { BP_NODEOUT, "outputs", "nodes", "End of an own node's graph. ports: [{name, type}] are the pins on the right of the finished node." },
     { BP_MOTION, "play_keyframes", "animation", "Plays an object's keyframes; backward runs them back to the start." },
 };
 const int kBpTypeCount = (int)(sizeof(kBpTypes) / sizeof(kBpTypes[0]));
@@ -401,10 +409,8 @@ int kind_from_json(const JV* v) {
     }
     if (v->t != JV::STR) return 0;
     std::string want = slug_of_text(v->s);
-    for (const BpTypeInfo& t : kBpTypes) {
-        if (want == t.slug) return t.kind;
-        if (want == slug_of_text(kind_name_of(t.kind))) return t.kind;
-    }
+    for (const BpTypeInfo& t : kBpTypes) if (want == t.slug) return t.kind;
+    for (const BpTypeInfo& t : kBpTypes) if (want == slug_of_text(kind_name_of(t.kind))) return t.kind;
     if (want == "key_pressed") return BP_KEY;
     if (want == "for") return BP_FOR;
     if (want == "and" || want == "or" || want == "xor") return BP_LOGIC;
@@ -481,7 +487,8 @@ std::string pin_label(const BpDoc& d, int node, int pin) {
     if (n.kind == BP_REROUTE) return pin == 0 ? "in" : "out";
     if (n.kind == BP_ENTRY && pin >= 1) return arg_name_of(d, n, pin - 1);
     if (n.kind == BP_CALL && pin >= 1 && pin <= clamp_argc(n.op)) return arg_name_of(d, n, pin - 1);
-    std::string s = p.name ? p.name : "";
+    if (n.kind == BP_CALLON && pin >= 2 && pin <= clamp_argc(n.op) + 1) return arg_name_of(d, n, pin - 2);
+    std::string s = p.name;
     if (s.empty() && p.type == BP_EXEC) return "exec";
     return s;
 }
@@ -500,7 +507,7 @@ int pin_from_json(const BpDoc& d, int node, const JV* v, int dir) {
                     /* Two exec inputs (Do Once): the unnamed one is the main way in. */
                     if (dir == 0) {
                         PinInfo first = pin_info(d.nodes[node], found);
-                        if (first.name && !*first.name) break;
+                        if (first.name.empty()) break;
                     }
                     return -1;
                 }
@@ -596,11 +603,20 @@ std::string short_float(float v) {
 }
 
 bool has_default(const BpNode& n, int pin) {
+    if (bp_own_pins(n.kind)) {
+        PinInfo p = pin_info(n, pin);
+        return p.ok && p.dir == 0 && p.type != BP_EXEC && p.type != BP_ENTITY;
+    }
     if (bp_line_defaults(n.kind)) return default_line_of(n, pin) >= 0;
     return old_default_slot(n, pin) >= 0;
 }
 
 std::string get_default(const BpDoc& d, const BpNode& n, int pin) {
+    if (bp_own_pins(n.kind)) {
+        std::vector<OwnPin> own = own_pins(n.text);
+        if (pin < 0 || pin >= (int)own.size()) return "";
+        return own[pin].def.empty() && own[pin].type != BP_STRING ? "0" : own[pin].def;
+    }
     if (bp_line_defaults(n.kind)) {
         int line = default_line_of(n, pin);
         if (line < 0) return "";
@@ -635,6 +651,15 @@ bool parse_bool_text(const std::string& s) {
 
 /* Stores an input default. Returns false when the pin keeps none. */
 bool set_default(const BpDoc& d, BpNode& n, int pin, const std::string& raw) {
+    if (bp_own_pins(n.kind)) {
+        if (!has_default(n, pin)) return false;
+        std::vector<OwnPin> own = own_pins(n.text);
+        float f = 0.f;
+        if (own[pin].type == BP_FLOAT && !parse_f(trim_copy(raw).c_str(), &f)) return false;
+        own[pin].def = own[pin].type == BP_FLOAT ? short_float(f) : own[pin].type == BP_BOOL ? (parse_bool_text(raw) ? "1" : "0") : raw;
+        n.text = own_text(own);
+        return true;
+    }
     if (bp_line_defaults(n.kind)) {
         int line = default_line_of(n, pin);
         if (line < 0) return false;
@@ -704,6 +729,21 @@ std::string node_json(const BpDoc& d, int i, bool pins) {
     if (n.kind == BP_AXIS) o += ",\"negative_key\":" + jq(key_label_s((int)n.a));
     if (n.kind == BP_CALL) o += ",\"function\":" + jq(n.name);
     if (n.kind == BP_GETVAR || n.kind == BP_SETVAR) o += ",\"variable\":" + jq(n.name);
+    if (n.kind == BP_ONEVENT || n.kind == BP_SEND || n.kind == BP_SENDALL) o += ",\"event\":" + jq(n.name);
+    if (n.kind == BP_USE) o += ",\"node\":" + jq(n.name);
+    if (n.kind == BP_CALLON) {
+        size_t bar = n.name.find('|');
+        if (bar != std::string::npos) o += ",\"blueprint\":" + jq(n.name.substr(0, bar)) + ",\"function\":" + jq(n.name.substr(bar + 1));
+    }
+    if (n.kind == BP_NODEIN || n.kind == BP_NODEOUT) {
+        o += ",\"ports\":[";
+        bool first = true;
+        for (const OwnPin& p : own_pins(n.text)) {
+            o += std::string(first ? "" : ",") + "{\"name\":" + jq(p.name) + ",\"type\":\"" + type_name_of(p.type) + "\",\"default\":" + jq(p.def) + "}";
+            first = false;
+        }
+        o += "]";
+    }
     if (n.kind == BP_TOTEXT) o += ",\"decimals\":" + std::to_string(n.op);
     if (n.kind == BP_EVERY) o += ",\"seconds\":" + jnum(n.a > 0.01f ? n.a : 1.f);
     int count = pin_count_of(n);
@@ -822,6 +862,48 @@ void node_apply_json(int idx, const JV& j, std::vector<std::string>& warn) {
             }
         }
     }
+    if ((m.kind == BP_ONEVENT || m.kind == BP_SEND || m.kind == BP_SENDALL) && jv_str(j.get("event"), s)) g_bp.nodes[idx].name = trim_copy(s);
+    if (m.kind == BP_USE && (jv_str(j.get("node"), s) || jv_str(j.get("name"), s))) {
+        std::vector<OwnPin> pins;
+        g_bp.nodes[idx].name = s;
+        if (own_node_pins(s, pins)) set_own_pins(g_bp.nodes, g_bp.links, idx, pins);
+        else warn.push_back(label + ": there is no nodes/" + s + ".ebp");
+    }
+    if (m.kind == BP_CALLON) {
+        std::string file, fname;
+        size_t bar = m.name.find('|');
+        if (bar != std::string::npos) { file = m.name.substr(0, bar); fname = m.name.substr(bar + 1); }
+        bool given = jv_str(j.get("blueprint"), file);
+        given = jv_str(j.get("function"), fname) || given;
+        if (given) {
+            for (char& c : file) if (c == '\\') c = '/';
+            if (file.size() > 8 && eq_i(file.substr(0, 8), "scripts/")) file = file.substr(8);
+            file = rel_with_ext(file, ".ebp");
+            g_bp.nodes[idx].name = file + "|" + fname;
+            if (!remote_fn(g_bp.nodes[idx])) warn.push_back(label + ": " + file + " has no function '" + fname + "' yet");
+            sync_outside_nodes(g_bp.nodes, g_bp.links);
+        }
+    }
+    const JV* ports = j.get("ports");
+    if ((m.kind == BP_NODEIN || m.kind == BP_NODEOUT) && ports && ports->t == JV::ARR) {
+        std::vector<OwnPin> old = own_pins(g_bp.nodes[idx].text), now;
+        int top = 0;
+        for (const OwnPin& p : old) top = std::max(top, p.id);
+        for (const JV& pj : ports->a) {
+            OwnPin p;
+            std::string ty;
+            jv_str(pj.get("name"), p.name);
+            jv_str(pj.get("default"), p.def);
+            jv_str(pj.get("type"), ty);
+            for (int t = 0; t < 5; ++t) if (slug_of_text(ty) == kTypeNames[t]) p.type = t;
+            if (slug_of_text(ty) == "object") p.type = BP_ENTITY;
+            p.dir = m.kind == BP_NODEIN ? 0 : 1;
+            for (const OwnPin& o : old) if (eq_i(o.name, p.name) && o.type == p.type) p.id = o.id;
+            if (!p.id) p.id = ++top;
+            now.push_back(p);
+        }
+        set_own_pins(g_bp.nodes, g_bp.links, idx, now);
+    }
     const JV* defs = j.get("defaults");
     if (defs && defs->t == JV::OBJ) {
         for (const auto& kv : defs->o) {
@@ -847,6 +929,7 @@ struct BpSnap {
     BpGraph event;
     std::vector<BpFn> fns;
     std::vector<BpVar> vars;
+    bool start_each = false;
     std::string bytes;
 };
 
@@ -882,7 +965,9 @@ std::string doc_bytes(const BpDoc& d) {
         w_i32(o, v.type);
         w_f32(o, v.num);
         w_str(o, v.text);
+        w_u32(o, v.shown ? 1u : 0u);
     }
+    w_u32(o, d.start_each ? 1u : 0u);
     return o.str();
 }
 
@@ -893,6 +978,7 @@ BpSnap take_snap() {
     s.event = c.event;
     s.fns = c.fns;
     s.vars = c.vars;
+    s.start_each = c.start_each;
     s.bytes = doc_bytes(g_bp);
     return s;
 }
@@ -903,6 +989,7 @@ void restore_snap(const BpSnap& s) {
     g_bp.event = s.event;
     g_bp.fns = s.fns;
     g_bp.vars = s.vars;
+    g_bp.start_each = s.start_each;
     g_bp.edit_fn = (keep >= 0 && keep < (int)g_bp.fns.size()) ? keep : -1;
     bool same_graph = g_bp.edit_fn == keep;
     reload_active(g_bp);
@@ -932,7 +1019,7 @@ struct BpIssue {
     std::string msg;
 };
 
-bool is_event_kind(int k) { return k == BP_KEYEVENT || k == BP_EVERY || k == BP_COLLIDE || k == BP_ARRIVED || k == BP_SENSEEV; }
+bool is_event_kind(int k) { return k == BP_KEYEVENT || k == BP_EVERY || k == BP_COLLIDE || k == BP_ARRIVED || k == BP_SENSEEV || k == BP_ONEVENT; }
 
 bool has_exec_in(const BpNode& n) {
     PinInfo p = pin_info(n, 0);
@@ -956,6 +1043,7 @@ void check_graph(const BpDoc& full, const std::vector<BpNode>& nodes, const std:
     view.fns = full.fns;
     view.vars = full.vars;
     int N = (int)nodes.size();
+    bool own = path_is_own_node(full.path);
     auto add = [&](int node, int level, const std::string& msg) {
         BpIssue is;
         is.graph = gid;
@@ -977,23 +1065,35 @@ void check_graph(const BpDoc& full, const std::vector<BpNode>& nodes, const std:
     for (int i = 0; i < N; ++i) {
         const BpNode& n = nodes[i];
         if (gid >= 0 && (is_event_kind(n.kind) || n.kind == BP_DELAY))
-            add(i, 2, std::string(kind_name_of(n.kind)) + " only works in the event graph, not inside a function");
+            add(i, 2, std::string(kind_name_of(n.kind)) + " does not work inside a function. Put it in the main graph");
         if (n.kind == BP_CALL && find_fn_index(full, n.name) < 0)
             add(i, 2, n.name.empty() ? "Pick a function to call" : "There is no function named '" + n.name + "'");
         if ((n.kind == BP_GETVAR || n.kind == BP_SETVAR) && find_var_index(full, n.name) < 0)
             add(i, 2, n.name.empty() ? "Pick a value" : "There is no value named '" + n.name + "'");
+        if ((n.kind == BP_ONEVENT || n.kind == BP_SEND || n.kind == BP_SENDALL) && trim_copy(n.name).empty())
+            add(i, 2, "Give the event a name");
+        if (n.kind == BP_CALLON) {
+            size_t bar = n.name.find('|');
+            if (bar == std::string::npos) add(i, 2, "Pick a blueprint and one of its functions");
+            else if (!remote_fn(n)) add(i, 2, stem_of(n.name.substr(0, bar)) + " has no function named '" + n.name.substr(bar + 1) + "'");
+        }
+        if (n.kind == BP_USE) {
+            std::vector<OwnPin> pins;
+            if (own && eq_i(n.name, stem_of(full.path))) add(i, 2, "A node cannot be used inside itself");
+            else if (!own_node_pins(n.name, pins)) add(i, 2, "The node '" + n.name + "' is not in this project any more");
+        }
         if (n.kind == BP_OBJECT && n.op <= 0 && (n.name.empty() || n.name == "(unnamed)"))
             add(i, 1, "No scene object picked");
         if (n.kind == BP_OBJECT && n.op > 0 && engine_entity_find_by_id(n.op) < 0 && n.name.empty())
             add(i, 1, "Its object is not in the open scene");
-        if (has_exec_in(n) && !in_linked(i, 0) && !runs_on_its_own(n.kind)
+        if (has_exec_in(n) && !in_linked(i, 0) && (own || !runs_on_its_own(n.kind)) && n.kind != BP_NODEOUT
             && !(n.kind == BP_ONCE && in_linked(i, 1)))
             add(i, 1, "Never runs: nothing is wired into it");
-        if (n.kind == BP_REROUTE && !in_linked(i, 0)) add(i, 1, "Nothing goes into this reroute");
+        if (n.kind == BP_REROUTE && !in_linked(i, 0)) add(i, 1, "Nothing goes into this wire bend");
         if (is_event_kind(n.kind) && gid < 0 && !any_out(i)) add(i, 1, "Nothing is connected to this event");
         if (n.kind == BP_FIND && !in_linked(i, 0) && trim_copy(n.text).empty()) add(i, 1, "Needs a name to look for");
         if (n.kind == BP_RETURN && gid < 0) add(i, 2, "Return only works inside a function");
-        if (n.kind != BP_COMMENT && n.kind != BP_REROUTE && !has_exec_any(n) && pin_count_of(n) > 0 && !any_out(i))
+        if (n.kind != BP_COMMENT && n.kind != BP_REROUTE && n.kind != BP_NODEIN && n.kind != BP_NODEOUT && !has_exec_any(n) && pin_count_of(n) > 0 && !any_out(i))
             add(i, 1, "Its result is not used");
     }
     /* Loops: exec wires that come back round never end; data wires that do have no value. */
@@ -1026,7 +1126,7 @@ void check_graph(const BpDoc& full, const std::vector<BpNode>& nodes, const std:
                     if (color[w] == 1) {
                         if (!flagged[w]) {
                             flagged[w] = 1;
-                            add(w, 2, exec ? "Exec wires loop back here, so this would never finish"
+                            add(w, 2, exec ? "The wires loop back to here, so this would never finish"
                                            : "Wires loop back here, so the value can't be worked out");
                         }
                     } else if (color[w] == 0) {
@@ -1070,7 +1170,7 @@ void refresh_issues(const std::string& bytes) {
 
 std::string g_bpClip;
 
-bool kind_pasteable(int k) { return k != BP_INIT && k != BP_UPDATE && k != BP_ENTRY; }
+bool kind_pasteable(int k) { return !kind_stays(k); }
 
 std::string selection_json() {
     std::vector<int> pick;
@@ -1179,6 +1279,16 @@ bool bp_resolve(const std::string& in, std::string& rel, std::string& full, std:
         s = s.substr(root.size());
         while (!s.empty() && s.front() == '/') s.erase(s.begin());
     }
+    if (s.size() > 6 && eq_i(s.substr(0, 6), "nodes/")) {
+        std::string name = clean_fn_name(rel_with_ext(s.substr(6), ""));
+        if (name.empty()) {
+            err = "bad node name";
+            return false;
+        }
+        rel = "nodes/" + name + ".ebp";
+        full = own_node_path(name);
+        return true;
+    }
     if (s.size() > 8 && eq_i(s.substr(0, 8), "scripts/")) s = s.substr(8);
     if (ends_with_i(s, ".nxa")) s = s.substr(0, s.size() - 4);
     if (!ends_with_i(s, ".ebp")) s += ".ebp";
@@ -1190,6 +1300,9 @@ bool bp_resolve(const std::string& in, std::string& rel, std::string& full, std:
     full = proj_join(proj_join(g.projRoot, "scripts"), s);
     return true;
 }
+
+/* A blueprint's path in the project, for answers. */
+std::string bp_shown_path(const std::string& rel, const std::string& full) { return path_is_own_node(full) ? rel : "scripts/" + rel; }
 
 /* Puts the target blueprint in g_bp for the length of one MCP call. */
 struct BpScope {
@@ -1210,7 +1323,7 @@ struct BpScope {
             return true;
         }
         if (!fs::exists(full, ec)) {
-            err = "no blueprint at scripts/" + rel + " (use bp_create first)";
+            err = "no blueprint at " + bp_shown_path(rel, full) + " (use bp_create first)";
             return false;
         }
         BpDoc tmp;
@@ -1293,9 +1406,9 @@ std::string doc_json(bool pins) {
         if (v.type == BP_BOOL) o += v.num != 0.f ? "true" : "false";
         else if (v.type == BP_STRING) o += jq(v.text);
         else o += jnum(v.num);
-        o += "}";
+        o += std::string(",\"inspector\":") + (v.shown ? "true" : "false") + "}";
     }
-    return o + "]";
+    return o + "],\"start_runs\":\"" + (g_bp.start_each ? "each_object" : "once") + "\"";
 }
 
 int vtype_from_text(const std::string& s) {
@@ -1355,6 +1468,8 @@ bool set_variable(const JV& req, std::string& err) {
             return false;
         }
     }
+    double show = 0.0;
+    if (jv_num(req.get("inspector"), show)) engine_bp_var_set_shown(vi, show != 0.0);
     return true;
 }
 
@@ -1410,6 +1525,12 @@ int add_json_node(const JV& j, std::vector<std::string>& warn, std::string& err,
         if (jv_num(j.get("y"), num)) g_bp.nodes[e].y = (int)num;
         return e;
     }
+    if (kind == BP_NODEIN || kind == BP_NODEOUT) {
+        int e = find_kind(g_bp, kind);
+        if (e < 0) err = "inputs and outputs only exist in a node of your own (path nodes/<name>)";
+        else node_apply_json(e, j, warn);
+        return e;
+    }
     if ((kind == BP_INIT || kind == BP_UPDATE) && g_bp.edit_fn < 0) {
         int e = find_kind(g_bp, kind);
         if (e >= 0) {
@@ -1432,7 +1553,8 @@ int add_json_node(const JV& j, std::vector<std::string>& warn, std::string& err,
     }
     int idx = engine_bp_add_node(kind, (int)x, (int)y);
     if (idx < 0) {
-        if (kind == BP_RETURN) err = "return only works inside a function graph";
+        if (path_is_own_node(g_bp.path) && !kind_fits_own_node(kind)) err = std::string(kind_name_of(kind)) + " belongs to one blueprint, so it can't go in a node of your own";
+        else if (kind == BP_RETURN) err = "return only works inside a function graph";
         else if (kind == BP_INIT || kind == BP_UPDATE) err = std::string(kind_name_of(kind)) + " only goes in the event graph, once";
         else if (g_bp.nodes.size() >= 512) err = "a graph holds at most 512 nodes";
         else err = "could not add that node";
@@ -1536,6 +1658,34 @@ void auto_layout(const std::vector<int>& unplaced) {
     }
 }
 
+#include "blueprint_tidy.inl"
+
+/* "start > move", "axis.axis > move.x": the short way to write a wire. */
+JV link_from_text(const std::string& s) {
+    JV out;
+    out.t = JV::OBJ;
+    size_t gt = s.find('>');
+    if (gt == std::string::npos) return out;
+    auto end = [&](std::string t, const char* node, const char* pin) {
+        t = trim_copy(t);
+        size_t dot = t.find('.');
+        std::string id = t.substr(0, dot);
+        auto word = [](const std::string& w) {
+            JV v;
+            bool digits = !w.empty() && w.find_first_not_of("0123456789") == std::string::npos;
+            v.t = digits ? JV::NUM : JV::STR;
+            v.s = w;
+            v.n = digits ? atoi(w.c_str()) : 0;
+            return v;
+        };
+        out.o.emplace_back(node, word(id));
+        if (dot != std::string::npos) out.o.emplace_back(pin, word(t.substr(dot + 1)));
+    };
+    end(s.substr(0, gt), "from", "from_pin");
+    end(s.substr(gt + 1), "to", "to_pin");
+    return out;
+}
+
 /* Replaces one graph (event or function) with JSON {nodes, links}. */
 bool load_graph_json(const JV& gj, std::vector<std::string>& warn, std::string& err, const std::string& gname) {
     const JV* nodes = gj.get("nodes");
@@ -1543,10 +1693,13 @@ bool load_graph_json(const JV& gj, std::vector<std::string>& warn, std::string& 
     /* Clear the graph, keeping Init/Update/Entry (they are reused by id). */
     for (int i = (int)g_bp.nodes.size() - 1; i >= 0; --i) {
         int k = g_bp.nodes[i].kind;
-        if (k == BP_INIT || k == BP_UPDATE || k == BP_ENTRY) continue;
+        if (kind_stays(k)) continue;
         erase_node_at(g_bp.nodes, g_bp.links, i);
     }
     g_bp.links.clear();
+    int placed = 0;
+    TidyNotes notes;
+    std::vector<std::pair<int, const JV*>> around;
     std::vector<int> ids;
     std::vector<int> unplaced;
     std::unordered_map<std::string, int> named_ids;
@@ -1566,7 +1719,9 @@ bool load_graph_json(const JV& gj, std::vector<std::string>& warn, std::string& 
                 return false;
             }
             bool fresh = idx >= before;
-            if (fresh && !(j.get("x") && j.get("y"))) unplaced.push_back(idx);
+            if (g_bp.nodes[idx].kind == BP_COMMENT && !(j.get("x") && j.get("y"))) around.push_back({ idx, j.get("around") });
+            else if (fresh && !(j.get("x") && j.get("y"))) unplaced.push_back(idx);
+            else if (fresh) ++placed;
             const JV* idv = j.get("id");
             int key = (int)k;
             if (idv && idv->t == JV::NUM) key = (int)idv->n;
@@ -1594,6 +1749,7 @@ bool load_graph_json(const JV& gj, std::vector<std::string>& warn, std::string& 
         };
         for (size_t k = 0; k < links->a.size(); ++k) {
             JV L = links->a[k];
+            if (L.t == JV::STR) L = link_from_text(L.s);
             std::string e2;
             bool bad = false;
             for (auto& kv : L.o) {
@@ -1610,7 +1766,22 @@ bool load_graph_json(const JV& gj, std::vector<std::string>& warn, std::string& 
             if (!connect_json(L, nullptr, e2)) warn.push_back(gname + " link " + std::to_string(k) + ": " + e2);
         }
     }
-    auto_layout(unplaced);
+    for (auto& c : around) {
+        std::vector<int> in;
+        if (c.second && c.second->t == JV::ARR)
+            for (const JV& v : c.second->a) {
+                int k = v.t == JV::NUM ? (int)v.n : -1;
+                auto it = v.t == JV::STR ? named_ids.find(v.s) : named_ids.end();
+                int real = it != named_ids.end() ? it->second : k >= 0 && k < (int)ids.size() ? ids[k] : -1;
+                if (real >= 0) in.push_back(real);
+            }
+        notes.push_back({ c.first, in });
+    }
+    if (!placed && !(unplaced.empty() && notes.empty())) tidy_graph(false, notes);
+    else {
+        auto_layout(unplaced);
+        for (auto& note : notes) fit_note(note);
+    }
     touch();
     return true;
 }
@@ -1747,7 +1918,7 @@ extern "C" int engine_bp_sel_delete() {
     for (int i = (int)g_bp.nodes.size() - 1; i >= 0; --i) {
         const BpNode& n = g_bp.nodes[i];
         if (!n.sel) continue;
-        if (n.kind == BP_INIT || n.kind == BP_UPDATE || n.kind == BP_ENTRY) continue;
+        if (kind_stays(n.kind)) continue;
         erase_node_at(g_bp.nodes, g_bp.links, i);
         ++c;
     }
@@ -1869,6 +2040,10 @@ extern "C" int engine_bp_node_set_default(int node, int pin, const char* s) {
     return 1;
 }
 
+#include "blueprint_menu.inl"
+#include "blueprint_own.inl"
+#include "blueprint_examples.inl"
+
 /* ---------- MCP commands ---------- */
 
 static std::string bp_list_json() {
@@ -1891,6 +2066,12 @@ static std::string bp_list_json() {
                + ",\"variables\":" + std::to_string(flat.vars.size());
         } else o += ",\"error\":\"could not read\"";
         o += "}";
+    }
+    o += "],\"nodes\":[";
+    bool first = true;
+    for (const std::string& name : own_node_names()) {
+        o += std::string(first ? "" : ",") + "{\"name\":" + jq(name) + ",\"path\":" + jq("nodes/" + name) + ",\"used\":" + std::to_string(own_node_uses(name)) + "}";
+        first = false;
     }
     return o + "]}";
 }
@@ -1916,7 +2097,7 @@ static std::string bp_types_json() {
         o += ",\"pins\":[";
         for (int p = 0; p < count; ++p) {
             PinInfo pi = pin_info(probe, p);
-            std::string nm = pi.name ? pi.name : "";
+            std::string nm = pi.name;
             if (t.kind == BP_REROUTE) nm = p == 0 ? "in" : "out";
             if (nm.empty() && pi.type == BP_EXEC) nm = "exec";
             if (nm.empty()) nm = "arg1";
@@ -1925,6 +2106,8 @@ static std::string bp_types_json() {
                + type_name_of(pi.type) + "\",\"name\":" + jq(nm) + (pi.dir == 0 && has_default(probe, p) ? ",\"default\":true" : "") + "}";
         }
         o += "]";
+        if (t.kind == BP_CALLON) o += ",\"note\":\"pins follow the function: exec, entity, one float per argument, then, result\"";
+        if (bp_own_pins(t.kind)) o += ",\"note\":\"pins are its own ports\"";
         if (t.kind == BP_CALL) o += ",\"note\":\"pins follow the function: exec, one float per argument, then, result\"";
         if (t.kind == BP_GETVAR || t.kind == BP_SETVAR) o += ",\"note\":\"the value pin takes the value's type\"";
         o += "}";
@@ -1969,11 +2152,22 @@ static std::string bp_mcp(const std::string& cmd, const std::string& raw) {
         if (!jv_str(req.get("name"), name) || trim_copy(name).empty()) jv_str(req.get("path"), name);
         if (trim_copy(name).empty()) return jerr("missing name");
         for (char& c : name) if (c == '\\') c = '/';
+        if (name.size() > 6 && eq_i(name.substr(0, 6), "nodes/")) {
+            std::error_code ec;
+            std::string want = clean_fn_name(rel_with_ext(name.substr(6), ""));
+            if (want.empty() || fs::exists(own_node_path(want), ec)) return jerr("bad node name, or it already exists");
+            std::string made = new_own_node(want);
+            return made.empty() ? jerr("could not write the nodes folder") : "{\"ok\":true,\"path\":" + jq("nodes/" + made) + "}";
+        }
         if (name.size() > 8 && eq_i(name.substr(0, 8), "scripts/")) name = name.substr(8);
         if (ends_with_i(name, ".ebp")) name = name.substr(0, name.size() - 4);
+        std::string example;
+        jv_str(req.get("example"), example);
+        int which = example.empty() ? 0 : example_index(example);
+        if (which < 0) return jerr("example must be one of: empty, door, pickup, enemy, moving_platform, player");
         BpDoc keep = std::move(g_bp);
         g_bp = BpDoc{};
-        int okc = engine_bp_create(name.c_str());
+        int okc = engine_bp_create_example(name.c_str(), which);
         std::string made = g_bp.path;
         g_bp = std::move(keep);
         if (!okc) {
@@ -2008,11 +2202,13 @@ static std::string bp_mcp(const std::string& cmd, const std::string& raw) {
     if (const JV* c = req.get("compact")) pins = !(c->t == JV::BOOL ? c->b : c->n != 0.0);
 
     if (cmd == "bp_get") {
-        std::string o = "{\"ok\":true,\"path\":" + jq("scripts/" + sc.rel) + ",\"script\":" + jq(rel_with_ext(sc.rel, ".nxa"))
+        std::string o = "{\"ok\":true,\"path\":" + jq(bp_shown_path(sc.rel, sc.full)) + ",\"script\":" + jq(rel_with_ext(sc.rel, ".nxa"))
                       + ",\"open_in_editor\":" + (sc.live ? "true" : "false") + "," + doc_json(pins) + "}";
         sc.finish(false);
         return o;
     }
+
+    if (path_is_own_node(sc.full) && cmd == "bp_build") return jerr("a node of your own is built into the blueprints that use it; build those");
 
     if (cmd == "bp_validate") {
         std::vector<BpIssue> issues = check_doc(g_bp);
@@ -2045,7 +2241,29 @@ static std::string bp_mcp(const std::string& cmd, const std::string& raw) {
     bool changed = false;
     std::string extra;
 
-    if (cmd == "bp_set") {
+    if (cmd == "bp_tidy") {
+        if (!sc.graph(gname)) return jerr(sc.err);
+        TidyNotes notes = notes_now();
+        for (BpNode& n : g_bp.nodes) n.sel = false;
+        tidy_graph(false, notes);
+        changed = true;
+    } else if (cmd == "bp_collapse") {
+        if (!sc.graph(gname)) return jerr(sc.err);
+        const JV* ids = req.get("ids");
+        if (!ids || ids->t != JV::ARR || ids->a.empty()) return jerr("missing ids (the nodes to collapse)");
+        std::string name;
+        jv_str(req.get("name"), name);
+        for (BpNode& n : g_bp.nodes) n.sel = false;
+        for (const JV& v : ids->a) {
+            if (v.t != JV::NUM || v.n < 0 || v.n >= g_bp.nodes.size()) return jerr("no node with one of those ids");
+            g_bp.nodes[(int)v.n].sel = true;
+        }
+        int n = collapse_picked(name, err);
+        if (n < 0) return jerr(err);
+        extra = ",\"node\":" + node_json(g_bp, n, true) + ",\"note\":\"node ids changed; read them again with bp_get\"";
+        changed = true;
+    } else if (cmd == "bp_set") {
+        if (jv_str(req.get("start_runs"), s)) g_bp.start_each = slug_of_text(s) != "once";
         /* Values first, then function shells, then every graph. */
         const JV* vars = req.get("variables");
         if (vars && vars->t == JV::ARR) {
@@ -2084,8 +2302,9 @@ static std::string bp_mcp(const std::string& cmd, const std::string& raw) {
             show_edit(g_bp, -1);
             if (!load_graph_json(*req.get("event"), warn, err, "event")) {}
             if (err.empty()) {
-                if (find_kind(g_bp, BP_INIT) < 0) engine_bp_add_node(BP_INIT, 40, 40);
-                if (find_kind(g_bp, BP_UPDATE) < 0) engine_bp_add_node(BP_UPDATE, 40, 260);
+                if (path_is_own_node(g_bp.path)) {}
+                else if (find_kind(g_bp, BP_INIT) < 0) engine_bp_add_node(BP_INIT, 40, 40);
+                if (!path_is_own_node(g_bp.path) && find_kind(g_bp, BP_UPDATE) < 0) engine_bp_add_node(BP_UPDATE, 40, 260);
             }
         }
         if (err.empty() && fns && fns->t == JV::ARR) {
@@ -2126,7 +2345,7 @@ static std::string bp_mcp(const std::string& cmd, const std::string& raw) {
         int idx = (int)id;
         if (idx < 0 || idx >= (int)g_bp.nodes.size()) return jerr("no node with id " + std::to_string(idx));
         int k = g_bp.nodes[idx].kind;
-        if (k == BP_INIT || k == BP_UPDATE || k == BP_ENTRY) return jerr("Init, Update and function entry nodes can't be removed");
+        if (kind_stays(k)) return jerr("start nodes (On Start, Every Frame, function entry, inputs, outputs) can't be removed");
         engine_bp_remove_node(idx);
         extra = ",\"note\":\"ids above " + std::to_string(idx) + " moved down by one\"";
         changed = true;
@@ -2198,7 +2417,7 @@ static std::string bp_mcp(const std::string& cmd, const std::string& raw) {
     int errors = 0, cautions = 0;
     for (const BpIssue& is : issues) (is.level >= 2 ? errors : cautions) += 1;
     /* warnings: notes about this request. problems: what bp_validate would report for the whole blueprint. */
-    std::string o = "{\"ok\":true,\"path\":" + jq("scripts/" + sc.rel) + ",\"live\":" + (sc.live ? "true" : "false") + extra
+    std::string o = "{\"ok\":true,\"path\":" + jq(bp_shown_path(sc.rel, sc.full)) + ",\"live\":" + (sc.live ? "true" : "false") + extra
                   + ",\"warnings\":" + warn_json(warn) + ",\"problems\":{\"errors\":" + std::to_string(errors)
                   + ",\"warnings\":" + std::to_string(cautions) + "} }";
     if (cmd == "bp_set") {

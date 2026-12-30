@@ -8485,10 +8485,14 @@ static void pub_decode(std::vector<Entity::PubVal>& pubs, const std::string& blo
     }
 }
 
+static bool blueprint_shown_values(const std::string& script_file);
+
 extern "C" int engine_pub_scan(int slot) {
     if (!active_slot(slot)) { g_pubDecls.clear(); g_pubScanOk = false; return 0; }
     std::string path = pub_script_file(g.entities[slot]);
     if (path.empty()) { g_pubDecls.clear(); g_pubScanOk = false; return 0; }
+    /* A blueprint's values come from the blueprint, so they are here before it is built. */
+    if (blueprint_shown_values(path)) { g_pubScanOk = false; return (int)g_pubDecls.size(); }
     std::error_code ec;
     auto when = fs::last_write_time(path, ec);
     if (ec) { g_pubDecls.clear(); g_pubScanOk = false; return 0; }
@@ -15553,6 +15557,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "render3d.inl"
 #include "anim3d_api.inl"
 #include "nav.inl"
+#include "blueprint_talk.inl"
 #include "senses.inl"
 #include "ui_layout.inl"
 #include "ui_style.inl"

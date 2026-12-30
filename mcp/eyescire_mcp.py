@@ -890,10 +890,11 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_bp_create",
-        "description": "Create a new blueprint in scripts/ with Init and Update nodes. It does not open it in the editor. Fill it with eyescire_bp_set or the small edit tools.",
+        "description": "Create a new blueprint in scripts/, empty (On Start and Every Frame nodes: types init and update) or as a copy of a ready-made example. A name of nodes/<name> makes one of the project's own reusable nodes instead. It does not open it in the editor. Fill it with eyescire_bp_set or the small edit tools.",
         "inputSchema": {
             "type": "object",
-            "properties": {"name": {"type": "string", "description": "Blueprint name, optionally in a subfolder (e.g. \"player\" or \"enemies/bat\")"}},
+            "properties": {"name": {"type": "string", "description": "Blueprint name, optionally in a subfolder (e.g. \"player\" or \"enemies/bat\")"},
+                           "example": {"type": "string", "enum": ["empty", "door", "pickup", "enemy", "moving_platform", "player"], "description": "Start from this working example"}},
             "required": ["name"],
         },
     },
@@ -923,7 +924,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_bp_set",
-        "description": "Replace a blueprint with a whole graph in one call. Give any of event {nodes, links}, functions [{name, args:[names], nodes, links}] and variables [{name, type: float|bool|text, value}]; parts left out are kept. A node is {id, type, x?, y?, ...fields}; nodes without x/y are laid out for you. Fields: op, a, b, text, name, title (comment), key / negative_key (key name), compare / operation / button / carries (named choices), function (call), variable (get/set value), decimals, seconds, and defaults {input_pin_name: value} for unwired inputs. Links: {from: id, from_pin: name, to: id, to_pin: name}; unnamed exec inputs are \"exec\", and a pin may be left out when the node has one exec pin that way. Init/Update/function entry are reused, not duplicated. If the blueprint is open in the editor the change shows at once and can be undone there.",
+        "description": "Replace a blueprint with a whole graph in one call. Give any of event {nodes, links}, functions [{name, args:[names], nodes, links}] and variables [{name, type: float|bool|text, value, inspector: true to let each object set it in the Inspector}]; parts left out are kept. A node is {id, type, x?, y?, ...fields}; nodes without x/y are laid out for you. Fields: op, a, b, text, name, title (comment), key / negative_key (key name), compare / operation / button / carries (named choices), function (call), variable (get/set value), decimals, seconds, event (name, for on_event / send_event / send_event_to_all), blueprint + function (call_on_object), node (my_node: a node of the project's own), around: [ids] (a comment drawn round those nodes), and defaults {input_pin_name: value} for unwired inputs. Links: {from: id, from_pin: name, to: id, to_pin: name} or the short text \"id.pin > id.pin\"; unnamed exec inputs are \"exec\", and a pin may be left out when the node has one exec pin that way. Init/Update/function entry are reused, not duplicated. start_runs: \"each\" (On Start runs for every object) or \"once\" (one time in all). path nodes/<name> edits one of the project's own nodes; its inputs and outputs nodes hold ports [{name, type, default}]. If the blueprint is open in the editor the change shows at once and can be undone there.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -931,6 +932,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "event": {"type": "object", "description": "{nodes: [...], links: [...]}"},
                 "functions": {"type": "array", "items": {"type": "object"}},
                 "variables": {"type": "array", "items": {"type": "object"}},
+                "start_runs": {"type": "string", "enum": ["each", "once"]},
             },
             "required": ["path"],
         },
@@ -1018,6 +1020,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "name": {"type": "string"},
                 "type": {"type": "string", "enum": ["float", "bool", "text"]},
                 "value": {},
+                "inspector": {"type": "boolean", "description": "Show it in the Inspector, so each object can start with its own"},
                 "rename": {"type": "string"},
             },
             "required": ["path", "name"],
@@ -1055,6 +1058,29 @@ TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {"path": {"type": "string"}, "name": {"type": "string"}},
             "required": ["path", "name"],
+        },
+    },
+    {
+        "name": "eyescire_bp_tidy",
+        "description": "Line up and space out every node of a blueprint graph, left to right. Comment boxes keep their nodes.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "graph": {"type": "string", "description": "\"event\" (default) or a function name"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "eyescire_bp_collapse",
+        "description": "Turn several nodes into one reusable node of the project's own (saved as nodes/<name>), wired in where they were. Other blueprints use it as type my_node with node: <name>. Node ids change afterwards.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "graph": {"type": "string"},
+                "ids": {"type": "array", "items": {"type": "integer"}, "description": "The nodes to collapse"},
+                "name": {"type": "string", "description": "Name of the new node"},
+            },
+            "required": ["path", "ids", "name"],
         },
     },
     {
