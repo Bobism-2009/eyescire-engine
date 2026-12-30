@@ -58,6 +58,7 @@
 #include <thread>
 #include <queue>
 #include <map>
+#include <set>
 #include <functional>
 #include <array>
 #include <ctime>
@@ -78,6 +79,8 @@
 #endif
 #include "../third_party/stb/stb_image.h"
 #include "../third_party/ufbx/ufbx.h"
+#define CGLTF_IMPLEMENTATION
+#include "../third_party/cgltf/cgltf.h"
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
@@ -584,6 +587,14 @@ struct Entity {
     /* Hover tilt: "degrees,milliseconds". reactNow eases toward it. Not saved. */
     std::string animHover;
     float       reactNow   = 0;
+    /* Animations of a model (anim3d.inl). animPlay: what it plays by itself,
+       0 nothing, 1 the clip animClip, 2 the state graph. animRate is its
+       speed in %. animBone, on a child of a model: the bone that holds it.
+       Scene fields 274..277. */
+    int         animPlay   = 0;
+    std::string animClip;
+    int         animRate   = 100;
+    std::string animBone;
     double      animTime   = 0;
     int         animHold   = 0;
     int         poseOn     = 0;
@@ -766,6 +777,10 @@ static int* nav_field(int s, int which, int* lo, int* hi);
 static void nav_step_hook(float dt);
 static void nav_begin_hook();
 static void nav_end_hook();
+/* host/anim3d_api.inl: animations on models. */
+static void anim_step_hook(float dt);
+static void anim_begin_hook();
+static void anim_end_hook();
 static int* sense_field(int s, int which, int* lo, int* hi);
 static void sense_step_hook(float dt);
 static void sense_begin_hook();
@@ -7016,9 +7031,11 @@ int hitbox_cells(int acc) {
 
 } // namespace
 namespace r3d {   /* host/fbx_model.inl, render3d.inl */
-bool fbx_shape(const std::string& path, std::vector<float>& xyz, std::vector<int>& tris);
+bool fbx_shape(const std::string& path, std::vector<float>& xyz, std::vector<int>& tris);   /* .fbx, .glb, .gltf */
 void fbx_bring_pictures(const std::string& src, const std::string& dst);
 std::vector<std::string> fbx_pictures(const std::string& path);
+void gltf_bring_parts(const std::string& src, const std::string& dst);
+std::vector<std::string> gltf_files(const std::string& path);
 }
 namespace {
 
@@ -7029,10 +7046,16 @@ bool has_ext_fbx(const std::string& path) {
     return e == ".fbx";
 }
 
+bool has_ext_gltf(const std::string& path) {
+    std::string e = fs::path(path).extension().string();
+    for (char& c : e) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    return e == ".glb" || e == ".gltf";
+}
+
 /* Vertices in the same centered unit space the 3D view uses for a model. */
 bool model_local(const Entity& e, std::vector<float>& xyz, std::vector<int>& tris) {
     if (e.model.empty()) return false;
-    if (has_ext_fbx(e.model)) return r3d::fbx_shape(asset_resolve(e.model), xyz, tris);
+    if (has_ext_fbx(e.model) || has_ext_gltf(e.model)) return r3d::fbx_shape(asset_resolve(e.model), xyz, tris);
     auto bytes = content_read_bytes(asset_resolve(e.model));
     if (bytes.empty()) return false;
     std::istringstream f(std::string(bytes.begin(), bytes.end()));
@@ -7514,6 +7537,7 @@ extern "C" void engine_physics_begin() {
     if (g.render3d) {
         /* Real 3D rigid bodies via Jolt — no Box2D / mesh_hold. */
         jolt_begin();
+        anim_begin_hook();
         return;
     }
     g.physWorld = new b2World(b2Vec2(g.gravityX / g.pixelsPerMeter,
@@ -7856,6 +7880,7 @@ extern "C" void engine_physics_step(double dt) {
 
     if (jolt_active()) {
         jolt_step(joltDt);
+        anim_step_hook(step);
         return;
     }
 
@@ -7894,6 +7919,7 @@ extern "C" void engine_physics_step(double dt) {
 
 extern "C" void engine_physics_end() {
     nav_end_hook();
+    anim_end_hook();
     sense_end_hook();
     if (jolt_active()) jolt_end();
     if (g.physWorld) {
@@ -8689,7 +8715,8 @@ extern "C" int engine_scene_save(const char* path) {
           << pipe_esc(e.uiTooltip) << "|" << pipe_esc(e.uiImgHover) << "|" << pipe_esc(e.uiImgPress) << "|"
           << pipe_esc(e.uiImgOff) << "|" << pipe_esc(e.uiIcon) << "|"
           << e.uiItemCount << "|" << e.uiStackMax << "|" << e.uiRadialKey << "|" << e.uiRadialPad << "|"
-          << pipe_esc(e.uiItem) << "|" << pipe_esc(e.uiItemImg) << "|" << pipe_esc(e.uiItemName) << "\n";
+          << pipe_esc(e.uiItem) << "|" << pipe_esc(e.uiItemImg) << "|" << pipe_esc(e.uiItemName) << "|"
+          << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << pipe_esc(e.animBone) << "\n";
     }
     if (!write_file_safe(path, f.str())) return 0;
     gi_save_sidecar(path);
@@ -9090,6 +9117,10 @@ extern "C" int engine_scene_load(const char* path) {
                             std::string* sf = ui_widget_text(si, t);
                             if (sf) *sf = parts[265 + t];
                         }
+                    ival(274, e.animPlay, 0, 2);
+                    if (parts.size() > 275) e.animClip = parts[275];
+                    ival(276, e.animRate, -500, 500);
+                    if (parts.size() > 277) e.animBone = parts[277];
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -12032,7 +12063,8 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
       << pipe_esc(pub_encode(e.pubs)) << "|" << e.aa << "|" << (e.pixel ? 1 : 0) << "|"
       << e.animFps << "|" << (e.animLoop ? 1 : 0) << "|"
       << e.animCols << "|" << e.animRows << "|" << pipe_esc(e.animFrames) << "|"
-      << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "\n";
+      << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "|"
+      << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "\n";
     if (!write_file_safe(full, f.str())) return 0;
 
     auto it = std::find(g.projPrefabs.begin(), g.projPrefabs.end(), fname);
@@ -12134,6 +12166,12 @@ extern "C" int engine_project_spawn_prefab(int i, int x, int y) {
                 if (parts.size() >= 34 && !parts[33].empty()) engine_entity_set_anim_frames(slot, parts[33].c_str());
                 if (parts.size() >= 35 && !parts[34].empty()) engine_entity_set_anim_motion(slot, parts[34].c_str());
                 if (parts.size() >= 36 && !parts[35].empty()) engine_entity_set_anim_hover(slot, parts[35].c_str());
+                if (parts.size() >= 39) {
+                    Entity& pe = g.entities[slot];
+                    try { pe.animPlay = std::clamp(std::stoi(parts[36]), 0, 2); } catch (...) {}
+                    pe.animClip = parts[37];
+                    try { pe.animRate = std::clamp(std::stoi(parts[38]), -500, 500); } catch (...) {}
+                }
             }
             return slot;
         }
@@ -12292,6 +12330,7 @@ extern "C" int engine_project_import_asset_into(const char* src_path, const char
     fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
     if (ec) return 0;
     if (has_ext_fbx(dst.string())) r3d::fbx_bring_pictures(src.string(), dst.string());
+    if (has_ext_gltf(dst.string())) r3d::gltf_bring_parts(src.string(), dst.string());
     std::string rel = sub.empty() ? dst.filename().string() : (sub + "/" + dst.filename().string());
     for (char& c : rel) if (c == '\\') c = '/';
     g_lastImport = std::string("assets/") + rel;
@@ -12439,7 +12478,7 @@ static void export_add_tree(const fs::path& dir, const std::string& prefix) {
 
 static bool export_scannable(const std::string& ext) {
     return ext == ".nxa" || ext == ".scene" || ext == ".prefab" ||
-           ext == ".obj" || ext == ".mtl" || ext == ".cfg";
+           ext == ".obj" || ext == ".mtl" || ext == ".cfg" || ext == ".anim";
 }
 
 static bool export_image_ext(const std::string& ext) {
@@ -12529,6 +12568,13 @@ static void export_enqueue(int idx) {
         for (const std::string& f : r3d::fbx_pictures((fs::path(g.projRoot) / g_xcat[idx].rel).string()))
             export_enqueue_rel(fs::relative(f, g.projRoot, ec).generic_string());
     }
+    if (ext == ".gltf" || ext == ".glb")
+        for (const std::string& f : r3d::gltf_files((fs::path(g.projRoot) / g_xcat[idx].rel).string())) {
+            std::error_code ec;
+            export_enqueue_rel(fs::relative(f, g.projRoot, ec).generic_string());
+        }
+    /* its animation settings, which name the files it borrows clips from */
+    if (ext == ".fbx" || ext == ".gltf" || ext == ".glb") export_enqueue_rel(g_xcat[idx].rel + ".anim");
     if (ext == ".nxa" && key.rfind("scripts/", 0) == 0 && key.size() > 12) {
         std::string binBase = "bin/" + key.substr(8, key.size() - 12);
         auto itDll = g_xby.find(binBase + ".dll");
@@ -15400,6 +15446,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "glass.inl"
 #include "raycast.inl"
 #include "render3d.inl"
+#include "anim3d_api.inl"
 #include "nav.inl"
 #include "senses.inl"
 #include "ui_layout.inl"

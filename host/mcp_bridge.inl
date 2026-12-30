@@ -530,6 +530,18 @@ static std::string entity_to_json(int s, bool full = false) {
         o += buf;
     }
 
+    if (e.kind == "model") {
+        std::snprintf(buf, sizeof(buf), ",\"anim_play\":%d,\"anim_rate\":%d,\"anim_clip\":", e.animPlay, e.animRate);
+        o += buf;
+        o += jesc(e.animClip);
+        if (r3d::AnimSet* a = r3d::anim_of(e)) {
+            o += ",\"animations\":[";
+            for (size_t i = 0; i < a->clips.size(); ++i) o += (i ? "," : "") + jesc(a->clips[i].name);
+            o += "]";
+        }
+    }
+    if (full || !e.animBone.empty()) o += ",\"anim_bone\":" + jesc(e.animBone);
+
     bool has_anim = e.pixel != 0 || e.aa != -1 || e.animCols != 1 || e.animRows != 1 ||
                     !e.animFrames.empty() || !e.animMotion.empty() || !e.animHover.empty();
     if (full || has_anim) {
@@ -843,6 +855,11 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "emit_size", iv))      engine_entity_set_emit_size(s, iv);
     if (jget_int(req, "emit_hd", iv))        engine_entity_set_emit_hd(s, iv);
     /* Animation & rendering */
+    if (jget_int(req, "anim_play", iv))      engine_entity_set_anim3d(s, 0, iv);
+    if (jget_int(req, "anim_rate", iv))      engine_entity_set_anim3d(s, 1, iv);
+    if (jget_str(req, "anim_clip", sv))      engine_entity_set_anim_clip(s, sv.c_str());
+    if (jget_str(req, "anim_bone", sv))      engine_entity_set_anim_bone(s, sv.c_str());
+    if (jget_int(req, "anim_bone_snap", iv) && iv) engine_entity_anim_snap(s);
     if (jget_int(req, "pixel", iv))          engine_entity_set_pixel(s, iv);
     if (jget_int(req, "aa", iv))             engine_entity_set_aa(s, iv);
     if (jget_int(req, "anim_fps", iv))       engine_entity_set_anim_fps(s, iv);

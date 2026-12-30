@@ -792,6 +792,23 @@ static uint64_t pkg_build_id() {
     return id;
 }
 
+/* Unoptimized GLSL numbers its uniform blocks per shader stage, so a vertex
+   shader for bones and its fragment shader give MaterialParams two different
+   numbers and the driver refuses to link them. Filament sets the numbers
+   itself after linking, so take them out of the text (same length). */
+static void pkg_unnumber_blocks(char* p, size_t n) {
+    static const char kIn[] = "layout(binding = ";
+    const size_t len = sizeof(kIn) - 1;
+    for (size_t i = 0; i + len + 8 < n; ++i) {
+        if (p[i] != 'l' || std::memcmp(p + i, kIn, len) != 0) continue;
+        size_t at = i + len;
+        while (at < n && p[at] >= '0' && p[at] <= '9') ++at;
+        if (at + 8 >= n || std::memcmp(p + at, ", std140", 8) != 0) continue;
+        std::memset(p + i + 7, ' ', at + 1 - (i + 7));
+        i = at;
+    }
+}
+
 Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& key) {
     std::wstring file;
     const std::wstring& dir = pkg_cache_dir();
@@ -818,6 +835,7 @@ Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& ke
     }
     filamat::Package pkg = b.build(A->engine->getJobSystem());
     if (!pkg.isValid() || pkg.getSize() == 0) return nullptr;
+    pkg_unnumber_blocks((char*)pkg.getData(), pkg.getSize());
     if (!file.empty()) {
         /* written beside, then moved in place, so a half-written file is never read */
         std::wstring tmp = file + L".tmp";
@@ -1535,7 +1553,17 @@ IndexBuffer* make_ib(uint32_t count) {
     return ib;
 }
 
-VertexBuffer* make_vb(const float* pos, const quatf* quat, const float* uv, int count, bool needUv) {
+/* Pending bones for the next fb_model (fb_skin). */
+struct SkinPending {
+    const unsigned short* jo = nullptr;
+    const float* we = nullptr;
+    const float* mats = nullptr;
+    int n = 0;
+};
+SkinPending g_skin;
+
+VertexBuffer* make_vb(const float* pos, const quatf* quat, const float* uv, int count, bool needUv,
+                      const SkinPending* skin = nullptr) {
     struct V { float p[3]; float q[4]; float u, v; };
     auto* heap = new std::vector<unsigned char>((size_t)count * sizeof(V));
     auto* v = reinterpret_cast<V*>(heap->data());
@@ -1550,15 +1578,25 @@ VertexBuffer* make_vb(const float* pos, const quatf* quat, const float* uv, int 
         v[i].u = uv ? uv[i * 2] : 0;
         v[i].v = uv ? uv[i * 2 + 1] : 0;
     }
-    VertexBuffer* vb = VertexBuffer::Builder()
-        .vertexCount((uint32_t)count)
-        .bufferCount(1)
+    struct B { unsigned short j[4]; float w[4]; };
+    VertexBuffer::Builder vbb;
+    vbb.vertexCount((uint32_t)count)
+        .bufferCount(skin ? 2 : 1)
         .attribute(VertexAttribute::POSITION, 0, VertexBuffer::AttributeType::FLOAT3, 0, sizeof(V))
         .attribute(VertexAttribute::TANGENTS, 0, VertexBuffer::AttributeType::FLOAT4, 12, sizeof(V))
-        .attribute(VertexAttribute::UV0, 0, VertexBuffer::AttributeType::FLOAT2, 28, sizeof(V))
-        .build(*A->engine);
+        .attribute(VertexAttribute::UV0, 0, VertexBuffer::AttributeType::FLOAT2, 28, sizeof(V));
+    if (skin)
+        vbb.attribute(VertexAttribute::BONE_INDICES, 1, VertexBuffer::AttributeType::USHORT4, 0, sizeof(B))
+            .attribute(VertexAttribute::BONE_WEIGHTS, 1, VertexBuffer::AttributeType::FLOAT4, 8, sizeof(B));
+    VertexBuffer* vb = vbb.build(*A->engine);
     if (!vb) { delete heap; return nullptr; }
     (void)needUv;
+    if (skin) {
+        auto* bones = new std::vector<unsigned char>((size_t)count * sizeof(B));
+        auto* b = reinterpret_cast<B*>(bones->data());
+        for (int i = 0; i < count * 4; ++i) { b[i / 4].j[i % 4] = skin->jo[i]; b[i / 4].w[i % 4] = skin->we[i]; }
+        vb->setBufferAt(*A->engine, 1, VertexBuffer::BufferDescriptor(bones->data(), bones->size(), free_buf, bones));
+    }
     vb->setBufferAt(*A->engine, 0, VertexBuffer::BufferDescriptor(
         heap->data(), heap->size(), free_buf, heap));
     return vb;
@@ -1583,22 +1621,24 @@ void track_entity(utils::Entity e) { A->ents.push_back(e); }
 bool g_noReceive = false;   /* add_mesh: the next mesh takes no shadows (unlit water) */
 
 void add_mesh(VertexBuffer* vb, IndexBuffer* ib, uint32_t count, const mat4f& xf,
-              MaterialInstance* mi, int castShadow, int priority, bool keep, int layer) {
+              MaterialInstance* mi, int castShadow, int priority, bool keep, int layer,
+              const SkinPending* skin = nullptr) {
     bool receive = !g_noReceive;
     g_noReceive = false;
     auto& em = utils::EntityManager::get();
     utils::Entity e = em.create();
     A->engine->getTransformManager().create(e, {}, xf);
-    RenderableManager::Builder(1)
-        .boundingBox({ { -1, -1, -1 }, { 1, 1, 1 } })
+    RenderableManager::Builder rb(1);
+    rb.boundingBox({ { -1, -1, -1 }, { 1, 1, 1 } })
         .material(0, mi)
         .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, vb, ib, 0, count)
         .culling(A->meshCull)
         .castShadows(castShadow != 0)
         .receiveShadows(receive)
         .priority((uint8_t)priority)
-        .layerMask(0xFF, (uint8_t)layer)
-        .build(*A->engine, e);
+        .layerMask(0xFF, (uint8_t)layer);
+    if (skin) rb.skinning((size_t)skin->n, reinterpret_cast<const mat4f*>(skin->mats));
+    rb.build(*A->engine, e);
     A->scene->addEntity(e);
     if (A->giActive && A->giScene && (layer & 1)) A->giScene->addEntity(e);
     track_entity(e);
@@ -1637,7 +1677,7 @@ struct EmisPending {
 static EmisPending g_emis;
 static bool emis_map_pending() { return g_emis.map && g_emis.w > 0 && g_emis.h > 0; }
 /* Clears the pending glow when a draw entry point returns, on every path. */
-struct EmisScope { ~EmisScope() { g_emis = EmisPending{}; g_matSet = false; g_surf = SurfPending{}; } };
+struct EmisScope { ~EmisScope() { g_emis = EmisPending{}; g_matSet = false; g_surf = SurfPending{}; g_skin = SkinPending{}; } };
 
 Texture* cached_rgb(const void* key, const unsigned char* rgb, int w, int h, bool srgb);
 
@@ -1870,12 +1910,13 @@ void destroy_mesh(GpuMesh& m) {
     m = {};
 }
 
-bool cache_mesh(GpuMesh& dst, const float* pos, const float* nrm, const float* uv, int count) {
+bool cache_mesh(GpuMesh& dst, const float* pos, const float* nrm, const float* uv, int count,
+                const SkinPending* skin = nullptr) {
     if (dst.vb) return true;
     if (!pos || !nrm || count < 3) return false;
     std::vector<quatf> q;
     build_tangents(pos, nrm, uv, count, q);
-    dst.vb = make_vb(pos, q.data(), uv, count, uv != nullptr);
+    dst.vb = make_vb(pos, q.data(), uv, count, uv != nullptr, skin);
     dst.ib = make_ib((uint32_t)count);
     dst.count = (uint32_t)count;
     dst.lo = dst.hi = float3{ pos[0], pos[1], pos[2] };
@@ -2618,6 +2659,13 @@ extern "C" void fb_glass(int id, int kind, const float* pos, const float* nrm, i
                          int r, int g, int b, const float* p, int np,
                          const unsigned char* crack, int cn, unsigned rev) {
     glass_submit(id, kind, pos, nrm, count, xform, r, g, b, p, np, crack, cn, rev);
+}
+
+extern "C" void fb_skin(const unsigned short* joints, const float* weights, const float* matrices, int n) {
+    g_skin.jo = joints;
+    g_skin.we = weights;
+    g_skin.mats = matrices;
+    g_skin.n = n;
 }
 
 extern "C" void fb_mat_surface(float depth, float shadow, const unsigned char* ao, int aw, int ah) {
@@ -3911,7 +3959,8 @@ extern "C" void fb_model(const void* key,
     EmisScope emisScope;
     if (!A || !A->engine || !key || count < 3 || a < 8) return;
     GpuMesh& mesh = A->models[key];
-    if (!cache_mesh(mesh, pos, nrm, uv, count)) return;
+    const SkinPending* skin = g_skin.jo && g_skin.we && g_skin.mats && g_skin.n > 0 && g_skin.n <= 255 ? &g_skin : nullptr;
+    if (!cache_mesh(mesh, pos, nrm, uv, count, skin)) return;
     bool mapped = (albedo && aw > 0 && ah > 0)
                || (normal && nw > 0 && nh > 0)
                || (metal && mw > 0 && mh > 0)
@@ -3925,10 +3974,10 @@ extern "C" void fb_model(const void* key,
         apply_maps(mi, albedo, aw, ah, normal, nw, nh, metal, mw, mh, rough, rw, rh, height, hw, hh);
     int cast = a >= 250 ? cast_shadow : 0;
     gi_note_box(xform, mesh.lo, mesh.hi);
-    if (g_gi.following)
+    if (g_gi.following && !skin)
         bk_note(5, xform, mesh.lo, mesh.hi, r, g, b, a, cast != 0, float3{ 1.f },
                 bk_mesh((uint64_t)(uintptr_t)key, pos, nrm, uv, count, mapped ? albedo : nullptr, aw, ah, std::max(g_matTile, 0.25f)));
-    add_mesh(mesh.vb, mesh.ib, mesh.count, mat_from(xform), mi, cast, a < 250 ? 5 : 4, true, A->drawLayer);
+    add_mesh(mesh.vb, mesh.ib, mesh.count, mat_from(xform), mi, cast, a < 250 ? 5 : 4, true, A->drawLayer, skin);
 }
 
 /* Drop the GPU copy cached for key so the next fb_model uploads new vertices. */

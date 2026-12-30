@@ -670,6 +670,61 @@ EYESCIRE_API int   engine_raycast_from_camera(float distance);
 EYESCIRE_API int   engine_ray_hit_object(void);   /* slot, -1 = nothing or a forest trunk */
 EYESCIRE_API float engine_ray_hit_value(int which);
 
+/* Animations on models (anim3d_api.inl). */
+EYESCIRE_API int engine_am_ready(int s);
+EYESCIRE_API double engine_am_front(int s);
+EYESCIRE_API void engine_r3d_stage(int on);
+EYESCIRE_API void engine_am_draw(int s, int with_floor);
+EYESCIRE_API int engine_am_count(int s, int what);
+EYESCIRE_API const char* engine_am_text(int s, int what, int i, int which);
+EYESCIRE_API void engine_am_set_text(int s, int what, int i, int which, const char* v);
+EYESCIRE_API int engine_am_num(int s, int what, int i, int which);
+EYESCIRE_API void engine_am_set_num(int s, int what, int i, int which, int v);
+EYESCIRE_API int engine_am_add(int s, int what, int i, const char* text);
+EYESCIRE_API void engine_am_remove(int s, int what, int i);
+EYESCIRE_API void engine_am_flush(void);
+EYESCIRE_API int engine_am_undo(int s, int redo);
+EYESCIRE_API int engine_entity_anim3d(int s, int which);
+EYESCIRE_API void engine_entity_set_anim3d(int s, int which, int v);
+EYESCIRE_API const char* engine_entity_anim_clip(int s);
+EYESCIRE_API void engine_entity_set_anim_clip(int s, const char* v);
+EYESCIRE_API const char* engine_entity_anim_bone(int s);
+EYESCIRE_API void engine_entity_set_anim_bone(int s, const char* v);
+EYESCIRE_API int engine_entity_anim_holder(int s);
+EYESCIRE_API int engine_entity_anim_snap(int s);
+EYESCIRE_API void engine_entity_anim_default(int s);
+EYESCIRE_API void engine_am_view(int s);
+EYESCIRE_API void engine_am_view_on(int on);
+EYESCIRE_API int engine_am_view_on_now(void);
+EYESCIRE_API void engine_am_view_show(int clip, int fade_ms);
+EYESCIRE_API void engine_am_view_step(double dt);
+EYESCIRE_API int engine_am_view_time(void);
+EYESCIRE_API void engine_am_view_seek(int ms);
+EYESCIRE_API int engine_am_view_ended(void);
+EYESCIRE_API int engine_am_view_state(int which);
+EYESCIRE_API int engine_am_view_fade(void);
+EYESCIRE_API void engine_am_view_value(const char* name, float v);
+EYESCIRE_API float engine_am_view_value_now(const char* name);
+EYESCIRE_API void engine_am_view_trigger(const char* name);
+EYESCIRE_API const char* engine_am_view_fired(void);
+EYESCIRE_API double engine_am_view_bone(int i, int axis);
+EYESCIRE_API int engine_anim_play(int s, const char* name, int fade_ms, int again);
+EYESCIRE_API int engine_anim_play_part(int s, const char* name, const char* bone);
+EYESCIRE_API void engine_anim_stop(int s);
+EYESCIRE_API void engine_anim_pause(int s, int on);
+EYESCIRE_API void engine_anim_speed(int s, float v);
+EYESCIRE_API const char* engine_anim_now(int s);
+EYESCIRE_API const char* engine_anim_state_now(int s);
+EYESCIRE_API int engine_anim_finished(int s);
+EYESCIRE_API float engine_anim_time(int s, int which);
+EYESCIRE_API void engine_anim_seek(int s, float t);
+EYESCIRE_API void engine_anim_set_value(int s, const char* name, float v);
+EYESCIRE_API float engine_anim_value(int s, const char* name);
+EYESCIRE_API void engine_anim_trigger(int s, const char* name);
+EYESCIRE_API int engine_anim_event(int s, const char* name);
+EYESCIRE_API float engine_anim_bone(int s, const char* bone, int axis);
+
+
 /* ======================================================================== */
 /*  Scene serialization                                                     */
 /* ======================================================================== */

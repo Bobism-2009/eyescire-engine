@@ -468,6 +468,7 @@ struct Model {
     std::vector<float> cuv;    /* u,v per corner */
     MapImg base, nrm, metal, rough, height;
     bool ok = false;
+    std::shared_ptr<struct Rig> rig;   /* bones and clips, when the file has them */
 };
 static std::unordered_map<std::string, Model> g_models;
 
@@ -1371,7 +1372,9 @@ static void model_fix_wide_uvs(Model& m) {
     engine_log("[model] repaired wide unwrap");
 }
 
+#include "rig.inl"
 #include "fbx_model.inl"
+#include "gltf_model.inl"
 
 static const Model& model_load(const std::string& path) {
     auto it = g_models.find(path);
@@ -1379,6 +1382,10 @@ static const Model& model_load(const std::string& path) {
     Model& m = g_models[path];
     if (path_is_fbx(path)) {
         fbx_load(path, m);
+        return m;
+    }
+    if (path_is_gltf(path)) {
+        gltf_load(path, m);
         return m;
     }
     bool opened = false;
@@ -1484,7 +1491,7 @@ static const Model& model_load(const std::string& path) {
     return m;
 }
 
-/* Shape of an .fbx for hitboxes: x, y, z per point in the drawn mesh's own
+/* Shape of an .fbx or glTF model for hitboxes: x, y, z per point in the drawn mesh's own
    unit space, and three indices per triangle. */
 bool fbx_shape(const std::string& path, std::vector<float>& xyz, std::vector<int>& tris) {
     const Model& m = model_load(path);
@@ -1493,6 +1500,9 @@ bool fbx_shape(const std::string& path, std::vector<float>& xyz, std::vector<int
     tris = m.tri;
     return true;
 }
+
+static int depth_of(const Entity& e);
+#include "anim3d.inl"
 
 static void mesh_model(const Model& m, const Xform& x, int r, int g_, int b, int id) {
     for (size_t k = 0; k + 2 < m.tri.size(); k += 3) {
@@ -1608,6 +1618,7 @@ static void add_emissive_lights() {
  * without framebuffer objects. */
 
 static int g_viewSlot = -1;
+static bool g_stage = false;      /* see engine_r3d_stage */
 
 #include "filament_load.inl"
 
@@ -2974,6 +2985,31 @@ static V3 pixel_ray(int x, int y) {
 } /* namespace r3d */
 
 static int g_hidePawn = 0;
+/* The next view is the Animation tab's stage: one object in studio light,
+   without the scene's sky, lights, weather and effects. */
+extern "C" void engine_r3d_stage(int on) { r3d::g_stage = on != 0; }
+
+static void stage_lights() {
+    using namespace r3d;
+    g_lights.clear();
+    const V3 back = C.fwd * -1.f;
+    auto add = [](V3 dir, float r, float g, float b, float k, int shadow) {
+        Light l{};
+        l.dir = norm(dir);
+        l.r = r * k; l.g = g * k; l.b = b * k;
+        l.shadow = shadow;
+        l.soft = 1.f;
+        g_lights.push_back(l);
+    };
+    /* over the viewer's left shoulder, so what is looked at is lit */
+    add((back * 0.75f + C.right * -0.7f + v3(0, 1.3f, 0)) * -1.f, 1.f, 0.97f, 0.92f, 0.85f, 1);
+    Light sky{};
+    sky.type = 3;
+    sky.r = 0.62f; sky.g = 0.66f; sky.b = 0.74f;
+    g_lights.push_back(sky);
+    g_light = g_lights[0].dir * -1.f;
+}
+
 static int g_lookCam = -1; /* -1 unknown this frame, 0 none, 1 a look camera */
 
 extern "C" void engine_r3d_begin(int x, int y, int w, int h,
@@ -3001,10 +3037,13 @@ extern "C" void engine_r3d_begin(int x, int y, int w, int h,
     g_drawn.clear();
     g_lookCam = -1;
     /* Weather spawn volume follows the look-at point (scene pixels). */
-    engine_env_set_focus((float)tx / kUnit, -(float)ty / kUnit, -(float)tz / kUnit);
-    collect_lights();
-    add_default_lights();
-    add_emissive_lights();
+    if (g_stage) stage_lights();
+    else {
+        engine_env_set_focus((float)tx / kUnit, -(float)ty / kUnit, -(float)tz / kUnit);
+        collect_lights();
+        add_default_lights();
+        add_emissive_lights();
+    }
     g_useVk = false;
     g_useGL = false;
     g_useFilament = false;
@@ -3122,6 +3161,31 @@ extern "C" void engine_r3d_entity(int s) {
     if (pawn_hidden(e)) return;
     meshA = std::clamp(e.a, 0, 255);
     draw_entity_mesh(e, s, 1);
+}
+
+/* The Animation tab's stage: a floor under the model, the model in the pose
+   being looked at, and what its bones hold. */
+extern "C" void engine_am_draw(int s, int with_floor) {
+    using namespace r3d;
+    if (!C.valid || !active_slot(s) || !g_useFilament) return;
+    const Entity& e = g.entities[s];
+    const Model& m = model_load(model_path(e.model));
+    if (!m.ok) return;
+    g_animView.on = true;
+    meshA = 255;
+    fil_entity(e, s, 0, 0, 0, 0);
+    for (size_t k = 0; k < g.entities.size(); ++k) {
+        const Entity& h = g.entities[k];
+        if (h.active && !h.animBone.empty() && fil_mesh_kind(h) && anim_holder(h) == s) fil_entity(h, (int)k, 0, 0, 0, 0);
+    }
+    g_animView.on = false;
+    if (!with_floor || !p_fb_prim) return;
+    float lo = 0;
+    for (const V3& p : m.pos) lo = std::min(lo, p.y);
+    const float size = (float)std::max(e.w, e.h) * kUnit;
+    float x[16] = { size * 3.f, 0, 0, 0, 0, size * 0.02f, 0, 0, 0, 0, size * 3.f, 0,
+                    (e.x + e.w * 0.5f) * kUnit, -(e.y + e.h * 0.5f) * kUnit + size * (lo - 0.011f), -(e.z + depth_of(e) * 0.5f) * kUnit, 1 };
+    p_fb_prim(3, x, 74, 78, 86, 255, 0, 0);
 }
 
 /* Solid coat on the real mesh, so a hallway stays hollow. */
@@ -3434,9 +3498,12 @@ extern "C" void engine_r3d_end(int or_, int og, int ob) {
     using namespace r3d;
     if (!C.valid || !g.backDC) { g_viewSlot = -1; return; }
     if (g_useFilament) {
-        fil_glass_shards();
-        fil_particles();
-        if (or_ >= 0) fil_outline(or_, og, ob);
+        if (!g_stage) {
+            fil_glass_shards();
+            fil_particles();
+            if (or_ >= 0) fil_outline(or_, og, ob);
+        }
+        g_stage = false;
         /* Drop the panel clip too. Leaving the region selected makes the next
            popup fill stop at that panel while its labels paint across the view. */
         engine_clear_clip();

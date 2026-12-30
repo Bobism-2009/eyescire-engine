@@ -61,6 +61,84 @@ static const FilModelCpu& fil_model_cpu(const Model& m) {
     return ins.first->second;
 }
 
+/* A model with bones, as points in its bind pose. The card takes 255 bones
+   per draw, so one with more is split. */
+struct FilSkinPart {
+    FilModelCpu cpu;
+    std::vector<unsigned short> jo;
+    std::vector<float> we;
+    std::vector<int> joints;                 /* the part's own numbers -> the rig's */
+};
+
+static std::unordered_map<const Model*, std::vector<std::unique_ptr<FilSkinPart>>> g_filSkins;
+
+static const std::vector<std::unique_ptr<FilSkinPart>>& fil_skin_parts(const Model& m) {
+    auto it = g_filSkins.find(&m);
+    if (it != g_filSkins.end()) return it->second;
+    auto& parts = g_filSkins[&m];
+    const Rig& r = *m.rig;
+    if (r.bind.size() != m.pos.size() || r.we.size() != m.pos.size()) return parts;
+    std::vector<int> to;
+    for (size_t k = 0; k + 2 < m.tri.size(); k += 3) {
+        int fresh[12], n = 0;
+        for (int c = 0; c < 3; ++c)
+            for (int j = 0; j < 4; ++j) {
+                const size_t v = (size_t)m.tri[k + (size_t)c];
+                const int b = r.jo[v][(size_t)j];
+                if (r.we[v][(size_t)j] <= 0 || (!to.empty() && to[(size_t)b] >= 0) || std::find(fresh, fresh + n, b) != fresh + n) continue;
+                fresh[n++] = b;
+            }
+        if (parts.empty() || parts.back()->joints.size() + (size_t)n > 255) {
+            parts.push_back(std::make_unique<FilSkinPart>());
+            to.assign(r.joints.size(), -1);
+        }
+        FilSkinPart& p = *parts.back();
+        V3 q[3];
+        for (int c = 0; c < 3; ++c) q[c] = (r.bind[(size_t)m.tri[k + (size_t)c]] - r.mid) * (1.f / r.ext);
+        const V3 face = norm(cross(q[1] - q[0], q[2] - q[0]));
+        for (size_t c = 0; c < 3; ++c) {
+            V3 nm = k + c < r.bindCn.size() ? r.bindCn[k + c] : v3(0, 0, 0);
+            nm = dot(nm, nm) > 1e-8f ? norm(nm) : face;
+            const size_t v = (size_t)m.tri[k + c];
+            for (float f : { q[c].x, q[c].y, q[c].z }) p.cpu.pos.push_back(f);
+            for (float f : { nm.x, nm.y, nm.z }) p.cpu.nrm.push_back(f);
+            const bool has = (k + c) * 2 + 1 < m.cuv.size();
+            p.cpu.uv.push_back(has ? m.cuv[(k + c) * 2] : 0);
+            p.cpu.uv.push_back(has ? m.cuv[(k + c) * 2 + 1] : 0);
+            for (size_t j = 0; j < 4; ++j) {
+                const float w = r.we[v][j];
+                int& own = to[r.jo[v][j]];
+                if (w > 0 && own < 0) { own = (int)p.joints.size(); p.joints.push_back(r.jo[v][j]); }
+                p.jo.push_back(w > 0 ? (unsigned short)own : 0);
+                p.we.push_back(w);
+            }
+        }
+    }
+    return parts;
+}
+
+/* A posed model's points, in the space the model is drawn in. */
+static void fil_skin_cpu(const Model& m, const std::vector<Mat>& skin, std::vector<float>& pos, std::vector<float>& nrm) {
+    const Rig& r = *m.rig;
+    std::vector<V3> p(r.bind.size());
+    for (size_t i = 0; i < p.size(); ++i) {
+        const V3 u = (r.bind[i] - r.mid) * (1.f / r.ext);
+        p[i] = v3(0, 0, 0);
+        for (size_t j = 0; j < 4; ++j)
+            if (r.we[i][j] > 0) p[i] = p[i] + m_point(skin[r.jo[i][j]], u) * r.we[i][j];
+    }
+    pos.reserve(m.tri.size() * 3);
+    nrm.reserve(m.tri.size() * 3);
+    for (size_t k = 0; k + 2 < m.tri.size(); k += 3) {
+        const V3 &a = p[(size_t)m.tri[k]], &b = p[(size_t)m.tri[k + 1]], &c = p[(size_t)m.tri[k + 2]];
+        const V3 n = norm(cross(b - a, c - a));
+        for (const V3* q : { &a, &b, &c }) {
+            pos.push_back(q->x); pos.push_back(q->y); pos.push_back(q->z);
+            nrm.push_back(n.x); nrm.push_back(n.y); nrm.push_back(n.z);
+        }
+    }
+}
+
 /* Height maps on primitives displace a dense mesh along the surface normal,
    so the silhouette is bumpy too. Normal maps alone only change shading. */
 struct FilHeightGrid {
@@ -281,6 +359,12 @@ static const FilDisp* fil_disp_for(int slot, int kind, const MapImg& height, flo
     return &d;
 }
 
+/* Kinds that are drawn as something solid. */
+static bool fil_mesh_kind(const Entity& e) {
+    return e.kind == "cube" || e.kind == "sphere" || e.kind == "cylinder" || e.kind == "capsule" || e.kind == "model"
+        || e.kind == "rect" || e.kind == "sprite2d";
+}
+
 static bool fil_shape(const Entity& e, float* shape, int* kind, const Model** model) {
     *model = nullptr;
     *kind = 1;
@@ -329,6 +413,7 @@ static bool fil_shape(const Entity& e, float* shape, int* kind, const Model** mo
     ::orient_matrix(r, e.rotX, e.rotY, e.rotDeg);
     sc[0] = sx; sc[5] = sy; sc[10] = sz;
     fil_mul(tr, t, r);
+    if (const Mat* held = anim_held(e)) std::memcpy(tr, held->m, sizeof(tr));
     fil_mul(shape, tr, sc);
     return true;
 }
@@ -1033,49 +1118,53 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
             r = tint(e.r); g = tint(e.g); b = tint(e.b);
         }
     }
-    /* Depth of the height map (parallax) and the AO map, for this draw. */
-    if (!outline && haveMaps && p_fb_mat_surface) {
-        float depth = map_ptr(heightM) ? e.matDepth / 100.f * 0.06f : 0.f;
-        p_fb_mat_surface(depth, 0.8f, map_ptr(aoM), map_w(aoM), map_h(aoM));
-    }
-    /* Glow for this draw only; the bridge clears it after the next draw call.
-       The color is sRGB 0..255, sent linear and scaled by strength. A map on
-       a primitive needs the mapped path, which has UVs. */
     /* If this entity returns before drawing, do not let its glow reach the next one. */
     bool emisSent = false;
     struct EmisGuard {
         bool& sent;
         ~EmisGuard() { if (sent && p_fb_emissive) p_fb_emissive(0, 0, 0, nullptr, 0, 0); }
     } emisGuard{ emisSent };
-    if (!outline && p_fb_emissive && e.emisStr > 0) {
-        auto lin = [](int c) {
-            float v = std::clamp(c, 0, 255) / 255.0f;
-            return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
-        };
-        float k = e.emisStr / 100.0f;
-        const MapImg* em = ent_emis_map(e);
-        p_fb_emissive(lin(e.emisR) * k, lin(e.emisG) * k, lin(e.emisB) * k,
-                      em ? em->rgb.data() : nullptr, em ? em->w : 0, em ? em->h : 0);
-        emisSent = true;
-        if (em && kind >= 1 && kind <= 3) haveMaps = true;
-    }
-    if (!outline && p_fb_mat_params) {
-        float rough = (float)e.matRough / 100.f;
-        float metal = (float)e.matMetal / 100.f;
-        float bump = (float)e.matBump / 100.f;
-        /* a built-in surface's own shine; Roughness 55 keeps it, lower is glossier */
-        if (surfM) { rough = (float)e.matRough / 55.f; metal = 1.f; }
-        if (rough < 0.04f) rough = 0.04f;
-        if (rough > 1.f) rough = 1.f;
-        if (metal < 0.f) metal = 0.f;
-        if (metal > 1.f) metal = 1.f;
-        if (bump < 0.f) bump = 0.f;
-        if (bump > 4.f) bump = 4.f;
-        /* .obj models carry their own authored UV atlas (keep tile = 1.0,
-           matching OpenGL 3.3); primitives tile seamless textures by e.matTile. */
-        float tile = (kind == 5 && model && !surfM) ? 1.f : (float)e.matTile;
-        p_fb_mat_params(rough, metal, bump, tile, 0.f);
-    }
+    /* What the bridge forgets after each draw. */
+    auto again = [&] {
+        /* Depth of the height map (parallax) and the AO map, for this draw. */
+        if (!outline && haveMaps && p_fb_mat_surface) {
+            float depth = map_ptr(heightM) ? e.matDepth / 100.f * 0.06f : 0.f;
+            p_fb_mat_surface(depth, 0.8f, map_ptr(aoM), map_w(aoM), map_h(aoM));
+        }
+        /* Glow for this draw only; the bridge clears it after the next draw call.
+           The color is sRGB 0..255, sent linear and scaled by strength. A map on
+           a primitive needs the mapped path, which has UVs. */
+        if (!outline && p_fb_emissive && e.emisStr > 0) {
+            auto lin = [](int c) {
+                float v = std::clamp(c, 0, 255) / 255.0f;
+                return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+            };
+            float k = e.emisStr / 100.0f;
+            const MapImg* em = ent_emis_map(e);
+            p_fb_emissive(lin(e.emisR) * k, lin(e.emisG) * k, lin(e.emisB) * k,
+                          em ? em->rgb.data() : nullptr, em ? em->w : 0, em ? em->h : 0);
+            emisSent = true;
+            if (em && kind >= 1 && kind <= 3) haveMaps = true;
+        }
+        if (!outline && p_fb_mat_params) {
+            float rough = (float)e.matRough / 100.f;
+            float metal = (float)e.matMetal / 100.f;
+            float bump = (float)e.matBump / 100.f;
+            /* a built-in surface's own shine; Roughness 55 keeps it, lower is glossier */
+            if (surfM) { rough = (float)e.matRough / 55.f; metal = 1.f; }
+            if (rough < 0.04f) rough = 0.04f;
+            if (rough > 1.f) rough = 1.f;
+            if (metal < 0.f) metal = 0.f;
+            if (metal > 1.f) metal = 1.f;
+            if (bump < 0.f) bump = 0.f;
+            if (bump > 4.f) bump = 4.f;
+            /* .obj models carry their own authored UV atlas (keep tile = 1.0,
+               matching OpenGL 3.3); primitives tile seamless textures by e.matTile. */
+            float tile = (kind == 5 && model && !surfM) ? 1.f : (float)e.matTile;
+            p_fb_mat_params(rough, metal, bump, tile, 0.f);
+        }
+    };
+    again();
     if (kind == 4) {
         CapsuleLocal cap = capsule_local((float)e.w, (float)e.h);
         float sx = shape[0], sy = shape[5], sz = shape[10];
@@ -1093,7 +1182,10 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
         return;
     }
     if (kind == 5 && model) {
-        const FilModelCpu& cpu = fil_model_cpu(*model);
+        const std::vector<Mat>* skin = p_fb_skin ? anim_skin(e, *model) : nullptr;
+        FilModelCpu posed;
+        if (skin && outline) fil_skin_cpu(*model, *skin, posed.pos, posed.nrm);
+        const FilModelCpu& cpu = posed.pos.empty() ? fil_model_cpu(*model) : posed;
         if (cpu.pos.empty()) return;
         if (outline) {
             std::vector<float> wp, wn;
@@ -1111,6 +1203,27 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
             float id[16];
             fil_ident(id);
             p_fb_tris(wp.data(), wn.data(), n, id, r, g, b, a, 0, 2, 0, 0);
+            return;
+        }
+        if (skin) {
+            /* each draw clears what was set for it, so set it again per part */
+            std::vector<Mat> own;
+            bool firstPart = true;
+            for (const auto& part : fil_skin_parts(*model)) {
+                own.clear();
+                for (int j : part->joints) own.push_back((*skin)[(size_t)j]);
+                if (own.empty()) own.emplace_back();
+                if (!firstPart) again();
+                firstPart = false;
+                p_fb_skin(part->jo.data(), part->we.data(), own[0].m, (int)own.size());
+                p_fb_model(part.get(), part->cpu.pos.data(), part->cpu.nrm.data(), part->cpu.uv.data(), (int)part->cpu.pos.size() / 3,
+                           shape, r, g, b, a, cast,
+                           map_ptr(baseM), map_w(baseM), map_h(baseM),
+                           map_ptr(nrmM), map_w(nrmM), map_h(nrmM),
+                           map_ptr(metalM), map_w(metalM), map_h(metalM),
+                           map_ptr(roughM), map_w(roughM), map_h(roughM),
+                           map_ptr(heightM), map_w(heightM), map_h(heightM));
+            }
             return;
         }
         p_fb_model(model, cpu.pos.data(), cpu.nrm.data(), cpu.uv.data(), (int)cpu.pos.size() / 3,
@@ -1262,7 +1375,7 @@ static void fil_lights() {
     }
     /* a grey sky holds back the sun and spreads its light round */
     float sunK = 1.f;
-    if (g.skyMode == 5) {
+    if (g.skyMode == 5 && !g_stage) {
         float oc = g_skyLiveNow.overcast;
         sunK = 1.f - 0.85f * oc;
         float lum = (ar + ag + ab) / 3.f;
@@ -1272,7 +1385,7 @@ static void fil_lights() {
         ab = (ab + (lum - ab) * oc * 0.6f) * k;
     }
     /* lightning lights everything from the sky for a moment */
-    float fl = env_flash();
+    float fl = g_stage ? 0.f : env_flash();
     if (fl > 0.f) {
         float k = fl * (1.2f + 1.5f * g_env.storm);
         ar += 0.75f * k; ag += 0.8f * k; ab += 1.f * k;
@@ -1285,7 +1398,7 @@ static void fil_lights() {
             p_fb_light_shadow(l.type == 0 ? (l.shadow ? -1 : 0) : (lampCast[li] ? 1 : 0), l.soft > 0.f ? l.soft : 0.f);
         float cr = l.r / m, cg = l.g / m, cb = l.b / m;
         if (l.type == 0) {
-            p_fb_sun(l.dir.x, l.dir.y, l.dir.z, cr, cg, cb, m * 32000.0f * sunK, sun == 0 && g_shadows);
+            p_fb_sun(l.dir.x, l.dir.y, l.dir.z, cr, cg, cb, m * 32000.0f * sunK, sun == 0 && (g_shadows || g_stage));
             sun = 1;
         } else if (l.type == 1 && p_fb_point) {
             float range = l.range > 0.05f ? l.range : 0.05f;
@@ -1677,7 +1790,21 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     float dist = (g_fog && g_fogDist > 0) ? g_fogDist * kUnit : 0.f;
     p_fb_begin(C.eye.x, C.eye.y, C.eye.z, C.target.x, C.target.y, C.target.z,
                C.up.x, C.up.y, C.up.z, (float)fov, aspect, w, h, br, bg, bb,
-               g_aa, g_shadows, g_fog, g_fogR, g_fogG, g_fogB, dist);
+               g_aa, g_stage ? 1 : g_shadows, g_stage ? 0 : g_fog, g_fogR, g_fogG, g_fogB, dist);
+    if (g_stage) {
+        if (p_fb_post) {
+            const float v[] = { 0, 0, 1, 0.3f, 1, 0, 0, 1, 1, 0, (float)std::max(1, g_aaMode), 1, 0, 0 };
+            p_fb_post(v, (int)(sizeof(v) / sizeof(v[0])));
+        }
+        fil_shadows();
+        if (p_fb_probe) p_fb_probe(0, 0, 0, 0, 0);
+        if (p_fb_sky) p_fb_sky(nullptr, nullptr, nullptr);
+        fil_lights();
+        if (p_fb_sky_live) p_fb_sky_live(nullptr, 0);
+        const float dry[16] = {};
+        if (p_fb_weather) p_fb_weather(dry, 16, nullptr, kOccN, 0);
+        return 1;
+    }
     env_weather_view();
     glass_note_eye(C.eye.x / kUnit, -C.eye.y / kUnit, -C.eye.z / kUnit);
     fil_post();

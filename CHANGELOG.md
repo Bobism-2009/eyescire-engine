@@ -27,8 +27,21 @@ The engine is now under the MIT License.
 - Leaves, needles, far grass and reflections in water are smooth instead of grainy,
   and far trees are no longer drawn upside down.
 - Big outdoor scenes run about a quarter to a third faster in a full-screen editor.
-- Models can be `.fbx` as well as `.obj`, with their materials and pictures.
-  Animations are not played yet.
+- Models can be `.fbx`, `.glb`, `.gltf` or `.obj`, with their materials and pictures.
+
+### Character animation
+
+- Models with bones or moving parts play their animations, with soft fades from
+  one to the next.
+- Animation tab: look at a model on its own stage, scrub through its clips, cut
+  them, set looping and speed, and mark events such as footsteps.
+- State graph: states joined by arrows with rules such as "speed above 50".
+  A state can blend clips by a value, like idle, walk and run by speed.
+- Clips from other files play on any character with the same bones, so one set of
+  Mixamo animations can serve many characters.
+- Objects can be held by a bone: a sword in a hand, a hat on a head.
+- Script functions such as `play_animation(self, "Wave")`, `trigger_animation`,
+  `animation_event` and `play_animation_on` for one part of the body.
 
 ### Worlds
 

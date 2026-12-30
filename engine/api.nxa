@@ -444,6 +444,58 @@ extern "C" int    engine_raycast(float, float, float, float, float, float, float
 extern "C" int    engine_raycast_from_camera(float);
 extern "C" int    engine_ray_hit_object();
 extern "C" float  engine_ray_hit_value(int);
+extern "C" int engine_am_ready(int s);
+extern "C" double engine_am_front(int s);
+extern "C" void engine_r3d_stage(int on);
+extern "C" void engine_am_draw(int s, int with_floor);
+extern "C" int engine_am_count(int s, int what);
+extern "C" const char* engine_am_text(int s, int what, int i, int which);
+extern "C" void engine_am_set_text(int s, int what, int i, int which, const char* v);
+extern "C" int engine_am_num(int s, int what, int i, int which);
+extern "C" void engine_am_set_num(int s, int what, int i, int which, int v);
+extern "C" int engine_am_add(int s, int what, int i, const char* text);
+extern "C" void engine_am_remove(int s, int what, int i);
+extern "C" void engine_am_flush();
+extern "C" int engine_am_undo(int s, int redo);
+extern "C" int engine_entity_anim3d(int s, int which);
+extern "C" void engine_entity_set_anim3d(int s, int which, int v);
+extern "C" const char* engine_entity_anim_clip(int s);
+extern "C" void engine_entity_set_anim_clip(int s, const char* v);
+extern "C" const char* engine_entity_anim_bone(int s);
+extern "C" void engine_entity_set_anim_bone(int s, const char* v);
+extern "C" int engine_entity_anim_holder(int s);
+extern "C" int engine_entity_anim_snap(int s);
+extern "C" void engine_entity_anim_default(int s);
+extern "C" void engine_am_view(int s);
+extern "C" void engine_am_view_on(int on);
+extern "C" int engine_am_view_on_now();
+extern "C" void engine_am_view_show(int clip, int fade_ms);
+extern "C" void engine_am_view_step(double dt);
+extern "C" int engine_am_view_time();
+extern "C" void engine_am_view_seek(int ms);
+extern "C" int engine_am_view_ended();
+extern "C" int engine_am_view_state(int which);
+extern "C" int engine_am_view_fade();
+extern "C" void engine_am_view_value(const char* name, float v);
+extern "C" float engine_am_view_value_now(const char* name);
+extern "C" void engine_am_view_trigger(const char* name);
+extern "C" const char* engine_am_view_fired();
+extern "C" double engine_am_view_bone(int i, int axis);
+extern "C" int engine_anim_play(int s, const char* name, int fade_ms, int again);
+extern "C" int engine_anim_play_part(int s, const char* name, const char* bone);
+extern "C" void engine_anim_stop(int s);
+extern "C" void engine_anim_pause(int s, int on);
+extern "C" void engine_anim_speed(int s, float v);
+extern "C" const char* engine_anim_now(int s);
+extern "C" const char* engine_anim_state_now(int s);
+extern "C" int engine_anim_finished(int s);
+extern "C" float engine_anim_time(int s, int which);
+extern "C" void engine_anim_seek(int s, float t);
+extern "C" void engine_anim_set_value(int s, const char* name, float v);
+extern "C" float engine_anim_value(int s, const char* name);
+extern "C" void engine_anim_trigger(int s, const char* name);
+extern "C" int engine_anim_event(int s, const char* name);
+extern "C" float engine_anim_bone(int s, const char* bone, int axis);
 extern "C" const char* engine_entity_sound(int);
 extern "C" void   engine_entity_set_sound(int, const char*);
 extern "C" int    engine_entity_sound_loop(int);
@@ -3032,6 +3084,89 @@ fn ray_hit_distance(): float { let r: float = 0.0; inline_cpp! { r = engine_ray_
 fn ray_hit_normal_x(): float { let r: float = 0.0; inline_cpp! { r = engine_ray_hit_value(3); } return r; }
 fn ray_hit_normal_y(): float { let r: float = 0.0; inline_cpp! { r = engine_ray_hit_value(4); } return r; }
 fn ray_hit_normal_z(): float { let r: float = 0.0; inline_cpp! { r = engine_ray_hit_value(5); } return r; }
+
+// ----- animations on models --------------------------------------------------
+
+/* Plays an animation of a model (an .fbx or .glb with bones or moving parts)
+   by its name in the Animation tab, fading over from what it was doing.
+   Calling it every frame with the same name is fine: it goes on, it does not
+   start over. On an object with a state graph, the graph waits until an
+   animation that does not loop is over, or until stop_animation. */
+fn play_animation(slot: int, name: string) { inline_cpp! { engine_anim_play(slot, name.c_str(), 200, 0); } }
+/* The same with your own fade, in seconds. */
+fn play_animation_fade(slot: int, name: string, seconds: float) { inline_cpp! { engine_anim_play(slot, name.c_str(), (int)(seconds * 1000.0), 0); } }
+/* From its first moment, even when it is playing already. */
+fn restart_animation(slot: int, name: string) { inline_cpp! { engine_anim_play(slot, name.c_str(), 100, 1); } }
+/* On one bone and everything that hangs from it, over what the rest of the
+   body does: wave while walking. */
+fn play_animation_on(slot: int, name: string, bone: string) { inline_cpp! { engine_anim_play_part(slot, name.c_str(), bone.c_str()); } }
+/* Back to what the object does by itself (see Animation in the Inspector). */
+fn stop_animation(slot: int) { inline_cpp! { engine_anim_stop(slot); } }
+fn pause_animation(slot: int) { inline_cpp! { engine_anim_pause(slot, 1); } }
+fn resume_animation(slot: int) { inline_cpp! { engine_anim_pause(slot, 0); } }
+/* 1 is normal, 2 twice as fast, 0.5 half as fast. */
+fn set_animation_speed(slot: int, speed: float) { inline_cpp! { engine_anim_speed(slot, (float)speed); } }
+/* The name of the animation it is playing ("" for none). */
+fn current_animation(slot: int): string { let r: string = ""; inline_cpp! { r = engine_anim_now(slot); } return r; }
+/* The state its graph is in ("" without a graph). */
+fn animation_state(slot: int): string { let r: string = ""; inline_cpp! { r = engine_anim_state_now(slot); } return r; }
+/* True when an animation that does not loop has reached its end. */
+fn animation_finished(slot: int): bool { let r: int = 0; inline_cpp! { r = engine_anim_finished(slot); } return r == 1; }
+/* Seconds into the animation, and how long it is. */
+fn animation_time(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_anim_time(slot, 0); } return r; }
+fn animation_length(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_anim_time(slot, 1); } return r; }
+fn set_animation_time(slot: int, seconds: float) { inline_cpp! { engine_anim_seek(slot, (float)seconds); } }
+/* The values the arrows of a state graph ask about. For a switch, 1 is on.
+   speed, up_speed and on_ground fill themselves in unless you set them. */
+fn set_animation_value(slot: int, name: string, value: float) { inline_cpp! { engine_anim_set_value(slot, name.c_str(), (float)value); } }
+fn animation_value(slot: int, name: string): float { let r: float = 0.0; inline_cpp! { r = engine_anim_value(slot, name.c_str()); } return r; }
+/* On for one arrow, or for a third of a second when nothing uses it: "jump". */
+fn trigger_animation(slot: int, name: string) { inline_cpp! { engine_anim_trigger(slot, name.c_str()); } }
+/* True in the frame an event on the timeline goes by, like "footstep". */
+fn animation_event(slot: int, name: string): bool { let r: int = 0; inline_cpp! { r = engine_anim_event(slot, name.c_str()); } return r == 1; }
+/* Where a bone is, in scene pixels. */
+fn bone_x(slot: int, bone: string): float { let r: float = 0.0; inline_cpp! { r = engine_anim_bone(slot, bone.c_str(), 0); } return r; }
+fn bone_y(slot: int, bone: string): float { let r: float = 0.0; inline_cpp! { r = engine_anim_bone(slot, bone.c_str(), 1); } return r; }
+fn bone_z(slot: int, bone: string): float { let r: float = 0.0; inline_cpp! { r = engine_anim_bone(slot, bone.c_str(), 2); } return r; }
+
+/* For the editor's Animation tab (host/anim3d_api.inl says what the numbers mean). */
+fn r3d_stage(yes: int) { inline_cpp! { engine_r3d_stage(yes); } }
+fn am_draw(slot: int, with_floor: int) { inline_cpp! { engine_am_draw(slot, with_floor); } }
+fn am_front(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_am_front(slot); } return r; }
+fn am_ready(s: int): int { let r: int = 0; inline_cpp! { r = engine_am_ready(s); } return r; }
+fn am_count(s: int, what: int): int { let r: int = 0; inline_cpp! { r = engine_am_count(s, what); } return r; }
+fn am_text(s: int, what: int, i: int, which: int): string { let r: string = ""; inline_cpp! { const char* __p = engine_am_text(s, what, i, which); if (__p) r = __p; } return r; }
+fn am_set_text(s: int, what: int, i: int, which: int, v: string) { inline_cpp! { engine_am_set_text(s, what, i, which, v.c_str()); } }
+fn am_num(s: int, what: int, i: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_am_num(s, what, i, which); } return r; }
+fn am_set_num(s: int, what: int, i: int, which: int, v: int) { inline_cpp! { engine_am_set_num(s, what, i, which, v); } }
+fn am_add(s: int, what: int, i: int, text: string): int { let r: int = 0; inline_cpp! { r = engine_am_add(s, what, i, text.c_str()); } return r; }
+fn am_remove(s: int, what: int, i: int) { inline_cpp! { engine_am_remove(s, what, i); } }
+fn am_flush() { inline_cpp! { engine_am_flush(); } }
+fn am_undo(s: int, redo: int): int { let r: int = 0; inline_cpp! { r = engine_am_undo(s, redo); } return r; }
+fn ent_anim3d(s: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_anim3d(s, which); } return r; }
+fn ent_set_anim3d(s: int, which: int, v: int) { inline_cpp! { engine_entity_set_anim3d(s, which, v); } }
+fn ent_anim_clip(s: int): string { let r: string = ""; inline_cpp! { const char* __p = engine_entity_anim_clip(s); if (__p) r = __p; } return r; }
+fn ent_set_anim_clip(s: int, v: string) { inline_cpp! { engine_entity_set_anim_clip(s, v.c_str()); } }
+fn ent_anim_bone(s: int): string { let r: string = ""; inline_cpp! { const char* __p = engine_entity_anim_bone(s); if (__p) r = __p; } return r; }
+fn ent_set_anim_bone(s: int, v: string) { inline_cpp! { engine_entity_set_anim_bone(s, v.c_str()); } }
+fn ent_anim_holder(s: int): int { let r: int = 0; inline_cpp! { r = engine_entity_anim_holder(s); } return r; }
+fn ent_anim_snap(s: int): int { let r: int = 0; inline_cpp! { r = engine_entity_anim_snap(s); } return r; }
+fn ent_anim_default(s: int) { inline_cpp! { engine_entity_anim_default(s); } }
+fn am_view(s: int) { inline_cpp! { engine_am_view(s); } }
+fn am_view_on(yes: int) { inline_cpp! { engine_am_view_on(yes); } }
+fn am_view_on_now(): int { let r: int = 0; inline_cpp! { r = engine_am_view_on_now(); } return r; }
+fn am_view_show(clip: int, fade_ms: int) { inline_cpp! { engine_am_view_show(clip, fade_ms); } }
+fn am_view_step(dt: float) { inline_cpp! { engine_am_view_step(dt); } }
+fn am_view_time(): int { let r: int = 0; inline_cpp! { r = engine_am_view_time(); } return r; }
+fn am_view_seek(ms: int) { inline_cpp! { engine_am_view_seek(ms); } }
+fn am_view_ended(): int { let r: int = 0; inline_cpp! { r = engine_am_view_ended(); } return r; }
+fn am_view_state(which: int): int { let r: int = 0; inline_cpp! { r = engine_am_view_state(which); } return r; }
+fn am_view_fade(): int { let r: int = 0; inline_cpp! { r = engine_am_view_fade(); } return r; }
+fn am_view_value(name: string, v: float) { inline_cpp! { engine_am_view_value(name.c_str(), v); } }
+fn am_view_value_now(name: string): float { let r: float = 0.0; inline_cpp! { r = engine_am_view_value_now(name.c_str()); } return r; }
+fn am_view_trigger(name: string) { inline_cpp! { engine_am_view_trigger(name.c_str()); } }
+fn am_view_fired(): string { let r: string = ""; inline_cpp! { const char* __p = engine_am_view_fired(); if (__p) r = __p; } return r; }
+fn am_view_bone(i: int, axis: int): float { let r: float = 0.0; inline_cpp! { r = engine_am_view_bone(i, axis); } return r; }
 
 // ----- file system ----------------------------------------------------------
 

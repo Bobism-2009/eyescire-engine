@@ -91,6 +91,11 @@ FB_API void fb_model(const void* key,
                      const unsigned char* rough, int rw, int rh,
                      const unsigned char* height, int hw, int hh);
 
+/* The next fb_model is held by bones: four joints and weights per point, and
+   n (at most 255) matrices from the mesh's space to the posed one. A mesh
+   keeps the joints and weights it was first drawn with. Cleared after that draw. */
+FB_API void fb_skin(const unsigned short* joints, const float* weights, const float* matrices, int n);
+
 /* Unindexed triangles, one flat color. lit=0 skips tangents. */
 FB_API void fb_tris(const float* pos, const float* nrm, int count, const float xform[16],
                     int r, int g, int b, int a,

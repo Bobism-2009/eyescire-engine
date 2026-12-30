@@ -28,7 +28,7 @@ let TAB_H:        int = 28;
 let app_state: string = "welcome";
 let app_subtab: string = "scenes";   /* assets sub-tab: scenes / scripts / prefabs */
 let dock_tab:   string = "project";  /* bottom-dock tab: project / console / search */
-let viewport_mode: string = "scene"; /* "scene", "play", "script", "ui", or "anim" */
+let viewport_mode: string = "scene"; /* "scene", "play", "script", "ui", "rig" (Animation tab) or "anim" (motion editor) */
 let anim_edit_slot: int = -1;
 let anim_preview: int = 1;
 let anim_sel: int = 0;
@@ -409,6 +409,7 @@ let tip_y:        int = 0;
 let tip_dwell_ms: float = 0.0;
 
 #include "blueprint.nxa"
+#include "anim_tab.nxa"
 
 // =============================================================================
 // Layout / colour helpers
@@ -467,12 +468,18 @@ fn ensure_parent_dir(path: string) {
     if (dir.len() > 0) eng_fs_make_dir(dir);
 }
 
-let MODEL_FILTER: string = "Models (*.obj *.fbx)|*.obj;*.fbx|All files|*.*";
+let MODEL_FILTER: string = "Models (*.fbx *.glb *.gltf *.obj)|*.fbx;*.glb;*.gltf;*.obj|All files|*.*";
 
-/* A model picked from outside the project: an .fbx is copied into Assets
+/* Kinds of model that bring their own colors, pictures and animations. */
+fn path_is_rich_model(p: string): int {
+    if (path_ends_ci(p, ".fbx") == 1 || path_ends_ci(p, ".glb") == 1 || path_ends_ci(p, ".gltf") == 1) return 1;
+    return 0;
+}
+
+/* A model picked from outside the project: it is copied into Assets
    together with its pictures, so the game has them too. */
 fn model_take(path: string): string {
-    if (path_ends_ci(path, ".fbx") == 0 || proj_loaded() == 0) return path;
+    if (path_is_rich_model(path) == 0 || proj_loaded() == 0) return path;
     if (proj_import_asset(path) == 1) return proj_last_import();
     return path;
 }
@@ -482,7 +489,7 @@ fn path_is_model(p: string): int {
     if (n < 4) return 0;
     let tail: string = p.substring(n - 4, 4);
     if (tail == ".obj" || tail == ".OBJ") return 1;
-    if (tail == ".fbx" || tail == ".FBX" || tail == ".Fbx") return 1;
+    if (path_is_rich_model(p) == 1) return 1;
     return 0;
 }
 
@@ -9214,6 +9221,7 @@ fn insp_animation(s: int, x: int, yy: int, w: int): int {
     let note: string = "";
     yy = insp_module(x, yy, w, "anim", "Animation");
     if (insp_mod_open == 0) return yy;
+    if (ent_kind(s) == "model" && am_ready(s) == 1) yy = insp_model_anim(s, x, yy, w);
     n = anim_frame_count(s);
     note = "" + n + " frames";
     if (ent_anim_frames(s).len() == 0 && ent_anim_cols(s) * ent_anim_rows(s) > 1) note = "Sheet " + ent_anim_cols(s) + "x" + ent_anim_rows(s);
@@ -11468,7 +11476,7 @@ fn inspector_draw_one(s: int) {
         }
         if (ent_kind(s) == "model") {
             if (edit_target != "insp_model" && insp_buf_model != ent_model(s)) insp_buf_model = ent_model(s);
-            chrome_field_label(x, yy, "Model (.obj, .fbx)");
+            chrome_field_label(x, yy, "Model (.fbx, .glb, .obj)");
             let mb: string = ui_field("insp_model", rect(x, yy + 16, w - 90, 24), insp_buf_model);
             if (mb != insp_buf_model) { undo_save_modify(s); ent_set_model(s, mb); insp_buf_model = mb; }
             if (ui_button(rect(x + w - 84, yy + 16, 84, 24), "Browse...") == 1) {
@@ -11478,6 +11486,7 @@ fn inspector_draw_one(s: int) {
                 if (chosen.len() > 0) {
                     undo_save_modify(s);
                     ent_set_model(s, model_take(chosen));
+                    ent_anim_default(s);
                     insp_buf_model = ent_model(s);
                 }
             }
@@ -11776,6 +11785,7 @@ fn inspector_draw_one(s: int) {
     }
 
     if (ent_is_light(s) == 0) yy = insp_animation(s, x, yy, w);
+    yy = insp_bone_hold(s, x, yy, w);
 
     if (ui_ent_is_button(s) == 1) {
         yy = insp_module(x, yy, w, "btn", "Button");
@@ -12349,10 +12359,12 @@ fn text_is_target(): int {
     return 0;
 }
 fn edit_undo() {
+    if (viewport_mode == "rig" && rg_slot >= 0) { rg_forget_field(); am_undo(rg_slot, 0); return; }
     if (text_is_target() == 1) { te_undo(); text_show_cursor(); }
     else undo();
 }
 fn edit_redo() {
+    if (viewport_mode == "rig" && rg_slot >= 0) { rg_forget_field(); am_undo(rg_slot, 1); return; }
     if (text_is_target() == 1) { te_redo(); text_show_cursor(); }
     else redo();
 }
@@ -17319,8 +17331,9 @@ fn drop_place_asset(mx: int, my: int) {
             let wy: int = wyf - 32.0;
             if (name.len() == 0) name = "model";
             s = ent_create("model", name, wx, wy, 64, 64, 200, 200, 210);
-            if (s >= 0 && path_ends_ci(path, ".fbx") == 1) ent_set_color(s, 255, 255, 255);
+            if (s >= 0 && path_is_rich_model(path) == 1) ent_set_color(s, 255, 255, 255);
             if (s >= 0) ent_set_model(s, path);
+            if (s >= 0) ent_anim_default(s);
         } else {
             let nx: int = wxf - iw / 2.0;
             let ny: int = wyf - ih / 2.0;
@@ -17882,7 +17895,7 @@ fn cm_group_item(group: string, i: int): string {
         if (i == 1) return "Sphere";
         if (i == 2) return "Cylinder";
         if (i == 3) return "Capsule";
-        if (i == 4) return "Model (.obj, .fbx)...";
+        if (i == 4) return "Model (.fbx, .glb, .obj)...";
         if (i == 5) return "Mirror";
         if (i == 6) return "Particles";
         if (i == 7) return "Trail 3D";
@@ -17925,7 +17938,7 @@ fn cm_group_spawn(what: string, cx: int, cy: int): int {
     if (what == "Sphere") return spawn_shape3d_at("sphere", cx, cy);
     if (what == "Cylinder") return spawn_shape3d_at("cylinder", cx, cy);
     if (what == "Capsule") return spawn_shape3d_at("capsule", cx, cy);
-    if (what == "Model (.obj, .fbx)...") return spawn_shape3d_at("model", cx, cy);
+    if (what == "Model (.fbx, .glb, .obj)...") return spawn_shape3d_at("model", cx, cy);
     if (what == "Mirror") return spawn_mirror_at(cx, cy);
     if (what == "Screen Sprite") return spawn_screen_sprite_at(cx, cy);
     if (what == "Directional Light") return spawn_light_at("light_directional", cx, cy);
@@ -19167,6 +19180,16 @@ fn viewport_tabs_draw() {
     if (on_toggle == 0 && point_in_rect(mx, my, play_tab) && mouse_pressed(MOUSE_LEFT)) viewport_show("play");
     xx = xx + play_w + 4;
 
+    let rig_w: int = 92;
+    let rig_tab: Rect = rect(xx, r.y, rig_w, r.h - 1);
+    let active_rig: int = 0;
+    if (viewport_mode == "rig") active_rig = 1;
+    let rig_hover: int = 0;
+    if (point_in_rect(mx, my, rig_tab)) rig_hover = 1;
+    th_tab(rig_tab, "Animation", active_rig, rig_hover);
+    if (on_toggle == 0 && point_in_rect(mx, my, rig_tab) && mouse_pressed(MOUSE_LEFT)) viewport_show("rig");
+    xx = xx + rig_w + 4;
+
     let cur_path: string = bp_tab_path();
     if (cur_path.len() > 0) {
         let stitle: string = path_basename(cur_path);
@@ -19224,7 +19247,7 @@ fn statusbar_draw() {
         mode_label = "UI";
         mode_col = rgb(180, 140, 255);
     }
-    if (viewport_mode == "anim") {
+    if (viewport_mode == "rig" || viewport_mode == "anim") {
         mode_label = "ANIM";
         mode_col = col_accent();
     }
@@ -20091,7 +20114,7 @@ fn spawn_shape3d_at(kind: string, x_screen: int, y_screen: int): int {
     if (kind == "cylinder") { r = 110; g = 210; b = 150; }
     if (kind == "capsule")  { r = 176; g = 140; b = 220; }
     if (kind == "model")    { r = 200; g = 200; b = 210; }
-    if (path_ends_ci(model, ".fbx") == 1) { r = 255; g = 255; b = 255; }   /* it brings its own colors */
+    if (path_is_rich_model(model) == 1) { r = 255; g = 255; b = 255; }   /* it brings its own colors */
     let ew: int = 64;
     let eh: int = 64;
     if (kind == "capsule") eh = 160;
@@ -20104,7 +20127,7 @@ fn spawn_shape3d_at(kind: string, x_screen: int, y_screen: int): int {
         let sz: int = spawn_wz - ew / 2;    /* centered in depth too */
         if (view3d_active() == 1) ent_set_z(s, sz);
     }
-    if (s >= 0 && model.len() > 0) ent_set_model(s, model);
+    if (s >= 0 && model.len() > 0) { ent_set_model(s, model); ent_anim_default(s); }
     if (s >= 0 && scene_render3d() == 0) eng_log("[3d] tip: set Rendering to 3D (Inspector, nothing selected) to play this scene in 3D");
     return s;
 }
@@ -23257,6 +23280,15 @@ fn edit_hotkeys() {
         if (ctrl_held() && key_pressed(VK_P)) want_play = 1;
         if (ctrl_held() && key_pressed(VK_B)) compile_begin("idle");
     }
+    if (viewport_mode == "rig") {
+        rig_keys();
+        if (ctrl_held() && key_pressed(VK_Z)) edit_undo();
+        if (ctrl_held() && key_pressed(VK_Y)) edit_redo();
+        if (ctrl_held() && key_pressed(VK_S)) save_active_scene();
+        if (ctrl_held() && key_pressed(VK_P)) want_play = 1;
+        if (ctrl_held() && key_pressed(VK_B)) compile_begin("idle");
+        return;
+    }
     if (viewport_mode == "anim") {
         if (key_pressed(VK_ESCAPE)) anim_close();
         else if (anim_edit_slot >= 0 && anim_page == "frames") {
@@ -23537,6 +23569,9 @@ fn play_draw_overlay() {
 fn viewport_show(mode: string) {
     if (mode == viewport_mode) return;
     if (viewport_mode == "anim" && anim_edit_slot >= 0) ent_set_anim_hold(anim_edit_slot, -1);
+    am_flush();
+    rg_forget_field();
+    rg_grab = 0;
     if (mode == "play") {
         play_saved_cam_x = cam_x;
         play_saved_cam_y = cam_y;
@@ -24832,6 +24867,9 @@ fn edit_frame() {
         if (mouse_down(MOUSE_LEFT) || edit_target.len() > 0) idle = 0;
         undo_settings_poll(idle);
     }
+    eng_mouse_block(0);
+    dd_input();
+    if (mouse_down(MOUSE_LEFT) == false && edit_target.len() == 0) am_flush();   /* model animation settings save themselves */
     text_watch();
     edit_hotkeys();
     menu_dismiss_if_outside_click();
@@ -24864,11 +24902,11 @@ fn edit_frame() {
         toolbar_input();
         if (viewport_mode == "script") script_editor_input();
         else if (viewport_mode == "ui") ui_viewport_input();
-        else if (viewport_mode != "play") {
+        else if (viewport_mode != "play" && viewport_mode != "rig") {
             if (view3d_active() == 1) viewport3d_input();
             else                      viewport_input();
         }
-        console_input();
+        if (viewport_mode != "rig") console_input();
     }
 
     if (extdev_open == 1) {
@@ -24913,6 +24951,7 @@ fn edit_frame() {
     }
 
     if (viewport_mode == "play" && scene_render3d() == 1) play_draw3d();
+        else if (viewport_mode == "rig") rig_submit();
         else if (view3d_active() == 1 && viewport_mode != "script" && viewport_mode != "ui" && viewport_mode != "anim") viewport3d_submit();
 
         menubar_draw();
@@ -24922,10 +24961,13 @@ fn edit_frame() {
         if (viewport_mode == "script") script_editor_draw();
         else if (viewport_mode == "ui") ui_viewport_draw();
         else if (viewport_mode == "play") play_viewport_draw();
+        else if (viewport_mode == "rig") rig_draw();
         else if (view3d_active() == 1) viewport3d_overlay();
         else                           viewport_draw();
-        inspector_draw();
-        dock_draw();
+        if (viewport_mode != "rig") {
+            inspector_draw();
+            dock_draw();
+        }
         statusbar_draw();
 
         if (context_menu_active == 1) context_menu_draw();
@@ -24934,6 +24976,7 @@ fn edit_frame() {
         scene_picker_dismiss_outside();
         drag_preview_draw();
         hier_drag_preview_draw();
+        dd_draw();
         tooltip_draw();
     }
 
@@ -24950,6 +24993,7 @@ fn edit_frame() {
         if (app_state != "play") {
             save_active_scene();
             if (viewport_mode == "script" && te_dirty() == 1) te_save();
+            am_flush();
             compile_begin("play");
         }
     }

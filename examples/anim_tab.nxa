@@ -1,0 +1,1479 @@
+// =============================================================================
+// Animation tab: looks at the animations of one model on its own stage.
+//
+// Left: the clips. Middle: the model, or the state graph with the model beside
+// it. Right: settings of what is picked. Bottom: the timeline, or the values
+// the graph asks about. The numbers behind am_* are in host/anim3d_api.inl;
+// everything is saved in "<model file>.anim".
+// =============================================================================
+
+let rg_slot: int = -1;
+let rg_model: string = "";
+let rg_page: int = 0;          /* 0 clips, 1 state graph */
+let rg_clip: int = 0;
+let rg_play: int = 1;
+let rg_rate: int = 100;        /* only for looking, % */
+let rg_bones: int = 0;
+let rg_bone: int = -1;
+let rg_floor: int = 1;
+let rg_yaw: float = 28.0;
+let rg_pitch: float = 10.0;
+let rg_dist: float = 6.0;
+let rg_px: float = 0.0;        /* look-at, moved by panning */
+let rg_py: float = 0.0;
+let rg_pz: float = 0.0;
+let rg_grab: int = 0;          /* 1 orbit, 2 pan, 3 playhead, 4 event, 5 start, 6 end, 7 box, 8 new arrow, 9 graph pan */
+let rg_gx: int = 0;
+let rg_gy: int = 0;
+let rg_g0: int = 0;
+let rg_g1: int = 0;
+let rg_event: int = -1;
+let rg_kind: int = 0;          /* picked in the graph: 1 state, 2 arrow */
+let rg_pick: int = -1;
+let rg_view_x: int = 0;        /* graph panning */
+let rg_view_y: int = 0;
+let rg_list_scroll: int = 0;
+let rg_val_scroll: int = 0;
+let rg_side_scroll: int = 0;
+let rg_side_h: int = 0;
+let rg_fired: string = "";
+let rg_fired_ms: float = 0.0;
+let rg_ok: int = 0;
+
+let RG_LIST_W: int = 210;
+let RG_BOX_W: int = 150;
+let RG_BOX_H: int = 46;
+
+// ----- a small list to pick from, over everything ---------------------------
+
+let dd_id: string = "";
+let dd_items: string = "";     /* one per line */
+let dd_r: Rect = rect(0, 0, 0, 0);
+let dd_scroll: int = 0;
+let dd_done_id: string = "";
+let dd_done: string = "";
+
+fn dd_open(id: string, at: Rect, items: string) {
+    dd_id = id;
+    dd_items = items;
+    dd_scroll = 0;
+    let n: int = len(items.split("\n"));
+    if (n > 12) n = 12;
+    dd_r = rect(at.x, at.y + at.h + 2, at.w, n * 26 + 8);
+    if (dd_r.w < 150) dd_r.w = 150;
+    if (dd_r.x + dd_r.w > WIN_W - 4) dd_r.x = WIN_W - 4 - dd_r.w;
+    if (dd_r.y + dd_r.h > WIN_H - 4) dd_r.y = at.y - dd_r.h - 2;
+    if (dd_r.y < 4) dd_r.y = 4;
+}
+
+/* First thing in a frame: takes the click before anything under the list can. */
+fn dd_input() {
+    if (dd_id.len() == 0) return;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let it = dd_items.split("\n");
+    let n: int = len(it);
+    if (n > 12) {
+        dd_scroll = dd_scroll - eng_mouse_wheel();
+        if (dd_scroll > n - 12) dd_scroll = n - 12;
+        if (dd_scroll < 0) dd_scroll = 0;
+    }
+    if (key_pressed(VK_ESCAPE)) dd_id = "";
+    if (mouse_pressed(MOUSE_LEFT) == false && mouse_pressed(MOUSE_RIGHT) == false) return;
+    if (point_in_rect(mx, my, dd_r)) {
+        let i: int = (my - dd_r.y - 4) / 26 + dd_scroll;
+        if (i >= 0 && i < n) {
+            dd_done_id = dd_id;
+            dd_done = it[i];
+        }
+    }
+    dd_id = "";
+    eng_mouse_block(1);
+}
+
+fn dd_draw() {
+    if (dd_id.len() == 0) return;
+    let it = dd_items.split("\n");
+    chrome_popup(dd_r);
+    th_font(13);
+    let i: int = 0;
+    while (i < 12 && i + dd_scroll < len(it)) {
+        let row: Rect = rect(dd_r.x + 4, dd_r.y + 4 + i * 26, dd_r.w - 8, 26);
+        let hot: int = 0;
+        if (point_in_rect(eng_mouse_x(), eng_mouse_y(), row)) hot = 1;
+        th_menu_row(row, hot);
+        let t: string = it[i + dd_scroll];
+        if (t.len() == 0) t = "(none)";
+        draw_text(row.x + 8, th_text_y(row.y, row.h), ui_field_fit_text(t, row.w - 14), col_text_main());
+        i = i + 1;
+    }
+    th_font(14);
+}
+
+/* A button that shows cur and opens the list; returns what was picked, or cur. */
+fn dd_button(id: string, r: Rect, cur: string, items: string): string {
+    let shown: string = cur;
+    if (shown.len() == 0) shown = "(none)";
+    let hot: int = 0;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), r)) hot = 1;
+    th_field(r, 0, hot);
+    th_font(13);
+    draw_text(r.x + 8, th_text_y(r.y, r.h), ui_field_fit_text(shown, r.w - 32), col_text_main());
+    icon_in_rect("chevron_down", rect(r.x + r.w - 22, r.y + (r.h - 16) / 2, 16, 16), 3, col_text_dim());
+    th_font(14);
+    if (hot == 1 && mouse_pressed(MOUSE_LEFT) && settings_block_ui == 0) dd_open(id, r, items);
+    if (dd_done_id == id) {
+        dd_done_id = "";
+        return dd_done;
+    }
+    return cur;
+}
+
+// ----- helpers ---------------------------------------------------------------
+
+fn m3_sqrt(v: float): float { let r: float = 0.0; inline_cpp! { r = std::sqrt((double)v); } return r; }
+
+fn rg_names(s: int, what: int, extra: string): string {
+    let o: string = extra;
+    let n: int = am_count(s, what);
+    let i: int = 0;
+    while (i < n) {
+        let ok: int = 1;
+        if (what == 6 && am_num(s, 6, i, 1) == 0) ok = 0;
+        if (ok == 1) {
+            if (o.len() > 0) o = o + "\n";
+            o = o + am_text(s, what, i, 0);
+        }
+        i = i + 1;
+    }
+    return o;
+}
+
+fn rg_find(s: int, what: int, name: string): int {
+    let n: int = am_count(s, what);
+    let i: int = 0;
+    while (i < n) {
+        if (am_text(s, what, i, 0) == name) return i;
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn rg_secs(ms: int): string {
+    let c: int = ms / 10;
+    let f: int = c % 100;
+    let t: string = "" + f;
+    if (f < 10) t = "0" + t;
+    return "" + (c / 100) + "." + t;
+}
+
+fn rg_text_row(id: string, label: string, x: int, yy: int, w: int, v: string): string {
+    draw_text(x, th_text_y(yy, 26), label, col_text_main());
+    return ui_field(id, rect(x + 92, yy, w - 92, 26), v);
+}
+
+fn rg_forget_field() {
+    if (edit_target.len() >= 3 && edit_target.substring(0, 3) == "rg_") {
+        edit_target = "";
+        edit_buf = "";
+    }
+}
+
+fn rg_reset_view() {
+    if (rg_slot < 0) return;
+    rg_yaw = 28.0 + am_front(rg_slot);
+    rg_pitch = 8.0;
+    rg_px = v3_center_x(rg_slot);
+    rg_py = v3_center_y(rg_slot);
+    rg_pz = v3_center_z(rg_slot);
+    let big: int = ent_w(rg_slot);
+    if (ent_h(rg_slot) > big) big = ent_h(rg_slot);
+    rg_dist = big * V3_UNIT * 1.7;
+}
+
+fn rg_show_clip(i: int, fade: int) {
+    if (i != rg_clip) rg_forget_field();
+    rg_clip = i;
+    rg_event = -1;
+    am_view_show(i, fade);
+}
+
+fn rg_page_set(p: int) {
+    rg_page = p;
+    rg_forget_field();
+    rg_side_scroll = 0;
+    if (p == 0) am_view_show(rg_clip, 200);
+    else am_view_show(-1, 200);
+}
+
+/* Which object to look at: the selected one, or the model that holds it, or
+   the one from before, or any model with bones. */
+fn rg_choose() {
+    let s: int = sel_first();
+    let want: int = -1;
+    if (s >= 0) {
+        if (am_ready(s) == 1) want = s;
+        else want = ent_anim_holder(s);
+    }
+    if (want < 0 && rg_slot >= 0 && ent_active(rg_slot) == 1 && am_ready(rg_slot) == 1) want = rg_slot;
+    if (want < 0) {
+        let i: int = ent_iter_next(0);
+        while (i >= 0 && want < 0) {
+            if (ent_kind(i) == "model" && am_ready(i) == 1) want = i;
+            i = ent_iter_next(i + 1);
+        }
+    }
+    let m: string = "";
+    if (want >= 0) m = ent_model(want);
+    if (want == rg_slot && m == rg_model) return;
+    let same: int = 0;
+    if (m == rg_model) same = 1;
+    rg_slot = want;
+    rg_model = m;
+    rg_forget_field();
+    am_view(want);
+    if (want < 0) return;
+    rg_reset_view();
+    rg_kind = 0;
+    rg_pick = -1;
+    rg_bone = -1;
+    rg_event = -1;
+    if (same == 0) { rg_list_scroll = 0; rg_view_x = 0; rg_view_y = 0; }
+    rg_clip = rg_find(want, 0, ent_anim_clip(want));
+    if (rg_clip < 0) rg_clip = 0;
+    if (rg_page == 0) am_view_show(rg_clip, 0);
+    else am_view_show(-1, 0);
+}
+
+fn rig_open(s: int) {
+    if (s >= 0 && ent_selected(s) == 0) { sel_clear(); ent_set_selected(s, 1); }
+    rg_page = 0;
+    if (s >= 0 && ent_anim3d(s, 0) == 2) rg_page = 1;
+    rg_slot = -1;
+    rg_model = "";
+    viewport_show("rig");
+}
+
+// ----- places ------------------------------------------------------------------
+
+fn rg_list_rect(): Rect { let v: Rect = viewport_rect(); return rect(v.x, v.y, RG_LIST_W, v.h); }
+fn rg_graph_rect(): Rect {
+    let v: Rect = viewport_rect();
+    let w: int = ((v.w - RG_LIST_W) * 62) / 100;
+    return rect(v.x + RG_LIST_W, v.y, w, v.h);
+}
+fn rg_stage_rect(): Rect {
+    let v: Rect = viewport_rect();
+    if (rg_page == 0) return rect(v.x + RG_LIST_W + 1, v.y, v.w - RG_LIST_W - 1, v.h);
+    let g: Rect = rg_graph_rect();
+    return rect(g.x + g.w + 1, v.y, v.x + v.w - g.x - g.w - 1, v.h);
+}
+fn rg_time_x0(): int { return 24; }
+fn rg_time_w(): int { return WIN_W - 48; }
+
+// ----- the stage ------------------------------------------------------------
+
+fn rg_eye_x(): float { return rg_px + rg_dist * m3_sin(rg_yaw) * m3_cos(rg_pitch); }
+fn rg_eye_y(): float { return rg_py + rg_dist * m3_sin(rg_pitch); }
+fn rg_eye_z(): float { return rg_pz + rg_dist * m3_cos(rg_yaw) * m3_cos(rg_pitch); }
+
+fn rig_submit() {
+    rg_choose();
+    rg_ok = 0;
+    if (rg_slot < 0) return;
+    if (rg_clip >= am_count(rg_slot, 0)) rg_clip = 0;
+    let dt: float = 0.0;
+    if (rg_play == 1 && rg_grab != 3) {
+        dt = eng_dt_seconds() * rg_rate / 100.0;
+        /* a clip that does not loop starts over after a moment */
+        if (rg_page == 0 && am_view_ended() == 1) am_view_seek(am_num(rg_slot, 0, rg_clip, 4));
+    }
+    am_view_step(dt);
+    let f: string = am_view_fired();
+    if (f.len() > 0) { rg_fired = f; rg_fired_ms = 700.0; }
+    let v: Rect = rg_stage_rect();
+    if (v.w < 40 || v.h < 40) return;
+    r3d_stage(1);
+    r3d_begin(v.x, v.y, v.w, v.h, rg_eye_x(), rg_eye_y(), rg_eye_z(), rg_px, rg_py, rg_pz, 38.0, 44, 47, 54);
+    am_draw(rg_slot, rg_floor);
+    if (rg_bones == 1) {
+        let n: int = am_count(rg_slot, 6);
+        let c: Color = col_warn();
+        let i: int = 0;
+        while (i < n) {
+            let up: int = am_num(rg_slot, 6, i, 0);
+            if (up >= 0 && am_num(rg_slot, 6, i, 1) == 1 && am_num(rg_slot, 6, up, 1) == 1) {
+                let r: int = c.r;
+                let g: int = c.g;
+                let b: int = c.b;
+                if (up == rg_bone) { r = 255; g = 255; b = 255; }
+                r3d_line_over(am_view_bone(up, 0), am_view_bone(up, 1), am_view_bone(up, 2),
+                              am_view_bone(i, 0), am_view_bone(i, 1), am_view_bone(i, 2), r, g, b, 230);
+            }
+            i = i + 1;
+        }
+    }
+    r3d_end(-1, 0, 0);
+    rg_ok = 1;
+}
+
+fn rg_stage_input(v: Rect) {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let over: int = 0;
+    if (point_in_rect(mx, my, v)) over = 1;
+    if (over == 1 && rg_grab == 0) {
+        if (mouse_pressed(MOUSE_LEFT) || mouse_pressed(MOUSE_RIGHT)) {
+            rg_grab = 1;
+            if (shift_held()) rg_grab = 2;
+        }
+        if (mouse_pressed(MOUSE_MIDDLE)) rg_grab = 2;
+        rg_gx = mx;
+        rg_gy = my;
+        let wh: int = eng_mouse_wheel();
+        while (wh > 0) { rg_dist = rg_dist * 0.89; wh = wh - 1; }
+        while (wh < 0) { rg_dist = rg_dist * 1.12; wh = wh + 1; }
+        if (rg_dist < 0.3) rg_dist = 0.3;
+    }
+    if (rg_grab == 1 || rg_grab == 2) {
+        if (mouse_down(MOUSE_LEFT) == false && mouse_down(MOUSE_RIGHT) == false && mouse_down(MOUSE_MIDDLE) == false) rg_grab = 0;
+        let dx: float = mx - rg_gx;
+        let dy: float = my - rg_gy;
+        rg_gx = mx;
+        rg_gy = my;
+        if (rg_grab == 1) {
+            rg_yaw = rg_yaw - dx * 0.4;
+            rg_pitch = rg_pitch + dy * 0.3;
+            if (rg_pitch > 88.0) rg_pitch = 88.0;
+            if (rg_pitch < -60.0) rg_pitch = -60.0;
+        } else if (rg_grab == 2) {
+            let k: float = rg_dist * 0.69 / v.h;
+            rg_px = rg_px - dx * k * m3_cos(rg_yaw);
+            rg_pz = rg_pz + dx * k * m3_sin(rg_yaw);
+            rg_py = rg_py + dy * k;
+        }
+    }
+}
+
+fn rg_stage_overlay() {
+    let v: Rect = rg_stage_rect();
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (rg_ok == 0) return;
+    /* the bone under the mouse */
+    let near: int = -1;
+    if (rg_bones == 1 && point_in_rect(mx, my, v) && rg_grab == 0) {
+        let n: int = am_count(rg_slot, 6);
+        let best: float = 144.0;
+        let i: int = 0;
+        while (i < n) {
+            if (am_num(rg_slot, 6, i, 1) == 1 && r3d_project(am_view_bone(i, 0), am_view_bone(i, 1), am_view_bone(i, 2)) == 1) {
+                let dx: float = r3d_px() - mx;
+                let dy: float = r3d_py() - my;
+                let d: float = dx * dx + dy * dy;
+                if (d < best) { best = d; near = i; }
+            }
+            i = i + 1;
+        }
+    }
+    if (near >= 0 && mouse_pressed(MOUSE_LEFT)) rg_bone = near;
+    let show: int = near;
+    if (show < 0) show = rg_bone;
+    if (rg_bones == 1 && show >= 0 && r3d_project(am_view_bone(show, 0), am_view_bone(show, 1), am_view_bone(show, 2)) == 1) {
+        let bx: int = r3d_px();
+        let by: int = r3d_py();
+        th_fill(rect(bx - 5, by - 5, 10, 10), 5, col_accent());
+        th_font(12);
+        let nm: string = am_text(rg_slot, 6, show, 0);
+        let tw: int = eng_text_width(nm);
+        th_fill(rect(bx + 10, by - 11, tw + 14, 22), 6, rgb(12, 12, 14));
+        draw_text(bx + 17, th_text_y(by - 11, 22), nm, col_text_main());
+        th_font(14);
+    }
+    let x: int = v.x + 10;
+    if (ui_pill(rect(x, v.y + 10, 64, 26), "Bones", rg_bones) == 1) { rg_bones = 1 - rg_bones; rg_bone = -1; rg_grab = -1; }
+    x = x + 70;
+    if (ui_pill(rect(x, v.y + 10, 58, 26), "Floor", rg_floor) == 1) { rg_floor = 1 - rg_floor; rg_grab = -1; }
+    x = x + 64;
+    if (ui_button(rect(x, v.y + 10, 92, 26), "Reset view") == 1) { rg_reset_view(); rg_grab = -1; }
+    if (rg_fired_ms > 0.0) {
+        rg_fired_ms = rg_fired_ms - frame_dt_ms();
+        th_font_semi(13);
+        let fw: int = eng_text_width(rg_fired) + 24;
+        let fr: Rect = rect(v.x + (v.w - fw) / 2, v.y + v.h - 44, fw, 28);
+        th_fill(fr, 14, col_warn());
+        draw_text_centered(fr.x, fr.y, fr.w, fr.h, rg_fired, rgb(20, 16, 8));
+        th_font(14);
+    }
+    if (rg_grab == -1) { if (mouse_down(MOUSE_LEFT) == false) rg_grab = 0; }
+    else rg_stage_input(v);
+    if (rg_page == 0) {
+        th_font(11);
+        let tip: string = "Drag to turn, Shift+drag to move, wheel to zoom, Space to play";
+        let hr: Rect = rect(v.x + 10, v.y + v.h - 32, eng_text_width(tip) + 20, 22);
+        th_fill(hr, 6, rgb(20, 20, 22));
+        draw_text(hr.x + 10, th_text_y(hr.y, hr.h), tip, col_text_dim());
+        th_font(14);
+    }
+}
+
+// ----- left: the clips --------------------------------------------------------
+
+fn rg_add_file() {
+    let initial: string = "";
+    if (proj_loaded() == 1) initial = proj_path_join(proj_root(), "assets");
+    let f: string = eng_open_file_dialog("Animations made for the same kind of skeleton", MODEL_FILTER, initial);
+    if (f.len() == 0) return;
+    f = model_take(f);
+    let at: int = am_add(rg_slot, 1, 0, f);
+    if (at < 0) eng_log("[anim] no new animations came from " + path_basename(f));
+    else {
+        eng_log("[anim] added the animations of " + path_basename(f));
+        if (rg_page == 1) rg_page_set(0);
+        rg_show_clip(at, 200);
+    }
+}
+
+fn rg_list_draw() {
+    let r: Rect = rg_list_rect();
+    draw_fill_rect(r, col_panel_dark());
+    chrome_vsep(r.x, r.y, r.h);
+    chrome_vsep(r.x + r.w, r.y, r.h);
+    let half: int = (r.w - 28) / 2;
+    if (ui_pill(rect(r.x + 10, r.y + 10, half, 26), "Clips", 1 - rg_page) == 1 && rg_page == 1) rg_page_set(0);
+    if (ui_pill(rect(r.x + 18 + half, r.y + 10, half, 26), "State graph", rg_page) == 1 && rg_page == 0) rg_page_set(1);
+    let y: int = r.y + 46;
+    if (rg_page == 1) {
+        th_font(11);
+        draw_text(r.x + 12, y, "Click a clip to add a state for it", col_text_dim());
+        th_font(14);
+        y = y + 18;
+    }
+    let area: Rect = rect(r.x, y, r.w, r.y + r.h - y - 44);
+    let n: int = am_count(rg_slot, 0);
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (point_in_rect(mx, my, area)) rg_list_scroll = rg_list_scroll - eng_mouse_wheel() * 28;
+    if (rg_list_scroll > n * 28 - area.h) rg_list_scroll = n * 28 - area.h;
+    if (rg_list_scroll < 0) rg_list_scroll = 0;
+    eng_set_clip(area.x, area.y, area.w, area.h);
+    let i: int = 0;
+    while (i < n) {
+        let row: Rect = rect(area.x + 6, area.y + i * 28 - rg_list_scroll, area.w - 10, 26);
+        if (row.y > area.y - 28 && row.y < area.y + area.h) {
+            let hot: int = 0;
+            if (point_in_rect(mx, my, row) && point_in_rect(mx, my, area)) hot = 1;
+            let on: int = 0;
+            if (rg_page == 0 && i == rg_clip) on = 1;
+            th_row(row, on, hot);
+            let len_t: string = rg_secs(am_num(rg_slot, 0, i, 6));
+            th_font(11);
+            draw_text_right(row.x, row.y, row.w, row.h, len_t, col_text_dim());
+            let lw: int = eng_text_width(len_t);
+            th_font(13);
+            draw_text(row.x + 10, th_text_y(row.y, row.h), ui_field_fit_text(am_text(rg_slot, 0, i, 0), row.w - lw - 26), col_text_main());
+            if (hot == 1 && mouse_pressed(MOUSE_LEFT)) {
+                if (rg_page == 0) {
+                    rg_show_clip(i, 250);
+                    rg_play = 1;
+                } else {
+                    rg_add_state(am_text(rg_slot, 0, i, 0), 0);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    eng_clear_clip();
+    th_font(14);
+    if (ui_button(rect(r.x + 10, r.y + r.h - 36, r.w - 20, 26), "+ Clips from a file...") == 1) rg_add_file();
+}
+
+// ----- bottom: the timeline ---------------------------------------------------
+
+fn rg_tick_ms(full: int): int {
+    let step: int = 100;
+    while (rg_time_w() * step / full < 70) {
+        if (step == 100) step = 250;
+        else if (step == 250) step = 500;
+        else step = step * 2;
+    }
+    return step;
+}
+
+fn rg_add_event() {
+    let at: int = am_view_time();
+    rg_event = am_add(rg_slot, 2, at, am_text(rg_slot, 0, rg_clip, 0));
+}
+
+fn rg_timeline_draw() {
+    let d: Rect = dock_rect();
+    let s: int = rg_slot;
+    let full: int = am_num(s, 0, rg_clip, 0);
+    if (full < 1) full = 1;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let name: string = am_text(s, 0, rg_clip, 0);
+    let y: int = d.y + 8;
+    let label: string = "Play";
+    if (rg_play == 1) label = "Pause";
+    if (ui_button_kind(rect(24, y, 70, 26), label, "primary") == 1) rg_play = 1 - rg_play;
+    if (ui_button(rect(100, y, 60, 26), "Start") == 1) am_view_seek(am_num(s, 0, rg_clip, 4));
+    if (ui_button(rect(166, y, 34, 26), "<") == 1) { rg_play = 0; am_view_seek(am_view_time() - 33); }
+    if (ui_button(rect(206, y, 34, 26), ">") == 1) { rg_play = 0; am_view_seek(am_view_time() + 33); }
+    th_font_mono(13);
+    draw_text(256, th_text_y(y, 26), rg_secs(am_view_time()) + " / " + rg_secs(full) + " s", col_text_main());
+    th_font(13);
+    draw_text(420, th_text_y(y, 26), "Look at it at", col_text_dim());
+    rg_rate = ui_hslider("rg_rate", 512, y - 1, 140, rg_rate, 5, 200, 100, 1);
+    draw_text(666, th_text_y(y, 26), "" + rg_rate + "%", col_text_dim());
+    if (ui_button(rect(WIN_W - 24 - 150, y, 150, 26), "+ Event here") == 1) rg_add_event();
+
+    let x0: int = rg_time_x0();
+    let tw: int = rg_time_w();
+    let ry: int = d.y + 48;
+    let bar: Rect = rect(x0, ry + 24, tw, 34);
+    let lane: Rect = rect(x0, ry + 72, tw, 44);
+    /* the ruler */
+    let step: int = rg_tick_ms(full);
+    th_font(11);
+    let t: int = 0;
+    while (t <= full) {
+        let tx: int = x0 + (t * 1.0 / full) * tw;
+        draw_line(tx, ry + 14, tx, lane.y + lane.h, col_panel_lit());
+        draw_text(tx + 3, ry - 2, rg_secs(t), col_text_dim());
+        t = t + step;
+    }
+    /* the clip, with the part that plays lit */
+    let from: int = am_num(s, 0, rg_clip, 4);
+    let to: int = am_num(s, 0, rg_clip, 5);
+    if (to <= 0 || to > full) to = full;
+    let fx: int = x0 + (from * 1.0 / full) * tw;
+    let ex: int = x0 + (to * 1.0 / full) * tw;
+    th_fill(bar, 5, col_panel_med());
+    let on: Color = col_accent();
+    th_fill_a(rect(fx, bar.y, ex - fx, bar.h), 5, on, 90);
+    th_font(13);
+    draw_text(fx + 16, th_text_y(bar.y, bar.h), name, col_text_main());
+    th_fill(rect(fx, bar.y, 6, bar.h), 2, on);
+    th_fill(rect(ex - 6, bar.y, 6, bar.h), 2, on);
+    /* events */
+    th_fill(lane, 5, col_panel_dark());
+    let n: int = am_count(s, 2);
+    let i: int = 0;
+    let hit: int = -1;
+    while (i < n) {
+        if (am_text(s, 2, i, 1) == name) {
+            let at: int = x0 + (am_num(s, 2, i, 0) * 1.0 / full) * tw;
+            let c: Color = col_warn();
+            th_font(12);
+            let w: int = eng_text_width(am_text(s, 2, i, 0)) + 14;
+            let flag: Rect = rect(at, lane.y + 4, w, 20);
+            if (at + w > x0 + tw) flag.x = at - w;
+            if (point_in_rect(mx, my, flag) || (mx > at - 6 && mx < at + 6 && my > lane.y && my < lane.y + lane.h)) hit = i;
+            draw_fill_rect(rect(at, lane.y + 4, 2, lane.h - 8), c);
+            if (i == rg_event) th_fill(flag, 4, c);
+            else th_fill_a(flag, 4, c, 110);
+            let ink: Color = col_text_main();
+            if (i == rg_event) ink = rgb(20, 16, 8);
+            draw_text(flag.x + 7, th_text_y(flag.y, flag.h), am_text(s, 2, i, 0), ink);
+        }
+        i = i + 1;
+    }
+    if (n == 0 || rg_event < 0) {
+        th_font(11);
+        draw_text(x0 + 8, lane.y + lane.h - 16, "Events tell a script when something happens: a footstep, the moment a sword hits.", col_text_dim());
+    }
+    /* the playhead */
+    let now: int = x0 + (am_view_time() * 1.0 / full) * tw;
+    draw_fill_rect(rect(now, ry + 8, 2, lane.y + lane.h - ry - 8), rgb(235, 235, 238));
+    th_fill(rect(now - 5, ry + 6, 12, 12), 3, rgb(235, 235, 238));
+    th_font(14);
+
+    /* dragging */
+    let ms: int = ((mx - x0) * 1.0 / tw) * full;
+    if (ms < 0) ms = 0;
+    if (ms > full) ms = full;
+    if (mouse_pressed(MOUSE_LEFT) && my > ry - 6 && my < lane.y + lane.h && mx > x0 - 8 && mx < x0 + tw + 8) {
+        if (hit >= 0) { rg_grab = 4; rg_event = hit; rg_gx = mx; rg_g0 = am_num(s, 2, hit, 0); }
+        else if (my >= bar.y && my < bar.y + bar.h && mx > fx - 8 && mx < fx + 10) rg_grab = 5;
+        else if (my >= bar.y && my < bar.y + bar.h && mx > ex - 10 && mx < ex + 8) rg_grab = 6;
+        else { rg_grab = 3; rg_event = -1; }
+    }
+    if (rg_grab >= 3 && rg_grab <= 6) {
+        if (mouse_down(MOUSE_LEFT)) {
+            if (rg_grab == 3) am_view_seek(ms);
+            if (rg_grab == 4 && rg_event >= 0 && mx != rg_gx) am_set_num(s, 2, rg_event, 0, ms);
+            if (rg_grab == 5) am_set_num(s, 0, rg_clip, 4, ms);
+            if (rg_grab == 6) am_set_num(s, 0, rg_clip, 5, ms);
+        } else rg_grab = 0;
+    }
+    if (hit >= 0) tooltip_request("Drag to move this event", rect(mx, my, 10, 10));
+}
+
+// ----- bottom: values of the graph --------------------------------------------
+
+/* The largest number a value is compared with, to size its slider. */
+fn rg_value_top(name: string): int {
+    let top: float = 1.0;
+    let n: int = am_count(rg_slot, 5);
+    let i: int = 0;
+    while (i < n) {
+        let k: int = am_count(rg_slot, 1000 + i);
+        let j: int = 0;
+        while (j < k) {
+            if (am_text(rg_slot, 8, i * 100 + j, 0) == name) {
+                let v: float = parse_float_or(am_text(rg_slot, 8, i * 100 + j, 2), 0.0);
+                if (v < 0.0) v = 0.0 - v;
+                if (v > top) top = v;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    n = am_count(rg_slot, 4);
+    i = 0;
+    while (i < n) {
+        if (am_text(rg_slot, 4, i, 2) == name) {
+            let k: int = am_count(rg_slot, 2000 + i);
+            let j: int = 0;
+            while (j < k) {
+                let v: float = parse_float_or(am_text(rg_slot, 9, i * 100 + j, 1), 0.0);
+                if (v > top) top = v;
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    let out: int = top * 1.5 + 0.99;
+    return out;
+}
+
+fn rg_values_draw() {
+    let d: Rect = dock_rect();
+    let s: int = rg_slot;
+    let y: int = d.y + 8;
+    let label: string = "Play";
+    if (rg_play == 1) label = "Pause";
+    if (ui_button_kind(rect(24, y, 70, 26), label, "primary") == 1) rg_play = 1 - rg_play;
+    if (ui_button(rect(100, y, 86, 26), "From start") == 1) { am_view(s); am_view_show(-1, 0); rg_play = 1; }
+    th_font_semi(12);
+    draw_text(206, th_text_y(y, 26), "Values", col_text_main());
+    th_font(12);
+    draw_text(256, th_text_y(y, 26), "The arrows ask about these. Move them here to try the graph; in the game, scripts set them.", col_text_dim());
+    if (ui_button(rect(WIN_W - 24 - 110, y, 110, 26), "+ Value") == 1) am_add(s, 3, 0, "value");
+    th_font(14);
+    let names: string = "speed\nup_speed\non_ground";
+    let n: int = am_count(s, 3);
+    let area: Rect = rect(0, d.y + 42, WIN_W, d.h - 44);
+    let rows: int = n + 3;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), area)) rg_val_scroll = rg_val_scroll - eng_mouse_wheel() * 32;
+    if (rg_val_scroll > rows * 32 - area.h) rg_val_scroll = rows * 32 - area.h;
+    if (rg_val_scroll < 0) rg_val_scroll = 0;
+    eng_set_clip(area.x, area.y, area.w, area.h);
+    let i: int = 0;
+    let gone: int = -1;
+    while (i < rows) {
+        let yy: int = area.y + i * 32 - rg_val_scroll;
+        let builtin: int = 0;
+        let name: string = "";
+        let kind: int = 0;
+        if (i >= n) {
+            builtin = 1;
+            let bn = names.split("\n");
+            name = bn[i - n];
+            if (i - n == 2) kind = 1;
+        } else {
+            name = am_text(s, 3, i, 0);
+            kind = am_num(s, 3, i, 0);
+        }
+        let shown: int = 0;
+        if (yy > area.y - 32 && yy < area.y + area.h) shown = 1;
+        if (builtin == 1 && rg_find(s, 3, name) >= 0) shown = 0;
+        if (shown == 1) {
+            if (builtin == 1) {
+                draw_text(32, th_text_y(yy, 26), name, col_text_main());
+                th_font(12);
+                let what: string = "Fills itself in: how fast the object moves, px/s";
+                if (i - n == 1) what = "Fills itself in: how fast it goes up (falling is below 0)";
+                if (i - n == 2) what = "Fills itself in: 1 while something is under its feet";
+                draw_text(204, th_text_y(yy, 26), what, col_text_dim());
+                th_font(14);
+            } else {
+                let nn: string = ui_field("rg_val" + i, rect(24, yy, 170, 26), name);
+                if (nn != name) am_set_text(s, 3, i, 0, nn);
+                let kn: string = "Number";
+                if (kind == 1) kn = "Switch";
+                if (kind == 2) kn = "Trigger";
+                let k: string = dd_button("rg_vk" + i, rect(204, yy, 110, 26), kn, "Number\nSwitch\nTrigger");
+                if (k == "Number" && kind != 0) am_set_num(s, 3, i, 0, 0);
+                if (k == "Switch" && kind != 1) am_set_num(s, 3, i, 0, 1);
+                if (k == "Trigger" && kind != 2) am_set_num(s, 3, i, 0, 2);
+                if (kind != 2) {
+                    draw_text(330, th_text_y(yy, 26), "Starts at", col_text_dim());
+                    let dv: string = am_text(s, 3, i, 1);
+                    let nd: string = ui_field("rg_vd" + i, rect(396, yy, 70, 26), dv);
+                    if (nd != dv) { am_set_text(s, 3, i, 1, nd); am_view_value(name, parse_float_or(nd, 0.0)); }
+                }
+            }
+            let now: float = am_view_value_now(name);
+            let cx: int = 560;
+            if (kind == 0) {
+                let top: int = rg_value_top(name);
+                let lo: int = 0;
+                if (name == "up_speed") lo = 0 - top;
+                let nv: int = now * 10.0;
+                let sv: int = ui_hslider("rg_vs" + name, cx, yy - 1, 380, nv, lo * 10, top * 10, 0, 1);
+                if (sv != nv) am_view_value(name, sv / 10.0);
+                draw_text(cx + 396, th_text_y(yy, 26), "" + (sv / 10), col_text_main());
+            } else if (kind == 1) {
+                let on: int = 0;
+                if (now > 0.5) on = 1;
+                let t: string = "Off";
+                if (on == 1) t = "On";
+                if (ui_pill(rect(cx, yy, 70, 26), t, on) == 1) am_view_value(name, 1.0 - on);
+            } else {
+                if (ui_button(rect(cx, yy, 70, 26), "Fire") == 1) am_view_trigger(name);
+            }
+            if (builtin == 0 && ui_button(rect(WIN_W - 24 - 70, yy, 70, 26), "Remove") == 1) gone = i;
+        }
+        i = i + 1;
+    }
+    eng_clear_clip();
+    if (gone >= 0) { rg_forget_field(); am_remove(s, 3, gone); }
+}
+
+// ----- the state graph ----------------------------------------------------------
+
+fn rg_add_state(name: string, kind: int) {
+    let s: int = rg_slot;
+    let g: Rect = rg_graph_rect();
+    let i: int = am_add(s, 4, kind, name);
+    if (i < 0) return;
+    /* the next free place, in rows of three */
+    let k: int = 0;
+    let done: int = 0;
+    while (done == 0 && k < 200) {
+        let x: int = 30 + (k % 3) * 255 - rg_view_x;
+        let y: int = 90 + (k / 3) * 100 - rg_view_y;
+        let free: int = 1;
+        let j: int = 0;
+        while (j < i) {
+            let dx: int = am_num(s, 4, j, 2) - x;
+            let dy: int = am_num(s, 4, j, 3) - y;
+            if (dx > -160 && dx < 160 && dy > -56 && dy < 56) free = 0;
+            j = j + 1;
+        }
+        if (free == 1) {
+            am_set_num(s, 4, i, 2, x);
+            am_set_num(s, 4, i, 3, y);
+            done = 1;
+        }
+        k = k + 1;
+    }
+    rg_kind = 1;
+    rg_pick = i;
+    rg_forget_field();
+}
+
+/* A box's place on screen; -1 is the "Any state" box. */
+fn rg_box(i: int): Rect {
+    let g: Rect = rg_graph_rect();
+    if (i < 0) return rect(g.x + rg_view_x + 30, g.y + rg_view_y + 24, 110, 34);
+    return rect(g.x + rg_view_x + am_num(rg_slot, 4, i, 2), g.y + rg_view_y + am_num(rg_slot, 4, i, 3), RG_BOX_W, RG_BOX_H);
+}
+
+fn rg_line_dist(px: float, py: float, ax: float, ay: float, bx: float, by: float): float {
+    let dx: float = bx - ax;
+    let dy: float = by - ay;
+    let l: float = dx * dx + dy * dy;
+    let t: float = 0.0;
+    if (l > 0.01) t = ((px - ax) * dx + (py - ay) * dy) / l;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+    dx = ax + dx * t - px;
+    dy = ay + dy * t - py;
+    return dx * dx + dy * dy;
+}
+
+let rg_ax: float = 0.0;
+let rg_ay: float = 0.0;
+let rg_bx: float = 0.0;
+let rg_by: float = 0.0;
+
+/* Where the arrow from one box to another starts and ends. Two arrows between
+   the same boxes run side by side. */
+fn rg_arrow_place(a: Rect, b: Rect) {
+    let x0: float = a.x + a.w / 2;
+    let y0: float = a.y + a.h / 2;
+    let x1: float = b.x + b.w / 2;
+    let y1: float = b.y + b.h / 2;
+    let dx: float = x1 - x0;
+    let dy: float = y1 - y0;
+    let l: float = m3_sqrt(dx * dx + dy * dy);
+    if (l < 1.0) l = 1.0;
+    dx = dx / l;
+    dy = dy / l;
+    x0 = x0 - dy * 9.0; y0 = y0 + dx * 9.0;
+    x1 = x1 - dy * 9.0; y1 = y1 + dx * 9.0;
+    /* cut it off at the box it points to */
+    let ax: float = dx;
+    if (ax < 0.0) ax = 0.0 - ax;
+    let ay: float = dy;
+    if (ay < 0.0) ay = 0.0 - ay;
+    let cut: float = 100000.0;
+    if (ax > 0.001) cut = (b.w / 2 + 3) / ax;
+    if (ay > 0.001 && (b.h / 2 + 3) / ay < cut) cut = (b.h / 2 + 3) / ay;
+    /* and at the one it comes from */
+    let out: float = 100000.0;
+    if (ax > 0.001) out = (a.w / 2 + 1) / ax;
+    if (ay > 0.001 && (a.h / 2 + 1) / ay < out) out = (a.h / 2 + 1) / ay;
+    if (out + cut > l) { out = 0.0; cut = 0.0; }
+    rg_ax = x0 + dx * out;
+    rg_ay = y0 + dy * out;
+    rg_bx = x1 - dx * cut;
+    rg_by = y1 - dy * cut;
+}
+
+fn rg_arrow_draw(c: Color, thick: int) {
+    let dx: float = rg_bx - rg_ax;
+    let dy: float = rg_by - rg_ay;
+    let l: float = m3_sqrt(dx * dx + dy * dy);
+    if (l < 1.0) return;
+    dx = dx / l;
+    dy = dy / l;
+    let k: int = 0;
+    while (k < thick) {
+        /* side by side without gaps: one pixel over, across the way it runs */
+        let xa: int = rg_ax;
+        let ya: int = rg_ay;
+        let xb: int = rg_bx;
+        let yb: int = rg_by;
+        let o: int = k - thick / 2;
+        if (dx * dx > dy * dy) { ya = ya + o; yb = yb + o; }
+        else { xa = xa + o; xb = xb + o; }
+        draw_line(xa, ya, xb, yb, c);
+        k = k + 1;
+    }
+    k = 0;
+    while (k <= 10) {
+        let hx: int = rg_bx - dx * k;
+        let hy: int = rg_by - dy * k;
+        let w: float = k * 0.55;
+        let x2: int = rg_bx - dx * k - dy * w;
+        let y2: int = rg_by - dy * k + dx * w;
+        let x3: int = rg_bx - dx * k + dy * w;
+        let y3: int = rg_by - dy * k - dx * w;
+        draw_line(x2, y2, x3, y3, c);
+        k = k + 1;
+    }
+}
+
+fn rg_link_label(i: int): string {
+    let w: string = am_text(rg_slot, 5, i, 2);
+    let o: string = w.replace(";", " and ").replace(">", " > ").replace("<", " < ").replace("=", " = ").replace("!", " is not ");
+    if (am_num(rg_slot, 5, i, 1) == 1) {
+        if (o.len() > 0) return "at the end, if " + o;
+        return "at the end";
+    }
+    if (o.len() == 0) return "never (no rule yet)";
+    return o;
+}
+
+fn rg_graph_draw() {
+    let g: Rect = rg_graph_rect();
+    let s: int = rg_slot;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let over: int = 0;
+    if (point_in_rect(mx, my, g)) over = 1;
+    eng_set_clip(g.x, g.y, g.w, g.h);
+    draw_fill_rect(g, col_viewport());
+    let step: int = 32;
+    let x: int = g.x + ((rg_view_x % step) + step) % step;
+    while (x < g.x + g.w) { draw_line(x, g.y, x, g.y + g.h, col_ui_grid()); x = x + step; }
+    let y: int = g.y + ((rg_view_y % step) + step) % step;
+    while (y < g.y + g.h) { draw_line(g.x, y, g.x + g.w, y, col_ui_grid()); y = y + step; }
+
+    let n: int = am_count(s, 4);
+    let links: int = am_count(s, 5);
+    let i: int = 0;
+    let hit_link: int = -1;
+    let hit_box: int = -2;
+    let hit_dot: int = -2;
+    let best: float = 80.0;
+    let now: int = am_view_state(0);
+    let was: int = am_view_state(1);
+    /* arrows under the boxes */
+    while (i < links) {
+        let from: int = rg_find(s, 4, am_text(s, 5, i, 0));
+        if (am_text(s, 5, i, 0) == "*") from = -1;
+        let to: int = rg_find(s, 4, am_text(s, 5, i, 1));
+        if (to >= 0 && (from >= 0 || am_text(s, 5, i, 0) == "*")) {
+            rg_arrow_place(rg_box(from), rg_box(to));
+            let c: Color = rgb(112, 112, 120);
+            let thick: int = 2;
+            if (to == now && from == was && was >= 0) c = col_play();
+            if (rg_kind == 2 && rg_pick == i) { c = col_accent(); thick = 3; }
+            rg_arrow_draw(c, thick);
+            let d: float = rg_line_dist(mx, my, rg_ax, rg_ay, rg_bx, rg_by);
+            th_font(11);
+            let t: string = ui_field_fit_text(rg_link_label(i), 170);
+            let w: int = eng_text_width(t) + 12;
+            let lx: int = (rg_ax + rg_bx) / 2.0 - w / 2.0;
+            let ly: int = (rg_ay + rg_by) / 2.0 - 9.0;
+            let lr: Rect = rect(lx, ly, w, 18);
+            if (point_in_rect(mx, my, lr)) d = 0.0;
+            if (over == 1 && d < best) { best = d; hit_link = i; }
+        }
+        i = i + 1;
+    }
+    /* boxes */
+    i = -1;
+    while (i < n) {
+        let b: Rect = rg_box(i);
+        let name: string = "Any state";
+        let sub: string = "";
+        let c: Color = col_panel_med();
+        if (i >= 0) {
+            name = am_text(s, 4, i, 0);
+            sub = am_text(s, 4, i, 1);
+            if (am_num(s, 4, i, 0) == 1) sub = "blends by " + am_text(s, 4, i, 2);
+            if (sub == name) sub = "";
+        }
+        let hot: int = 0;
+        if (over == 1 && point_in_rect(mx, my, b)) { hot = 1; hit_box = i; }
+        th_shadow(b, 8);
+        if (hot == 1) c = col_panel_lit();
+        th_fill(b, 8, c);
+        if (i >= 0 && i == now) {
+            let k: int = am_view_fade();
+            th_fill_a(b, 8, col_play(), 40 + k / 2);
+            th_ring(b, 8, 2, col_play());
+        }
+        if (rg_kind == 1 && rg_pick == i) th_ring(b, 8, 2, col_accent());
+        th_font_semi(13);
+        let ty: int = th_text_y(b.y, b.h);
+        if (sub.len() > 0) ty = b.y + 7;
+        draw_text(b.x + 12, ty, ui_field_fit_text(name, b.w - 36), col_text_main());
+        if (sub.len() > 0) {
+            th_font(11);
+            draw_text(b.x + 12, b.y + 26, ui_field_fit_text(sub, b.w - 36), col_text_dim());
+        }
+        if (i >= 0 && am_text(s, 4, 0, 3) == name) {
+            th_font(10);
+            draw_text(b.x + 2, b.y - 15, "STARTS HERE", col_play());
+        }
+        /* pull an arrow out of this dot */
+        let dot: Rect = rect(b.x + b.w - 20, b.y + b.h / 2 - 7, 14, 14);
+        let dc: Color = col_text_dim();
+        if (over == 1 && point_in_rect(mx, my, rect(dot.x - 5, dot.y - 5, 26, 24))) { hit_dot = i; dc = col_accent(); }
+        th_fill(dot, 7, dc);
+        i = i + 1;
+    }
+    /* what the arrows wait for, over everything */
+    i = 0;
+    while (i < links) {
+        let from: int = rg_find(s, 4, am_text(s, 5, i, 0));
+        let to: int = rg_find(s, 4, am_text(s, 5, i, 1));
+        if (to >= 0 && (from >= 0 || am_text(s, 5, i, 0) == "*")) {
+            rg_arrow_place(rg_box(from), rg_box(to));
+            th_font(11);
+            let t: string = ui_field_fit_text(rg_link_label(i), 170);
+            let w: int = eng_text_width(t) + 12;
+            let lx: int = (rg_ax + rg_bx) / 2.0 - w / 2.0;
+            let ly: int = (rg_ay + rg_by) / 2.0 - 9.0;
+            th_fill(rect(lx, ly, w, 18), 5, col_panel_med());
+            let c: Color = col_text_dim();
+            if (rg_kind == 2 && rg_pick == i) c = col_accent();
+            draw_text(lx + 6, th_text_y(ly, 18), t, c);
+        }
+        i = i + 1;
+    }
+    if (rg_grab == 8) {
+        let b: Rect = rg_box(rg_g0);
+        rg_arrow_place(b, rect(mx - 1, my - 1, 2, 2));
+        rg_arrow_draw(col_accent(), 2);
+    }
+    if (n == 0) {
+        th_font(14);
+        draw_text(g.x + 40, g.y + 110, "Click clips on the left to make states of them.", col_text_main());
+        draw_text(g.x + 40, g.y + 134, "Then pull arrows between them, from the dot on a box.", col_text_dim());
+    }
+    if (ui_button(rect(g.x + g.w - 118, g.y + 10, 108, 26), "+ Blend state") == 1) { rg_add_state("Move", 1); rg_grab = -1; }
+    if (hit_dot > -2 && rg_grab == 0) tooltip_request("Drag to another state to join them", rect(mx, my, 8, 8));
+    eng_clear_clip();
+    th_font(14);
+
+    /* mouse */
+    if (over == 1 && rg_grab == 0) {
+        if (mouse_pressed(MOUSE_LEFT)) {
+            rg_forget_field();
+            rg_side_scroll = 0;
+            if (hit_dot > -2) { rg_grab = 8; rg_g0 = hit_dot; }
+            else if (hit_box >= 0) {
+                rg_kind = 1; rg_pick = hit_box; rg_grab = 7;
+                rg_g0 = am_num(s, 4, hit_box, 2) - mx;
+                rg_g1 = am_num(s, 4, hit_box, 3) - my;
+            }
+            else if (hit_link >= 0) { rg_kind = 2; rg_pick = hit_link; }
+            else { rg_kind = 0; rg_pick = -1; rg_grab = 9; rg_g0 = rg_view_x - mx; rg_g1 = rg_view_y - my; }
+        } else if (mouse_pressed(MOUSE_MIDDLE) || mouse_pressed(MOUSE_RIGHT)) {
+            rg_grab = 9; rg_g0 = rg_view_x - mx; rg_g1 = rg_view_y - my;
+        }
+    }
+    if (rg_grab == 7 || rg_grab == 8 || rg_grab == 9) {
+        let held: int = 0;
+        if (mouse_down(MOUSE_LEFT) || mouse_down(MOUSE_MIDDLE) || mouse_down(MOUSE_RIGHT)) held = 1;
+        if (rg_grab == 7 && rg_pick >= 0) {
+            if (am_num(s, 4, rg_pick, 2) != mx + rg_g0) am_set_num(s, 4, rg_pick, 2, mx + rg_g0);
+            if (am_num(s, 4, rg_pick, 3) != my + rg_g1) am_set_num(s, 4, rg_pick, 3, my + rg_g1);
+        }
+        if (rg_grab == 9) { rg_view_x = mx + rg_g0; rg_view_y = my + rg_g1; }
+        if (held == 0) {
+            if (rg_grab == 8 && hit_box >= 0 && hit_box != rg_g0) {
+                let from: string = "*";
+                if (rg_g0 >= 0) from = am_text(s, 4, rg_g0, 0);
+                let k: int = am_add(s, 5, 0, from + "|" + am_text(s, 4, hit_box, 0));
+                if (k >= 0) {
+                    /* out of a clip that ends by itself: go on when it is over */
+                    let c: int = -1;
+                    if (rg_g0 >= 0) c = rg_find(s, 0, am_text(s, 4, rg_g0, 1));
+                    if (c >= 0 && am_num(s, 0, c, 1) == 0) am_set_num(s, 5, k, 1, 1);
+                    rg_kind = 2;
+                    rg_pick = k;
+                }
+            }
+            rg_grab = 0;
+        }
+    }
+}
+
+// ----- right: settings ----------------------------------------------------------
+
+fn rg_side_clip(x: int, yy: int, w: int): int {
+    let s: int = rg_slot;
+    let c: int = rg_clip;
+    if (am_count(s, 0) == 0) {
+        draw_text(x, yy, "No clips in this file.", col_text_dim());
+        yy = yy + 22;
+        th_font(12);
+        draw_text(x, yy, "It has bones, so it can use clips from", col_text_dim());
+        draw_text(x, yy + 16, "another file (button on the left).", col_text_dim());
+        th_font(14);
+        return yy + 40;
+    }
+    let name: string = am_text(s, 0, c, 0);
+    let nn: string = rg_text_row("rg_name" + c, "Name", x, yy, w, name);
+    if (nn != name) am_set_text(s, 0, c, 0, nn);
+    yy = yy + 32;
+    let from: string = am_text(s, 0, c, 2);
+    if (from.len() > 0) {
+        th_font(11);
+        draw_text(x + 92, yy - 2, ui_field_fit_text("from " + path_basename(from), w - 92), col_text_dim());
+        th_font(14);
+        yy = yy + 18;
+    }
+    let lp: int = insp_choice_row("Loops", x, yy, w, "No", "Yes", "", am_num(s, 0, c, 1));
+    if (lp != am_num(s, 0, c, 1)) { am_set_num(s, 0, c, 1, lp); am_view_seek(am_num(s, 0, c, 4)); }
+    yy = yy + 32;
+    let sp: int = insp_plain_row("rg_speed", "Speed", x, yy, w, am_num(s, 0, c, 2), 10, 300, 100, "%");
+    if (sp != am_num(s, 0, c, 2)) am_set_num(s, 0, c, 2, sp);
+    yy = yy + 32;
+    let ip: int = insp_choice_row("Walks away", x, yy, w, "Yes", "Stay put", "", am_num(s, 0, c, 3));
+    if (ip != am_num(s, 0, c, 3)) am_set_num(s, 0, c, 3, ip);
+    yy = yy + 28;
+    th_font(11);
+    draw_text(x, yy, "Stay put keeps it on the spot, so a script can move it.", col_text_dim());
+    th_font(14);
+    yy = yy + 24;
+    let full: int = am_num(s, 0, c, 0);
+    let to: int = am_num(s, 0, c, 5);
+    if (to <= 0) to = full;
+    draw_text(x, th_text_y(yy, 26), "Plays", col_text_main());
+    draw_text(x + 92, th_text_y(yy, 26), rg_secs(am_num(s, 0, c, 4)) + " to " + rg_secs(to) + " s", col_text_dim());
+    if (am_num(s, 0, c, 4) > 0 || to < full) {
+        if (ui_button(rect(x + w - 70, yy, 70, 26), "All of it") == 1) { am_set_num(s, 0, c, 4, 0); am_set_num(s, 0, c, 5, 0); }
+    }
+    yy = yy + 28;
+    th_font(11);
+    draw_text(x, yy, "Drag the ends of the blue bar to cut the clip.", col_text_dim());
+    th_font(14);
+    yy = yy + 30;
+
+    th_font_semi(12);
+    draw_text(x, yy, "EVENTS", col_text_dim());
+    th_font(14);
+    yy = yy + 22;
+    let n: int = am_count(s, 2);
+    let i: int = 0;
+    let gone: int = -1;
+    let any: int = 0;
+    while (i < n) {
+        if (am_text(s, 2, i, 1) == name) {
+            any = 1;
+            if (i == rg_event) th_fill(rect(x - 6, yy - 3, w + 12, 32), 6, col_panel_med());
+            let en: string = am_text(s, 2, i, 0);
+            let e2: string = ui_field("rg_ev" + i, rect(x, yy, w - 120, 26), en);
+            if (e2 != en) am_set_text(s, 2, i, 0, e2);
+            if (edit_target == "rg_ev" + i) rg_event = i;
+            draw_text_right(x + w - 116, yy, 56, 26, rg_secs(am_num(s, 2, i, 0)), col_text_dim());
+            if (ui_button(rect(x + w - 54, yy, 54, 26), "Delete") == 1) gone = i;
+            yy = yy + 34;
+        }
+        i = i + 1;
+    }
+    if (any == 0) {
+        th_font(12);
+        draw_text(x, yy, "None. \"+ Event here\" adds one at the playhead.", col_text_dim());
+        th_font(14);
+        yy = yy + 24;
+    }
+    if (gone >= 0) { am_remove(s, 2, gone); rg_event = -1; rg_forget_field(); }
+    yy = yy + 10;
+
+    let plays: int = 0;
+    if (ent_anim3d(s, 0) == 1 && ent_anim_clip(s) == name) plays = 1;
+    if (plays == 1) {
+        draw_text(x, th_text_y(yy, 28), ui_field_fit_text(ent_name(s) + " plays this by itself.", w), col_play());
+    } else if (ui_button(rect(x, yy, w, 28), "Make " + ui_field_fit_text(ent_name(s), 120) + " play this by itself") == 1) {
+        undo_save_modify(s);
+        ent_set_anim3d(s, 0, 1);
+        ent_set_anim_clip(s, name);
+    }
+    yy = yy + 44;
+
+    let files: int = am_count(s, 1);
+    if (files > 0) {
+        th_font_semi(12);
+        draw_text(x, yy, "CLIPS FROM OTHER FILES", col_text_dim());
+        th_font(14);
+        yy = yy + 22;
+        i = 0;
+        gone = -1;
+        while (i < files) {
+            draw_text(x, th_text_y(yy, 26), ui_field_fit_text(path_basename(am_text(s, 1, i, 0)), w - 80), col_text_main());
+            if (ui_button(rect(x + w - 66, yy, 66, 26), "Remove") == 1) gone = i;
+            yy = yy + 30;
+            i = i + 1;
+        }
+        if (gone >= 0) { am_remove(s, 1, gone); rg_forget_field(); rg_show_clip(0, 0); }
+        i = 0;
+        while (i < am_count(s, 7)) {
+            th_font(11);
+            draw_text(x, yy, ui_field_fit_text(am_text(s, 7, i, 0), w), col_warn());
+            th_font(14);
+            yy = yy + 18;
+            i = i + 1;
+        }
+    }
+    return yy + 10;
+}
+
+fn rg_side_state(x: int, yy: int, w: int): int {
+    let s: int = rg_slot;
+    let i: int = rg_pick;
+    let name: string = am_text(s, 4, i, 0);
+    let nn: string = rg_text_row("rg_sname" + i, "Name", x, yy, w, name);
+    if (nn != name) am_set_text(s, 4, i, 0, nn);
+    yy = yy + 32;
+    let kind: int = insp_choice_row("Plays", x, yy, w, "One clip", "A blend", "", am_num(s, 4, i, 0));
+    if (kind != am_num(s, 4, i, 0)) {
+        am_set_num(s, 4, i, 0, kind);
+        if (kind == 1 && am_text(s, 4, i, 2).len() == 0) am_set_text(s, 4, i, 2, "speed");
+    }
+    yy = yy + 32;
+    let clips: string = rg_names(s, 0, "");
+    if (kind == 0) {
+        draw_text(x, th_text_y(yy, 26), "Clip", col_text_main());
+        let c: string = am_text(s, 4, i, 1);
+        let nc: string = dd_button("rg_sclip", rect(x + 92, yy, w - 92, 26), c, clips);
+        if (nc != c) am_set_text(s, 4, i, 1, nc);
+        yy = yy + 32;
+    } else {
+        draw_text(x, th_text_y(yy, 26), "Blends by", col_text_main());
+        let p: string = am_text(s, 4, i, 2);
+        let np: string = dd_button("rg_sparam", rect(x + 92, yy, w - 92, 26), p, rg_names(s, 3, "speed\nup_speed"));
+        if (np != p) am_set_text(s, 4, i, 2, np);
+        yy = yy + 34;
+        th_font(11);
+        draw_text(x, yy, "At this value", col_text_dim());
+        draw_text(x + 92, yy, "play this clip", col_text_dim());
+        th_font(14);
+        yy = yy + 18;
+        let n: int = am_count(s, 2000 + i);
+        let k: int = 0;
+        let gone: int = -1;
+        while (k < n) {
+            let at: string = am_text(s, 9, i * 100 + k, 1);
+            let na: string = ui_field("rg_pt" + i + "_" + k, rect(x, yy, 82, 26), at);
+            if (na != at) am_set_text(s, 9, i * 100 + k, 1, na);
+            let c: string = am_text(s, 9, i * 100 + k, 0);
+            let nc: string = dd_button("rg_pc" + k, rect(x + 92, yy, w - 92 - 34, 26), c, clips);
+            if (nc != c) am_set_text(s, 9, i * 100 + k, 0, nc);
+            if (ui_button(rect(x + w - 28, yy, 28, 26), "x") == 1) gone = k;
+            yy = yy + 32;
+            k = k + 1;
+        }
+        if (gone >= 0) { am_remove(s, 9, i * 100 + gone); rg_forget_field(); }
+        if (dd_done_id == "rg_newpt") { dd_done_id = ""; am_add(s, 9, i, dd_done); }
+        if (ui_button(rect(x, yy, w, 26), "+ Clip in the blend") == 1) dd_open("rg_newpt", rect(x, yy, w, 26), clips);
+        yy = yy + 34;
+        th_font(11);
+        draw_text(x, yy, "For example 0 idle, 60 walk, 200 run.", col_text_dim());
+        th_font(14);
+        yy = yy + 24;
+    }
+    let sp: int = insp_plain_row("rg_sspeed", "Speed", x, yy, w, am_num(s, 4, i, 1), 10, 300, 100, "%");
+    if (sp != am_num(s, 4, i, 1)) am_set_num(s, 4, i, 1, sp);
+    yy = yy + 40;
+    if (am_text(s, 4, 0, 3) != name) {
+        if (ui_button(rect(x, yy, w, 28), "Start in this state") == 1) am_set_text(s, 4, 0, 3, name);
+        yy = yy + 34;
+    }
+    if (ui_button_danger(rect(x, yy, w, 28), "Delete state") == 1) rg_delete_picked();
+    return yy + 44;
+}
+
+fn rg_side_link(x: int, yy: int, w: int): int {
+    let s: int = rg_slot;
+    let i: int = rg_pick;
+    let from: string = am_text(s, 5, i, 0);
+    if (from == "*") from = "Any state";
+    th_font_semi(14);
+    draw_text(x, yy, ui_field_fit_text(from + "  >  " + am_text(s, 5, i, 1), w), col_text_main());
+    th_font(14);
+    yy = yy + 30;
+    let ms: int = insp_plain_row("rg_fade", "Fade", x, yy, w, am_num(s, 5, i, 0), 0, 1000, 200, " ms");
+    if (ms != am_num(s, 5, i, 0)) am_set_num(s, 5, i, 0, ms);
+    yy = yy + 32;
+    let e: int = insp_choice_row("Goes", x, yy, w, "Right away", "At the end", "", am_num(s, 5, i, 1));
+    if (e != am_num(s, 5, i, 1)) am_set_num(s, 5, i, 1, e);
+    yy = yy + 40;
+    th_font_semi(12);
+    let head: string = "WHEN ALL OF THESE ARE TRUE";
+    draw_text(x, yy, head, col_text_dim());
+    th_font(14);
+    yy = yy + 22;
+    let names: string = rg_names(s, 3, "speed\nup_speed\non_ground");
+    let n: int = am_count(s, 1000 + i);
+    let k: int = 0;
+    let gone: int = -1;
+    while (k < n) {
+        let id: int = i * 100 + k;
+        let p: string = am_text(s, 8, id, 0);
+        let np: string = dd_button("rg_cp" + k, rect(x, yy, w - 176, 26), p, names);
+        if (np != p) am_set_text(s, 8, id, 0, np);
+        let op: string = am_text(s, 8, id, 1);
+        let t: string = "is on";
+        if (op == ">") t = "above";
+        if (op == "<") t = "below";
+        if (op == "=") t = "is";
+        if (op == "!") t = "is not";
+        let nt: string = dd_button("rg_co" + k, rect(x + w - 172, yy, 78, 26), t, "above\nbelow\nis\nis not\nis on");
+        if (nt != t) {
+            let no: string = "";
+            if (nt == "above") no = ">";
+            if (nt == "below") no = "<";
+            if (nt == "is") no = "=";
+            if (nt == "is not") no = "!";
+            am_set_text(s, 8, id, 1, no);
+        }
+        if (op.len() > 0) {
+            let v: string = am_text(s, 8, id, 2);
+            let nv: string = ui_field("rg_cv" + id, rect(x + w - 90, yy, 58, 26), v);
+            if (nv != v) am_set_text(s, 8, id, 2, nv);
+        }
+        if (ui_button(rect(x + w - 28, yy, 28, 26), "x") == 1) gone = k;
+        yy = yy + 32;
+        k = k + 1;
+    }
+    if (gone >= 0) { am_remove(s, 8, i * 100 + gone); rg_forget_field(); }
+    if (dd_done_id == "rg_newc") {
+        dd_done_id = "";
+        let kind: int = 0;
+        let q: int = rg_find(s, 3, dd_done);
+        if (q >= 0) kind = am_num(s, 3, q, 0);
+        if (dd_done == "on_ground") kind = 1;
+        if (kind == 0) am_add(s, 8, i, dd_done + ">10");
+        else am_add(s, 8, i, dd_done);
+    }
+    if (ui_button(rect(x, yy, w, 26), "+ Rule") == 1) dd_open("rg_newc", rect(x, yy, w, 26), names);
+    yy = yy + 34;
+    if (n == 0 && e == 0) {
+        th_font(11);
+        draw_text(x, yy, "Without a rule this arrow is never taken.", col_warn());
+        th_font(14);
+        yy = yy + 22;
+    }
+    yy = yy + 8;
+    if (ui_button_danger(rect(x, yy, w, 28), "Delete arrow") == 1) rg_delete_picked();
+    return yy + 44;
+}
+
+fn rg_delete_picked() {
+    rg_forget_field();
+    if (rg_kind == 1 && rg_pick >= 0) am_remove(rg_slot, 4, rg_pick);
+    if (rg_kind == 2 && rg_pick >= 0) am_remove(rg_slot, 5, rg_pick);
+    rg_kind = 0;
+    rg_pick = -1;
+}
+
+fn rg_side_graph(x: int, yy: int, w: int): int {
+    let s: int = rg_slot;
+    if (rg_kind == 1 && rg_pick >= am_count(s, 4)) rg_kind = 0;
+    if (rg_kind == 2 && rg_pick >= am_count(s, 5)) rg_kind = 0;
+    if (rg_kind == 1 && rg_pick >= 0) return rg_side_state(x, yy, w);
+    if (rg_kind == 2) return rg_side_link(x, yy, w);
+    th_font(12);
+    draw_text(x, yy, "A state plays a clip, or a blend of clips.", col_text_dim());
+    draw_text(x, yy + 18, "An arrow says when to go to another one.", col_text_dim());
+    draw_text(x, yy + 36, "Pick a state or an arrow to change it.", col_text_dim());
+    th_font(14);
+    yy = yy + 68;
+    if (ent_anim3d(s, 0) == 2) {
+        draw_text(x, th_text_y(yy, 28), ui_field_fit_text(ent_name(s) + " uses this graph.", w), col_play());
+    } else if (am_count(s, 4) > 0) {
+        if (ui_button_primary(rect(x, yy, w, 28), "Make " + ui_field_fit_text(ent_name(s), 130) + " use this graph") == 1) {
+            undo_save_modify(s);
+            ent_set_anim3d(s, 0, 2);
+        }
+    }
+    return yy + 40;
+}
+
+fn rg_side_draw() {
+    let r: Rect = right_rect();
+    chrome_panel(r);
+    chrome_vsep(r.x, r.y, r.h);
+    chrome_header_bar(rect(r.x, r.y, r.w, 24), "Animation");
+    let area: Rect = rect(r.x, r.y + 24, r.w, r.h - 24);
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), area)) rg_side_scroll = rg_side_scroll - eng_mouse_wheel() * 40;
+    if (rg_side_scroll > rg_side_h - area.h) rg_side_scroll = rg_side_h - area.h;
+    if (rg_side_scroll < 0) rg_side_scroll = 0;
+    eng_set_clip(area.x, area.y, area.w, area.h);
+    let top: int = area.y + 14 - rg_side_scroll;
+    let end: int = 0;
+    if (rg_page == 0) end = rg_side_clip(r.x + 12, top, r.w - 24);
+    else end = rg_side_graph(r.x + 12, top, r.w - 24);
+    rg_side_h = end - top + 14;
+    eng_clear_clip();
+}
+
+// ----- the whole tab ------------------------------------------------------------
+
+fn rig_draw() {
+    let v: Rect = viewport_rect();
+    let d: Rect = dock_rect();
+    if (rg_slot < 0) {
+        draw_fill_rect(v, col_viewport());
+        th_font_semi(16);
+        draw_text(v.x + 40, v.y + 50, "No animated model in this scene yet", col_text_main());
+        th_font(14);
+        draw_text(v.x + 40, v.y + 82, "Add a .fbx, .glb or .gltf file that has bones or animations (Mixamo characters work).", col_text_dim());
+        draw_text(v.x + 40, v.y + 104, "Then its clips, their settings and its state graph are here.", col_text_dim());
+        if (ui_button_primary(rect(v.x + 40, v.y + 140, 150, 30), "Add a model...") == 1) {
+            viewport_show("scene");
+            let s: int = spawn_shape3d_at("model", v.x + v.w / 2, v.y + v.h / 2);
+            if (s >= 0) { undo_save_create(s); sel_clear(); ent_set_selected(s, 1); viewport_show("rig"); }
+        }
+        chrome_panel(right_rect());
+        chrome_panel(d);
+        return;
+    }
+    if (rg_ok == 0) {
+        draw_fill_rect(rg_stage_rect(), col_viewport());
+        th_font(13);
+        draw_text(rg_stage_rect().x + 20, rg_stage_rect().y + 60, "This picture needs the Filament renderer.", col_text_dim());
+        th_font(14);
+    }
+    if (rg_page == 1) rg_graph_draw();
+    rg_stage_overlay();
+    rg_list_draw();
+    if (rg_page == 1) chrome_vsep(rg_stage_rect().x - 1, v.y, v.h);
+    rg_side_draw();
+    chrome_panel(d);
+    chrome_hsep(d.x, d.y, d.w);
+    if (rg_page == 0) rg_timeline_draw();
+    else rg_values_draw();
+}
+
+/* Keys of the tab, while no field is being typed in. */
+fn rig_keys() {
+    if (key_pressed(VK_ESCAPE) && dd_id.len() == 0) { viewport_show("scene"); return; }
+    if (rg_slot < 0) return;
+    if (key_pressed(VK_SPACE)) rg_play = 1 - rg_play;
+    if (rg_page == 0) {
+        if (key_pressed(VK_LEFT)) { rg_play = 0; am_view_seek(am_view_time() - 33); }
+        if (key_pressed(VK_RIGHT)) { rg_play = 0; am_view_seek(am_view_time() + 33); }
+        if (key_pressed(VK_HOME)) am_view_seek(am_num(rg_slot, 0, rg_clip, 4));
+        if (key_pressed(VK_UP) && rg_clip > 0) rg_show_clip(rg_clip - 1, 200);
+        if (key_pressed(VK_DOWN) && rg_clip < am_count(rg_slot, 0) - 1) rg_show_clip(rg_clip + 1, 200);
+        if (key_pressed(VK_DELETE) && rg_event >= 0) { am_remove(rg_slot, 2, rg_event); rg_event = -1; }
+    } else if (key_pressed(VK_DELETE)) rg_delete_picked();
+}
+
+// ----- Inspector ------------------------------------------------------------------
+
+/* Inspector > Animation, for a model with bones or clips. */
+fn insp_model_anim(s: int, x: int, yy: int, w: int): int {
+    let play: int = insp_choice_row("Plays", x, yy, w, "Nothing", "A clip", "Graph", ent_anim3d(s, 0));
+    if (play != ent_anim3d(s, 0)) {
+        undo_save_modify(s);
+        ent_set_anim3d(s, 0, play);
+        if (play == 1 && rg_find(s, 0, ent_anim_clip(s)) < 0 && am_count(s, 0) > 0) ent_set_anim_clip(s, am_text(s, 0, 0, 0));
+    }
+    yy = yy + 32;
+    if (play == 1) {
+        draw_text(x, th_text_y(yy, 26), "Clip", col_text_main());
+        let c: string = ent_anim_clip(s);
+        let nc: string = dd_button("insp_clip", rect(x + 92, yy, w - 92, 26), c, rg_names(s, 0, ""));
+        if (nc != c) { undo_save_modify(s); ent_set_anim_clip(s, nc); }
+        yy = yy + 32;
+    }
+    if (play == 2 && am_count(s, 4) == 0) {
+        th_font(11);
+        draw_text(x, yy, "The graph has no states yet. Make it in the Animation tab.", col_warn());
+        th_font(14);
+        yy = yy + 22;
+    }
+    if (play > 0) {
+        let old: int = ent_anim3d(s, 1);
+        let sp: int = insp_plain_row("insp_arate", "Speed", x, yy, w, old, 0, 300, 100, "%");
+        if (sp != old) {
+            if (insp_arate_undo == 0) { undo_save_modify(s); insp_arate_undo = 1; }
+            ent_set_anim3d(s, 1, sp);
+        }
+        yy = yy + 34;
+    }
+    if (ui_slider_drag != "insp_arate") insp_arate_undo = 0;
+    if (ui_button(rect(x, yy, w, 28), "Open in the Animation tab") == 1) rig_open(s);
+    return yy + 40;
+}
+let insp_arate_undo: int = 0;
+
+/* Inspector > Held by a bone, for a child of a model with bones. */
+fn insp_bone_hold(s: int, x: int, yy: int, w: int): int {
+    let h: int = ent_anim_holder(s);
+    if (h < 0) return yy;
+    yy = insp_module(x, yy, w, "bonehold", "Held by a bone");
+    if (insp_mod_open == 0) return yy;
+    draw_text(x, th_text_y(yy, 26), "Bone", col_text_main());
+    let b: string = ent_anim_bone(s);
+    let nb: string = dd_button("insp_bone", rect(x + 92, yy, w - 92, 26), b, "\n" + rg_names(h, 6, ""));
+    if (nb != b) { undo_save_modify(s); ent_set_anim_bone(s, nb); }
+    yy = yy + 32;
+    if (nb.len() > 0) {
+        if (ui_button(rect(x, yy, w, 28), "Put it on the bone") == 1) { undo_save_modify(s); ent_anim_snap(s); }
+        yy = yy + 34;
+        th_font(11);
+        draw_text(x, yy, "It follows the bone from where it is now.", col_text_dim());
+        th_font(14);
+        yy = yy + 24;
+    } else {
+        th_font(11);
+        draw_text(x, yy, "A sword in a hand, a hat on a head: pick its bone.", col_text_dim());
+        th_font(14);
+        yy = yy + 24;
+    }
+    return yy;
+}

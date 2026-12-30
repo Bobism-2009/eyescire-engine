@@ -17,6 +17,7 @@ static void (*p_fb_ambient)(float, float, float) = nullptr;
 static void (*p_fb_sky)(const unsigned char* const*, const int*, const char*) = nullptr;
 static void (*p_fb_prim)(int, const float*, int, int, int, int, int, int) = nullptr;
 static void (*p_fb_mat_params)(float, float, float, float, float) = nullptr;
+static void (*p_fb_skin)(const unsigned short*, const float*, const float*, int) = nullptr;
 static void (*p_fb_mat_surface)(float, float, const unsigned char*, int, int) = nullptr;
 static void (*p_fb_glass)(int, int, const float*, const float*, int, const float*, int, int, int,
                           const float*, int, const unsigned char*, int, unsigned) = nullptr;
@@ -111,6 +112,7 @@ static int fil_bind() {
     p_fb_sky = (decltype(p_fb_sky))sym("fb_sky");
     p_fb_prim = (decltype(p_fb_prim))sym("fb_prim");
     p_fb_mat_params = (decltype(p_fb_mat_params))sym("fb_mat_params");
+    p_fb_skin = (decltype(p_fb_skin))sym("fb_skin");
     p_fb_mat_surface = (decltype(p_fb_mat_surface))sym("fb_mat_surface");
     p_fb_glass = (decltype(p_fb_glass))sym("fb_glass");
     p_fb_weather = (decltype(p_fb_weather))sym("fb_weather");
