@@ -571,7 +571,9 @@ static const std::vector<Mat>* anim_skin(const Entity& e, const Model& m) {
 /* ---- things held by a bone ---- */
 
 /* turn and place, no size */
+static const Mat* pose_exact(const Entity& e);
 static Mat anim_frame(const Entity& e) {
+    if (const Mat* at = pose_exact(e)) return *at;
     Mat o;
     ::orient_matrix(o.m, e.rotX, e.rotY, e.rotDeg);
     o.m[12] = (e.x + e.w * 0.5f) * kUnit;

@@ -13,7 +13,7 @@ SCENE scenes/main.scene
 |------|---------------|
 | `scenes/*.scene` | scenes |
 | `prefabs/` | prefabs |
-| `assets/` | images, models (.obj, .fbx), textures, sounds, fonts |
+| `assets/` | images, models (.obj, .fbx, .gltf, .glb), textures, sounds, fonts |
 | `scripts/*.nxa` | game scripts (source of truth while editing) |
 | `bin/` | compiled script DLLs |
 | `extensions/<id>/` | plugin DLLs |

@@ -42,6 +42,11 @@ The engine is now under the MIT License.
 - Objects can be held by a bone: a sword in a hand, a hat on a head.
 - Script functions such as `play_animation(self, "Wave")`, `trigger_animation`,
   `animation_event` and `play_animation_on` for one part of the body.
+- Keyframes for 3D objects: in the Keyframes tab under the 3D view, move the
+  playhead and then the object. Doors, lifts, cameras and lights can all move,
+  and lifts carry what stands on them. `play_motion` and `play_motion_backward`
+  run them from a script.
+- Blueprint nodes for animations and keyframes.
 
 ### Worlds
 

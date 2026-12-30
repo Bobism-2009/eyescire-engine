@@ -599,6 +599,12 @@ struct Entity {
     int         animHold   = 0;
     int         poseOn     = 0;
     int         poseX = 0, poseY = 0, poseW = 0, poseH = 0, poseRot = 0, poseA = 255;
+    int         poseZ = 0, poseD = 0, poseRX = 0, poseRY = 0;
+    int         poseSX = 0, poseSY = 0, poseSZ = 0;   /* 3D: where the pose put it */
+    /* Keyframes: motionWait 1 = they wait for a script (scene field 278).
+       motionOn and motionRate (backward below 0) are runtime. */
+    int         motionWait = 0, motionOn = 0;
+    float       motionRate = 1.f;
     /* A sound that follows this object. Empty means silent. Loop keeps it
        going. Range is how far away it can still be heard, in scene pixels. */
     std::string sound;
@@ -779,6 +785,8 @@ static void nav_begin_hook();
 static void nav_end_hook();
 /* host/anim3d_api.inl: animations on models. */
 static void anim_step_hook(float dt);
+static void pose3d_begin_hook(int only, int ms);
+static bool pose3d_exact_hook(const Entity& e, float* m16);
 static void anim_begin_hook();
 static void anim_end_hook();
 static int* sense_field(int s, int which, int* lo, int* hi);
@@ -2218,7 +2226,16 @@ static void anim_tick() {
     if (dt == 0.f) return;
     for (Entity& e : g.entities) {
         if (!e.active || e.animHold || e.animFps <= 0) continue;
-        e.animTime += dt;
+        if (e.animMotion.empty()) e.animTime += dt;
+        else if (e.motionOn || !e.motionWait) {
+            e.animTime += dt * e.motionRate;
+            const double span = engine_entity_anim_span((int)(&e - g.entities.data())) / 1000.0;
+            if (e.motionRate < 0 && e.animTime <= 0) {
+                e.animTime = 0;
+                e.motionOn = 0;
+                if (e.motionWait == 0) e.animHold = 1;
+            } else if (e.motionOn && !e.animLoop && e.animTime >= span) { e.animTime = span; e.motionOn = 0; }
+        }
         if (e.animTime > 100000.0) e.animTime = 0;
     }
 }
@@ -4491,7 +4508,8 @@ extern "C" void engine_entity_set_anim_paused(int s, int paused) {
     if (active_slot(s)) g.entities[s].animHold = paused ? 1 : 0;
 }
 
-struct MotionKey { int ms = 0, dx = 0, dy = 0, dw = 0, dh = 0, drot = 0, da = 0, ease = 0; };
+struct MotionKey { int ms = 0, dx = 0, dy = 0, dw = 0, dh = 0, drot = 0, da = 0, ease = 0,
+                       dz = 0, rx = 0, ry = 0, dd = 0; };   /* the last four only in 3D scenes */
 /* How a key is approached from the one before it:
    0 linear, 1 smooth, 2 slow end, 3 slow start, 4 jump, 5 overshoot. */
 static double motion_ease(int ease, double f) {
@@ -4529,6 +4547,8 @@ static void motion_parse(const std::string& s, std::vector<MotionKey>& out) {
         if (i < s.size() && s[i] == ',') { ++i; k.drot = motion_take(s, i); }
         if (i < s.size() && s[i] == ',') { ++i; k.da = motion_take(s, i); }
         if (i < s.size() && s[i] == ',') { ++i; k.ease = motion_take(s, i); }
+        for (int* v : { &k.dz, &k.rx, &k.ry, &k.dd })
+            if (i < s.size() && s[i] == ',') { ++i; *v = motion_take(s, i); }
         while (i < s.size() && s[i] != ';') ++i;
         if (i < s.size() && s[i] == ';') ++i;
         out.push_back(k);
@@ -4572,6 +4592,45 @@ static MotionKey motion_at(const Entity& e, int ms) {
         }
     }
     return keys.back();
+}
+/* The same with fractions, for 3D scenes. */
+struct MotionPose { double dx = 0, dy = 0, dz = 0, dw = 0, dh = 0, dd = 0, rx = 0, ry = 0, rz = 0, da = 0; };
+static MotionPose motion_pose(const Entity& e, double sec) {
+    std::vector<MotionKey> keys;
+    motion_parse(e.animMotion, keys);
+    if (keys.empty()) return {};
+    auto of = [](const MotionKey& k) {
+        return MotionPose{ (double)k.dx, (double)k.dy, (double)k.dz, (double)k.dw, (double)k.dh, (double)k.dd,
+                           (double)k.rx, (double)k.ry, (double)k.drot, (double)k.da };
+    };
+    const double span = keys.back().ms;
+    double t = std::max(0.0, sec * 1000.0);
+    if (e.animLoop && span > 0 && t > span) t = std::fmod(t, span);
+    if (t <= keys[0].ms) return of(keys[0]);
+    for (size_t i = 1; i < keys.size(); ++i) {
+        if (t > keys[i].ms) continue;
+        const MotionPose a = of(keys[i - 1]), b = of(keys[i]);
+        const double f = motion_ease(keys[i].ease, (t - keys[i - 1].ms) / std::max(1, keys[i].ms - keys[i - 1].ms));
+        MotionPose o;
+        const double *pa = &a.dx, *pb = &b.dx;
+        double* po = &o.dx;
+        for (int k = 0; k < 10; ++k) po[k] = pa[k] + (pb[k] - pa[k]) * f;
+        return o;
+    }
+    return of(keys.back());
+}
+static std::string motion_text(const std::vector<MotionKey>& keys) {
+    std::string o;
+    for (const MotionKey& k : keys) {
+        if (!o.empty()) o += ";";
+        bool first = true;
+        for (int v : { k.ms, k.dx, k.dy, k.dw, k.dh, k.drot, k.da, k.ease, k.dz, k.rx, k.ry, k.dd }) {
+            if (!first) o += ",";
+            o += std::to_string(v);
+            first = false;
+        }
+    }
+    return o;
 }
 extern "C" const char* engine_entity_anim_motion(int s) {
     return active_slot(s) ? g.entities[s].animMotion.c_str() : "";
@@ -4653,11 +4712,13 @@ extern "C" int engine_entity_anim_sample(int s, int ms, int channel) {
     return k.ms;
 }
 extern "C" void engine_anim_pose_begin() {
+    if (g.render3d) pose3d_begin_hook(-1, 0);
     for (Entity& e : g.entities) {
         if (!e.active || e.poseOn || e.animMotion.empty()) continue;
         MotionKey k = motion_at(e, (int)(e.animTime * 1000.0));
         e.poseX = e.x; e.poseY = e.y; e.poseW = e.w; e.poseH = e.h;
         e.poseRot = e.rotDeg; e.poseA = e.a;
+        e.poseZ = e.z; e.poseD = e.depth; e.poseRX = e.rotX; e.poseRY = e.rotY;
         e.x += k.dx; e.y += k.dy; e.w += k.dw; e.h += k.dh;
         if (e.w < 1) e.w = 1;
         if (e.h < 1) e.h = 1;
@@ -4684,6 +4745,7 @@ extern "C" void engine_anim_pose_begin() {
         if (!dx && !dy) continue;
         e.poseX = e.x; e.poseY = e.y; e.poseW = e.w; e.poseH = e.h;
         e.poseRot = e.rotDeg; e.poseA = e.a;
+        e.poseZ = e.z; e.poseD = e.depth; e.poseRX = e.rotX; e.poseRY = e.rotY;
         e.x += dx; e.y += dy;
         e.poseOn = 1;
     }
@@ -4691,8 +4753,12 @@ extern "C" void engine_anim_pose_begin() {
 extern "C" void engine_anim_pose_end() {
     for (Entity& e : g.entities) {
         if (!e.poseOn) continue;
-        e.x = e.poseX; e.y = e.poseY; e.w = e.poseW; e.h = e.poseH;
+        /* what a script moved this frame stays moved */
+        const bool in3d = e.poseOn == 2;
+        const int mx = in3d ? e.x - e.poseSX : 0, my = in3d ? e.y - e.poseSY : 0, mz = in3d ? e.z - e.poseSZ : 0;
+        e.x = e.poseX + mx; e.y = e.poseY + my; e.w = e.poseW; e.h = e.poseH;
         e.rotDeg = e.poseRot; e.a = e.poseA;
+        if (g.render3d) { e.z = e.poseZ + mz; e.depth = e.poseD; e.rotX = e.poseRX; e.rotY = e.poseRY; }
         e.poseOn = 0;
     }
 }
@@ -6730,11 +6796,20 @@ namespace {
 
 constexpr int kUndoCap = 256;
 
+/* A copy of an object as it stands, not as its keyframes hold it just now. */
+void pose_off(Entity& e) {
+    if (!e.poseOn) return;
+    e.x = e.poseX; e.y = e.poseY; e.w = e.poseW; e.h = e.poseH;
+    e.rotDeg = e.poseRot; e.a = e.poseA;
+    e.z = e.poseZ; e.depth = e.poseD; e.rotX = e.poseRX; e.rotY = e.poseRY;
+    e.poseOn = 0;
+}
+
 UndoEntry make_snap(int slot) {
     UndoEntry e{};
     e.slot = slot;
     e.group = g.undoGroup;
-    if (active_slot(slot)) e.snap = g.entities[slot];
+    if (active_slot(slot)) { e.snap = g.entities[slot]; pose_off(e.snap); }
     return e;
 }
 
@@ -6812,10 +6887,10 @@ extern "C" int engine_undo() {
         g.undoStack.pop_back();
         UndoEntry redo = top;
         if (top.op == 0) {            /* modify: swap snapshot */
-            if (active_slot(top.slot)) redo.snap = g.entities[top.slot];
+            if (active_slot(top.slot)) { redo.snap = g.entities[top.slot]; pose_off(redo.snap); }
             apply_snap_inplace(top.slot, top.snap);
         } else if (top.op == 1) {     /* create: undo destroys, snapshot already captured */
-            if (active_slot(top.slot)) redo.snap = g.entities[top.slot];
+            if (active_slot(top.slot)) { redo.snap = g.entities[top.slot]; pose_off(redo.snap); }
             engine_entity_destroy(top.slot);
         } else if (top.op == 2) {     /* delete: undo restores */
             apply_snap_inplace(top.slot, top.snap);
@@ -6839,12 +6914,12 @@ extern "C" int engine_redo() {
         g.redoStack.pop_back();
         UndoEntry undo = top;
         if (top.op == 0) {
-            if (active_slot(top.slot)) undo.snap = g.entities[top.slot];
+            if (active_slot(top.slot)) { undo.snap = g.entities[top.slot]; pose_off(undo.snap); }
             apply_snap_inplace(top.slot, top.snap);
         } else if (top.op == 1) {     /* redoing create: restore snapshot */
             apply_snap_inplace(top.slot, top.snap);
         } else if (top.op == 2) {     /* redoing delete: destroy */
-            if (active_slot(top.slot)) undo.snap = g.entities[top.slot];
+            if (active_slot(top.slot)) { undo.snap = g.entities[top.slot]; pose_off(undo.snap); }
             engine_entity_destroy(top.slot);
         } else if (top.op == 3) {
             undo.settings = scene_settings_text();
@@ -7535,6 +7610,9 @@ extern "C" void engine_physics_begin() {
     nav_begin_hook();
     sense_begin_hook();
     if (g.render3d) {
+        /* A fixed body that keyframes move has to push and carry things. */
+        for (Entity& e : g.entities)
+            if (e.active && e.hasBody && e.bodyType == 0 && !e.animMotion.empty()) e.bodyType = 2;
         /* Real 3D rigid bodies via Jolt — no Box2D / mesh_hold. */
         jolt_begin();
         anim_begin_hook();
@@ -8620,8 +8698,11 @@ extern "C" int engine_scene_save(const char* path) {
     f << "NEXT_ID " << g.nextEntityId << "\n";
     scene_settings_write(f);
     if (g.render3d) f << "RENDER 3D\n";
-    for (const Entity& e : g.entities) {
-        if (!e.active) continue;
+    for (const Entity& live : g.entities) {
+        if (!live.active) continue;
+        Entity bare;
+        if (live.poseOn) { bare = live; pose_off(bare); }
+        const Entity& e = live.poseOn ? bare : live;
         int parentId = 0;
         if (e.parentSlot >= 0 && active_slot(e.parentSlot))
             parentId = g.entities[e.parentSlot].id;
@@ -8716,7 +8797,7 @@ extern "C" int engine_scene_save(const char* path) {
           << pipe_esc(e.uiImgOff) << "|" << pipe_esc(e.uiIcon) << "|"
           << e.uiItemCount << "|" << e.uiStackMax << "|" << e.uiRadialKey << "|" << e.uiRadialPad << "|"
           << pipe_esc(e.uiItem) << "|" << pipe_esc(e.uiItemImg) << "|" << pipe_esc(e.uiItemName) << "|"
-          << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << pipe_esc(e.animBone) << "\n";
+          << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << pipe_esc(e.animBone) << "|" << e.motionWait << "\n";
     }
     if (!write_file_safe(path, f.str())) return 0;
     gi_save_sidecar(path);
@@ -9121,6 +9202,7 @@ extern "C" int engine_scene_load(const char* path) {
                     if (parts.size() > 275) e.animClip = parts[275];
                     ival(276, e.animRate, -500, 500);
                     if (parts.size() > 277) e.animBone = parts[277];
+                    ival(278, e.motionWait, 0, 1);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -12064,7 +12146,7 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
       << e.animFps << "|" << (e.animLoop ? 1 : 0) << "|"
       << e.animCols << "|" << e.animRows << "|" << pipe_esc(e.animFrames) << "|"
       << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "|"
-      << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "\n";
+      << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << e.motionWait << "\n";
     if (!write_file_safe(full, f.str())) return 0;
 
     auto it = std::find(g.projPrefabs.begin(), g.projPrefabs.end(), fname);
@@ -12171,6 +12253,7 @@ extern "C" int engine_project_spawn_prefab(int i, int x, int y) {
                     try { pe.animPlay = std::clamp(std::stoi(parts[36]), 0, 2); } catch (...) {}
                     pe.animClip = parts[37];
                     try { pe.animRate = std::clamp(std::stoi(parts[38]), -500, 500); } catch (...) {}
+                    if (parts.size() > 39) pe.motionWait = parts[39] == "1" ? 1 : 0;
                 }
             }
             return slot;

@@ -541,6 +541,9 @@ static std::string entity_to_json(int s, bool full = false) {
         }
     }
     if (full || !e.animBone.empty()) o += ",\"anim_bone\":" + jesc(e.animBone);
+    if (!e.animMotion.empty())
+        o += ",\"keyframes\":" + jesc(e.animMotion) + ",\"keyframes_loop\":" + std::to_string(e.animLoop) +
+             ",\"keyframes_wait\":" + std::to_string(e.motionWait);
 
     bool has_anim = e.pixel != 0 || e.aa != -1 || e.animCols != 1 || e.animRows != 1 ||
                     !e.animFrames.empty() || !e.animMotion.empty() || !e.animHover.empty();
@@ -860,6 +863,9 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_str(req, "anim_clip", sv))      engine_entity_set_anim_clip(s, sv.c_str());
     if (jget_str(req, "anim_bone", sv))      engine_entity_set_anim_bone(s, sv.c_str());
     if (jget_int(req, "anim_bone_snap", iv) && iv) engine_entity_anim_snap(s);
+    if (jget_str(req, "keyframes", sv))      engine_entity_set_anim_motion(s, sv.c_str());
+    if (jget_int(req, "keyframes_loop", iv)) engine_entity_set_anim_loop(s, iv);
+    if (jget_int(req, "keyframes_wait", iv)) engine_entity_set_motion_wait(s, iv);
     if (jget_int(req, "pixel", iv))          engine_entity_set_pixel(s, iv);
     if (jget_int(req, "aa", iv))             engine_entity_set_aa(s, iv);
     if (jget_int(req, "anim_fps", iv))       engine_entity_set_anim_fps(s, iv);

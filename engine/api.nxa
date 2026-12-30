@@ -447,6 +447,18 @@ extern "C" float  engine_ray_hit_value(int);
 extern "C" int engine_am_ready(int s);
 extern "C" double engine_am_front(int s);
 extern "C" void engine_r3d_stage(int on);
+extern "C" void engine_motion_edit_begin(int s, int ms);
+extern "C" int engine_motion_edit_end(int s, int ms, int record);
+extern "C" int engine_motion_count(int s);
+extern "C" int engine_motion_key(int s, int i, int which);
+extern "C" int engine_motion_change(int s, int what, int i, int v);
+extern "C" double engine_motion_path(int s, int ms, int axis);
+extern "C" int engine_entity_motion_wait(int s);
+extern "C" void engine_entity_set_motion_wait(int s, int v);
+extern "C" double engine_entity_exact(int s, int which);
+extern "C" void engine_motion_play(int s, int way);
+extern "C" void engine_motion_stop(int s);
+extern "C" int engine_motion_playing(int s);
 extern "C" void engine_am_draw(int s, int with_floor);
 extern "C" int engine_am_count(int s, int what);
 extern "C" const char* engine_am_text(int s, int what, int i, int which);
@@ -3128,6 +3140,27 @@ fn animation_event(slot: int, name: string): bool { let r: int = 0; inline_cpp! 
 fn bone_x(slot: int, bone: string): float { let r: float = 0.0; inline_cpp! { r = engine_anim_bone(slot, bone.c_str(), 0); } return r; }
 fn bone_y(slot: int, bone: string): float { let r: float = 0.0; inline_cpp! { r = engine_anim_bone(slot, bone.c_str(), 1); } return r; }
 fn bone_z(slot: int, bone: string): float { let r: float = 0.0; inline_cpp! { r = engine_anim_bone(slot, bone.c_str(), 2); } return r; }
+
+// ----- keyframes ------------------------------------------------------------
+
+/* Plays an object's keyframes (the Keyframes panel under the 3D view), from
+   the start or on from where they stopped: a door opening. Set "Starts" to
+   "When a script says" so they do not begin by themselves. */
+fn play_motion(slot: int) { inline_cpp! { engine_motion_play(slot, 1); } }
+/* The same way back: the door closes. */
+fn play_motion_backward(slot: int) { inline_cpp! { engine_motion_play(slot, -1); } }
+fn stop_motion(slot: int) { inline_cpp! { engine_motion_stop(slot); } }
+fn motion_playing(slot: int): bool { let r: int = 0; inline_cpp! { r = engine_motion_playing(slot); } return r == 1; }
+
+fn motion_edit_begin(s: int, ms: int) { inline_cpp! { engine_motion_edit_begin(s, ms); } }
+fn motion_edit_end(s: int, ms: int, record: int): int { let r: int = 0; inline_cpp! { r = engine_motion_edit_end(s, ms, record); } return r; }
+fn motion_keys(s: int): int { let r: int = 0; inline_cpp! { r = engine_motion_count(s); } return r; }
+fn motion_key(s: int, i: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_motion_key(s, i, which); } return r; }
+fn motion_change(s: int, what: int, i: int, v: int): int { let r: int = 0; inline_cpp! { r = engine_motion_change(s, what, i, v); } return r; }
+fn motion_path(s: int, ms: int, axis: int): float { let r: float = 0.0; inline_cpp! { r = engine_motion_path(s, ms, axis); } return r; }
+fn ent_motion_wait(s: int): int { let r: int = 0; inline_cpp! { r = engine_entity_motion_wait(s); } return r; }
+fn ent_set_motion_wait(s: int, v: int) { inline_cpp! { engine_entity_set_motion_wait(s, v); } }
+fn ent_exact(s: int, which: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_exact(s, which); } return r; }
 
 /* For the editor's Animation tab (host/anim3d_api.inl says what the numbers mean). */
 fn r3d_stage(yes: int) { inline_cpp! { engine_r3d_stage(yes); } }

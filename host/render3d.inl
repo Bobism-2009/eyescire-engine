@@ -1503,6 +1503,7 @@ bool fbx_shape(const std::string& path, std::vector<float>& xyz, std::vector<int
 
 static int depth_of(const Entity& e);
 #include "anim3d.inl"
+#include "pose3d.inl"
 
 static void mesh_model(const Model& m, const Xform& x, int r, int g_, int b, int id) {
     for (size_t k = 0; k + 2 < m.tri.size(); k += 3) {
@@ -1540,6 +1541,7 @@ static void collect_lights() {
         Light l{};
         l.type = type;
         l.pos = v3((e.x + e.w * 0.5f) * kUnit, -(e.y + e.h * 0.5f) * kUnit, -e.z * kUnit);
+        if (const Mat* at = pose_exact(e)) l.pos = m_at(*at) + v3(0, 0, depth_of(e) * 0.5f * kUnit);
         float rr = (float)e.rotDeg * 3.14159265f / 180.0f, t = (float)e.lightTilt * 3.14159265f / 180.0f;
         l.dir = v3(-std::sin(rr) * std::cos(t), -std::cos(rr) * std::cos(t), -std::sin(t));
         float k = e.lightIntensity / 100.0f / 255.0f;

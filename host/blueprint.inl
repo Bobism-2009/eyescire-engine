@@ -26,6 +26,8 @@
 //   69 Get Rotation  70 Set Rotation  71 Get Size  72 Self
 //   73 Move To  74 Follow  75 Patrol  76 Stop Moving  77 Wander
 //   78 On Arrived  79 Nav Status  80 On Sense  81 Senses  82 Make Noise
+//   83 Play Animation  84 Set Animation Value  85 Trigger Animation
+//   86 Play Keyframes
 // Kinds from 48 on keep the default of each unwired input in text, one line
 // per non-exec input in pin order. A Comment keeps its title in text and its
 // size in a/b. A Reroute's pins take the type stored in op.
@@ -123,7 +125,11 @@ enum BpKind {
     BP_SENSEEV = 80,
     BP_SENSES = 81,
     BP_NOISE = 82,
-    BP_LAST = 82
+    BP_ANIMPLAY = 83,
+    BP_ANIMVALUE = 84,
+    BP_ANIMTRIGGER = 85,
+    BP_MOTION = 86,
+    BP_LAST = 86
 };
 
 /* Kinds that keep their unwired input defaults as lines of text. */
@@ -605,7 +611,30 @@ PinSet pins_for(int kind) {
         { 0, BP_FLOAT, "radius m" },
         { 1, BP_EXEC, "then" }
     };
+    static const PinDef animplay[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "entity" },
+        { 0, BP_STRING, "name" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef animvalue[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "entity" },
+        { 0, BP_STRING, "name" },
+        { 0, BP_FLOAT, "value" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef keymotion[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "entity" },
+        { 0, BP_BOOL, "backward" },
+        { 1, BP_EXEC, "then" }
+    };
     switch (kind) {
+    case BP_ANIMPLAY:   return { animplay, 4 };
+    case BP_ANIMVALUE:  return { animvalue, 5 };
+    case BP_ANIMTRIGGER: return { animplay, 4 };
+    case BP_MOTION:     return { keymotion, 4 };
     case BP_SENSEEV:    return { senseev, 4 };
     case BP_SENSES:     return { senses, 5 };
     case BP_NOISE:      return { noise, 6 };
@@ -768,6 +797,10 @@ const char* kind_name_of(int kind) {
     case BP_SENSEEV:    return "On Sense";
     case BP_SENSES:     return "Senses";
     case BP_NOISE:      return "Make Noise";
+    case BP_ANIMPLAY:   return "Play Animation";
+    case BP_ANIMVALUE:  return "Set Animation Value";
+    case BP_ANIMTRIGGER: return "Trigger Animation";
+    case BP_MOTION:     return "Play Keyframes";
     default:            return "";
     }
 }
@@ -2214,6 +2247,21 @@ void emit_node(Emit& e, int node, int ind, int in_pin = 0) {
         indent_nxa(o, ind);
         o << (n.kind == BP_PATROL ? "nav_patrol(" : "nav_stop(") << expr_in_raw(*e.d, node, 1, 0) << ");\n";
         emit_from(e, node, 2, ind);
+    } else if (n.kind == BP_ANIMPLAY || n.kind == BP_ANIMTRIGGER) {
+        indent_nxa(o, ind);
+        o << (n.kind == BP_ANIMPLAY ? "play_animation(" : "trigger_animation(") << expr_in_raw(*e.d, node, 1, 0) << ", "
+          << expr_in_raw(*e.d, node, 2, 0) << ");\n";
+        emit_from(e, node, 3, ind);
+    } else if (n.kind == BP_ANIMVALUE) {
+        indent_nxa(o, ind);
+        o << "set_animation_value(" << expr_in_raw(*e.d, node, 1, 0) << ", " << expr_in_raw(*e.d, node, 2, 0) << ", "
+          << expr_in_raw(*e.d, node, 3, 0) << ");\n";
+        emit_from(e, node, 4, ind);
+    } else if (n.kind == BP_MOTION) {
+        indent_nxa(o, ind);
+        o << "if (" << expr_in_raw(*e.d, node, 2, 0) << ") play_motion_backward(" << expr_in_raw(*e.d, node, 1, 0)
+          << "); else play_motion(" << expr_in_raw(*e.d, node, 1, 0) << ");\n";
+        emit_from(e, node, 3, ind);
     } else if (n.kind == BP_NOISE) {
         indent_nxa(o, ind);
         o << "make_noise(" << expr_in_raw(*e.d, node, 1, 0) << ", " << expr_in_raw(*e.d, node, 2, 0) << ", "
@@ -3481,6 +3529,10 @@ extern "C" int engine_bp_add_node(int kind, int x, int y) {
     if (kind == BP_MOVETO) n.text = "0\n0\n0\n0";   /* entity line first */
     if (kind == BP_WANDER) n.text = "0\n8";
     if (kind == BP_NOISE) n.text = "0\n0\n0\n10";
+    if (kind == BP_ANIMPLAY) n.text = "0\nWalk";
+    if (kind == BP_ANIMVALUE) n.text = "0\nspeed\n0";
+    if (kind == BP_ANIMTRIGGER) n.text = "0\njump";
+    if (kind == BP_MOTION) n.text = "0\n0";
     g_bp.nodes.push_back(n);
     touch();
     return (int)g_bp.nodes.size() - 1;

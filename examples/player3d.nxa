@@ -142,9 +142,9 @@ fn setup_camera() {
     let cam: int = ent_find_main_camera();
     if (cam >= 0) {
         if (ent_text(cam) == "look") {
-            let ex: float = ent_x(cam) + ent_w(cam) / 2.0;
-            let ey: float = ent_y(cam) + ent_h(cam) / 2.0;
-            let ez: float = ent_z(cam) + ent_depth(cam) / 2.0;
+            let ex: float = ent_exact(cam, 0) + ent_w(cam) / 2.0;
+            let ey: float = ent_exact(cam, 1) + ent_h(cam) / 2.0;
+            let ez: float = ent_exact(cam, 2) + ent_depth(cam) / 2.0;
             let yaw: float = ent_look_yaw(cam);
             let pitch: float = ent_look_pitch(cam);
             if (pitch > 89.0) pitch = 89.0;
@@ -169,15 +169,16 @@ fn setup_camera() {
         }
         cw = ent_w(cam);
         ch = ent_h(cam);
-        cx = ent_x(cam) + cw / 2.0;
-        cy = ent_y(cam) + ch / 2.0;
-        cz = ent_z(cam);
-        let rot: int = ent_rot(cam);
-        if (rot > 180) rot = rot - 360;
-        if (rot > 80) rot = 80;
-        if (rot < -80) rot = -80;
+        /* with fractions, or a camera on keyframes would shake */
+        cx = ent_exact(cam, 0) + cw / 2.0;
+        cy = ent_exact(cam, 1) + ch / 2.0;
+        cz = ent_exact(cam, 2);
+        let rot: float = ent_exact(cam, 3);
+        if (rot > 180.0) rot = rot - 360.0;
+        if (rot > 80.0) rot = 80.0;
+        if (rot < -80.0) rot = -80.0;
         tilt = rot;
-        let frame_yaw: int = ent_rot_y(cam);
+        let frame_yaw: float = ent_exact(cam, 4);
         let cam_yaw: float = frame_yaw * math.pi / 180.0;
         let cam_pitch: float = tilt * math.pi / 180.0;
         let vw0: int = eng_window_w();

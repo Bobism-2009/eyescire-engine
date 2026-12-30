@@ -39,6 +39,11 @@ host/                       native engine (C++17)
   content_crypt.inl         export encryption (see docs/exporting.md)
   raycast.inl               raycasts for scripts
   fbx_model.inl             loads .fbx models (with ufbx)
+  gltf_model.inl            loads .gltf and .glb models (with cgltf)
+  rig.inl                   skeletons, clips, clips from other files
+  anim3d.inl, anim3d_api.inl
+                            playing clips, state graphs, items on bones
+  pose3d.inl                keyframes of objects in 3D scenes
   nav.inl                   navigation: nav area baking, A* paths, agents
   mcp_bridge.inl            localhost JSON bridge for AI agents
   text_edit.inl             script text buffer: selection, undo, clipboard, find
@@ -69,7 +74,7 @@ icons/                      editor icons, app icon, icon generators (Python)
 test/jolt-demo/             sample 3D project
 templates/                  small games on the New Project screen (Topple, Marble Run)
 test/modern-ui/             UI skin experiments
-third_party/                box2d, jolt, ufbx, stb, filament (submodule)
+third_party/                box2d, jolt, ufbx, cgltf, stb, filament (submodule)
 backup/                     snapshots from before the UI rework
 build.cmd / build.sh        build for Windows / Linux
 release.cmd                 assemble release\ from build\

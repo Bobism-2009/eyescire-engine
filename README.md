@@ -63,6 +63,7 @@ no 3D player yet. Web export shows 3D scenes in 2D.
 - [Projects and scenes](docs/projects.md)
 - [Scripting and blueprints](docs/scripting.md)
 - [3D graphics and worlds](docs/3d.md)
+- [Animation](docs/animation.md)
 - [Game UI](docs/game-ui.md)
 - [Navigation and AI senses](docs/navigation-and-senses.md)
 - [Exporting your game](docs/exporting.md)
@@ -82,6 +83,6 @@ send a pull request.
 
 ## Third-party software
 
-Eyescire Engine includes Box2D, Jolt Physics, ufbx, stb_image and planck.js
+Eyescire Engine includes Box2D, Jolt Physics, ufbx, cgltf, stb_image and planck.js
 (MIT), and Filament (Apache 2.0). Their license texts are with their code in
 `third_party/`, or inside the file itself.

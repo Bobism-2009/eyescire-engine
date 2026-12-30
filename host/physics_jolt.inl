@@ -607,6 +607,20 @@ static void jolt_entity_pose(const Entity& e, float ppm, RVec3& p, Quat& q) {
     if (d < 4) d = w;
     p = scene_to_jolt(e.x + w * 0.5f, e.y + h * 0.5f, e.z + d * 0.5f, ppm);
     q = scene_orient_to_jolt(e.rotX, e.rotY, e.rotDeg);
+    /* on keyframes: the place with its fractions, or what stands on a slow
+       platform would hop from pixel to pixel */
+    float m[16];
+    if (e.poseOn && pose3d_exact_hook(e, m)) {
+        const float toBody = 32.f / ppm;       /* the 3D view has 32 px to a unit */
+        p = RVec3(m[12] * toBody, m[13] * toBody, m[14] * toBody);
+        const Vec3 jx = Vec3(m[0], m[1], m[2]).Normalized();
+        const Vec3 jz = jx.Cross(Vec3(m[4], m[5], m[6])).Normalized();
+        Mat44 mat = Mat44::sIdentity();
+        mat.SetAxisX(jx);
+        mat.SetAxisY(jz.Cross(jx));
+        mat.SetAxisZ(jz);
+        q = mat.GetQuaternion().Normalized();
+    }
 }
 
 /* Runs the 3D world up to the clock (see phys_clock). */
@@ -678,6 +692,7 @@ static void jolt_step(float dt) {
 
         BodyID id = jolt_id(e);
         if (e.physKin) continue;   /* already where navigation put it */
+        if (e.poseOn && e.bodyType == 2) continue;   /* its keyframes say where it is */
         /* Sleeping bodies have not moved since they were last drawn. */
         const bool awake = bi.IsActive(id);
         if (!awake && !e.physLive) continue;

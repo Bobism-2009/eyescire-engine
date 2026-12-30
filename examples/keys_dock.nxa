@@ -1,0 +1,365 @@
+// =============================================================================
+// Keyframes: the bottom-dock tab that moves 3D objects over time.
+//
+// The playhead poses the selected object in the normal 3D view. Whatever is
+// moved, turned or sized while it stands there becomes a key at that time
+// (engine_motion_edit_begin / _end around the view and the Inspector).
+// =============================================================================
+
+let kf_slot: int = -1;
+let kf_id: int = 0;
+let kf_ms: int = 0;            /* the playhead */
+let kf_run: float = 0.0;       /* the same while it plays */
+let kf_play: int = 0;
+let kf_key: int = -1;          /* the picked key */
+let kf_full: int = 3000;       /* how much time the ruler shows */
+let kf_grab: int = 0;          /* 1 playhead, 2 a key */
+let kf_gx: int = 0;
+let kf_moved: int = 0;
+let kf_open: int = 0;          /* the object is posed just now */
+let kf_shown: int = -1;        /* the time the Inspector's numbers are from, -1 as it stands */
+
+let KF_EASES: string = "Even speed\nSmooth\nSlow at the end\nSlow at the start\nJump\nOvershoot";
+
+/* The one object the panel is about, or -1. */
+fn kf_target(): int {
+    if (app_state != "edit" || proj_loaded() == 0) return -1;
+    if (view3d_active() == 0 || sel_count() != 1) return -1;
+    let s: int = sel_first();
+    if (s < 0 || ent_is_ui(s) == 1) return -1;
+    if (ent_anim_bone(s).len() > 0) return -1;
+    return s;
+}
+
+fn kf_last(s: int): int {
+    let n: int = motion_keys(s);
+    if (n == 0) return 0;
+    return motion_key(s, n - 1, 0);
+}
+
+fn kf_fit(s: int) {
+    kf_full = 3000;
+    let need: int = kf_last(s) + 500;
+    while (kf_full < need) kf_full = kf_full + 1000;
+}
+
+fn kf_go(s: int, ms: int) {
+    if (ms < 0) ms = 0;
+    kf_ms = ms;
+    kf_run = ms;
+    kf_key = -1;
+    let i: int = 0;
+    while (i < motion_keys(s)) {
+        if (motion_key(s, i, 0) == ms) kf_key = i;
+        i = i + 1;
+    }
+}
+
+/* The Inspector keeps its numbers as text: read them again when the playhead moved. */
+fn kf_numbers() {
+    let now: int = -1;
+    if (kf_open == 1) now = kf_ms;
+    if (now == kf_shown || edit_target.len() > 0) return;
+    kf_shown = now;
+    last_inspector_slot = -1;
+}
+
+/* Once a frame, before the view takes the mouse: poses the object. */
+fn kf_begin() {
+    kf_pose();
+    kf_numbers();
+}
+
+fn kf_pose() {
+    kf_open = 0;
+    if (dock_tab != "keys") { kf_play = 0; return; }
+    let s: int = kf_target();
+    if (s < 0) { kf_play = 0; kf_slot = -1; return; }
+    if (s != kf_slot || ent_id(s) != kf_id) {
+        kf_slot = s;
+        kf_id = ent_id(s);
+        kf_play = 0;
+        kf_fit(s);
+        kf_go(s, 0);
+    }
+    if (kf_key >= motion_keys(s)) kf_key = -1;
+    if (kf_play == 1) {
+        let end: int = kf_last(s);
+        kf_run = kf_run + eng_dt_seconds() * 1000.0;
+        if (kf_run >= end) {
+            if (ent_anim_loop(s) == 1 && end > 0) kf_run = 0.0;
+            else { kf_run = end; kf_play = 0; }
+        }
+        kf_ms = kf_run;
+        if (kf_play == 0) kf_go(s, end);
+    }
+    /* without keys the object is just being placed, not animated */
+    if (motion_keys(s) == 0 && kf_ms <= 40) return;
+    motion_edit_begin(s, kf_ms);
+    kf_open = 1;
+}
+
+/* Takes what was changed as a key. again 1 poses it once more, so the picture
+   drawn next has the change in it. */
+fn kf_end(again: int) {
+    if (kf_open == 0) return;
+    kf_open = 0;
+    let rec: int = 1 - kf_play;
+    let made: int = motion_edit_end(kf_slot, kf_ms, rec);
+    if (made > 0) kf_go(kf_slot, motion_key(kf_slot, made - 1, 0));
+    if (again == 1 && ent_active(kf_slot) == 1) {
+        motion_edit_begin(kf_slot, kf_ms);
+        kf_open = 1;
+    }
+}
+
+/* The way it goes, in the 3D view. */
+fn kf_path_draw() {
+    if (dock_tab != "keys" || kf_slot < 0 || kf_target() != kf_slot) return;
+    let s: int = kf_slot;
+    let end: int = kf_last(s);
+    if (motion_keys(s) < 2 || end < 1) return;
+    let c: Color = col_accent();
+    let steps: int = 64;
+    let i: int = 0;
+    let px: float = 0.0;
+    let py: float = 0.0;
+    let pz: float = 0.0;
+    while (i <= steps) {
+        let t: int = end * i / steps;
+        let x: float = motion_path(s, t, 0);
+        let y: float = motion_path(s, t, 1);
+        let z: float = motion_path(s, t, 2);
+        if (i > 0) r3d_line_over(px, py, pz, x, y, z, c.r, c.g, c.b, 200);
+        px = x;
+        py = y;
+        pz = z;
+        i = i + 1;
+    }
+}
+
+fn kf_path_marks() {
+    if (dock_tab != "keys" || kf_slot < 0 || kf_target() != kf_slot || kf_play == 1) return;
+    let gv: Rect = game_view_rect();
+    eng_set_clip(gv.x, gv.y, gv.w, gv.h);
+    let n: int = motion_keys(kf_slot);
+    let i: int = 0;
+    while (i < n && n > 1) {
+        let t: int = motion_key(kf_slot, i, 0);
+        if (r3d_project(motion_path(kf_slot, t, 0), motion_path(kf_slot, t, 1), motion_path(kf_slot, t, 2)) == 1) {
+            let mx: int = r3d_px();
+            let my: int = r3d_py();
+            let c: Color = rgb(240, 240, 244);
+            if (i == kf_key) c = col_accent();
+            th_fill(rect(mx - 4, my - 4, 9, 9), 4, c);
+        }
+        i = i + 1;
+    }
+    eng_clear_clip();
+}
+
+fn kf_diamond(x: int, y: int, r: int, c: Color) {
+    let i: int = 0 - r;
+    while (i <= r) {
+        let h: int = i;
+        if (h < 0) h = 0 - h;
+        h = r - h;
+        draw_fill_rect(rect(x + i, y - h, 1, h * 2 + 1), c);
+        i = i + 1;
+    }
+}
+
+fn kf_note(b: Rect, a: string, c: string) {
+    th_font(14);
+    draw_text(b.x + 24, b.y + 24, a, col_text_main());
+    th_font(12);
+    draw_text(b.x + 24, b.y + 50, c, col_text_dim());
+    th_font(14);
+}
+
+/* The tab itself. */
+fn kf_draw(b: Rect) {
+    if (app_state != "edit") { kf_note(b, "The game is running.", "Stop it to change keyframes."); return; }
+    if (scene_render3d() == 0) {
+        kf_note(b, "Keyframes here are for 3D scenes.", "In a 2D scene, use Edit animation in the Inspector.");
+        return;
+    }
+    if (view3d_active() == 0) { kf_note(b, "Keyframes work in the 3D view.", "Open the Scene tab to use them."); return; }
+    let s: int = kf_target();
+    if (s < 0) {
+        if (sel_count() == 1 && ent_is_ui(sel_first()) == 0) kf_note(b, "This object is held by a bone.", "The model's animation moves it.");
+        else kf_note(b, "Pick one object to animate it.", "Doors, lifts, moving platforms, cameras and lights can all have keyframes.");
+        return;
+    }
+    if (s != kf_slot) return;      /* picked this frame: the next one has it */
+
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let n: int = motion_keys(s);
+    let y: int = b.y + 10;
+    let x: int = 24;
+    let label: string = "Play";
+    if (kf_play == 1) label = "Pause";
+    if (ui_button_kind(rect(x, y, 70, 26), label, "primary") == 1 && n > 1) {
+        kf_play = 1 - kf_play;
+        if (kf_play == 1 && kf_ms >= kf_last(s)) kf_run = 0.0;
+        if (kf_play == 1) kf_key = -1;
+    }
+    if (ui_button(rect(x + 76, y, 60, 26), "Start") == 1) { kf_play = 0; kf_go(s, 0); }
+    th_font_mono(13);
+    draw_text(x + 150, th_text_y(y, 26), rg_secs(kf_ms) + " / " + rg_secs(kf_last(s)) + " s", col_text_main());
+    th_font(14);
+    if (ui_button_kind(rect(x + 290, y, 90, 26), "+ Key here", "secondary") == 1) {
+        kf_play = 0;
+        undo_save_modify(s);
+        let at: int = motion_change(s, 3, 0, kf_ms);
+        if (at >= 0) kf_go(s, motion_key(s, at, 0));
+    }
+    if (kf_key >= 0 && kf_key < motion_keys(s)) {
+        if (ui_button(rect(x + 386, y, 90, 26), "Delete key") == 1) {
+            undo_save_modify(s);
+            motion_change(s, 2, kf_key, 0);
+            kf_key = -1;
+        } else if (kf_key > 0) {
+            let names = KF_EASES.split("\n");
+            let now: string = names[motion_key(s, kf_key, 1)];
+            th_font(13);
+            draw_text(x + 492, th_text_y(y, 26), "Gets here", col_text_dim());
+            let pick: string = dd_button("kf_ease", rect(x + 560, y, 150, 26), now, KF_EASES);
+            if (pick != now) {
+                let e: int = 0;
+                while (e < 5 && names[e] != pick) e = e + 1;
+                undo_save_modify(s);
+                motion_change(s, 1, kf_key, e);
+            }
+        }
+    }
+
+    /* how it runs in the game */
+    let rx: int = WIN_W - 24;
+    let waits: string = "By itself";
+    if (ent_motion_wait(s) == 1) waits = "When a script says";
+    let w2: string = dd_button("kf_wait", rect(rx - 170, y, 170, 26), waits, "By itself\nWhen a script says");
+    if (w2 != waits) {
+        undo_save_modify(s);
+        if (w2 == "By itself") ent_set_motion_wait(s, 0);
+        else { ent_set_motion_wait(s, 1); ent_set_anim_loop(s, 0); }
+    }
+    let loops: string = "Over and over";
+    if (ent_anim_loop(s) == 0) loops = "Once";
+    let l2: string = dd_button("kf_loop", rect(rx - 170 - 60 - 140, y, 140, 26), loops, "Over and over\nOnce");
+    if (l2 != loops) {
+        undo_save_modify(s);
+        if (l2 == "Once") ent_set_anim_loop(s, 0);
+        else ent_set_anim_loop(s, 1);
+    }
+    th_font(13);
+    draw_text(rx - 170 - 48, th_text_y(y, 26), "Starts", col_text_dim());
+    draw_text(rx - 170 - 60 - 140 - 42, th_text_y(y, 26), "Plays", col_text_dim());
+
+    /* the ruler and the keys */
+    let x0: int = 32;
+    let tw: int = WIN_W - 64;
+    let ry: int = b.y + 48;
+    let lane: Rect = rect(x0 - 8, ry + 20, tw + 16, 56);
+    let over: int = 0;
+    if (point_in_rect(mx, my, rect(x0 - 12, ry - 4, tw + 24, 84))) over = 1;
+    if (over == 1 && kf_grab == 0) {
+        let wh: int = eng_mouse_wheel();
+        if (wh > 0) kf_full = kf_full * 4 / 5;
+        if (wh < 0) kf_full = kf_full * 5 / 4;
+        if (kf_full < 1000) kf_full = 1000;
+        if (kf_full > 600000) kf_full = 600000;
+    }
+    if (kf_play == 1 && kf_ms > kf_full) kf_full = kf_ms;
+    th_fill(lane, 5, col_panel_dark());
+    let step: int = 100;
+    while (tw * step / kf_full < 70) {
+        if (step == 100) step = 250;
+        else if (step == 250) step = 500;
+        else step = step * 2;
+    }
+    th_font(11);
+    let t: int = 0;
+    while (t <= kf_full) {
+        let tx: int = x0 + (t * 1.0 / kf_full) * tw;
+        draw_line(tx, ry + 14, tx, lane.y + lane.h, col_panel_lit());
+        draw_text(tx + 3, ry, rg_secs(t), col_text_dim());
+        t = t + step;
+    }
+    n = motion_keys(s);
+    let ky: int = lane.y + lane.h / 2;
+    let hit: int = -1;
+    let i: int = 0;
+    let before: int = 0;
+    while (i < n) {
+        let at: int = x0 + (motion_key(s, i, 0) * 1.0 / kf_full) * tw;
+        if (i > 0) {
+            let bc: Color = col_accent();
+            th_fill_a(rect(before, ky - 3, at - before, 6), 2, bc, 110);
+        }
+        before = at;
+        if (mx >= at - 9 && mx <= at + 9 && my >= ky - 11 && my <= ky + 11) hit = i;
+        i = i + 1;
+    }
+    let now_x: int = x0 + (kf_ms * 1.0 / kf_full) * tw;
+    if (now_x <= x0 + tw) {
+        draw_fill_rect(rect(now_x, ry + 8, 2, lane.y + lane.h - ry - 8), rgb(235, 235, 238));
+        th_fill(rect(now_x - 5, ry + 4, 12, 12), 3, rgb(235, 235, 238));
+    }
+    i = 0;
+    while (i < n) {
+        let at: int = x0 + (motion_key(s, i, 0) * 1.0 / kf_full) * tw;
+        if (at <= x0 + tw + 8) {
+            let c: Color = rgb(200, 204, 212);
+            if (i == kf_key) c = col_accent();
+            kf_diamond(at, ky, 9, rgb(18, 20, 24));
+            kf_diamond(at, ky, 7, c);
+        }
+        i = i + 1;
+    }
+    th_font(12);
+    let hint: string = "Move the playhead, then move, turn or size the object: that sets a key.";
+    if (n > 1) hint = "Drag a key to change its time. Right-click it to delete it. The mouse wheel shows more or less time.";
+    draw_text(x0, lane.y + lane.h + 12, hint, col_text_dim());
+    th_font(14);
+
+    /* the mouse */
+    if (settings_block_ui == 1) return;
+    let ms: int = ((mx - x0) * 1.0 / tw) * kf_full;
+    if (ms < 0) ms = 0;
+    if (ms > kf_full) ms = kf_full;
+    ms = (ms + 25) / 50 * 50;
+    if (over == 1 && mouse_pressed(MOUSE_LEFT)) {
+        kf_play = 0;
+        kf_moved = 0;
+        kf_gx = mx;
+        if (hit >= 0) { kf_grab = 2; kf_go(s, motion_key(s, hit, 0)); kf_key = hit; }
+        else kf_grab = 1;
+    }
+    if (hit >= 0 && mouse_pressed(MOUSE_RIGHT)) {
+        undo_save_modify(s);
+        motion_change(s, 2, hit, 0);
+        kf_key = -1;
+    }
+    if (mouse_down(MOUSE_LEFT) == false) { kf_grab = 0; return; }
+    if (kf_grab == 1) {
+        /* close to a key means on the key */
+        i = 0;
+        while (i < n) {
+            let k: int = motion_key(s, i, 0);
+            let kx: int = x0 + (k * 1.0 / kf_full) * tw;
+            if (mx >= kx - 7 && mx <= kx + 7) ms = k;
+            else if (k - ms <= 40 && ms - k <= 40) ms = k;
+            i = i + 1;
+        }
+        kf_go(s, ms);
+    }
+    if (kf_grab == 2 && kf_key >= 0 && (kf_moved == 1 || mx > kf_gx + 3 || mx < kf_gx - 3)) {
+        if (ms != motion_key(s, kf_key, 0)) {
+            if (kf_moved == 0) { undo_save_modify(s); kf_moved = 1; }
+            let to: int = motion_change(s, 0, kf_key, ms);
+            if (to >= 0) kf_go(s, motion_key(s, to, 0));
+        }
+    }
+}

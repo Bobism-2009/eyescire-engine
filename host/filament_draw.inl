@@ -414,6 +414,7 @@ static bool fil_shape(const Entity& e, float* shape, int* kind, const Model** mo
     sc[0] = sx; sc[5] = sy; sc[10] = sz;
     fil_mul(tr, t, r);
     if (const Mat* held = anim_held(e)) std::memcpy(tr, held->m, sizeof(tr));
+    else if (const Mat* at = pose_exact(e)) std::memcpy(tr, at->m, sizeof(tr));
     fil_mul(shape, tr, sc);
     return true;
 }

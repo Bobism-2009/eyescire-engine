@@ -454,7 +454,169 @@ extern "C" double engine_am_view_bone(int i, int axis) {
     return axis == 0 ? p.x : axis == 1 ? p.y : p.z;
 }
 
+/* ---- keyframes of an object in a 3D scene ---- */
+
+/* Shows the object as it is at ms, until engine_motion_edit_end. */
+namespace { Entity g_motionSeen; }
+extern "C" void engine_motion_edit_begin(int s, int ms) {
+    engine_anim_pose_end();
+    if (!active_slot(s)) return;
+    r3d::pose3d_begin(s, ms);
+    g_motionSeen = g.entities[s];
+}
+/* What was changed since begin becomes the key at ms (within 40 ms of one
+   that is there). Returns which key + 1, or 0. record 0 just puts everything back. */
+extern "C" int engine_motion_edit_end(int s, int ms, int record) {
+    int made = 0;
+    if (active_slot(s) && g.entities[s].poseOn && g.entities[s].id == g_motionSeen.id) {
+        Entity& e = g.entities[s];
+        const Entity& was = g_motionSeen;
+        auto turn = [](int now, int then) { int d = (now - then) % 360; return d > 180 ? d - 360 : d <= -180 ? d + 360 : d; };
+        const int dx = e.x - was.x, dy = e.y - was.y, dz = e.z - was.z, dw = e.w - was.w, dh = e.h - was.h,
+                  dd = r3d::depth_of(e) - r3d::depth_of(was), da = e.a - was.a,
+                  rx = turn(e.rotX, was.rotX), ry = turn(e.rotY, was.rotY), rz = turn(e.rotDeg, was.rotDeg);
+        if (dx || dy || dz || dw || dh || dd || da || rx || ry || rz) {
+            std::vector<MotionKey> keys;
+            motion_parse(e.animMotion, keys);
+            if (record) {
+                const MotionPose p = motion_pose(e, ms / 1000.0);
+                MotionKey k;
+                k.ms = ms;
+                k.ease = 1;
+                k.dx = (int)std::lround(p.dx) + dx; k.dy = (int)std::lround(p.dy) + dy; k.dz = (int)std::lround(p.dz) + dz;
+                k.dw = (int)std::lround(p.dw) + dw; k.dh = (int)std::lround(p.dh) + dh; k.dd = (int)std::lround(p.dd) + dd;
+                k.rx = (int)std::lround(p.rx) + rx; k.ry = (int)std::lround(p.ry) + ry; k.drot = (int)std::lround(p.rz) + rz;
+                k.da = (int)std::lround(p.da) + da;
+                if (keys.empty()) keys.push_back(MotionKey{});
+                size_t i = 0;
+                while (i < keys.size() && std::abs(keys[i].ms - ms) > 40 && keys[i].ms < ms) ++i;
+                if (i < keys.size() && std::abs(keys[i].ms - ms) <= 40) { k.ms = keys[i].ms; k.ease = keys[i].ease; keys[i] = k; }
+                else keys.insert(keys.begin() + (long)i, k);
+                e.animMotion = motion_text(keys);
+                made = (int)i + 1;
+            }
+        }
+    }
+    /* the edit is in the key now, not in the object */
+    for (Entity& e : g.entities) if (e.poseOn) { e.poseSX = e.x; e.poseSY = e.y; e.poseSZ = e.z; }
+    engine_anim_pose_end();
+    return made;
+}
+extern "C" int engine_motion_count(int s) {
+    if (!active_slot(s)) return 0;
+    std::vector<MotionKey> keys;
+    motion_parse(g.entities[s].animMotion, keys);
+    return (int)keys.size();
+}
+/* which: 0 time ms, 1 how it is reached (motion_ease) */
+extern "C" int engine_motion_key(int s, int i, int which) {
+    if (!active_slot(s)) return 0;
+    std::vector<MotionKey> keys;
+    motion_parse(g.entities[s].animMotion, keys);
+    if (i < 0 || i >= (int)keys.size()) return 0;
+    return which == 0 ? keys[(size_t)i].ms : keys[(size_t)i].ease;
+}
+/* what: 0 move key i to v ms, 1 set how it is reached, 2 delete, 3 add one at v ms
+   as things are then, 4 copy key i to v ms. Returns where the key is now, or -1. */
+extern "C" int engine_motion_change(int s, int what, int i, int v) {
+    if (!active_slot(s)) return -1;
+    Entity& e = g.entities[s];
+    std::vector<MotionKey> keys;
+    motion_parse(e.animMotion, keys);
+    const bool has = i >= 0 && i < (int)keys.size();
+    int at = -1;
+    v = what == 1 ? std::clamp(v, 0, 5) : std::clamp(v, 0, 3600000);
+    if (what == 1 && has) { keys[(size_t)i].ease = v; at = i; }
+    else if (what == 2 && has) {
+        keys.erase(keys.begin() + i);
+        if (keys.size() == 1 && keys[0].ms == 0) keys.clear();   /* one key at the start says nothing */
+    } else if ((what == 0 || what == 4) && has) {
+        MotionKey k = keys[(size_t)i];
+        if (what == 0) keys.erase(keys.begin() + i);
+        for (const MotionKey& o : keys) if (std::abs(o.ms - v) < 20) return -1;
+        k.ms = v;
+        size_t p = 0;
+        while (p < keys.size() && keys[p].ms < v) ++p;
+        keys.insert(keys.begin() + (long)p, k);
+        at = (int)p;
+    } else if (what == 3) {
+        for (size_t k = 0; k < keys.size(); ++k) if (std::abs(keys[k].ms - v) < 20) return (int)k;
+        const MotionPose p = motion_pose(e, v / 1000.0);
+        MotionKey k;
+        k.ms = v; k.ease = 1;
+        k.dx = (int)std::lround(p.dx); k.dy = (int)std::lround(p.dy); k.dz = (int)std::lround(p.dz);
+        k.dw = (int)std::lround(p.dw); k.dh = (int)std::lround(p.dh); k.dd = (int)std::lround(p.dd);
+        k.rx = (int)std::lround(p.rx); k.ry = (int)std::lround(p.ry); k.drot = (int)std::lround(p.rz); k.da = (int)std::lround(p.da);
+        if (keys.empty() && v > 20) keys.push_back(MotionKey{});
+        size_t q = 0;
+        while (q < keys.size() && keys[q].ms < v) ++q;
+        keys.insert(keys.begin() + (long)q, k);
+        at = (int)q;
+    } else return -1;
+    e.animMotion = motion_text(keys);
+    return at;
+}
+/* The middle of the object at ms, in the 3D view's units (its own keys only). */
+extern "C" double engine_motion_path(int s, int ms, int axis) {
+    if (!active_slot(s)) return 0;
+    Entity e = g.entities[s];
+    pose_off(e);
+    e.animLoop = 0;
+    const MotionPose p = motion_pose(e, ms / 1000.0);
+    if (axis == 0) return (e.x + p.dx + (e.w + p.dw) * 0.5) * r3d::kUnit;
+    if (axis == 1) return -(e.y + p.dy + (e.h + p.dh) * 0.5) * r3d::kUnit;
+    return -(e.z + p.dz + (r3d::depth_of(e) + p.dd) * 0.5) * r3d::kUnit;
+}
+extern "C" int engine_entity_motion_wait(int s) { return active_slot(s) ? g.entities[s].motionWait : 0; }
+extern "C" void engine_entity_set_motion_wait(int s, int v) { if (active_slot(s)) g.entities[s].motionWait = v ? 1 : 0; }
+
+/* Where keyframes have an object this frame, with fractions: 0 x, 1 y, 2 z,
+   3 rot, 4 rot y, 5 rot x. For cameras, which would shake in whole pixels. */
+extern "C" double engine_entity_exact(int s, int which) {
+    if (!active_slot(s)) return 0;
+    const Entity& e = g.entities[s];
+    auto it = e.poseOn ? r3d::g_poseNow.find(e.id) : r3d::g_poseNow.end();
+    if (it == r3d::g_poseNow.end()) {
+        const int v[6] = { e.x, e.y, e.z, e.rotDeg, e.rotY, e.rotX };
+        return which >= 0 && which < 6 ? v[which] : 0;
+    }
+    const r3d::Pose3d& p = it->second;
+    switch (which) {
+    case 0: return p.at.m[12] / r3d::kUnit - e.w * 0.5;
+    case 1: return -p.at.m[13] / r3d::kUnit - e.h * 0.5;
+    case 2: return -p.at.m[14] / r3d::kUnit - r3d::depth_of(e) * 0.5;
+    case 3: { const double r = std::fmod(p.rz, 360.0); return r < 0 ? r + 360.0 : r; }
+    case 4: return p.ry;
+    default: return p.rx;
+    }
+}
+
 /* ---- scripts ---- */
+
+/* way 1 forward, -1 backward: a door that opens and closes again. */
+extern "C" void engine_motion_play(int s, int way) {
+    if (!active_slot(s) || g.entities[s].animMotion.empty()) return;
+    Entity& e = g.entities[s];
+    const double span = engine_entity_anim_span(s) / 1000.0;
+    if (way >= 0) { if (e.animTime >= span) e.animTime = 0; }
+    else e.animTime = std::min(e.animTime, span);
+    e.motionRate = way >= 0 ? 1.f : -1.f;
+    e.motionOn = 1;
+    e.animHold = 0;
+}
+extern "C" void engine_motion_stop(int s) {
+    if (!active_slot(s)) return;
+    g.entities[s].motionOn = 0;
+    g.entities[s].animHold = 1;
+}
+extern "C" int engine_motion_playing(int s) {
+    if (!active_slot(s)) return 0;
+    const Entity& e = g.entities[s];
+    if (e.animMotion.empty() || e.animHold) return 0;
+    if (e.motionOn) return 1;
+    return !e.motionWait && (e.animLoop || e.animTime < engine_entity_anim_span(s) / 1000.0) ? 1 : 0;
+}
+
 namespace {
 
 r3d::ARun* anim_play_run(int s, r3d::AnimSet*& a) {
@@ -602,6 +764,12 @@ extern "C" float engine_anim_bone(int s, const char* bone, int axis) {
 
 namespace {
 
+static bool pose3d_exact_hook(const Entity& e, float* m16) {
+    const r3d::Mat* at = r3d::pose_exact(e);
+    if (at) std::memcpy(m16, at->m, 16 * sizeof(float));
+    return at != nullptr;
+}
+static void pose3d_begin_hook(int only, int ms) { r3d::pose3d_begin(only, ms); }
 static void anim_begin_hook() { r3d::anim_begin(); }
 static void anim_end_hook() { r3d::anim_end(); }
 static void anim_step_hook(float dt) { r3d::anim_step(dt); }

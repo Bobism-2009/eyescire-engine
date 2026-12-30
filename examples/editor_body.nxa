@@ -410,6 +410,7 @@ let tip_dwell_ms: float = 0.0;
 
 #include "blueprint.nxa"
 #include "anim_tab.nxa"
+#include "keys_dock.nxa"
 
 // =============================================================================
 // Layout / colour helpers
@@ -4080,11 +4081,11 @@ fn dock_draw() {
     chrome_hsep(strip.x, strip.y + strip.h - 1, strip.w);
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
-    let tabs   = ["project", "console", "search"];
-    let labels = ["Project", "Console", "Search"];
+    let tabs   = ["project", "console", "search", "keys"];
+    let labels = ["Project", "Console", "Search", "Keyframes"];
     let tw: int = 96;
     let i: int = 0;
-    while (i < 3) {
+    while (i < 4) {
         let tr: Rect = rect(strip.x + 8 + i * tw, strip.y, tw, strip.h - 1);
         let hover: bool = point_in_rect(mx, my, tr);
         let active: int = 0;
@@ -4112,6 +4113,7 @@ fn dock_draw() {
     let body: Rect = dock_body_rect();
     if (dock_tab == "console")     console_body_draw(body);
     else if (dock_tab == "search") search_body_draw(body);
+    else if (dock_tab == "keys") kf_draw(body);
     else                       project_panel_draw(body);
 }
 
@@ -9228,6 +9230,18 @@ fn insp_animation(s: int, x: int, yy: int, w: int): int {
     th_font(12);
     draw_text(x, yy, note, col_text_dim());
     yy = yy + 20;
+    if (scene_render3d() == 1 && ent_is_ui(s) == 0) {
+        /* 3D objects are animated in place, with the dock's Keyframes tab */
+        let kn: int = motion_keys(s);
+        let kt: string = "Animate with keyframes";
+        if (kn > 0) kt = "Edit its " + kn + " keyframes";
+        if (ui_button(rect(x, yy, w, 28), kt) == 1) {
+            dock_tab = "keys";
+            if (viewport_mode != "scene") viewport_show("scene");
+        }
+        yy = yy + 34;
+        if (ent_kind(s) == "model" || anim_frame_count(s) < 2) return yy;
+    }
     if (ui_button(rect(x, yy, w, 28), "Edit animation") == 1) anim_open(s);
     yy = yy + 36;
     return yy;
@@ -15116,10 +15130,21 @@ fn camera_place(slot: int, aspect: float) {
     let ch: float = ent_h(slot);
     if (cw < 4.0) cw = 4.0;
     if (ch < 4.0) ch = 4.0;
+    /* keyframes move it by less than a pixel at a time */
+    let fine: int = 0;
+    if (app_state == "play") fine = 1;
+    let at_x: float = ent_x(slot);
+    let at_y: float = ent_y(slot);
+    let at_z: float = ent_z(slot);
+    if (fine == 1) {
+        at_x = ent_exact(slot, 0);
+        at_y = ent_exact(slot, 1);
+        at_z = ent_exact(slot, 2);
+    }
     if (ent_text(slot) == "look") {
-        let ex: float = ent_x(slot) + cw / 2.0;
-        let ey: float = ent_y(slot) + ch / 2.0;
-        let ez: float = ent_z(slot) + ent_depth(slot) / 2.0;
+        let ex: float = at_x + cw / 2.0;
+        let ey: float = at_y + ch / 2.0;
+        let ez: float = at_z + ent_depth(slot) / 2.0;
         let pitch: float = ent_look_pitch(slot);
         if (pitch > 89.0) pitch = 89.0;
         if (pitch < -89.0) pitch = -89.0;
@@ -15139,13 +15164,18 @@ fn camera_place(slot: int, aspect: float) {
         gc_tz = 0.0 - (ez + lz * reach) * V3_UNIT;
         return;
     }
-    let cx: float = ent_x(slot) + cw / 2.0;
-    let cy: float = ent_y(slot) + ch / 2.0;
-    let cz: float = ent_z(slot);
-    let tilt: int = cam_signed(ent_rot(slot));
+    let cx: float = at_x + cw / 2.0;
+    let cy: float = at_y + ch / 2.0;
+    let cz: float = at_z;
+    let tilt: float = cam_signed(ent_rot(slot));
+    if (fine == 1) {
+        tilt = ent_exact(slot, 3);
+        if (tilt > 180.0) tilt = tilt - 360.0;
+    }
     if (tilt > 80) tilt = 80;
     if (tilt < -80) tilt = -80;
-    let turn: int = ent_rot_y(slot);
+    let turn: float = ent_rot_y(slot);
+    if (fine == 1) turn = ent_exact(slot, 4);
     let tf: float = m3_tan(scene_fov() * 0.5);
     let dist: float = (ch * 0.5 * V3_UNIT) / tf;
     let dist_w: float = (cw * 0.5 * V3_UNIT) / (tf * aspect);
@@ -15618,6 +15648,7 @@ fn viewport3d_submit() {
     view3d_draw_gizmo_heads();
     view3d_draw_rotate_fill();
     view3d_draw_box_fill();
+    kf_path_draw();
     let ac: Color = col_accent();
     r3d_end(ac.r, ac.g, ac.b);
 }
@@ -15632,6 +15663,7 @@ fn viewport3d_overlay() {
     view3d_draw_light_icons();
     view3d_draw_gi_icons();
     view3d_draw_camera_icons();
+    kf_path_marks();
     view3d_draw_gizmo();
 
     /* empties: a small cross at their center, same point as the move gizmo */
@@ -18438,7 +18470,8 @@ fn context_menu_draw() {
                     ent_set_ui_text(ns, ent_ui_text(s));
                     ent_set_pixel(ns, ent_pixel(s));
                     ent_set_anim_fps(ns, ent_anim_fps(s));
-                    ent_set_anim_loop(ns, ent_anim_loop(s));
+                    ent_set_anim_loop(ns, ent_anim_loop(s)); ent_set_motion_wait(ns, ent_motion_wait(s));
+                    ent_set_anim3d(ns, 0, ent_anim3d(s, 0)); ent_set_anim3d(ns, 1, ent_anim3d(s, 1)); ent_set_anim_clip(ns, ent_anim_clip(s)); ent_set_anim_bone(ns, ent_anim_bone(s));
                     ent_set_anim_cols(ns, ent_anim_cols(s));
                     ent_set_anim_rows(ns, ent_anim_rows(s));
                     ent_set_anim_frames(ns, ent_anim_frames(s));
@@ -23372,7 +23405,8 @@ fn edit_hotkeys() {
                     ent_set_ui_text(ns, ent_ui_text(s));
                     ent_set_pixel(ns, ent_pixel(s));
                     ent_set_anim_fps(ns, ent_anim_fps(s));
-                    ent_set_anim_loop(ns, ent_anim_loop(s));
+                    ent_set_anim_loop(ns, ent_anim_loop(s)); ent_set_motion_wait(ns, ent_motion_wait(s));
+                    ent_set_anim3d(ns, 0, ent_anim3d(s, 0)); ent_set_anim3d(ns, 1, ent_anim3d(s, 1)); ent_set_anim_clip(ns, ent_anim_clip(s)); ent_set_anim_bone(ns, ent_anim_bone(s));
                     ent_set_anim_cols(ns, ent_anim_cols(s));
                     ent_set_anim_rows(ns, ent_anim_rows(s));
                     ent_set_anim_frames(ns, ent_anim_frames(s));
@@ -24898,6 +24932,7 @@ fn edit_frame() {
     if (extbuild_open == 1)          menu_capturing = 1;
     if (extdev_open == 1)            menu_capturing = 1;
 
+    kf_begin();
     if (menu_capturing == 0 && viewport_mode != "anim") {
         toolbar_input();
         if (viewport_mode == "script") script_editor_input();
@@ -24908,6 +24943,7 @@ fn edit_frame() {
         }
         if (viewport_mode != "rig") console_input();
     }
+    kf_end(1);
 
     if (extdev_open == 1) {
         extdev_draw();
@@ -24966,6 +25002,7 @@ fn edit_frame() {
         else                           viewport_draw();
         if (viewport_mode != "rig") {
             inspector_draw();
+            kf_end(0);
             dock_draw();
         }
         statusbar_draw();
@@ -24979,6 +25016,8 @@ fn edit_frame() {
         dd_draw();
         tooltip_draw();
     }
+
+    kf_end(0);
 
     if (app_state != "play" && pref_int("autosave", 1) == 1 && proj_loaded() == 1 && proj_scene_count() > 0) {
         autosave_acc = autosave_acc + eng_dt_seconds();

@@ -370,6 +370,10 @@ const BpTypeInfo kBpTypes[] = {
     { BP_SENSEEV, "on_sense", "events", "Runs 'seen' when this entity (with Senses on) becomes sure it sees what it watches for, 'lost' when it loses sight of it, 'heard' when it hears a noise; 'who' is what it noticed." },
     { BP_SENSES, "senses", "navigation", "What an entity's senses report: can see, state (0 calm, 1 suspicious, 2 alert, 3 searching), target, awareness (0..1)." },
     { BP_NOISE, "make_noise", "navigation", "Makes a noise at x, y, z that objects with Senses hear within 'radius m' meters (less through walls)." },
+    { BP_ANIMPLAY, "play_animation", "animation", "Plays a clip or graph state of a model, fading from what it was doing." },
+    { BP_ANIMVALUE, "set_animation_value", "animation", "Sets a value the model's state graph looks at, such as speed." },
+    { BP_ANIMTRIGGER, "trigger_animation", "animation", "Fires a trigger of the model's state graph once, such as jump." },
+    { BP_MOTION, "play_keyframes", "animation", "Plays an object's keyframes; backward runs them back to the start." },
 };
 const int kBpTypeCount = (int)(sizeof(kBpTypes) / sizeof(kBpTypes[0]));
 
