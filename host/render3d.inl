@@ -3830,11 +3830,13 @@ void r3d::overlay_present() {
     const bool resized = g_ovW != T.w || g_ovH != T.h;
     ensure_ov_dib(T.w, T.h);
     bool any = false;
-    /* changed: the overlay differs from what the layered window shows. When
-       it does not, UpdateLayeredWindow (the costly part) is skipped. */
+    /* The picture is put together in `work` and compared with the DIB, which
+       holds what the layered window shows. Only the rows that differ are
+       sent (UpdateLayeredWindow is the costly part), often none. */
     static int lastX = -1, lastY = -1, lastW = -1, lastH = -1;
-    static bool lastAny = false, lastPartial = false;
-    bool changed = resized || C.sx != lastX || C.sy != lastY || T.w != lastW || T.h != lastH;
+    static std::vector<uint32_t> work;
+    const bool placed = !resized && C.sx == lastX && C.sy == lastY && T.w == lastW && T.h == lastH;
+    int dirty0 = placed ? T.h : 0, dirty1 = placed ? 0 : T.h;
     if (g_ovBits) {
         auto* px = (uint32_t*)g_ovBits;
         uint32_t key = ((uint32_t)g_frameClearR << 16) | ((uint32_t)g_frameClearG << 8) | (uint32_t)g_frameClearB;
@@ -3843,25 +3845,21 @@ void r3d::overlay_present() {
         if (direct) {
             /* key straight from the back buffer's pixels, row by row */
             GdiFlush();
-            uint32_t diff = 0;
-            for (int y = 0; y < T.h; ++y) {
-                const uint32_t* src = g.backBits + (size_t)(y + C.sy) * g.backW + C.sx;
-                uint32_t* dst = px + (size_t)y * T.w;
-                for (int x = 0; x < T.w; ++x) {
+            work.resize((size_t)T.w * T.h);
+            px = work.data();
+            uint32_t seen = 0;
+            const int w = T.w, h = T.h;   /* locals, so the loop vectorizes */
+            for (int y = 0; y < h; ++y) {
+                const uint32_t* __restrict src = g.backBits + (size_t)(y + C.sy) * g.backW + C.sx;
+                uint32_t* __restrict dst = px + (size_t)y * w;
+                for (int x = 0; x < w; ++x) {
                     uint32_t p = src[x] & 0x00FFFFFFu;
                     uint32_t v = p == key ? 0u : (p | 0xFF000000u);
-                    diff |= v ^ dst[x];
+                    seen |= v;
                     dst[x] = v;
                 }
             }
-            if (diff) changed = true;
-            /* any opaque pixel? (cheap when nothing changed: reuse the answer) */
-            if (changed || lastPartial) {
-                int n = T.w * T.h;
-                for (int i = 0; i < n; ++i) if (px[i]) { any = true; break; }
-            } else {
-                any = lastAny;
-            }
+            any = seen != 0;
         } else {
             /* A panel clip still selected here would copy only that panel, so a
                menu drawn across the view would lose its fill inside the picture. */
@@ -3875,13 +3873,8 @@ void r3d::overlay_present() {
                 if (p == key) px[i] = 0;
                 else { px[i] = p | 0xFF000000u; any = true; }
             }
-            changed = true;
+            dirty0 = 0; dirty1 = T.h;
         }
-        /* Soft pixels and fades rewrite the keyed picture, so the next
-           frame cannot compare against it: present this one and the next. */
-        const bool partial = g_ovSoftBox.right > g_ovSoftBox.left || !g_ovFades.empty() || g_ovAlphaBox.right > g_ovAlphaBox.left;
-        if (partial || lastPartial) changed = true;
-        lastPartial = partial;
         if (g_ovSoftBox.right > g_ovSoftBox.left) {
             int x0 = std::max<int>(g_ovSoftBox.left, C.sx), x1 = std::min<int>(g_ovSoftBox.right, C.sx + T.w);
             int y0 = std::max<int>(g_ovSoftBox.top, C.sy), y1 = std::min<int>(g_ovSoftBox.bottom, C.sy + T.h);
@@ -3922,10 +3915,22 @@ void r3d::overlay_present() {
                     q = (qa << 24) | (r << 16) | (gg << 8) | b;
                 }
         }
+        if (direct) {
+            auto* dib = (uint32_t*)g_ovBits;
+            const size_t row = (size_t)T.w * 4;
+            for (int y = 0; y < T.h; ++y) {
+                const uint32_t* a = px + (size_t)y * T.w;
+                uint32_t* b = dib + (size_t)y * T.w;
+                if (std::memcmp(a, b, row) == 0) continue;
+                std::memcpy(b, a, row);
+                dirty0 = std::min(dirty0, y);
+                dirty1 = std::max(dirty1, y + 1);
+            }
+        }
     }
     g_ovFades.clear();
     g_ovAny = any;
-    lastX = C.sx; lastY = C.sy; lastW = T.w; lastH = T.h; lastAny = any;
+    lastX = C.sx; lastY = C.sy; lastW = T.w; lastH = T.h;
     /* Present the 3D scene without running HUD/popups through Filament's ACES
        tone-mapper, then composite the exact GDI overlay pixels via DWM. */
     glb::show_window(nullptr, T.w, T.h);
@@ -3942,8 +3947,20 @@ void r3d::overlay_present() {
             bf.AlphaFormat = AC_SRC_ALPHA;
             const bool shown = IsWindowVisible(g_ov) != FALSE;
             if (!shown) ShowWindow(g_ov, SW_SHOWNOACTIVATE);
-            if (changed || !shown)
-                UpdateLayeredWindow(g_ov, nullptr, &ptDst, &sz, g_ovDC, &ptSrc, 0, &bf, ULW_ALPHA);
+            if (!shown) { dirty0 = 0; dirty1 = T.h; }
+            if (dirty0 < dirty1) {
+                RECT part{ 0, dirty0, T.w, dirty1 };
+                UPDATELAYEREDWINDOWINFO ui{};
+                ui.cbSize = sizeof ui;
+                ui.pptDst = &ptDst;
+                ui.psize = &sz;
+                ui.hdcSrc = g_ovDC;
+                ui.pptSrc = &ptSrc;
+                ui.pblend = &bf;
+                ui.dwFlags = ULW_ALPHA;
+                if (dirty0 > 0 || dirty1 < T.h) ui.prcDirty = &part;
+                UpdateLayeredWindowIndirect(g_ov, &ui);
+            }
         }
     } else if (g_ov && IsWindowVisible(g_ov)) {
         ShowWindow(g_ov, SW_HIDE);

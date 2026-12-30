@@ -42,37 +42,47 @@ const TreeSpec kTreeSpec[kTreeSpecies] = {
 
 /* Needles (type 1) and fern fronds (type 2) are too fine for the leaf atlas
    and cheap to work out, so the shader draws them itself (cpu_leaf below is
-   the same for the billboards). 1 needle or leaflet, 2 stem, 0 nothing. */
+   the same for the billboards). Returns how much of the pixel they cover:
+   smooth at the edges, and the average once a needle is less than a pixel.
+   stem: how much of that is stem. */
 const char* kTreeThinGlsl =
     "float tH(float x) { return fract(sin(x * 12.9898) * 43758.5453); }"
-    "float tThin(vec2 uv, float type, float r, out float rnd, out float vein) {"
-    "  rnd = 0.0; vein = 1.0;"
+    "float tAA(float d, float w) { return clamp(d / w + 0.5, 0.0, 1.0); }"
+    "float tThin(vec2 uv, float type, float r, out float rnd, out float vein, out float stem) {"
+    "  rnd = 0.5; vein = 0.5;"
+    "  float px = max(2.0 * fwidth(uv.x), 1e-4); float py = max(fwidth(uv.y), 1e-4);"
     "  float x = uv.x * 2.0 - 1.0; float y = uv.y; float s = abs(x);"
+    "  float c = 0.0;"
     "  if (type < 1.5) {"
-    "    if (s < 0.035 && y > 0.02 && y < 0.98) { rnd = 0.5; return 2.0; }"
+    "    stem = tAA(0.035 - s, px) * tAA(min(y - 0.02, 0.98 - y), py);"
     "    float reach = 0.92 * (0.55 + 0.45 * sin(3.14159 * clamp(y, 0.0, 1.0)));"
-    "    if (s < 0.03 || s > reach) return 0.0;"
+    "    float w = 30.0 * (py + 0.45 * px); float far = smoothstep(0.5, 1.4, w);"
+    "    float best = 0.0;"
     "    for (int k = 0; k < 2; ++k) {"
     "      float fk = float(k);"
     "      float yy = y - s * (0.45 - 0.22 * fk) + fk * 0.017;"
     "      float j = floor(yy * 30.0); float f = fract(yy * 30.0);"
-    "      float rk = reach * (1.0 - 0.18 * fk);"
-    "      if (s < rk && abs(f - 0.5) < 0.17 && tH(j * 1.7 + sign(x) * 50.0 + r * 9.0 + fk * 13.0) > 0.1) {"
-    "        rnd = tH(j * 3.3 + r * 5.0 + fk * 7.0); vein = s / rk; return 1.0;"
-    "      }"
+    /* needles too fine to see still stand in tufts */
+    "      float tuft = mix(tAA(0.3 - abs(fract(yy * 11.0 + fk * 0.5) - 0.5), w * 0.37), 0.6, smoothstep(0.7, 1.6, w * 0.37));"
+    "      float rk = reach * (1.0 - 0.18 * fk) * (1.0 - 0.4 * far * tH(j * 2.3 + sign(x) * 9.0 + r * 5.0 + fk));"
+    "      float ck = tAA(0.17 - abs(f - 0.5), w) * step(0.1, tH(j * 1.7 + sign(x) * 50.0 + r * 9.0 + fk * 13.0));"
+    "      ck = mix(ck, (0.8 - 0.35 * (s / rk) * (s / rk)) * mix(1.0, tuft, smoothstep(0.1, 0.4, s / rk)), far) * tAA(rk - s, px);"
+    "      if (ck > best) { best = ck; rnd = tH(j * 3.3 + r * 5.0 + fk * 7.0); vein = min(s / rk, 1.0); }"
+    "      c = 1.0 - (1.0 - c) * (1.0 - ck);"
     "    }"
-    "    return 0.0;"
+    "    return max(c, stem);"
     "  }"
-    "  if (s < 0.03 * (1.0 - 0.7 * y) && y < 0.97) { rnd = 0.5; return 2.0; }"
-    "  if (y < 0.06) return 0.0;"
+    "  stem = tAA(0.03 * (1.0 - 0.7 * y) - s, px) * tAA(0.97 - y, py);"
     "  float env = pow(sin(3.14159 * clamp(y * 1.05, 0.0, 1.0)), 0.7);"
     "  float sx = s / max(env, 1e-3);"
-    "  if (sx >= 1.0) return 0.0;"
-    "  float yy = y * 18.0 - sx * 1.2;"
-    "  float f = fract(yy);"
-    "  float hw = 0.40 * pow(1.0 - sx, 0.5);"
-    "  if (abs(f - 0.5) < hw) { rnd = tH(floor(yy) * 2.1 + r * 7.0); vein = sx; return 1.0; }"
-    "  return 0.0;"
+    "  if (sx < 1.0 && y > 0.06) {"
+    "    float yy = y * 18.0 - sx * 1.2;"
+    "    float hw = 0.40 * pow(1.0 - sx, 0.5);"
+    "    float w = 18.0 * py + 1.2 * px / max(env, 0.1); float far = smoothstep(0.5, 1.2, w);"
+    "    c = mix(tAA(hw - abs(fract(yy) - 0.5), w), min(2.4 * hw, 1.0), far);"
+    "    rnd = tH(floor(yy) * 2.1 + r * 7.0); vein = sx;"
+    "  }"
+    "  return max(c, stem);"
     "}";
 
 /* Season: s 0 spring, 0.25 summer, 0.5 autumn, 0.75 winter (wraps). */
@@ -80,13 +90,14 @@ const char* kTreeColorGlsl =
     "float tAutumn(float s) { return smoothstep(0.38, 0.52, s) * (1.0 - smoothstep(0.85, 0.95, s)); }"
     "float tDrop(float s) { return smoothstep(0.52, 0.72, s) * (1.0 - smoothstep(0.88, 1.0, s)); }"
     "float tSpring(float s) { return max(1.0 - smoothstep(0.06, 0.2, s), smoothstep(0.9, 1.0, s)); }"
-    "vec3 tLeafColor(float pal, float s, float rnd, float vein, float irand) {"
+    /* far: 1 when leaves are smaller than a pixel and share one average color */
+    "vec3 tLeafColor(float pal, float s, float rnd, float vein, float irand, float far) {"
     "  vec3 a = vec3(0.045, 0.10, 0.025); vec3 b = vec3(0.12, 0.20, 0.05);"
     "  if (pal > 0.5 && pal < 1.5) { a = vec3(0.022, 0.055, 0.03); b = vec3(0.05, 0.10, 0.045); }"
     "  else if (pal > 1.5 && pal < 2.5) { a = vec3(0.07, 0.15, 0.03); b = vec3(0.17, 0.27, 0.06); }"
     "  else if (pal > 2.5 && pal < 3.5) { a = vec3(0.09, 0.15, 0.04); b = vec3(0.20, 0.27, 0.07); }"
     "  else if (pal > 4.5) { a = vec3(0.04, 0.09, 0.025); b = vec3(0.10, 0.18, 0.045); }"
-    "  float v = fract(rnd * 7.31 + irand * 3.7);"
+    "  float v = mix(fract(rnd * 7.31 + irand * 3.7), 0.35 + 0.3 * irand, far);"
     "  vec3 c = mix(a, b, v);"
     "  if (pal > 0.5 && pal < 1.5) {"
     /* evergreen needles: a little duller in winter */
@@ -94,8 +105,8 @@ const char* kTreeColorGlsl =
     "    return mix(c, c * vec3(0.85, 0.8, 0.75), w) * (0.75 + 0.25 * vein);"
     "  }"
     "  c = mix(c, c * vec3(1.35, 1.35, 0.8) + vec3(0.03, 0.04, 0.0), tSpring(s) * 0.8);"
-    "  float turn = clamp(tAutumn(s) * 1.6 - fract(rnd * 3.17 + irand * 0.9) * 0.6, 0.0, 1.0);"
-    "  float pick = fract(rnd * 5.71 + irand * 2.3);"
+    "  float turn = clamp(tAutumn(s) * 1.6 - mix(fract(rnd * 3.17 + irand * 0.9), 0.5, far) * 0.6, 0.0, 1.0);"
+    "  float pick = mix(fract(rnd * 5.71 + irand * 2.3), fract(irand * 2.3 + 0.4), far);"
     "  vec3 au = pick < 0.3 ? vec3(0.55, 0.36, 0.04) : (pick < 0.6 ? vec3(0.62, 0.20, 0.03)"
     "          : (pick < 0.82 ? vec3(0.42, 0.06, 0.025) : vec3(0.24, 0.13, 0.05)));"
     "  if (pal > 1.5 && pal < 2.5) au = pick < 0.75 ? vec3(0.36, 0.22, 0.06) : vec3(0.20, 0.12, 0.05);"
@@ -165,6 +176,17 @@ Material* make_tree_mat() {
         "  vec3 P = getPosition().xyz;"
         "  vec4 c0 = getCustom0(); vec4 c1 = getCustom1();"
         "  vec2 uv = mesh_uv0.xy;"
+        /* inst.z: 1 draws for the eye alone, 2 for everything but the eye
+           (shadow maps, reflections), told apart by where the view stands */
+        "  if (materialParams.inst.z > 0.5) {"
+        "    highp vec3 eyeW = (getWorldFromModelMatrix() * vec4(materialParams.cam.xyz, 1.0)).xyz;"
+        "    bool eye = distance(eyeW, getWorldCameraPosition()) < 0.002 + 1e-5 * length(eyeW);"
+        "    if (eye == (materialParams.inst.z > 1.5)) {"
+        "      material.worldPosition = vec4(0.0, 0.0, 0.0, 1.0);"
+        "      material.tv0 = vec4(0.0); material.tv1 = vec4(0.0); material.tv2 = vec4(0.0);"
+        "      return;"
+        "    }"
+        "  }"
         "  int ii = getInstanceIndex() + int(materialParams.inst.x);"
         "  ivec2 ib = ivec2((ii % " + std::to_string(kTreeRow) + ") * 4, ii / " + std::to_string(kTreeRow) + ");"
         "  vec4 ra = texelFetch(materialParams_data, ib, 0);"
@@ -177,16 +199,19 @@ Material* make_tree_mat() {
         "  float H = materialParams.shape.x * sc;"
         "  vec3 cam = materialParams.cam.xyz; float tm = materialParams.cam.w;"
         "  float mode = materialParams.inst.y;"
-        /* Fade between near / middle / far: a band, crossfaded by a dither. */
-        "  float wv = 1.0; float lowerEdge = 0.0;"
-        "  if (materialParams.band.w > 0.5) { wv = materialParams.fade.x; lowerEdge = materialParams.fade.y; }"
+        /* Fade between near / middle / far: a band, crossfaded by coverage. */
+        "  float wv = 1.0;"
+        "  if (materialParams.band.w > 0.5) wv = materialParams.fade.x;"
         "  else {"
         "    float d = length(cam - (o + vec3(0.0, 0.5 * H, 0.0)));"
         "    float fw = materialParams.band.z; float lo = materialParams.band.x;"
         "    float up = clamp((materialParams.band.y + 0.5 * fw - d) / fw, 0.0, 1.0);"
         "    float dn = lo > 0.0 ? clamp((d - (lo - 0.5 * fw)) / fw, 0.0, 1.0) : 1.0;"
-        "    wv = min(up, dn); lowerEdge = dn < up ? 1.0 : 0.0;"
+        "    wv = min(up, dn);"
         "  }"
+        /* the new one comes in first and then the old one goes, so nothing
+           shows through halfway */
+        "  wv = min(2.0 * wv, 1.0);"
         /* Wind: the grass's gusts, rolling across the ground. */
         "  vec2 wd = materialParams.wind.xy; float ws = materialParams.wind.z;"
         "  vec3 wdir = vec3(wd.x, 0.0, wd.y);"
@@ -228,7 +253,7 @@ Material* make_tree_mat() {
         "\n#if defined(HAS_ATTRIBUTE_TANGENTS) && defined(MATERIAL_NEEDS_TBN)\n"
         "    vertex_worldTangent.xyz = NM * rt;\n"
         "#endif\n"
-        "    tuv = P.xy;"
+        "    tuv = vec2(P.x, 1.0 - P.y);"   /* row 0 of the picture is the treetop */
         "  } else {"
         /* a falling leaf: let go from the crown, drifts down with the wind */
         "    float k = c0.x;"
@@ -256,15 +281,17 @@ Material* make_tree_mat() {
         "  material.worldNormal = normalize(NM * nl);"
         "  material.worldPosition = getWorldFromModelMatrix() * vec4(lp, 1.0);"
         "  material.tv0 = vec4(tuv, kindV, lr);"
-        "  material.tv1 = vec4(ao, ltype, wv, lowerEdge);"
+        "  material.tv1 = vec4(ao, ltype, wv, 0.0);"
         "  material.tv2 = vec4(barkK, irand, P.y / max(materialParams.shape.x, 0.01), mode);"
         "}";
     std::string f = std::string(kScatterNoise) + kCloudShader + kTreeThinGlsl + kTreeColorGlsl +
         "void material(inout MaterialInputs material) {"
         "  float mode = variable_tv2.w;"
-        "  float nz = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));"
-        "  if (variable_tv1.w > 0.5) nz = 1.0 - nz;"
-        "  if (nz >= variable_tv1.z) discard;"
+        /* cov: how much of the pixel this covers. It goes out as alpha, which
+           MSAA turns into samples, so cut-out leaves get smooth edges. */
+        "  float cov = variable_tv1.z;"
+        "  if (cov <= 0.0) discard;"
+        "  vec2 fuv = fwidth(variable_tv0.xy);"
         "  float s = materialParams.season.x;"
         "  float decid = materialParams.sp.w;"
         "  float drop = max(tDrop(s) * decid, 1.0 - materialParams.season.w);"
@@ -275,8 +302,12 @@ Material* make_tree_mat() {
         /* billboard texel: kind, leaf number, shade, cover; normal; bark behind */
         "    vec4 a = texture(materialParams_imp0, variable_tv0.xy);"
         "    vec4 b = texture(materialParams_imp1, variable_tv0.xy);"
-        "    if (a.a < 0.5) discard;"
-        "    vec3 n = vec3(b.x * 2.0 - 1.0, b.y * 2.0 - 1.0, 0.0);"
+        "    float tx = max(fuv.x, fuv.y) * 256.0;"
+        "    float c0 = mix(clamp((a.a - 0.5) / max(fwidth(a.a), 0.02) + 0.5, 0.0, 1.0), min(a.a * 1.15, 1.0), smoothstep(0.7, 1.6, tx));"
+        "    cov *= c0;"
+        "    if (cov < 0.1) discard;"
+        /* the picture's up is the other way here, as above */
+        "    vec3 n = vec3(b.x * 2.0 - 1.0, 1.0 - b.y * 2.0, 0.0);"
         "    n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.05));"
         "    bool leaf = a.b > 0.5;"
         "    if (leaf && a.r < drop) {"
@@ -286,41 +317,56 @@ Material* make_tree_mat() {
         "    material.normal = normalize(n);"
         "    prepareMaterial(material);"
         "    ao = a.g;"
-        "    if (leaf) col = tLeafColor(pal, s, a.r, 0.7, irand);"
+        "    if (leaf) col = tLeafColor(pal, s, a.r, 0.7, irand, smoothstep(0.3, 1.5, tx));"
         "    else { float hg; float rr; col = tBark(materialParams.sp.x, vec2(irand * 9.0, 0.0), 0.5, hg, rr) * 0.9; leafy = 0.0; rough = 0.9; }"
         "  } else if (variable_tv0.z < 0.5) {"
         /* bark, with a bump from its pattern */
         "    vec2 buv = vec2(variable_tv0.x * variable_tv2.x, variable_tv0.y * 2.2);"
         "    float h0; float h1; float h2; float rr;"
         "    vec3 c = tBark(materialParams.sp.x, buv, variable_tv2.z, h0, rr);"
-        "    tBark(materialParams.sp.x, buv + vec2(0.03, 0.0), variable_tv2.z, h1, rr);"
-        "    tBark(materialParams.sp.x, buv + vec2(0.0, 0.03), variable_tv2.z, h2, rr);"
         "    float px = max(length(fwidth(buv)), 1e-4);"
         "    float bk = 14.0 * (1.0 - smoothstep(0.25, 1.2, px));"
-        "    material.normal = normalize(vec3((h0 - h2) * bk, (h0 - h1) * bk, 1.0));"
+        "    if (bk > 0.0) {"
+        "      float r2;"
+        "      tBark(materialParams.sp.x, buv + vec2(0.03, 0.0), variable_tv2.z, h1, r2);"
+        "      tBark(materialParams.sp.x, buv + vec2(0.0, 0.03), variable_tv2.z, h2, r2);"
+        "      material.normal = normalize(vec3((h0 - h2) * bk, (h0 - h1) * bk, 1.0));"
+        "    } else material.normal = vec3(0.0, 0.0, 1.0);"
         "    prepareMaterial(material);"
         "    col = c; rough = rr; leafy = 0.0;"
         "    ao *= mix(0.35, 1.0, smoothstep(0.0, 0.5, h0));"
         "  } else {"
         /* the leaf shapes come from the atlas: type is the row, the card's
            number picks one of 16 columns */
-        "    float rnd; float vein; float hit;"
+        "    float rnd; float vein; float twig; float cv;"
         "    float ty = variable_tv1.y;"
+        /* how small a leaf (about a fifth of its card) is on the screen */
+        "    float far = smoothstep(0.05, 0.25, max(fuv.x, fuv.y));"
+        /* the filter mixes the numbers of leaves side by side, and a number in
+           between is some third leaf's shade: speckles, long before the
+           leaves are a pixel small */
+        "    float farC = smoothstep(0.012, 0.055, max(fuv.x, fuv.y));"
         "    if (ty > 0.5 && ty < 2.5) {"
-        "      hit = tThin(variable_tv0.xy, ty, variable_tv0.w, rnd, vein);"
-        "      if (hit < 0.5) discard;"
+        "      far = smoothstep(0.012, 0.05, max(fuv.x, fuv.y));"
+        "      cv = tThin(variable_tv0.xy, ty, variable_tv0.w, rnd, vein, twig);"
         "    } else {"
         "      float lv = floor(clamp(variable_tv0.w, 0.0, 0.999) * 16.0);"
         "      vec2 luv = (vec2(lv, ty) + clamp(variable_tv0.xy, 0.004, 0.996)) / vec2(16.0, 6.0);"
         "      vec4 lt = texture(materialParams_leaf, luv);"
-        "      if (lt.a < 0.5) discard;"
         "      rnd = lt.g; vein = lt.b;"
-        "      hit = lt.r * 2.0 > lt.a ? 1.0 : 2.0;"
+        "      twig = lt.a - lt.r;"
+        "      if (mode < 1.5 && rnd < drop) lt.a = twig;"
+        "      cv = mix(clamp((lt.a - 0.5) / max(fwidth(lt.a), 0.02) + 0.5, 0.0, 1.0), min(lt.a * 1.1, 1.0), far);"
         "    }"
-        "    if (hit < 1.5 && mode < 1.5 && rnd < drop) discard;"
+        "    twig = clamp(twig / max(cv, 1e-3), 0.0, 1.0);"
+        "    if (mode < 1.5 && ty > 0.5 && ty < 2.5 && rnd < drop) { cv *= twig; twig = 1.0; }"
+        "    cov *= cv;"
+        "    if (cov < 0.1) discard;"
         "    prepareMaterial(material);"
-        "    if (hit > 1.5) { col = variable_tv1.y > 1.5 && variable_tv1.y < 2.5 ? vec3(0.05, 0.08, 0.025) : vec3(0.06, 0.04, 0.025); leafy = 0.3; }"
-        "    else col = tLeafColor(mode > 1.5 ? 0.0 : pal, mode > 1.5 ? max(s, 0.5) : s, rnd, smoothstep(0.0, 0.25, vein), irand);"
+        "    vec3 tc = ty > 1.5 && ty < 2.5 ? vec3(0.05, 0.08, 0.025) : vec3(0.06, 0.04, 0.025);"
+        "    if (ty < 1.5 && ty > 0.5) tc = mix(tc, vec3(0.035, 0.06, 0.035), far * 0.8);"
+        "    col = mix(tLeafColor(mode > 1.5 ? 0.0 : pal, mode > 1.5 ? max(s, 0.5) : s, rnd, mix(smoothstep(0.0, 0.25, vein), 0.8, farC), irand, farC), tc, twig * (1.0 - 0.5 * farC));"
+        "    leafy = 1.0 - 0.7 * twig;"
         "  }"
         /* snow settles on whatever faces up */
         "  float snow = materialParams.season.y * smoothstep(0.35, 0.85, shading_normal.y);"
@@ -328,7 +374,9 @@ Material* make_tree_mat() {
         "  col = esWeatherFlat(col, shading_normal);"
         "  float cs = esCloudShadow();"
         "  vec3 wt = esWaterFlat(shading_normal);"
-        "  material.baseColor = vec4(col * (0.5 + 0.5 * cs) * wt, 1.0);"
+        /* Filament sharpens alpha by its slope: this scale around the mask
+           threshold keeps cov as it is */
+        "  material.baseColor = vec4(col * (0.5 + 0.5 * cs) * wt, 0.1 + (cov - 0.5) * 0.0015);"
         "  material.roughness = mix(rough, 0.8, snow);"
         "  material.ambientOcclusion = ao;"
         "  material.thickness = mix(1.0, 0.4, leafy);"
@@ -339,6 +387,7 @@ Material* make_tree_mat() {
     b.name("EyescireTree")
         .shading(Shading::SUBSURFACE)
         .blending(BlendingMode::MASKED)
+        .maskThreshold(0.1f)
         .culling(backend::CullingMode::NONE)
         .doubleSided(false)   /* leaves keep their outward normal on both faces */
         .depthWrite(true)
@@ -371,6 +420,7 @@ Material* make_tree_mat() {
         .parameter("sp", backend::UniformType::FLOAT4)
         .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("cloudN", backend::SamplerType::SAMPLER_2D)
         .parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
@@ -835,8 +885,10 @@ TreeCpuMesh emit_tree(const TreeSkel& sk, int lod, float3& crownC, float& crownR
     };
     for (const TreeBranch& b : sk.br) {
         if (lod == 1 && b.level >= 3) continue;
+        if (lod == 2 && b.level >= 2) continue;
         int sides = b.level == 0 ? 20 : (b.level == 1 ? 11 : (b.level == 2 ? 6 : 4));
         if (lod == 1) sides = std::max(3, sides / 2 + 1);
+        if (lod == 2) sides = b.level == 0 ? 6 : 3;
         if (b.rad[0] < 0.03f) sides = std::min(sides, 4);
         /* the trunk and limbs get rings between the skeleton's points (a
            smooth curve through them), so their lumps and bends read */
@@ -904,11 +956,20 @@ TreeCpuMesh emit_tree(const TreeSkel& sk, int lod, float3& crownC, float& crownR
                 m.ix.insert(m.ix.end(), { a, a + 1, c, a + 1, c + 1, c });
             }
     }
+    /* outer leaves first: the ones behind them are then skipped by the depth
+       test, and there are many layers of them */
+    std::vector<int> order(sk.cards.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = (int)i;
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+        return length(sk.cards[(size_t)a].c - crownC) > length(sk.cards[(size_t)b].c - crownC); });
     int idx = 0;
-    for (const TreeCard& c : sk.cards) {
-        bool keep = lod == 0 || (idx++ & 1) == 0;
+    for (int ci : order) {
+        const TreeCard& c = sk.cards[(size_t)ci];
+        bool keep = lod == 0 || idx % (lod == 1 ? 2 : 5) == 0;
+        ++idx;
         if (!keep) continue;
-        float grow = lod == 1 ? 1.35f : 1.f;
+        float grow = lod == 1 ? 1.35f : (lod == 2 ? (c.fromBase ? 1.4f : 2.f) : 1.f);
+        float growW = lod == 2 ? (c.fromBase ? 2.8f : 2.1f) : grow;
         if (!c.ribbon.empty()) {
             size_t n = c.ribbon.size();
             uint32_t first = (uint32_t)m.v.size();
@@ -932,7 +993,7 @@ TreeCpuMesh emit_tree(const TreeSkel& sk, int lod, float3& crownC, float& crownR
             continue;
         }
         float3 side = normalize(cross(c.nrm, c.along));
-        float w = c.w * grow * 0.5f, h = c.h * grow;
+        float w = c.w * growW * 0.5f, h = c.h * grow;
         float3 base = c.fromBase ? c.c : c.c - c.along * (h * 0.5f);
         /* lighting normal: mostly away from the middle of the crown */
         float3 outw = c.c - crownC + float3{ 0, crownR * 0.3f, 0 };
@@ -1219,7 +1280,7 @@ Texture* make_leaf_atlas(const std::vector<std::vector<uint8_t>>& lv) {
 /* Everything a look needs that the CPU makes: built on a worker thread so
    opening a scene with trees does not stall the editor. */
 struct CpuLook {
-    TreeCpuMesh m0, m1;
+    TreeCpuMesh m0, m1, m2;
     float H = 1.f, R = 1.f, Rx = 1.f, Rz = 1.f, crownY = 0.5f, crownR = 0.5f;
     std::vector<std::vector<uint8_t>> i0, i1;
 };
@@ -1227,7 +1288,7 @@ struct CpuLook {
 struct TreeLook {
     bool tried = false, ok = false;
     std::future<CpuLook> job;   /* pending CPU build */
-    GpuMesh lod[2];
+    GpuMesh lod[3];             /* near, middle, and a rough one for shadows and reflections */
     Texture* imp0 = nullptr;
     Texture* imp1 = nullptr;
     float H = 1.f, R = 1.f, Rx = 1.f, Rz = 1.f;   /* bounds: 0..H tall, R half width */
@@ -1332,6 +1393,7 @@ CpuLook build_cpu_look(int sp, int var) {
     float3 cc; float cr;
     c.m0 = emit_tree(sk, 0, cc, cr);
     c.m1 = emit_tree(sk, 1, cc, cr);
+    c.m2 = emit_tree(sk, 2, cc, cr);
     float mxX = 0.01f, mxZ = 0.01f, mxY = 0.01f;
     for (const TreeVtx& v : c.m0.v) {
         mxX = std::max(mxX, std::abs(v.p[0]));
@@ -1368,7 +1430,8 @@ TreeLook* tree_look(int sp, int var) {
     L.crownR = c.crownR;
     L.imp0 = make_mip_tex(c.i0);
     L.imp1 = make_mip_tex(c.i1);
-    L.ok = upload_tree_mesh(L.lod[0], c.m0.v, c.m0.ix) && upload_tree_mesh(L.lod[1], c.m1.v, c.m1.ix) && L.imp0 && L.imp1;
+    L.ok = upload_tree_mesh(L.lod[0], c.m0.v, c.m0.ix) && upload_tree_mesh(L.lod[1], c.m1.v, c.m1.ix) &&
+           upload_tree_mesh(L.lod[2], c.m2.v, c.m2.ix) && L.imp0 && L.imp1;
     if (!L.ok) note("trees: a look failed");
     else ++g_tree.readyGen;
     return L.ok ? &L : nullptr;
@@ -1381,12 +1444,15 @@ float tree_fall_rate(float s) {
 }
 
 /* One draw: a look in one band (0 near, 1 middle, 2 billboard, 3 falling
-   leaves). fixed >= 0 gives a set crossfade instead of one per instance. */
-void tree_draw(TreeLook& L, int sp, int band, Texture* data, int start, int count, const mat4f& model,
+   leaves). fixed >= 0 gives a set crossfade instead of one per instance.
+   who: 0 every view, 1 the eye alone (no shadow), 2 a rougher stand-in for
+   shadow maps and reflections. A tree is drawn once for the eye but nine
+   times for those, where its finest leaves cannot be made out. */
+void tree_draw_for(int who, TreeLook& L, int sp, int band, Texture* data, int start, int count, const mat4f& model,
                float3 camLocal, float2 windLocal, float leaves, float fixedW, float fixedLower, const Box& box) {
     if (count <= 0) return;
     const TreeSpec& S = kTreeSpec[sp];
-    const GpuMesh& mesh = band <= 1 ? L.lod[band] : (band == 2 ? g_tree.quad : g_tree.fall);
+    const GpuMesh& mesh = band <= 1 ? L.lod[who == 2 ? band + 1 : band] : (band == 2 ? g_tree.quad : g_tree.fall);
     if (!mesh.vb) return;
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - A->t0).count();
     float tm = (float)std::fmod(secs, 3600.0);
@@ -1398,7 +1464,7 @@ void tree_draw(TreeLook& L, int sp, int band, Texture* data, int start, int coun
     mi->setParameter("imp0", L.imp0 ? L.imp0 : A->white, A->samp);
     mi->setParameter("imp1", L.imp1 ? L.imp1 : A->white, A->samp);
     mi->setParameter("leaf", g_tree.leaf, A->samp);
-    mi->setParameter("inst", float4{ (float)start, band == 2 ? 1.f : (band == 3 ? 2.f : 0.f), 0, 0 });
+    mi->setParameter("inst", float4{ (float)start, band == 2 ? 1.f : (band == 3 ? 2.f : 0.f), (float)who, 0 });
     mi->setParameter("cam", float4{ camLocal.x, camLocal.y, camLocal.z, tm });
     mi->setParameter("wind", float4{ windLocal.x, windLocal.y, A->windStr, (float)A->windRoll });
     mi->setParameter("band", float4{ lo, hi, fw, fixedW >= 0.f ? 1.f : 0.f });
@@ -1407,7 +1473,17 @@ void tree_draw(TreeLook& L, int sp, int band, Texture* data, int start, int coun
     mi->setParameter("shape", float4{ L.H, L.R, L.crownY, L.crownR });
     mi->setParameter("sp", float4{ S.barkType, S.leafType, S.stiff, S.deciduous });
     cloud_bind(mi);
-    add_instanced(mesh, model, mi, count, band != 3 && A->shadows != 0, 1, box);
+    add_instanced(mesh, model, mi, count, band != 3 && who != 1 && A->shadows != 0, who == 1 ? kLayerEye : 1, box);
+}
+
+void tree_draw(TreeLook& L, int sp, int band, Texture* data, int start, int count, const mat4f& model,
+               float3 camLocal, float2 windLocal, float leaves, float fixedW, float fixedLower, const Box& box) {
+    if (band <= 1) {
+        tree_draw_for(1, L, sp, band, data, start, count, model, camLocal, windLocal, leaves, fixedW, fixedLower, box);
+        tree_draw_for(2, L, sp, band, data, start, count, model, camLocal, windLocal, leaves, fixedW, fixedLower, box);
+    } else {
+        tree_draw_for(0, L, sp, band, data, start, count, model, camLocal, windLocal, leaves, fixedW, fixedLower, box);
+    }
 }
 
 /* The data texture: 4 texels a tree, kTreeRow trees a row. */
@@ -1443,6 +1519,7 @@ void tree_shutdown() {
         for (TreeLook& L : row) {
             destroy_mesh(L.lod[0]);
             destroy_mesh(L.lod[1]);
+            destroy_mesh(L.lod[2]);
             if (L.imp0) A->engine->destroy(L.imp0);
             if (L.imp1) A->engine->destroy(L.imp1);
             L = TreeLook();
@@ -1551,6 +1628,8 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev, 
         f.lastCam = cam;
         f.gen = g_tree.readyGen;
         std::vector<float> rows;
+        struct Row { float d, r[16]; };
+        std::vector<Row> list;
         int total = 0;
         for (int sp = 0; sp < kTreeSpecies; ++sp) {
             const TreeSpec& S = kTreeSpec[sp];
@@ -1561,6 +1640,7 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev, 
                     f.count[sp][var][band] = 0;
                     float lo = band == 0 ? 0.f : edges[band - 1], hi = edges[band];
                     float fw = band == 2 ? S.fade * 2.5f : S.fade;
+                    list.clear();
                     for (int i = 0; i < count; ++i) {
                         const float* t = &f.inst[(size_t)i * 7];
                         if ((int)t[4] != sp || (int)t[5] != var) continue;
@@ -1572,12 +1652,14 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev, 
                         if (d > hi + 0.5f * fw || (lo > 0.f && d < lo - 0.5f * fw)) continue;
                         float c = std::cos(t[3]) * s, sn = std::sin(t[3]) * s;
                         /* rows of [R*s | base]: yaw about local y */
-                        float r[16] = { c, 0, sn, base.x,   0, s, 0, base.y,   -sn, 0, c, base.z,
-                                        th1(t[0] * 1.37f + t[1] * 2.91f), s, 0, 0 };
-                        rows.insert(rows.end(), r, r + 16);
-                        ++f.count[sp][var][band];
-                        ++total;
+                        list.push_back(Row{ d, { c, 0, sn, base.x,   0, s, 0, base.y,   -sn, 0, c, base.z,
+                                                 th1(t[0] * 1.37f + t[1] * 2.91f), s, 0, 0 } });
                     }
+                    /* nearest first, so it hides the ones behind before they are shaded */
+                    std::sort(list.begin(), list.end(), [](const Row& a, const Row& b) { return a.d < b.d; });
+                    for (const Row& q : list) rows.insert(rows.end(), q.r, q.r + 16);
+                    f.count[sp][var][band] = (int)list.size();
+                    total += (int)list.size();
                 }
         }
         if (f.data) A->engine->destroy(f.data);

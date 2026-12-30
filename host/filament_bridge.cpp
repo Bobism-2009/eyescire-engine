@@ -219,6 +219,7 @@ struct App {
         Camera* cam = nullptr;
         utils::Entity camEnt;
         int w = 0, h = 0;
+        bool blur = false;   /* water: blur it down its mips */
         bool used = false;
     };
     MirrorSlot mslot[4];
@@ -298,9 +299,10 @@ void note(const char* s) {
     OutputDebugStringA("\n");
 }
 
-/* Cloud shadows from the live sky (filament_sky.inl): the same tiling noise
-   as the clouds, worked out here from its formula, looked up where the sun's
-   ray through this point crosses the cloud layer. materialParams.cloudA:
+/* Cloud shadows from the live sky (filament_sky.inl): the picture of tiling
+   noise the clouds are made from, looked up where the sun's ray through this
+   point crosses the cloud layer. It is read for every lit pixel, leaf behind
+   leaf, so it must stay cheap. materialParams.cloudA:
    layer offsets; cloudB: x threshold, y strength (0 off), z height, w 1/scale. */
 static const char* kCloudShader = R"GLSL(
 uint esHash(uint x, uint y, uint s) {
@@ -324,6 +326,7 @@ float esVNoise(highp vec2 q, int c, uint s) {
     return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
 }
 
+#ifdef ES_CLOUD_MATH
 float esFbm(highp vec2 q, uint s) {
     q = fract(q);
     float sum = 0.0, w = 0.5, n = 0.0;
@@ -334,6 +337,7 @@ float esFbm(highp vec2 q, uint s) {
     }
     return sum / n;
 }
+#endif
 
 float esCloudShadow() {
     highp vec4 cb = materialParams.cloudB;
@@ -344,7 +348,12 @@ float esCloudShadow() {
     highp vec2 xz = wp.xz + L.xz * ((cb.z - wp.y) / L.y);
     highp vec4 ca = materialParams.cloudA;
     highp vec2 q = xz * cb.w + ca.xy;
+#ifdef ES_CLOUD_MATH   /* no texture unit to spare: work the same noise out */
     float m = 0.62 * esFbm(q, 1u) + 0.38 * esFbm(q * 1.7 + ca.zw, 17u);
+#else
+    float m = 0.62 * textureLod(materialParams_cloudN, q, 0.0).r
+            + 0.38 * textureLod(materialParams_cloudN, q * 1.7 + ca.zw, 0.0).g;
+#endif
     float c = clamp((m - cb.x) / 0.16, 0.0, 1.0);
     return 1.0 - cb.y * smoothstep(0.0, 0.55, c);
 }
@@ -374,6 +383,8 @@ float esCaustic(highp vec2 p, float t) {
 /* the pattern where the sun's light crosses the surface at s, two layers
    so it does not read as one tile; it averages 1 */
 float esCausticAt(highp vec3 s, highp vec4 a, highp vec4 b, highp vec4 c, float t) {
+    float farC = smoothstep(25.0, 90.0, distance(getWorldCameraPosition(), s));
+    if (farC >= 1.0) return 1.0;
     highp vec3 rel = s - a.xyz;
     highp vec2 q = vec2(dot(rel, b.xyz) / length(b.xyz), dot(rel, c.xyz) / length(c.xyz));
     /* bent slowly and the layers turned apart, so the squares they repeat in
@@ -384,7 +395,7 @@ float esCausticAt(highp vec3 s, highp vec4 a, highp vec4 b, highp vec4 c, float 
     highp vec2 p1 = mod(q * (6.2831853 / 4.0), 6.2831853) - 250.0;
     highp vec2 p2 = mod(r * (6.2831853 / 5.5) + 1.3, 6.2831853) - 250.0;
     float c12 = (0.65 * esCaustic(p1, t) + 0.45 * esCaustic(p2, t * 0.8 + 11.0)) * 3.7;
-    return mix(c12, 1.0, smoothstep(25.0, 90.0, distance(getWorldCameraPosition(), s)));
+    return mix(c12, 1.0, farC);
 }
 
 vec3 esWSun = vec3(1.0);   /* the sun's light reaching this point, through water */
@@ -872,6 +883,11 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         b.parameter("contact", backend::UniformType::FLOAT4);
         b.parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
         b.parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
+        if (!std::strstr(code, "#define ES_CLOUD_MATH")) {
+            b.parameter("cloudN", backend::SamplerType::SAMPLER_2D);
+            /* picture materials fill all 16 texture units of level 1 */
+            if (sampler) b.featureLevel(backend::FeatureLevel::FEATURE_LEVEL_3);
+        }
         water_params(b);
     }
     if (uv) b.require(VertexAttribute::UV0);
@@ -1204,13 +1220,16 @@ Material* make_water_mat() {
         "    uv = uv * frameUniforms.logicalViewportScale + frameUniforms.logicalViewportOffset;"
         "    uv.x = 1.0 - uv.x;"
         "    float spread = 0.008 + min(sig * 0.3, 0.05);"
+        /* each read is as blurred as the gap to the next, or they show as
+           separate copies: a hatched, streaky reflection */
+        "    float lod = log2(max(0.5 * spread * float(textureSize(materialParams_image, 0).y), 1.0));"
         "    vec3 sum = vec3(0.0); float wsum = 0.0;"
         "    for (int i = -2; i <= 2; ++i) {"
         "      float o = float(i) * 0.5;"
         "      float w = exp(-o * o * 1.8);"
         "      vec2 u = uv + vec2(0.5 * o * (abs(o) > 0.5 ? 1.0 : -1.0), o) * spread;"
         "      u = 1.0 - abs(1.0 - abs(u));"          /* fold back at the edges */
-        "      sum += w * textureLod(materialParams_image, clamp(u, vec2(0.001), vec2(0.999)), 0.0).rgb;"
+        "      sum += w * textureLod(materialParams_image, clamp(u, vec2(0.001), vec2(0.999)), lod).rgb;"
         "      wsum += w;"
         "    }"
         "    refl = sum / wsum;"
@@ -2275,6 +2294,9 @@ void probe_finish() {
 
 double sgn(double v) { return v > 0 ? 1.0 : (v < 0 ? -1.0 : 0.0); }
 
+int mirror_levels(int w, int h) { return std::clamp((int)std::log2((float)std::max(std::min(w, h), 1)), 1, 6); }
+
+/* mips: water blurs its reflection with them */
 void mirror_slot_size(App::MirrorSlot& s, int w, int h) {
     if (s.rt && s.w == w && s.h == h) return;
     if (s.view) s.view->setRenderTarget(nullptr);
@@ -2284,10 +2306,10 @@ void mirror_slot_size(App::MirrorSlot& s, int w, int h) {
     s.rt = nullptr; s.color = nullptr; s.depth = nullptr;
     s.w = s.h = 0;
     s.color = Texture::Builder()
-        .width((uint32_t)w).height((uint32_t)h).levels(1)
+        .width((uint32_t)w).height((uint32_t)h).levels((uint8_t)mirror_levels(w, h))
         .sampler(Texture::Sampler::SAMPLER_2D)
         .format(Texture::InternalFormat::RGBA16F)
-        .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE)
+        .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE | Texture::Usage::GEN_MIPMAPPABLE)
         .build(*A->engine);
     s.depth = Texture::Builder()
         .width((uint32_t)w).height((uint32_t)h).levels(1)
@@ -2335,7 +2357,8 @@ void water_draw(const App::MirrorReq& m, Texture* refl) {
     float fr = m.flowDeg * 0.017453293f;
     auto lin = [](int c) { float v = c / 255.f; return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
     MaterialInstance* mi = A->waterMat->createInstance();
-    mi->setParameter("image", refl ? refl : A->black, A->sampSprite);
+    mi->setParameter("image", refl ? refl : A->black, TextureSampler(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR,
+        TextureSampler::MagFilter::LINEAR, TextureSampler::WrapMode::CLAMP_TO_EDGE));
     TextureSampler rep(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR, TextureSampler::MagFilter::LINEAR,
                        TextureSampler::WrapMode::REPEAT);
     rep.setAnisotropy(2.f);
@@ -2465,7 +2488,10 @@ void mirror_prepare() {
         auto fallback = [&]() { if (m.water) water_draw(m, nullptr); else mirror_fallback(m); };
         if (used >= 4 || !A->mirrorMat || !A->quad.vb) { fallback(); continue; }
         App::MirrorSlot& s = A->mslot[used];
-        mirror_slot_size(s, A->width, A->height);
+        /* ripples blur what water reflects: a quarter of the pixels is plenty */
+        int mw = m.water ? std::max(A->width / 2, 1) : A->width;
+        int mh = m.water ? std::max(A->height / 2, 1) : A->height;
+        mirror_slot_size(s, mw, mh);
         if (!s.rt) { fallback(); continue; }
         if (!s.view) {
             s.camEnt = utils::EntityManager::get().create();
@@ -2474,7 +2500,7 @@ void mirror_prepare() {
             s.view->setCamera(s.cam);
         }
         view_like_main(s.view);
-        s.view->setViewport({ 0, 0, (uint32_t)A->width, (uint32_t)A->height });
+        s.view->setViewport({ 0, 0, (uint32_t)mw, (uint32_t)mh });
         s.view->setRenderTarget(s.rt);
         s.cam->setExposure(8.0f, 1.0f / 125.0f, 100.0f);
         auto reflP = [&](double3 v) { return v - c.n * (2.0 * dot(v - c.p, c.n)); };
@@ -2499,6 +2525,7 @@ void mirror_prepare() {
         }
         s.cam->setCustomProjection(Po, P, nearZ, farZ);
         s.used = true;
+        s.blur = m.water != 0;
         ++used;
         if (m.water) { water_draw(m, s.color); continue; }
         MaterialInstance* mi = A->mirrorMat->createInstance();
@@ -2627,8 +2654,13 @@ extern "C" int fb_init(void* hwnd) {
                                    TextureSampler::WrapMode::CLAMP_TO_EDGE);
     try {
         filamat::MaterialBuilder::init();
-        A->engine = Engine::create();
+        /* a frame of a big scene holds many small GPU objects; past this room
+           Filament falls back to the slow system heap for each one */
+        Engine::Config cfg;
+        cfg.driverHandleArenaSizeMB = 32;
+        A->engine = Engine::Builder().config(&cfg).build();
         if (!A->engine) { set_err("Engine::create failed"); fb_shutdown(); return 0; }
+        A->engine->setActiveFeatureLevel(A->engine->getSupportedFeatureLevel());
         A->swap = A->engine->createSwapChain(hwnd, SwapChain::CONFIG_READABLE);
         A->renderer = A->engine->createRenderer();
         A->scene = A->engine->createScene();
@@ -2639,7 +2671,7 @@ extern "C" int fb_init(void* hwnd) {
         A->view->setScene(A->scene);
         A->view->setPostProcessingEnabled(true);
         A->view->setShadowingEnabled(true);
-        A->view->setVisibleLayers(0xFF, 0xF);
+        A->view->setVisibleLayers(0xFF, 0xF | kLayerEye);
         /* UI view: no post-processing, blended over the 3D view. The overlay
            quad is in the device domain, so its camera is only a placeholder. */
         A->uiScene = A->engine->createScene();
@@ -2674,7 +2706,8 @@ extern "C" int fb_init(void* hwnd) {
            shading normal with the mesh tangent frame. A missing map is a
            white or flat texture, so the factors still apply. Height is not a
            material input; the mesh vertices are already displaced. */
-        const std::string texStr = std::string(kGiShader) + kCloudShader + kContactShader +
+        const bool manyTex = A->engine->getActiveFeatureLevel() >= backend::FeatureLevel::FEATURE_LEVEL_3;
+        const std::string texStr = std::string(manyTex ? "" : "#define ES_CLOUD_MATH\n") + kGiShader + kCloudShader + kContactShader +
             "void material(inout MaterialInputs material) {"
             "  vec2 uv = getUV0() * max(materialParams.tile, 0.25);"
             "  float selfSh = 0.0;"
@@ -4248,7 +4281,10 @@ extern "C" int fb_draw(int capture) {
         A->probeDue = false;
     }
     gi_capture();
-    for (auto& s : A->mslot) if (s.used && s.view) A->renderer->render(s.view);
+    for (auto& s : A->mslot) if (s.used && s.view) {
+        A->renderer->render(s.view);
+        if (s.blur && s.color->getLevels() > 1) s.color->generateMipmaps(*A->engine);
+    }
     A->renderer->render(A->view);
     if (A->uiView && !A->uiEnts.empty()) A->renderer->render(A->uiView);
     if (capture && A->width > 0 && A->height > 0) {

@@ -192,6 +192,7 @@ bool glass_ready() {
         .parameter("crackMap", backend::SamplerType::SAMPLER_2D)
         .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("cloudN", backend::SamplerType::SAMPLER_2D)
         .material(f.c_str());
     water_params(b);
     g_glass.mat = build_package_keyed(b, "glass|" + pkg_key_hash(f.c_str()));

@@ -107,6 +107,12 @@ Material* make_grass_mat() {
            slivers light up lone pixels far outside the grass. Stubs that are
            fading in or out get thinner too, or they stand there as dots. */
         "  W *= clamp(H / max(materialParams.p.y * 0.3, 1e-3), 0.0, 1.0);"
+        /* How much thinner than a pixel the blade is. Dark roots, pale tips,
+           straw and flowers are detail for the near field: on a blade of less
+           than a pixel they are only flecks, so far grass takes one color,
+           close to the ground's. */
+        "  float pix = 2.0 * db / max(abs(getClipFromViewMatrix()[1][1]) * frameUniforms.resolution.y, 1.0);"
+        "  float farK = smoothstep(0.1, 0.45, pix / max(materialParams.p.y * 0.11 * materialParams.cam.w, 1e-4));"
         "  vec2 f = vec2(cos(yaw), sin(yaw));"
         "  vec2 s = vec2(-f.y, f.x);"
         "  float bend = (0.12 + 0.5 * c1.y) * (1.0 - 0.75 * isF);"
@@ -171,6 +177,9 @@ Material* make_grass_mat() {
         "  if (kind > 0.5) col = side > 0.5 ? fc : vec3(0.55, 0.40, 0.06);"
         "  else if (isF > 0.5) col = mix(vec3(0.03, 0.06, 0.02), vec3(0.08, 0.15, 0.04), t);"
         "  float ao = kind > 0.5 ? 1.0 : mix(0.3, 1.0, smoothstep(0.0, 0.7, t));"
+        "  vec3 cFar = mix(vec3(0.07, 0.115, 0.03), vec3(0.11, 0.125, 0.035), hueN);"
+        "  col = mix(col, cFar, farK * (kind > 0.5 ? 0.6 : 0.92)); ao = mix(ao, 0.9, farK);"
+        "  n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.85 * farK));"
         "  material.gcol = vec4(col, ao);"
         "  material.worldPosition = getWorldFromModelMatrix() * vec4(lpos, 1.0);"
         "  material.worldNormal = normalize(getWorldFromModelNormalMatrix() * n);"
@@ -222,6 +231,7 @@ Material* make_grass_mat() {
         .parameter("nb", backend::UniformType::FLOAT)
         .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("cloudN", backend::SamplerType::SAMPLER_2D)
         .parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
@@ -293,6 +303,7 @@ Material* make_rock_mat() {
         .parameter("offset", backend::UniformType::FLOAT)
         .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("cloudN", backend::SamplerType::SAMPLER_2D)
         .parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
@@ -485,6 +496,9 @@ bool build_rock_meshes() {
 }
 
 /* Adds one renderable drawn `instances` times (manual instancing). */
+/* a layer only the main view shows: not in mirrors or probes */
+constexpr int kLayerEye = 0x20;
+
 void add_instanced(const GpuMesh& m, const mat4f& xf, MaterialInstance* mi, int instances,
                    bool castShadow, int layer, const Box& box) {
     auto& em = utils::EntityManager::get();

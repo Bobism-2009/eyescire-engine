@@ -30,8 +30,8 @@ constexpr int kSkyN2 = 256;
 constexpr int kSkyN3 = 32;
 constexpr float kCloudScale = 10000.f;   /* meters across one tile of the noise */
 
-/* Same hash and value noise as kContactShader's esFbm, so the baked picture
-   and the ground's shadows agree. */
+/* The noise in the clouds' picture. The clouds and their shadows on the ground
+   (esCloudShadow) both read it, so they agree. */
 uint32_t sky_hash(uint32_t x, uint32_t y, uint32_t s) {
     uint32_t h = (x * 0x8da6b343u) ^ (y * 0xd8163841u) ^ (s * 0xcb1ab31fu);
     h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
@@ -543,6 +543,8 @@ void sky_live_frame(const float* p, int n) {
 void cloud_bind(MaterialInstance* mi) {
     mi->setParameter("cloudA", g_cloudA);
     mi->setParameter("cloudB", g_cloudB);
+    if (mi->getMaterial()->hasParameter("cloudN"))
+        mi->setParameter("cloudN", g_sl.n2 ? g_sl.n2 : A->white, A->samp);
     water_bind(mi);   /* every material with the cloud shadow has the water too */
 }
 

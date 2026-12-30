@@ -24,6 +24,9 @@ The engine is now under the MIT License.
 - Built-in surfaces such as brick, stone and wood, with depth and wear.
 - Breakable glass that cracks and shatters.
 - Trails, tubes and laser beams.
+- Leaves, needles, far grass and reflections in water are smooth instead of grainy,
+  and far trees are no longer drawn upside down.
+- Big outdoor scenes run about a quarter to a third faster in a full-screen editor.
 - Models can be `.fbx` as well as `.obj`, with their materials and pictures.
   Animations are not played yet.
 

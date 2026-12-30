@@ -1694,6 +1694,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             HDC hdc = BeginPaint(hwnd, &ps);
             if (g.frontDC) {
                 BitBlt(hdc, 0, 0, g.clientW, g.clientH, g.frontDC, 0, 0, SRCCOPY);
+            } else if (g.backDC) {
+                BitBlt(hdc, 0, 0, g.clientW, g.clientH, g.backDC, 0, 0, SRCCOPY);
             }
             EndPaint(hwnd, &ps);
             return 0;
@@ -2206,6 +2208,66 @@ static void anim_tick() {
     }
 }
 
+/* When the window shows the back buffer 1:1, only the pixels that differ from
+   the last frame go to it: a 1080p window is 8 MB, and copying all of it (into
+   the front buffer, then to the window) took longer than drawing the scene.
+   A repaint, a resize or a moved 3D view sends everything again. */
+static std::vector<uint32_t> g_shown;      /* what the window holds */
+static bool g_shownOk = false;
+
+static bool present_changes() {
+    if (!g.backBits || g.letterboxEnabled || g.clientW != g.width || g.clientH != g.height ||
+        g.backW != g.width || g.backH != g.height) { g_shownOk = false; return false; }
+    if (g.frontDC) release_front_buffer();   /* WM_PAINT copies the back buffer meanwhile */
+    const int W = g.backW, H = g.backH;
+    static int hx0 = 0, hy0 = 0, hx1 = 0, hy1 = 0;
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;      /* the 3D child window: left uncovered */
+    if (g_viewHole && g_viewW > 0 && g_viewH > 0) {
+        x0 = std::clamp(g_viewX, 0, W); y0 = std::clamp(g_viewY, 0, H);
+        x1 = std::clamp(g_viewX + g_viewW, x0, W); y1 = std::clamp(g_viewY + g_viewH, y0, H);
+    }
+    if (g_shown.size() != (size_t)W * H) { g_shown.assign((size_t)W * H, 0); g_shownOk = false; }
+    if (x0 != hx0 || y0 != hy0 || x1 != hx1 || y1 != hy1) g_shownOk = false;
+    hx0 = x0; hy0 = y0; hx1 = x1; hy1 = y1;
+    const bool all = !g_shownOk;
+    GdiFlush();
+    HDC dc = GetDC(g.hwnd);
+    if (!dc) return true;
+    const int band = 16, cell = 64;
+    /* one strip of the window, sent as runs of changed cells */
+    auto strip = [&](int sx0, int sx1, int sy0, int sy1) {
+        for (int x = sx0, run = -1; x <= sx1; x += cell) {
+            const int xe = std::min(x + cell, sx1);
+            bool diff = false;
+            for (int y = sy0; y < sy1 && x < sx1; ++y) {
+                const uint32_t* a = g.backBits + (size_t)y * W + x;
+                uint32_t* b = g_shown.data() + (size_t)y * W + x;
+                const size_t n = (size_t)(xe - x) * 4;
+                if (std::memcmp(a, b, n) != 0) { diff = true; std::memcpy(b, a, n); }
+            }
+            diff = (diff || all) && x < sx1;
+            if (diff && run < 0) run = x;
+            if (run >= 0 && (!diff || xe >= sx1)) {
+                const int end = diff ? xe : x;
+                BitBlt(dc, run, sy0, end - run, sy1 - sy0, g.backDC, run, sy0, SRCCOPY);
+                run = -1;
+            }
+        }
+    };
+    for (int y = 0; y < H;) {
+        int ye = std::min(y + band, H);
+        const bool inHole = y >= y0 && y < y1;
+        if (y < y0) ye = std::min(ye, y0);
+        else if (inHole) ye = std::min(ye, y1);
+        if (inHole) { strip(0, x0, y, ye); strip(x1, W, y, ye); }
+        else strip(0, W, y, ye);
+        y = ye;
+    }
+    ReleaseDC(g.hwnd, dc);
+    g_shownOk = true;
+    return true;
+}
+
 extern "C" void engine_present() {
     if (!g.hwnd || !g.backDC) return;
     anim_tick();
@@ -2215,6 +2277,10 @@ extern "C" void engine_present() {
     int glWaited = g_glPresented;
     g_glPresented = 0;
     round_gfx_drop();
+    if (present_changes()) {
+        if (g_vsync && !glWaited) DwmFlush();
+        return;
+    }
     compose_frame();
     if (!g.frontDC) return;
     HDC windowDC = GetDC(g.hwnd);
