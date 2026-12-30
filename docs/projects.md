@@ -54,8 +54,11 @@ It is copied into your project, so you can change anything in it.
   and `JUMP` near its top change how it feels.
 - `assets/mannequin.glb` is the character. Open it in the **Animation** tab to see
   its clips and the state graph that picks between them.
-- The character, his skeleton and his animations were made for the engine and
-  are under its MIT License. `python tools/make_mannequin.py` builds the file.
+- It comes with 40 more animations: crouch, roll, swim, sit, punch, sword, pistol
+  and others. Play one from a script with `play_animation(self, "Roll")`.
+- The character is from the [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html)
+  by Quaternius, recolored. It is in the public domain (CC0), so you can use it
+  in any game without a license or credit.
 - It needs the Filament renderer to be animated, and does not run on the web:
   the web export does not run game scripts.
 

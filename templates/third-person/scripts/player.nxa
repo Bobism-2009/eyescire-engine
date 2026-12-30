@@ -8,13 +8,13 @@
 // graph. Open assets/mannequin.glb in the Animation tab to see that.
 #include <eyescire/script>
 
-let RUN: float = 420.0;          /* pixels per second */
-let WALK: float = 166.0;
+let RUN: float = 500.0;          /* pixels per second */
+let WALK: float = 140.0;
 let JUMP: float = 1120.0;
 let SPEED_UP: float = 2600.0;    /* how fast it reaches full speed */
 let SLOW_DOWN: float = 3200.0;
 let AIR: float = 0.55;           /* how much of that is left in the air */
-let STEPS: float = 360.0;        /* the speed the run animation was made for */
+let STEPS: float = 583.0;        /* the speed the run animation was made for */
 let FAR: float = 480.0;          /* the camera's distance */
 
 let ready: bool = false;

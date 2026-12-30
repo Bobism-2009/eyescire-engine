@@ -1237,3 +1237,11 @@ planck.js (web export)
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
+
+==============================================================================
+Universal Animation Library (Third Person template)
+==============================================================================
+
+The character and animations in templates/third-person/assets/mannequin.glb are
+by Quaternius (https://quaternius.com), recolored. They are in the public domain
+under CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/

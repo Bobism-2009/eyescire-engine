@@ -1,7 +1,58 @@
 EYESCIRE_ANIM 1
-CLIP |jump|jump|0|100|0|0|0
-STATE Move|1||speed|100|30|90|0|idle|166|walk|360|run
-STATE Air|0|jump||100|300|90
-LINK Move|Air|80|0|on_ground<0.5
-LINK Air|Move|140|0|on_ground>0.5
+CLIP |A_TPose|A_TPose|0|100|0|0|0
+CLIP |Crouch_Fwd|Crouch_Fwd|1|100|0|0|0
+CLIP |Crouch_Idle|Crouch_Idle|1|100|0|0|0
+CLIP |Dance|Dance|1|100|0|0|0
+CLIP |Death01|Death01|0|100|0|0|0
+CLIP |Driving|Driving|1|100|0|0|0
+CLIP |Fixing_Kneeling|Fixing_Kneeling|1|100|0|0|0
+CLIP |Hit_Chest|Hit_Chest|0|100|0|0|0
+CLIP |Hit_Head|Hit_Head|0|100|0|0|0
+CLIP |Idle|Idle|1|100|0|0|0
+CLIP |Idle_Talking|Idle_Talking|1|100|0|0|0
+CLIP |Idle_Torch|Idle_Torch|1|100|0|0|0
+CLIP |Interact|Interact|0|100|0|0|0
+CLIP |Jog_Fwd|Jog_Fwd|1|100|0|0|0
+CLIP |Jump_Land|Jump_Land|0|100|0|0|0
+CLIP |Jump|Jump|1|100|0|0|0
+CLIP |Jump_Start|Jump_Start|0|100|0|0|0
+CLIP |PickUp_Table|PickUp_Table|0|100|0|0|0
+CLIP |Pistol_Aim_Down|Pistol_Aim_Down|0|100|0|0|0
+CLIP |Pistol_Aim_Neutral|Pistol_Aim_Neutral|0|100|0|0|0
+CLIP |Pistol_Aim_Up|Pistol_Aim_Up|0|100|0|0|0
+CLIP |Pistol_Idle|Pistol_Idle|1|100|0|0|0
+CLIP |Pistol_Reload|Pistol_Reload|0|100|0|0|0
+CLIP |Pistol_Shoot|Pistol_Shoot|0|100|0|0|0
+CLIP |Punch_Cross|Punch_Cross|0|100|0|0|0
+CLIP |Punch_Jab|Punch_Jab|0|100|0|0|0
+CLIP |Push|Push|1|100|0|0|0
+CLIP |Roll|Roll|0|100|0|0|0
+CLIP |Sitting_Enter|Sitting_Enter|0|100|0|0|0
+CLIP |Sitting_Exit|Sitting_Exit|0|100|0|0|0
+CLIP |Sitting_Idle|Sitting_Idle|1|100|0|0|0
+CLIP |Sitting_Talking|Sitting_Talking|1|100|0|0|0
+CLIP |Spell_Simple_Enter|Spell_Simple_Enter|0|100|0|0|0
+CLIP |Spell_Simple_Exit|Spell_Simple_Exit|0|100|0|0|0
+CLIP |Spell_Simple_Idle|Spell_Simple_Idle|1|100|0|0|0
+CLIP |Spell_Simple_Shoot|Spell_Simple_Shoot|0|100|0|0|0
+CLIP |Sprint|Sprint|1|100|0|0|0
+CLIP |Swim_Fwd|Swim_Fwd|1|100|0|0|0
+CLIP |Swim_Idle|Swim_Idle|1|100|0|0|0
+CLIP |Sword_Attack|Sword_Attack|0|100|0|0|0
+CLIP |Sword_Idle|Sword_Idle|1|100|0|0|0
+CLIP |Walk_Formal|Walk_Formal|1|100|0|0|0
+CLIP |Walk|Walk|1|100|0|0|0
+STATE Move|1||speed|100|30|90|0|Idle|98|Walk|583|Jog_Fwd
+STATE Take off|0|Jump_Start||110|300|90
+STATE Air|0|Jump||100|480|90
+STATE Land|0|Jump_Land||150|300|230
+LINK Move|Take off|60|0|on_ground<0.5
+LINK Take off|Air|200|1|
+LINK Take off|Land|70|0|on_ground>0.5;speed<60
+LINK Take off|Move|160|0|on_ground>0.5
+LINK Air|Land|70|0|on_ground>0.5;speed<60
+LINK Air|Move|160|0|on_ground>0.5
+LINK Land|Take off|60|0|on_ground<0.5
+LINK Land|Move|180|0|speed>60
+LINK Land|Move|250|1|
 START Move
