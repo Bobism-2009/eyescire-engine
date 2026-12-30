@@ -73,6 +73,7 @@ installer/                  setup.nxa (GUI installer), pack.nxa, test.py, VERSIO
 icons/                      editor icons, app icon, icon generators (Python)
 test/jolt-demo/             sample 3D project
 templates/                  projects on the New Project screen (Third Person)
+tools/                      make_mannequin.py builds the Third Person character
 test/modern-ui/             UI skin experiments
 third_party/                box2d, jolt, ufbx, cgltf, stb, filament (submodule)
 backup/                     snapshots from before the UI rework

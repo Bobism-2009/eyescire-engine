@@ -1,0 +1,7 @@
+EYESCIRE_ANIM 1
+CLIP |jump|jump|0|100|0|0|0
+STATE Move|1||speed|100|30|90|0|idle|166|walk|360|run
+STATE Air|0|jump||100|300|90
+LINK Move|Air|80|0|on_ground<0.5
+LINK Air|Move|140|0|on_ground>0.5
+START Move

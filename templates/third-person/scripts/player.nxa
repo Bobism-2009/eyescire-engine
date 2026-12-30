@@ -5,7 +5,7 @@
 //   R            start over     A gamepad works too
 //
 // The animations need no code beyond the two values it hands to the state
-// graph. Open assets/xbot.glb in the Animation tab to see that.
+// graph. Open assets/mannequin.glb in the Animation tab to see that.
 #include <eyescire/script>
 
 let RUN: float = 420.0;          /* pixels per second */

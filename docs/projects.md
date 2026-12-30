@@ -52,10 +52,10 @@ It is copied into your project, so you can change anything in it.
 
 - `scripts/player.nxa` does the moving, jumping and the camera. `RUN`, `WALK`
   and `JUMP` near its top change how it feels.
-- `assets/xbot.glb` is the character. Open it in the **Animation** tab to see
+- `assets/mannequin.glb` is the character. Open it in the **Animation** tab to see
   its clips and the state graph that picks between them.
-- The character is X Bot from [Mixamo](https://www.mixamo.com). It is not under
-  the engine's MIT License: Adobe's terms for Mixamo apply to it.
+- The character, his skeleton and his animations were made for the engine and
+  are under its MIT License. `python tools/make_mannequin.py` builds the file.
 - It needs the Filament renderer to be animated, and does not run on the web:
   the web export does not run game scripts.
 

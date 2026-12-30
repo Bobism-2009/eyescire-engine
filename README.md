@@ -82,5 +82,3 @@ send a pull request.
 Eyescire Engine includes Box2D, Jolt Physics, ufbx, cgltf, stb_image and planck.js
 (MIT), and Filament (Apache 2.0). Their license texts are with their code in
 `third_party/`, or inside the file itself.
-The character in the Third Person template is X Bot from
-[Mixamo](https://www.mixamo.com), under Adobe's terms.
