@@ -10,7 +10,7 @@ You never have to write code.
 - [How wires work](#how-wires-work)
 - [Adding nodes](#adding-nodes)
 - [Keeping a graph readable](#keeping-a-graph-readable)
-- [Values, and setting them in the Inspector](#values-and-setting-them-in-the-inspector)
+- [Values, and setting them in Details](#values-and-setting-them-in-details)
 - [Blueprints that talk to each other](#blueprints-that-talk-to-each-other)
 - [Making your own nodes](#making-your-own-nodes)
 - [Ready-made examples](#ready-made-examples)
@@ -29,7 +29,7 @@ This makes a box move left and right with A and D, in a 2D scene.
 4. Drag from the **x** pin of Move By into empty space, type `axis` and press
    Enter. **Two-Key Axis** gives 1 while D is held and -1 while A is held.
    Pick other keys in the side panel if you like.
-5. Press **Save**. Select a box in the scene, open **Script** in the Inspector
+5. Press **Save**. Select a box in the scene, open **Script** in Details
    and give it `mover.nxa`. That is the script the blueprint turns into.
 6. Press **Play**, and hold A or D.
 
@@ -71,7 +71,7 @@ something. Up and Down move through the list, Enter adds the node, and Esc close
 the menu. The card beside the list says what the highlighted node does, and the
 side panel says it again whenever a node is selected.
 
-You can also drag an object from the Hierarchy into the graph to use that object.
+You can also drag an object from the Outliner into the graph to use that object.
 
 ## Keeping a graph readable
 
@@ -83,14 +83,14 @@ You can also drag an object from the Hierarchy into the graph to use that object
 - **Functions** (the **+** beside the Event tab) hold steps you want to run from
   several places in one blueprint.
 
-## Values, and setting them in the Inspector
+## Values, and setting them in Details
 
 A value is something the blueprint remembers, such as lives or a speed. Click
 empty space, then press **+ Value** in the side panel. Use **Get Value** to read it and
 **Set Value** to change it. Every object keeps its own copy.
 
-Turn on **Show In Inspector** for the ones you want to set per object. Then select
-an object that uses the blueprint and look under **Script** in the Inspector. One
+Turn on **Show in Details** for the ones you want to set per object. Then select
+an object that uses the blueprint and look under **Script** in Details. One
 enemy can have a speed of 80 and the next one 200, with the same blueprint.
 
 ## Blueprints that talk to each other
@@ -139,7 +139,7 @@ copy, with comments, to change as you like.
 | Player | Moves with W, A, S and D, keeps a score from pickups and loses health to enemies |
 
 Door, Pickup and Enemy look for an object named `Player`. Speeds and distances are in the
-Inspector.
+Details.
 
 ## When something does not work
 
@@ -150,7 +150,7 @@ Inspector.
   they run, and pins show their current numbers.
 - **Use Log Message** to write a line in the Log and see whether a step is reached.
 - **Check the object.** The blueprint only runs on objects that have it under
-  Script in the Inspector.
+  Script in Details.
 
 ## Shortcuts
 

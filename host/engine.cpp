@@ -1610,8 +1610,63 @@ static void compose_frame() {
 
 extern "C" void r3d_overlay_sync_pos();
 
+/* Editor title bar: the editor draws the top strip itself (menus, project
+   name, window buttons). Off for players, which keep the Windows caption. */
+static bool g_ownCaption = false;
+static RECT g_captionDrag{ 0, 0, 0, 0 };   /* back-buffer pixels that move the window */
+static int  g_cursorKind = 0;
+
+static HCURSOR cursor_for(int kind) {
+    if (kind == 1) return LoadCursor(nullptr, IDC_SIZEWE);
+    if (kind == 2) return LoadCursor(nullptr, IDC_SIZENS);
+    if (kind == 3) return LoadCursor(nullptr, IDC_IBEAM);
+    if (kind == 4) return LoadCursor(nullptr, IDC_HAND);
+    return LoadCursor(nullptr, IDC_ARROW);
+}
+
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_NCCALCSIZE:
+            if (g_ownCaption && wp) {
+                /* keep the side and bottom frame (resize and shadow), give the
+                   caption's room to the client area */
+                NCCALCSIZE_PARAMS* pr = (NCCALCSIZE_PARAMS*)lp;
+                const LONG top = pr->rgrc[0].top;
+                LRESULT res = DefWindowProcA(hwnd, msg, wp, lp);
+                pr->rgrc[0].top = top;
+                if (IsZoomed(hwnd))
+                    pr->rgrc[0].top += GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                return res;
+            }
+            break;
+        case WM_NCHITTEST:
+            if (g_ownCaption) {
+                LRESULT hit = DefWindowProcA(hwnd, msg, wp, lp);
+                if (hit != HTCLIENT) return hit;
+                POINT pt{ (int)(short)LOWORD(lp), (int)(short)HIWORD(lp) };
+                ScreenToClient(hwnd, &pt);
+                if (!IsZoomed(hwnd) && pt.y < 5) return HTTOP;
+                int bx = g.clientW > 0 ? (int)((int64_t)pt.x * g.width / g.clientW) : pt.x;
+                int by = g.clientH > 0 ? (int)((int64_t)pt.y * g.height / g.clientH) : pt.y;
+                POINT at{ bx, by };
+                if (PtInRect(&g_captionDrag, at)) return HTCAPTION;
+                return HTCLIENT;
+            }
+            break;
+        case WM_NCMOUSEMOVE:
+            if (g_ownCaption) {
+                POINT pt{ (int)(short)LOWORD(lp), (int)(short)HIWORD(lp) };
+                ScreenToClient(hwnd, &pt);
+                map_client_mouse(pt.x, pt.y);
+            }
+            break;
+        case WM_SETCURSOR:
+            if (LOWORD(lp) == HTCLIENT && g_cursorKind != 0) {
+                SetCursor(cursor_for(g_cursorKind));
+                return TRUE;
+            }
+            break;
+
         case WM_CLOSE:
         case WM_DESTROY:
             g.quit = true;
@@ -2426,6 +2481,43 @@ extern "C" void engine_mouse_lock_poll() {
 }
 extern "C" int engine_mouse_lock_dx() { return g_mouseLockDx; }
 extern "C" int engine_mouse_lock_dy() { return g_mouseLockDy; }
+
+/* A font file next to the program (fonts/Roboto-Regular.ttf), for this process
+   only. Afterwards eng_set_font finds it by its family name. */
+extern "C" int engine_font_add(const char* path) {
+    if (!path || !*path) return 0;
+    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+    if (n <= 0) return 0;
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, w.data(), n);
+    return AddFontResourceExW(w.c_str(), 0x10 /* FR_PRIVATE */, nullptr) > 0 ? 1 : 0;
+}
+
+/* The program draws its own title bar from here on. */
+extern "C" void engine_window_own_caption(int on) {
+    if (!g.hwnd || g_ownCaption == (on != 0)) return;
+    g_ownCaption = on != 0;
+    SetWindowPos(g.hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+/* The part of the strip that moves the window (back-buffer pixels). */
+extern "C" void engine_window_drag_area(int x, int y, int w, int h) {
+    g_captionDrag = RECT{ x, y, x + w, y + h };
+}
+extern "C" int engine_window_maximized() { return g.hwnd && IsZoomed(g.hwnd) ? 1 : 0; }
+/* 0 minimize, 1 maximize or restore */
+extern "C" void engine_window_command(int what) {
+    if (!g.hwnd) return;
+    if (what == 0) ShowWindow(g.hwnd, SW_MINIMIZE);
+    else ShowWindow(g.hwnd, IsZoomed(g.hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+}
+/* 0 arrow, 1 left-right, 2 up-down, 3 text, 4 hand */
+extern "C" void engine_cursor(int kind) {
+    if (kind == g_cursorKind) return;
+    g_cursorKind = kind;
+    POINT pt{};
+    if (GetCursorPos(&pt) && WindowFromPoint(pt) == g.hwnd) SetCursor(cursor_for(kind));
+}
 
 extern "C" int engine_client_w() { return g.clientW; }
 extern "C" int engine_client_h() { return g.clientH; }

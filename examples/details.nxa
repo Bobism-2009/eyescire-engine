@@ -1,0 +1,460 @@
+// =============================================================================
+// Eyescire Editor - the Details panel (right column, below the Outliner).
+//
+// Two tabs: Details of what is selected, and World Settings of the open scene.
+// Both are a list of categories (insp_module) with one property a row: the name
+// on the left, the value on the right. The rows of each category are in
+// editor_body.nxa (insp_...); this file has the panel around them, the shared
+// row widgets and Transform.
+// =============================================================================
+
+let INSP_LW: int = 122;            /* where the values start */
+let details_search: string = "";
+let details_top: int = 0;          /* the list starts here, below tabs and search */
+let details_for: int = -1;         /* object shown last; picking another leaves World Settings */
+let axis_typed: string = "";
+let axis_drag: string = "";        /* the number being dragged by its letter */
+let axis_x0: int = 0;
+let axis_v0: int = 0;
+let albedo_open: int = 0;          /* the big color box under the Color row */
+
+// ----- rows ---------------------------------------------------------------------
+
+/* The name of a property, h high. A name too long for its column shows whole
+   when the mouse rests on it. */
+fn insp_label(x: int, yy: int, h: int, s: string) {
+    let p: Rect = right_rect();
+    draw_fill_rect(rect(p.x, yy + h + 1, p.w, 1), rgb(31, 31, 31));
+    th_font(12);
+    let shown: string = ui_field_fit_text(s, INSP_LW - 8);
+    draw_text(x, th_text_y(yy, h), shown, col_text_main());
+    if (shown != s && point_in_rect(eng_mouse_x(), eng_mouse_y(), rect(x, yy, INSP_LW - 8, h))) tooltip_request(s, rect(x, yy, 10, h));
+    th_font(14);
+}
+
+/* The number in the right end of a slider that ends at x1. */
+fn insp_value(x1: int, yy: int, s: string) {
+    th_font(12);
+    let tw: int = eng_text_width(s);
+    draw_text(x1 - tw - 9, th_text_y(yy + 2, 24), s, th_white());
+    th_font(14);
+}
+
+/* A tick box in a 24 high row; 1 when it was clicked. */
+fn insp_tick(x: int, yy: int, on: int): int {
+    let hit: Rect = rect(x, yy, 24, 24);
+    let over: int = 0;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), hit)) over = 1;
+    if (settings_block_ui == 1) over = 0;
+    th_check(x, yy + 4, on, over);
+    if (over == 1 && mouse_pressed(MOUSE_LEFT)) return 1;
+    return 0;
+}
+
+/* A named tick box row; 1 when it was clicked. */
+fn insp_tick_row(x: int, yy: int, label: string, on: int): int {
+    insp_label(x, yy, 24, label);
+    return insp_tick(x + INSP_LW, yy, on);
+}
+
+/* The small arrow at the end of a row whose value was changed. */
+fn insp_reset(x: int, yy: int, tip: string): int {
+    let hit: Rect = rect(x, yy + 3, 18, 18);
+    let c: Color = rgb(224, 184, 72);
+    let over: int = 0;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), hit)) {
+        over = 1;
+        c = th_white();
+        tooltip_request(tip, hit);
+    }
+    icon_draw("undo", x + 3, yy + 6, 12, 12, c);
+    if (over == 1 && mouse_pressed(MOUSE_LEFT)) return 1;
+    return 0;
+}
+
+// ----- transform ------------------------------------------------------------------
+
+/* 0..2 place x y z, 3..5 turn x y z, 6..8 size w h d */
+fn xf_get(s: int, i: int): int {
+    if (i == 0) return ent_x(s);
+    if (i == 1) return ent_y(s);
+    if (i == 2) return ent_z(s);
+    if (i == 3) return ent_rot_x(s);
+    if (i == 4) return ent_rot_y(s);
+    if (i == 5) return ent_rot(s);
+    if (i == 6) return ent_w(s);
+    if (i == 7) return ent_h(s);
+    return ent_depth(s);
+}
+fn xf_put(s: int, i: int, v: int) {
+    if (i == 0) ent_set_x(s, v);
+    if (i == 1) ent_set_y(s, v);
+    if (i == 2) ent_set_z(s, v);
+    if (i == 3) ent_set_rot_x(s, v);
+    if (i == 4) ent_set_rot_y(s, v);
+    if (i == 5) ent_set_rot(s, v);
+    if (i == 6) ent_set_w(s, v);
+    if (i == 7) ent_set_h(s, v);
+    if (i == 8) ent_set_depth(s, v);
+}
+fn xf_undo(s: int, i: int) {
+    if (i < 3 && ent_child_count(s) > 0) undo_save_modify_tree(s);
+    else undo_save_modify(s);
+}
+fn xf_id(i: int): string {
+    let ids = ["insp_x", "insp_y", "insp_z", "insp_rotx", "insp_roty", "insp_rot", "insp_w", "insp_h", "insp_depth"];
+    return ids[i];
+}
+fn axis_color(i: int): Color {
+    if (i == 0) return rgb(214, 62, 52);
+    if (i == 1) return rgb(96, 172, 50);
+    return rgb(52, 124, 226);
+}
+
+/* One number of the transform: a colored edge with a letter to drag it by, and
+   a box to type in. */
+fn insp_axis(s: int, i: int, axis: int, letter: string, r: Rect) {
+    let id: string = xf_id(i);
+    let v: int = xf_get(s, i);
+    let grip: Rect = rect(r.x, r.y, 18, r.h);
+    let mx: int = eng_mouse_x();
+    let over: int = 0;
+    if (point_in_rect(mx, eng_mouse_y(), grip)) over = 1;
+    if (over == 1 || axis_drag == id) cursor_want = 1;
+    if (axis_drag == id) {
+        if (mouse_down(MOUSE_LEFT)) {
+            let step: int = 1;
+            if (shift_held()) step = 10;
+            let nv: int = axis_v0 + (mx - axis_x0) * step;
+            if (i >= 6 && nv < 1) nv = 1;
+            if (nv != v) { xf_put(s, i, nv); v = xf_get(s, i); }
+        } else axis_drag = "";
+    } else if (over == 1 && mouse_pressed(MOUSE_LEFT)) {
+        xf_undo(s, i);
+        if (edit_target == id) {
+            let tv: int = parse_int_or(edit_buf, v);   /* typed, not entered yet */
+            if (tv != v) { xf_put(s, i, tv); v = xf_get(s, i); }
+        }
+        axis_drag = id;
+        axis_x0 = mx;
+        axis_v0 = v;
+        edit_target = "";
+    }
+    let shown: string = "" + v;
+    if (over == 1 || axis_drag == id) {
+        field_pad = 12;
+        ui_field_draw(r, shown, 0);
+        field_pad = 0;
+        cursor_want = 1;
+    } else {
+        if (edit_target != id && axis_typed == id + s) axis_typed = "";
+        let got: string = ui_field_pad(id, r, shown, 12);
+        if (got != shown) {
+            let nv: int = parse_int_or(got, v);
+            if (nv != v) {
+                /* a number typed digit by digit is one step to undo */
+                if (axis_typed != id + s) { xf_undo(s, i); axis_typed = id + s; }
+                xf_put(s, i, nv);
+            }
+        }
+    }
+    draw_fill_rect(rect(r.x + 1, r.y + 2, 3, r.h - 4), axis_color(axis));
+    th_font(11);
+    draw_text(r.x + 8, th_text_y(r.y, r.h), letter, col_text_dim());
+    th_font(14);
+}
+
+/* Location, Rotation or Size: n numbers from xf number first. */
+fn insp_vec(s: int, label: string, first: int, n: int, letters: string, x: int, yy: int, w: int): int {
+    insp_label(x, yy, 24, label);
+    let vx: int = x + INSP_LW;
+    let fw: int = (w - INSP_LW - 18 - (n - 1) * 4) / n;
+    let changed: int = 0;
+    let i: int = 0;
+    while (i < n) {
+        insp_axis(s, first + i, i, letters.substring(i, 1), rect(vx + i * (fw + 4), yy, fw, 24));
+        if (first < 6 && xf_get(s, first + i) != 0) changed = 1;
+        i = i + 1;
+    }
+    if (changed == 1 && insp_reset(x + w - 15, yy, "Set to 0") == 1) {
+        xf_undo(s, first);
+        i = 0;
+        while (i < n) { xf_put(s, first + i, 0); i = i + 1; }
+        edit_target = "";
+    }
+    return yy + 28;
+}
+
+fn insp_transform(s: int, x: int, yy: int, w: int): int {
+    let three: int = 0;
+    if (scene_render3d() == 1 || ent_is_3d_kind(s) == 1) three = 1;
+    if (three == 1) {
+        yy = insp_vec(s, "Location", 0, 3, "XYZ", x, yy, w);
+        yy = insp_vec(s, "Rotation", 3, 3, "XYZ", x, yy, w);
+        yy = insp_vec(s, "Size", 6, 3, "WHD", x, yy, w);
+        if (ent_depth(s) == 0) yy = nav_hint(x, yy, "A depth of 0 is worked out from the width.");
+        if (ent_is_camera_ent(s) == 1) yy = nav_hint(x, yy, "Red ring tilts, green ring turns. Z is the focus depth.");
+        return yy;
+    }
+    yy = insp_vec(s, "Location", 0, 2, "XY", x, yy, w);
+    /* one turn, about the axis that points at you */
+    insp_label(x, yy, 24, "Rotation");
+    let fw: int = (w - INSP_LW - 22) / 2;
+    insp_axis(s, 5, 2, "Z", rect(x + INSP_LW, yy, fw, 24));
+    if (ent_rot(s) != 0 && insp_reset(x + w - 15, yy, "Set to 0") == 1) { undo_save_modify(s); ent_set_rot(s, 0); edit_target = ""; }
+    yy = yy + 28;
+    yy = insp_vec(s, "Size", 6, 2, "WH", x, yy, w);
+    insp_label(x, yy, 24, "Draw order");
+    insp_axis(s, 2, 2, "Z", rect(x + INSP_LW, yy, fw, 24));
+    th_font(11);
+    draw_text(x + INSP_LW + fw + 8, th_text_y(yy, 24), "Higher is in front", col_text_dim());
+    th_font(14);
+    return yy + 28;
+}
+
+// ----- categories ------------------------------------------------------------------
+
+/* What the search looks for in a category besides its title. */
+fn insp_words(id: string): string {
+    if (id == "xf") return "location position rotation size scale depth draw order x y z width height";
+    if (id == "uilay") return "anchor across down pin children row column grid spacing padding align fill scroll stretch";
+    if (id == "uilook") return "theme font text outline effect gradient glow box shadow nine-slice picture icon hover pressed disabled";
+    if (id == "uibeh") return "animation time easing screen dialog disabled tooltip on click focus appear hide";
+    if (id == "d3") return "model file mesh smooth edges anti-aliasing fbx glb obj";
+    if (id == "light") return "intensity range tilt cone angle shadows softness color";
+    if (id == "terrain") return "generate hill erosion seed sculpt paint brush rock sand snow dirt pictures detail";
+    if (id == "scatter") return "grass flowers rocks trees bushes density height size forest paint";
+    if (id == "tree") return "species look leaves season";
+    if (id == "water") return "clarity waves ocean wind flow caustics foam splashes ripples deep color";
+    if (id == "trail") return "presets beam ribbon width life glow end color opacity target";
+    if (id == "fogv") return "density edge softness";
+    if (id == "navarea") return "cell radius height step slope bake walkable";
+    if (id == "navagent") return "walk speed turn stop avoid route follow agent waypoint";
+    if (id == "senses") return "sight view hearing notice search watch";
+    if (id == "gi") return "strength baked live detail probes bake";
+    if (id == "refl") return "bake probe mirror";
+    if (id == "cam") return "main camera view";
+    if (id == "look") return "color opacity text size label sprite picture scale pixel smooth radius border shadow align";
+    if (id == "anim") return "frames sheet clip keyframes model state";
+    if (id == "btn") return "on click script function toggle hover pressed color";
+    if (id == "ctrl") return "value options tabs checked on click";
+    if (id == "mat") return "surface brick stone wood roughness metallic bump tiling normal map albedo height occlusion texture";
+    if (id == "glow") return "emissive strength color cast light glow map";
+    if (id == "glass") return "breakable frost bend tint shards";
+    if (id == "snd") return "sound loop range audio";
+    if (id == "part") return "rate life speed spread size high definition emitter";
+    if (id == "scr") return "script blueprint values variables";
+    if (id == "body") return "rigidbody type density friction bounce gravity fixed rotation buoyancy drag hitbox mesh collision";
+    if (id == "act") return "save prefab delete";
+    if (id == "w_render") return "2d 3d renderer";
+    if (id == "w_bounce") return "global illumination strength";
+    if (id == "w_phys") return "gravity earth zero";
+    if (id == "w_day") return "time of day length noon sun cycle";
+    if (id == "w_weather") return "rain snow puddles storms gusts haze sounds shelter lightning intensity";
+    if (id == "w_wind") return "strength direction";
+    if (id == "w_season") return "spring summer autumn winter leaves";
+    if (id == "w_sky") return "live fixed clouds cover density moon color";
+    if (id == "w_fog") return "haze ground beams patchy reach color";
+    if (id == "w_shadow") return "softness distance contact";
+    return "";
+}
+
+/* A category that opens and closes. Returns the y where its rows start;
+   insp_mod_open is 1 when they should be drawn. While searching, categories
+   that do not match are left out and the others are open. */
+fn insp_module(x: int, y: int, w: int, id: string, title: string): int {
+    let open: int = insp_mod_has(id);
+    if (details_search.len() > 0) {
+        insp_mod_open = 0;
+        if (text_has(title, details_search) == 0 && text_has(insp_words(id), details_search) == 0) return y;
+        open = 1;
+    }
+    insp_mod_open = open;
+    let panel: Rect = right_rect();
+    let bar: Rect = rect(panel.x, y, panel.w, 26);
+    let hot: int = 0;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), bar) && eng_mouse_y() >= details_top) hot = 1;
+    let bc: Color = col_ui_header();
+    if (hot == 1) bc = col_ui_panel_hi();
+    draw_fill_rect(bar, bc);
+    let icon: string = "chevron_right";
+    if (open == 1) icon = "chevron_down";
+    icon_draw(icon, x - 5, y + 8, 10, 10, col_text_main());
+    th_font_semi(12);
+    draw_text(x + 11, th_text_y(bar.y, bar.h), title, col_text_main());
+    th_font(14);
+    if (hot == 1 && mouse_pressed(MOUSE_LEFT) && details_search.len() == 0) {
+        insp_mod_toggle(id);
+        insp_mod_open = insp_mod_has(id);
+        if (insp_mod_open == 0 && edit_target.len() >= 5 && edit_target.substring(0, 5) == "insp_") {
+            edit_target = "";
+            edit_buf = "";
+        }
+    }
+    if (open == 0) return y + 27;
+    return y + 32;
+}
+
+/* Every category closed (0) or open (1). */
+fn insp_mods_all(open: int) {
+    insp_mods = ",";
+    if (open == 1) insp_mods = ",xf,uilay,uilook,uibeh,d3,light,terrain,scatter,tree,water,trail,fogv,navarea,navwp,navagent,senses,gi,refl,cam,look,anim,btn,ctrl,mat,glow,glass,snd,part,scr,body,act,w_render,w_bounce,w_phys,w_day,w_weather,w_wind,w_season,w_sky,w_fog,w_shadow,";
+}
+
+// ----- the panel ---------------------------------------------------------------------
+
+/* The two tabs, the object's name and the search box. Sets details_top. */
+fn details_head(s: int, n: int) {
+    let r: Rect = right_rect();
+    let strip: Rect = rect(r.x, r.y, r.w, PANEL_TAB_H);
+    draw_fill_rect(strip, col_bg_deep());
+    let on0: int = 1;
+    if (details_page == 1) on0 = 0;
+    let x1: int = panel_tab(strip, "details", "Details", on0);
+    if (panel_tab_hit(strip, r.x, x1) == 1) { details_page = 0; edit_target = ""; }
+    let rest: Rect = rect(x1, r.y, r.x + r.w - x1, PANEL_TAB_H);
+    let x2: int = panel_tab(rest, "world", "World Settings", 1 - on0);
+    if (panel_tab_hit(strip, x1, x2) == 1) { details_page = 1; edit_target = ""; }
+
+    let y: int = r.y + PANEL_TAB_H + 6;
+    let x: int = r.x + 10;
+    let w: int = r.w - 20;
+    if (details_page == 0 && n == 0) { details_top = y; return; }
+    if (details_page == 0) {
+        if (n == 1) {
+            let icn: string = hier_icon_name(s);
+            icon_draw(icn, x + 1, y + 4, 16, 16, hier_icon_color(s, icn));
+            let nr: Rect = rect(x + 24, y, w - 24 - 58, 24);
+            let nb: string = insp_buf_name;
+            if (insp_name_field_done == 1 && edit_target == "insp_name") {
+                /* the Outliner has the live field this frame */
+                ui_field_draw(nr, edit_buf, 1);
+                nb = edit_buf;
+            } else nb = ui_field("insp_name", nr, insp_buf_name);
+            if (nb != insp_buf_name) {
+                undo_save_modify(s);
+                ent_set_name(s, nb);
+                insp_buf_name = nb;
+            }
+            if (edit_target == "insp_name") rename_ent_slot = s;
+            else                            rename_ent_slot = -1;
+            let er: Rect = rect(x + w - 54, y, 26, 24);
+            let ei: string = "eye";
+            let ek: string = "ghost";
+            let et: string = "Visible";
+            if (ent_visible(s) == 0) { ei = "eye_off"; et = "Hidden"; }
+            else if (ent_shown(s) == 0) et = "Hidden because a parent is hidden";
+            if (ui_chrome_icon(er, ei, et, ek) == 1) {
+                undo_save_modify(s);
+                ent_set_visible(s, 1 - ent_visible(s));
+            }
+            if (ui_chrome_icon(rect(x + w - 26, y, 26, 24), "trash", "Delete", "ghost") == 1) {
+                undo_save_delete(s);
+                ent_destroy(s);
+                details_top = y + 60;
+                return;
+            }
+            y = y + 30;
+        }
+        th_font(11);
+        let about: string = ol_kind(s) + "   id " + ent_id(s);
+        if (n > 1) about = "" + n + " objects selected";
+        draw_text(x + 2, y - 1, about, col_text_dim());
+        th_font(14);
+        y = y + 18;
+    }
+    if (n < 2 || details_page == 1) {
+        let hint: string = "Search Details";
+        if (details_page == 1) hint = "Search World Settings";
+        details_search = search_box("details_find", rect(x, y, w - 58, 24), details_search, hint);
+        if (ui_chrome_icon(rect(x + w - 54, y, 26, 24), "minus", "Close all categories", "ghost") == 1) insp_mods_all(0);
+        if (ui_chrome_icon(rect(x + w - 26, y, 26, 24), "plus", "Open all categories", "ghost") == 1) insp_mods_all(1);
+        y = y + 32;
+    }
+    details_top = y;
+}
+
+/* Between these two the rows are drawn: clipped, and deaf to clicks on the head
+   above them. */
+fn details_list_begin() {
+    let r: Rect = right_rect();
+    eng_set_clip(r.x, details_top, r.w, r.y + r.h - details_top);
+    if (eng_mouse_y() < details_top || eng_mouse_x() < r.x) eng_mouse_block(1);
+}
+/* The list was h high and scrolled by scroll. Returns the new scroll. */
+fn details_list_end(h: int, scroll: int): int {
+    eng_mouse_block(0);
+    eng_clear_clip();
+    let r: Rect = right_rect();
+    let list: Rect = rect(r.x, details_top, r.w, r.y + r.h - details_top);
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), list)) {
+        let wheel: int = eng_mouse_wheel();
+        if (wheel != 0) scroll = scroll - wheel * 56;
+    }
+    let most: int = h - list.h + 12;
+    if (most < 0) most = 0;
+    if (scroll > most) scroll = most;
+    if (scroll < 0) scroll = 0;
+    if (h < 16 && details_search.len() > 0) {
+        th_font(12);
+        draw_text(list.x + 13, list.y + 10, "Nothing here matches that.", col_text_dim());
+        th_font(14);
+    }
+    if (h > list.h) panel_scrollbar(list, scroll, h, list.h);
+    return scroll;
+}
+
+fn details_draw() {
+    if (mouse_down(MOUSE_LEFT) == false) {
+        pick_drag = 0;
+        pick_undo = 0;
+        glow_drag = 0;
+        glow_undo = 0;
+        trail_drag = 0;
+        trail_undo = 0;
+        axis_drag = "";
+    }
+    let r: Rect = right_rect();
+    draw_fill_rect(r, col_ui_panel());
+    let s: int = sel_first();
+    let n: int = sel_count();
+    if (s != details_for) {
+        if (s >= 0) details_page = 0;
+        details_for = s;
+    }
+    if (s >= 0 && n == 1) refresh_inspector_buffers(s);
+    if (s < 0) {
+        last_inspector_slot = -1;
+        /* only an edit of the object goes; world settings stay focused */
+        if (details_page == 0 && edit_target.len() >= 5 && edit_target.substring(0, 5) == "insp_") {
+            edit_target = "";
+            edit_buf = "";
+        }
+    }
+    details_head(s, n);
+    if (details_page == 1) {
+        inspector_draw_world();
+        return;
+    }
+    if (s < 0) {
+        th_font(12);
+        draw_text(r.x + (r.w - eng_text_width("Select an object to see its details.")) / 2, details_top + 26, "Select an object to see its details.", col_text_dim());
+        let more: string = "Sky, weather, light and gravity are in World Settings.";
+        draw_text(r.x + (r.w - eng_text_width(more)) / 2, details_top + 46, more, col_text_dim());
+        th_font(14);
+        return;
+    }
+    if (sel_first() != s) return;   /* the head's bin deleted it */
+    if (n > 1) {
+        if (ui_button_danger(rect(r.x + 12, details_top + 6, r.w - 24, 28), "Delete all") == 1) {
+            let s2: int = sel_first();
+            while (s2 >= 0) {
+                undo_save_delete(s2);
+                ent_destroy(s2);
+                s2 = sel_iter_next(0);
+            }
+        }
+        return;
+    }
+    inspector_draw_one(s);
+}

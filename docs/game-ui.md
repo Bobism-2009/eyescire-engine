@@ -6,7 +6,7 @@
 screen the canvas always stays 720 units tall, so text keeps its size:
 wider screens get more room across, narrower ones less.
 
-- **Anchors** (Inspector > Layout): **Across** Left / Center / Right /
+- **Anchors** (Details > Layout): **Across** Left / Center / Right /
   Stretch and **Down** Top / Middle / Bottom / Stretch say where an
   element stays when the screen (or its parent panel) is wider or
   narrower than designed. Stretch grows it with the parent. Older
@@ -23,7 +23,7 @@ wider screens get more room across, narrower ones less.
 - **Resizing:** with the Scale tool (R), drag a side or corner. The text
   follows the height of the box, as long as a one-line caption still fits
   across; words too tall for the box get room before they grow. A label
-  never cuts off its own words. Hold Ctrl to keep the box's shape. **Text size** in the Inspector
+  never cuts off its own words. Hold Ctrl to keep the box's shape. **Text size** in Details
   sets the text alone.
 - **Scroll:** a panel with **Scroll** on clips its children and scrolls
   them with the mouse wheel (a Row panel scrolls sideways), with a thin
@@ -41,7 +41,7 @@ wider screens get more room across, narrower ones less.
 
 ## Game UI looks
 
-**Game UI looks** (Inspector > Looks), 2D and 3D, desktop and web.
+**Game UI looks** (Details > Looks), 2D and 3D, desktop and web.
 
 - **Themes:** named looks saved in the project (`ui_themes.cfg`). A theme
   sets the panel, button, accent (bars, sliders, checks, toggles, fields),
@@ -61,7 +61,7 @@ wider screens get more room across, narrower ones less.
   or a shade), text outline, text drop shadow or glow, and a soft glow
   around a box. They start subtle; use them sparingly.
 - Dark buttons get lighter on hover and press; light ones darker.
-- Panels and buttons sit on a soft shadow (Inspector shadow setting),
+- Panels and buttons sit on a soft shadow (Details shadow setting),
   buttons have a faint top highlight, and captions use the semibold cut
   at about 44% of the box height. Game UI text is drawn with ClearType
   so small sizes stay crisp.
@@ -81,7 +81,7 @@ wider screens get more room across, narrower ones less.
 
 ## Game UI behavior
 
-**Game UI behavior** (Inspector > Behavior), 2D and 3D, desktop and web.
+**Game UI behavior** (Details > Behavior), 2D and 3D, desktop and web.
 
 - **Show and hide animations:** each element can fade, slide in from a
   side, grow or shrink when it appears and when it hides, with its own
@@ -123,7 +123,7 @@ wider screens get more room across, narrower ones less.
 **Game UI widgets**, 2D and 3D, desktop and web.
 
 - **Dropdown** (Add > UI > Dropdown): the choices are typed in the
-  Inspector one per row; the dot marks the one chosen at the start.
+  Details one per row; the dot marks the one chosen at the start.
   In Play it opens a list (above the box when there is no room below)
   that takes the mouse, the wheel and the arrow keys; picking runs
   On click.
@@ -133,7 +133,7 @@ wider screens get more room across, narrower ones less.
 - Dropdowns and tabs sit on the theme's track color (dark by default);
   the element's own color is the accent (the open edge and the check
   mark beside the chosen option).
-- **Dialogs:** set Dialog to Yes on a top-level panel (Inspector >
+- **Dialogs:** set Dialog to Yes on a top-level panel (Details >
   Behavior). When shown it dims everything behind it, takes the clicks
   and the keyboard / gamepad focus, and Escape or B closes it. New
   dialogs grow in. Scripts can also pop up a ready-made one:
@@ -183,7 +183,7 @@ Grid layout.
   the keyboard or gamepad, press on a slot to pick an item up and press
   on another to put it down; Escape or B puts it back. Hovering a slot
   shows the item's name.
-- Inspector: Item id, Name, Picture, Count, Stack limit, On click.
+- Details: Item id, Name, Picture, Count, Stack limit, On click.
 - Scripts (where = a slot, or a panel holding slots):
   `slot_give(where, "potion", "potion.png", 3)` (returns how many did
   not fit), `slot_give_named(..., "Health potion", 3)`,
@@ -196,7 +196,7 @@ Grid layout.
 
 **Radial menu** (Add > UI > Radial menu): options one per line (an
 `[img=]` marker gives an option an icon). Pick a key and a gamepad
-button in the Inspector; in Play, hold it to open the wheel over the
+button in Details; in Play, hold it to open the wheel over the
 element, aim with the mouse or the left stick, and let go to pick (On
 click runs). Escape, B or a right click cancels. The wheel is hidden
 until it opens.

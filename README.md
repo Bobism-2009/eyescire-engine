@@ -16,8 +16,8 @@ blueprints, press Play, and export to Windows, Linux or the web.
 
 ## Features
 
-- **An editor with everything in one place:** scenes, inspector, script editor,
-  assets and a Play tab.
+- **An editor with everything in one place:** scenes, object details, a script
+  editor, assets and a Play tab.
 - **Scripts or blueprints:** write [Nexa](https://github.com/bobism-2009/Nexa-Lang)
   code, or connect nodes and watch them light up while the game runs.
 - **Worlds:** terrain, forests, grass, oceans, live skies and weather, all made
@@ -81,5 +81,5 @@ send a pull request.
 ## Third-party software
 
 Eyescire Engine includes Box2D, Jolt Physics, ufbx, cgltf, stb_image and planck.js
-(MIT), and Filament (Apache 2.0). Their license texts are with their code in
-`third_party/`, or inside the file itself.
+(MIT), Filament and the Roboto font (Apache 2.0). Their license texts are with their code in
+`third_party/` and `fonts/`, or inside the file itself.

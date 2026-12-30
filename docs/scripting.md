@@ -44,7 +44,7 @@ fn script_update() {
   `set_exact_position(slot, x, y, z)`. `ent_set_look(slot, yaw, pitch)` turns
   with fractions of a degree. These count while a 3D scene is playing.
 
-- Variables a script marks as public appear in the Inspector of the entity
+- Variables a script marks as public appear in the Details panel of the entity
   using it.
 
 ## Blueprints

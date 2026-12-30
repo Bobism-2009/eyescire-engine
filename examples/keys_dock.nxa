@@ -72,7 +72,7 @@ fn kf_begin() {
 
 fn kf_pose() {
     kf_open = 0;
-    if (dock_tab != "keys") { kf_play = 0; return; }
+    if ((dock_tab != "keys" || dock_open == 0)) { kf_play = 0; return; }
     let s: int = kf_target();
     if (s < 0) { kf_play = 0; kf_slot = -1; return; }
     if (s != kf_slot || ent_id(s) != kf_id) {
@@ -115,7 +115,7 @@ fn kf_end(again: int) {
 
 /* The way it goes, in the 3D view. */
 fn kf_path_draw() {
-    if (dock_tab != "keys" || kf_slot < 0 || kf_target() != kf_slot) return;
+    if ((dock_tab != "keys" || dock_open == 0) || kf_slot < 0 || kf_target() != kf_slot) return;
     let s: int = kf_slot;
     let end: int = kf_last(s);
     if (motion_keys(s) < 2 || end < 1) return;
@@ -139,7 +139,7 @@ fn kf_path_draw() {
 }
 
 fn kf_path_marks() {
-    if (dock_tab != "keys" || kf_slot < 0 || kf_target() != kf_slot || kf_play == 1) return;
+    if ((dock_tab != "keys" || dock_open == 0) || kf_slot < 0 || kf_target() != kf_slot || kf_play == 1) return;
     let gv: Rect = game_view_rect();
     eng_set_clip(gv.x, gv.y, gv.w, gv.h);
     let n: int = motion_keys(kf_slot);
@@ -149,7 +149,7 @@ fn kf_path_marks() {
         if (r3d_project(motion_path(kf_slot, t, 0), motion_path(kf_slot, t, 1), motion_path(kf_slot, t, 2)) == 1) {
             let mx: int = r3d_px();
             let my: int = r3d_py();
-            let c: Color = rgb(240, 240, 244);
+            let c: Color = rgb(240, 240, 240);
             if (i == kf_key) c = col_accent();
             th_fill(rect(mx - 4, my - 4, 9, 9), 4, c);
         }
@@ -181,7 +181,7 @@ fn kf_note(b: Rect, a: string, c: string) {
 fn kf_draw(b: Rect) {
     if (app_state != "edit") { kf_note(b, "The game is running.", "Stop it to change keyframes."); return; }
     if (scene_render3d() == 0) {
-        kf_note(b, "Keyframes here are for 3D scenes.", "In a 2D scene, use Edit animation in the Inspector.");
+        kf_note(b, "Keyframes here are for 3D scenes.", "In a 2D scene, use Edit animation in Details.");
         return;
     }
     if (view3d_active() == 0) { kf_note(b, "Keyframes work in the 3D view.", "Open the Scene tab to use them."); return; }
@@ -236,7 +236,7 @@ fn kf_draw(b: Rect) {
     }
 
     /* how it runs in the game */
-    let rx: int = WIN_W - 24;
+    let rx: int = dock_w() - 24;
     let waits: string = "By itself";
     if (ent_motion_wait(s) == 1) waits = "When a script says";
     let w2: string = dd_button("kf_wait", rect(rx - 170, y, 170, 26), waits, "By itself\nWhen a script says");
@@ -259,7 +259,7 @@ fn kf_draw(b: Rect) {
 
     /* the ruler and the keys */
     let x0: int = 32;
-    let tw: int = WIN_W - 64;
+    let tw: int = dock_w() - 64;
     let ry: int = b.y + 48;
     let lane: Rect = rect(x0 - 8, ry + 20, tw + 16, 56);
     let over: int = 0;
@@ -304,16 +304,16 @@ fn kf_draw(b: Rect) {
     }
     let now_x: int = x0 + (kf_ms * 1.0 / kf_full) * tw;
     if (now_x <= x0 + tw) {
-        draw_fill_rect(rect(now_x, ry + 8, 2, lane.y + lane.h - ry - 8), rgb(235, 235, 238));
-        th_fill(rect(now_x - 5, ry + 4, 12, 12), 3, rgb(235, 235, 238));
+        draw_fill_rect(rect(now_x, ry + 8, 2, lane.y + lane.h - ry - 8), rgb(235, 235, 235));
+        th_fill(rect(now_x - 5, ry + 4, 12, 12), 3, rgb(235, 235, 235));
     }
     i = 0;
     while (i < n) {
         let at: int = x0 + (motion_key(s, i, 0) * 1.0 / kf_full) * tw;
         if (at <= x0 + tw + 8) {
-            let c: Color = rgb(200, 204, 212);
+            let c: Color = rgb(204, 204, 204);
             if (i == kf_key) c = col_accent();
-            kf_diamond(at, ky, 9, rgb(18, 20, 24));
+            kf_diamond(at, ky, 9, rgb(20, 20, 20));
             kf_diamond(at, ky, 7, c);
         }
         i = i + 1;

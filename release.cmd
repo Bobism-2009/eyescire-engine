@@ -77,6 +77,10 @@ if exist build\icons (
   mkdir release\icons
   copy /y build\icons\*.png release\icons\ >nul
 )
+if exist build\fonts (
+  mkdir release\fonts
+  copy /y build\fonts\*.* release\fonts\ >nul
+)
 
 rem New Project copies its small games from here
 xcopy /e /i /q /y build\templates release\templates >nul

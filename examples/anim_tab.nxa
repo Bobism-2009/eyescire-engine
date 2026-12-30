@@ -269,7 +269,7 @@ fn rg_stage_rect(): Rect {
     return rect(g.x + g.w + 1, v.y, v.x + v.w - g.x - g.w - 1, v.h);
 }
 fn rg_time_x0(): int { return 24; }
-fn rg_time_w(): int { return WIN_W - 48; }
+fn rg_time_w(): int { return dock_w() - 48; }
 
 // ----- the stage ------------------------------------------------------------
 
@@ -386,7 +386,7 @@ fn rg_stage_overlay() {
         th_font(12);
         let nm: string = am_text(rg_slot, 6, show, 0);
         let tw: int = eng_text_width(nm);
-        th_fill(rect(bx + 10, by - 11, tw + 14, 22), 6, rgb(12, 12, 14));
+        th_fill(rect(bx + 10, by - 11, tw + 14, 22), 6, rgb(12, 12, 12));
         draw_text(bx + 17, th_text_y(by - 11, 22), nm, col_text_main());
         th_font(14);
     }
@@ -411,7 +411,7 @@ fn rg_stage_overlay() {
         th_font(11);
         let tip: string = "Drag to turn, Shift+drag to move, wheel to zoom, Space to play";
         let hr: Rect = rect(v.x + 10, v.y + v.h - 32, eng_text_width(tip) + 20, 22);
-        th_fill(hr, 6, rgb(20, 20, 22));
+        th_fill(hr, 6, rgb(20, 20, 20));
         draw_text(hr.x + 10, th_text_y(hr.y, hr.h), tip, col_text_dim());
         th_font(14);
     }
@@ -526,7 +526,7 @@ fn rg_timeline_draw() {
     draw_text(420, th_text_y(y, 26), "Look at it at", col_text_dim());
     rg_rate = ui_hslider("rg_rate", 512, y - 1, 140, rg_rate, 5, 200, 100, 1);
     draw_text(666, th_text_y(y, 26), "" + rg_rate + "%", col_text_dim());
-    if (ui_button(rect(WIN_W - 24 - 150, y, 150, 26), "+ Event here") == 1) rg_add_event();
+    if (ui_button(rect(dock_w() - 24 - 150, y, 150, 26), "+ Event here") == 1) rg_add_event();
 
     let x0: int = rg_time_x0();
     let tw: int = rg_time_w();
@@ -585,8 +585,8 @@ fn rg_timeline_draw() {
     }
     /* the playhead */
     let now: int = x0 + (am_view_time() * 1.0 / full) * tw;
-    draw_fill_rect(rect(now, ry + 8, 2, lane.y + lane.h - ry - 8), rgb(235, 235, 238));
-    th_fill(rect(now - 5, ry + 6, 12, 12), 3, rgb(235, 235, 238));
+    draw_fill_rect(rect(now, ry + 8, 2, lane.y + lane.h - ry - 8), rgb(235, 235, 235));
+    th_fill(rect(now - 5, ry + 6, 12, 12), 3, rgb(235, 235, 235));
     th_font(14);
 
     /* dragging */
@@ -660,11 +660,11 @@ fn rg_values_draw() {
     draw_text(206, th_text_y(y, 26), "Values", col_text_main());
     th_font(12);
     draw_text(256, th_text_y(y, 26), "The arrows ask about these. Move them here to try the graph; in the game, scripts set them.", col_text_dim());
-    if (ui_button(rect(WIN_W - 24 - 110, y, 110, 26), "+ Value") == 1) am_add(s, 3, 0, "value");
+    if (ui_button(rect(dock_w() - 24 - 110, y, 110, 26), "+ Value") == 1) am_add(s, 3, 0, "value");
     th_font(14);
     let names: string = "speed\nup_speed\non_ground";
     let n: int = am_count(s, 3);
-    let area: Rect = rect(0, d.y + 42, WIN_W, d.h - 44);
+    let area: Rect = rect(0, d.y + 42, dock_w(), d.h - 44);
     let rows: int = n + 3;
     if (point_in_rect(eng_mouse_x(), eng_mouse_y(), area)) rg_val_scroll = rg_val_scroll - eng_mouse_wheel() * 32;
     if (rg_val_scroll > rows * 32 - area.h) rg_val_scroll = rows * 32 - area.h;
@@ -734,7 +734,7 @@ fn rg_values_draw() {
             } else {
                 if (ui_button(rect(cx, yy, 70, 26), "Fire") == 1) am_view_trigger(name);
             }
-            if (builtin == 0 && ui_button(rect(WIN_W - 24 - 70, yy, 70, 26), "Remove") == 1) gone = i;
+            if (builtin == 0 && ui_button(rect(dock_w() - 24 - 70, yy, 70, 26), "Remove") == 1) gone = i;
         }
         i = i + 1;
     }
@@ -910,7 +910,7 @@ fn rg_graph_draw() {
         let to: int = rg_find(s, 4, am_text(s, 5, i, 1));
         if (to >= 0 && (from >= 0 || am_text(s, 5, i, 0) == "*")) {
             rg_arrow_place(rg_box(from), rg_box(to));
-            let c: Color = rgb(112, 112, 120);
+            let c: Color = rgb(113, 113, 113);
             let thick: int = 2;
             if (to == now && from == was && was >= 0) c = col_play();
             if (rg_kind == 2 && rg_pick == i) { c = col_accent(); thick = 3; }
@@ -961,7 +961,7 @@ fn rg_graph_draw() {
         }
         if (i >= 0 && am_text(s, 4, 0, 3) == name) {
             th_font(10);
-            draw_text(b.x + 2, b.y - 15, "STARTS HERE", col_play());
+            draw_text(b.x + 2, b.y - 15, "Starts here", col_play());
         }
         /* pull an arrow out of this dot */
         let dot: Rect = rect(b.x + b.w - 20, b.y + b.h / 2 - 7, 14, 14);
@@ -1101,7 +1101,7 @@ fn rg_side_clip(x: int, yy: int, w: int): int {
     yy = yy + 30;
 
     th_font_semi(12);
-    draw_text(x, yy, "EVENTS", col_text_dim());
+    draw_text(x, yy, "Events", col_text_dim());
     th_font(14);
     yy = yy + 22;
     let n: int = am_count(s, 2);
@@ -1145,7 +1145,7 @@ fn rg_side_clip(x: int, yy: int, w: int): int {
     let files: int = am_count(s, 1);
     if (files > 0) {
         th_font_semi(12);
-        draw_text(x, yy, "CLIPS FROM OTHER FILES", col_text_dim());
+        draw_text(x, yy, "Clips From Other Files", col_text_dim());
         th_font(14);
         yy = yy + 22;
         i = 0;
@@ -1250,7 +1250,7 @@ fn rg_side_link(x: int, yy: int, w: int): int {
     if (e != am_num(s, 5, i, 1)) am_set_num(s, 5, i, 1, e);
     yy = yy + 40;
     th_font_semi(12);
-    let head: string = "WHEN ALL OF THESE ARE TRUE";
+    let head: string = "When all of these are true";
     draw_text(x, yy, head, col_text_dim());
     th_font(14);
     yy = yy + 22;
@@ -1345,8 +1345,8 @@ fn rg_side_draw() {
     let r: Rect = right_rect();
     chrome_panel(r);
     chrome_vsep(r.x, r.y, r.h);
-    chrome_header_bar(rect(r.x, r.y, r.w, 24), "Animation");
-    let area: Rect = rect(r.x, r.y + 24, r.w, r.h - 24);
+    chrome_header_bar(rect(r.x, r.y, r.w, PANEL_TAB_H), "Animation");
+    let area: Rect = rect(r.x, r.y + PANEL_TAB_H, r.w, r.h - PANEL_TAB_H);
     if (point_in_rect(eng_mouse_x(), eng_mouse_y(), area)) rg_side_scroll = rg_side_scroll - eng_mouse_wheel() * 40;
     if (rg_side_scroll > rg_side_h - area.h) rg_side_scroll = rg_side_h - area.h;
     if (rg_side_scroll < 0) rg_side_scroll = 0;

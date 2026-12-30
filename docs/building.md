@@ -36,7 +36,7 @@ build.cmd
    `bin\ufbx.lib`. This happens only once; delete the `.lib` to rebuild.
 2. Compiles `host\engine.cpp` into `bin\engine.dll` + `engine.lib` and
    copies them into `build\`.
-3. Copies the C++ runtime DLLs and `icons\*.png`, and compiles the app icon
+3. Copies the C++ runtime DLLs, `icons\*.png` and the fonts, and compiles the app icon
    resource.
 4. Builds the apps:
    - `build\editor.exe`

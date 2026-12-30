@@ -1,0 +1,1709 @@
+// =============================================================================
+// Eyescire Editor - the shell around the viewport.
+//
+//   title bar    our mark, the menus, the project's name, the window buttons
+//   tabs         the scene, UI, Play, Animation, and the open script or blueprint
+//   toolbar      save, add, build, play controls, export, settings
+//   tool strip   transform tools and view options, on top of the viewport
+//   right side   Outliner over Details (Details itself is in editor_body.nxa)
+//   bottom       Content Browser, Output Log, Find in Scripts, Keyframes
+//   status bar   panel buttons and what is going on
+//
+// The bars between the panels can be dragged; their places are remembered in
+// eyescire_layout.txt beside the list of recent projects. Included by
+// editor_body.nxa, which has the panel rectangles.
+// =============================================================================
+
+// ----- text ------------------------------------------------------------------
+
+/* 1 when b is somewhere in a, capitals and small letters alike */
+fn text_has(a: string, b: string): int {
+    let hit: int = 0;
+    inline_cpp! {
+        auto low = [](char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; };
+        size_t n = a.size(), m = b.size();
+        if (m == 0) hit = 1;
+        for (size_t i = 0; hit == 0 && i + m <= n; ++i) {
+            size_t k = 0;
+            while (k < m && low(a[i + k]) == low(b[k])) ++k;
+            if (k == m) hit = 1;
+        }
+    }
+    return hit;
+}
+
+// ----- where the bars between the panels are ----------------------------------
+
+let split_drag: int = 0;      /* 1 right column, 2 bottom panel, 3 Outliner / Details */
+let split_dx: int = 0;
+let split_loaded: int = 0;
+let cursor_want: int = 0;     /* the pointer this frame, see eng_cursor */
+
+fn split_file(): string { return proj_path_join(editor_data_dir(), "eyescire_layout.txt"); }
+
+fn split_load() {
+    if (split_loaded == 1) return;
+    split_loaded = 1;
+    if (eng_fs_exists(split_file()) == 0) return;
+    let raw: string = file.read(split_file());
+    let part = raw.split(" ");
+    if (len(part) < 4) return;
+    SIDE_W_RIGHT = parse_int_or(part[0], SIDE_W_RIGHT);
+    DOCK_H = parse_int_or(part[1], DOCK_H);
+    OUTL_H = parse_int_or(part[2], OUTL_H);
+    dock_open = parse_int_or(part[3], 1);
+}
+
+fn split_save() {
+    file.write(split_file(), "" + SIDE_W_RIGHT + " " + DOCK_H + " " + OUTL_H + " " + dock_open + " ");
+}
+
+fn split_at(mx: int, my: int): int {
+    let o: Rect = outl_rect();
+    if (mx >= o.x - PANEL_GAP - 2 && mx < o.x + 1 && my >= body_top() && my < statusbar_top()) return 1;
+    if (mx >= o.x && my >= o.y + o.h - 1 && my < o.y + o.h + PANEL_GAP + 1) return 3;
+    if (dock_h() > 0 && mx < dock_w() && my >= dock_top() - PANEL_GAP - 1 && my < dock_top() + 1) return 2;
+    return 0;
+}
+
+/* Before the panels: a press on a bar belongs to the bar. */
+fn split_input() {
+    split_load();
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (split_drag == 0) {
+        let at: int = split_at(mx, my);
+        if (at == 0 || (mouse_down(MOUSE_LEFT) && mouse_pressed(MOUSE_LEFT) == false)) return;
+        cursor_want = 2;
+        if (at == 1) cursor_want = 1;
+        if (mouse_pressed(MOUSE_LEFT) == false) return;
+        split_drag = at;
+        split_dx = mx - (WIN_W - side_w());
+        if (at == 2) split_dx = my - dock_top();
+        if (at == 3) split_dx = my - (outl_rect().y + outl_rect().h);
+        eng_mouse_block(1);
+        return;
+    }
+    cursor_want = 2;
+    if (split_drag == 1) {
+        cursor_want = 1;
+        SIDE_W_RIGHT = WIN_W - (mx - split_dx);
+        SIDE_W_RIGHT = side_w();
+    } else if (split_drag == 2) {
+        DOCK_H = statusbar_top() - (my - split_dx);
+        DOCK_H = dock_h();
+    } else {
+        OUTL_H = my - split_dx - body_top();
+        OUTL_H = outl_rect().h;
+    }
+    if (mouse_down(MOUSE_LEFT) == false) {
+        split_drag = 0;
+        split_save();
+    }
+    eng_mouse_block(1);
+}
+
+/* Shows one of the bottom panels; the button of the one already open closes it. */
+fn dock_toggle(tab: string) {
+    if (dock_open == 1 && dock_tab == tab) dock_open = 0;
+    else {
+        dock_open = 1;
+        if (tab == "search") search_show();
+        else dock_tab = tab;
+    }
+    split_save();
+}
+
+// ----- panel tabs --------------------------------------------------------------
+
+let PANEL_TAB_H: int = 28;
+
+/* The strip at the top of a panel with one tab. Returns the x after the tab. */
+fn panel_tab(r: Rect, icon: string, title: string, active: int): int {
+    th_font(12);
+    let w: int = eng_text_width(title) + 48;
+    let t: Rect = rect(r.x, r.y, w, r.h);
+    let hover: int = 0;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), t)) hover = 1;
+    eng_clip_push_rect(r.x, r.y, r.w, r.h);
+    th_tab_plate(t, active, hover);
+    eng_clip_pop();
+    let c: Color = col_text_dim();
+    if (active == 1) c = th_white();
+    else if (hover == 1) c = col_text_main();
+    icon_draw(icon, t.x + 12, t.y + (t.h - 14) / 2 + 1, 14, 14, c);
+    draw_text(t.x + 33, th_text_y(t.y, t.h) + 1, title, c);
+    th_font(14);
+    return t.x + t.w + 1;
+}
+
+/* 1 when the tab drawn from x to x1 on strip r was clicked */
+fn panel_tab_hit(r: Rect, x: int, x1: int): int {
+    if (mouse_pressed(MOUSE_LEFT) == false) return 0;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), rect(x, r.y, x1 - x - 1, r.h))) return 1;
+    return 0;
+}
+
+/* A search box with a lens; keeps up with the typing. */
+fn search_box(id: string, r: Rect, value: string, hint: string): string {
+    let got: string = ui_field_pad(id, r, value, 18);
+    if (edit_target == id) got = edit_buf;
+    icon_draw("search", r.x + 8, r.y + (r.h - 13) / 2, 13, 13, col_text_dim());
+    if (got.len() == 0) {
+        th_font(12);
+        draw_text(r.x + 27, th_text_y(r.y, r.h), hint, rgb(108, 108, 108));
+        th_font(14);
+    } else {
+        let cr: Rect = rect(r.x + r.w - 21, r.y + (r.h - 16) / 2, 16, 16);
+        let cc: Color = col_text_dim();
+        if (point_in_rect(eng_mouse_x(), eng_mouse_y(), cr)) {
+            cc = th_white();
+            if (mouse_pressed(MOUSE_LEFT)) {
+                got = "";
+                if (edit_target == id) edit_target = "";
+            }
+        }
+        icon_draw("win_close", cr.x + 3, cr.y + 3, 10, 10, cc);
+    }
+    return got;
+}
+
+// ----- title bar ----------------------------------------------------------------
+
+let CAPTION_BTN_W: int = 46;
+
+/* Minimize, maximize and close, right in the top corner of every screen. */
+fn caption_buttons() {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let i: int = 0;
+    while (i < 3) {
+        let r: Rect = rect(WIN_W - CAPTION_BTN_W * (3 - i), 0, CAPTION_BTN_W, MENUBAR_H);
+        let c: Color = col_text_main();
+        let icon: string = "win_min";
+        if (i == 1) {
+            icon = "win_max";
+            if (eng_window_maximized() == 1) icon = "win_restore";
+        }
+        if (i == 2) icon = "win_close";
+        if (point_in_rect(mx, my, r)) {
+            c = th_white();
+            if (i == 2) draw_fill_rect(r, rgb(196, 43, 28));
+            else draw_fill_rect(r, col_ui_panel_hi());
+            if (mouse_pressed(MOUSE_LEFT)) {
+                if (i == 0) eng_window_command(0);
+                if (i == 1) eng_window_command(1);
+                if (i == 2) want_quit = 1;
+            }
+        }
+        icon_draw(icon, r.x + (r.w - 14) / 2, r.y + (r.h - 14) / 2, 14, 14, c);
+        i = i + 1;
+    }
+}
+
+/* The title bar of a screen without menus (project browser, settings, export). */
+fn caption_draw(title: string) {
+    draw_fill_rect(rect(0, 0, WIN_W, MENUBAR_H), col_bg_deep());
+    let id: int = eng_image_load_cached(icon_path("eyescire"));
+    if (id != 0) eng_image_blit_scaled(id, 9, (MENUBAR_H - 18) / 2, 18, 18);
+    th_font(12);
+    draw_text(36, th_text_y(0, MENUBAR_H), title, col_text_main());
+    th_font(14);
+    caption_buttons();
+    eng_window_drag_area(0, 0, WIN_W - CAPTION_BTN_W * 3, MENUBAR_H);
+}
+
+let MENU_X0: int = 62;
+
+fn menu_label_w(label: string): int {
+    th_font(12);
+    let w: int = eng_text_width(label) + 20;
+    th_font(14);
+    return w;
+}
+
+fn menubar_draw() {
+    let r: Rect = menubar_rect();
+    draw_fill_rect(rect(0, 0, WIN_W, toolbar_y()), col_bg_deep());
+
+    /* the mark spans the menus and the tabs */
+    let id: int = eng_image_load_cached(icon_path("eyescire"));
+    if (id != 0) eng_image_blit_scaled(id, 11, 12, 38, 38);
+
+    let labels = ["File", "Edit", "Window", "Project", "Help"];
+    let ids    = ["file", "edit", "view", "project", "help"];
+
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let xx: int = MENU_X0;
+    let i: int = 0;
+    while (i < 5) {
+        let lab: string = labels[i];
+        let mid: string = ids[i];
+        let lw: int = menu_label_w(lab);
+        let mr: Rect = rect(xx, r.y + 4, lw, r.h - 8);
+        let active: int = 0;
+        if (menu_open == mid) active = 1;
+        let hover: bool = point_in_rect(mx, my, mr);
+        if (active == 1)  th_fill(mr, 3, col_ui_accent());
+        else if (hover)   th_fill(mr, 3, col_ui_panel_hi());
+        let tc: Color = col_text_main();
+        if (active == 1 || hover) tc = th_white();
+        th_font(12);
+        draw_text_centered(mr.x, mr.y, mr.w, mr.h, lab, tc);
+        th_font(14);
+        /* with one menu open, moving along the bar opens the next */
+        if (hover && active == 0 && menu_open.len() > 0) { menu_open = mid; }
+        else if (hover && mouse_pressed(MOUSE_LEFT)) {
+            if (active == 1) menu_open = "";
+            else             { menu_open = mid; menu_just_opened = 1; }
+        }
+        xx = xx + lw + 2;
+        i = i + 1;
+    }
+
+    /* the project's name, right of the middle */
+    let right: int = WIN_W - CAPTION_BTN_W * 3;
+    let pn: string = proj_name();
+    if (pn.len() > 0) {
+        th_font_semi(12);
+        let pw: int = eng_text_width(pn) + 28;
+        let pr: Rect = rect(right - pw - 14, 5, pw, r.h - 8);
+        if (pr.x > xx + 20) {
+            th_fill(pr, 3, col_ui_panel());
+            draw_text_centered(pr.x, pr.y, pr.w, pr.h, pn, col_text_main());
+        }
+        th_font(14);
+    }
+    caption_buttons();
+    eng_window_drag_area(xx + 4, 0, right - xx - 4, MENUBAR_H);
+}
+
+fn menu_x_of(want: string): int {
+    let labels = ["File", "Edit", "Window", "Project", "Help"];
+    let ids    = ["file", "edit", "view", "project", "help"];
+    let xx: int = MENU_X0;
+    let i: int = 0;
+    while (i < 5) {
+        if (ids[i] == want) return xx;
+        xx = xx + menu_label_w(labels[i]) + 2;
+        i = i + 1;
+    }
+    return MENU_X0;
+}
+
+fn menu_draw_dropdown_overlay() {
+    eng_mouse_block(0);
+    if (menu_open.len() == 0) return;
+    let xx: int = menu_x_of(menu_open);
+    let dy: int = MENUBAR_H - 3;
+    if (menu_open == "file")         menu_dropdown_file(xx, dy);
+    else if (menu_open == "edit")    menu_dropdown_edit(xx, dy);
+    else if (menu_open == "view")    menu_dropdown_view(xx, dy);
+    else if (menu_open == "project") menu_dropdown_project(xx, dy);
+    else if (menu_open == "help")    menu_dropdown_help(xx, dy);
+}
+
+fn menu_dismiss_if_outside_click() {
+    eng_mouse_block(0);
+    if (menu_open.len() == 0) return;
+    if (menu_just_opened == 1) { menu_just_opened = 0; return; }
+    if (key_pressed(VK_ESCAPE)) { menu_open = ""; return; }
+    if (mouse_pressed(MOUSE_LEFT) == false) return;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (my < MENUBAR_H) {                  /* clicks on the menu names are handled there */
+        if (mx >= MENU_X0 && mx < menu_x_of("help") + menu_label_w("Help")) return;
+    } else if (point_in_rect(mx, my, menu_box)) {
+        /* the panels under the menu must not see this click */
+        eng_mouse_block(1);
+        return;
+    }
+    menu_open = "";
+}
+
+// ----- tabs over the toolbar -------------------------------------------------------
+
+/* One tab. Returns 0, 1 when it was clicked, 2 when its small button was. */
+fn vtab(x: int, w: int, icon: string, label: string, active: int, small: string): int {
+    let s: Rect = viewport_tabs_rect();
+    let t: Rect = rect(x, s.y, w, s.h);
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let hover: int = 0;
+    if (point_in_rect(mx, my, t)) hover = 1;
+    eng_clip_push_rect(t.x, t.y, t.w, t.h);
+    th_tab_plate(t, active, hover);
+    eng_clip_pop();
+    let c: Color = col_text_dim();
+    if (active == 1) c = th_white();
+    else if (hover == 1) c = col_text_main();
+    icon_draw(icon, t.x + 12, t.y + (t.h - 14) / 2 + 1, 14, 14, c);
+    th_font(12);
+    draw_text(t.x + 34, th_text_y(t.y, t.h) + 1, label, c);
+    th_font(14);
+    let hit: int = 0;
+    if (hover == 1 && mouse_pressed(MOUSE_LEFT)) hit = 1;
+    if (small.len() > 0) {
+        let b: Rect = rect(t.x + t.w - 25, t.y + (t.h - 18) / 2 + 1, 18, 18);
+        let bc: Color = col_text_dim();
+        if (point_in_rect(mx, my, b)) {
+            th_fill(b, 3, col_ui_panel_hi());
+            bc = th_white();
+            if (hit == 1) hit = 2;
+        }
+        icon_in_rect(small, b, 4, bc);
+    }
+    return hit;
+}
+
+fn vtab_w(label: string, small: int): int {
+    th_font(12);
+    let w: int = eng_text_width(label) + 52;
+    th_font(14);
+    if (small == 1) w = w + 20;
+    if (w < 100) w = 100;
+    return w;
+}
+
+fn vtab_on(mode: string): int {
+    if (viewport_mode == mode) return 1;
+    return 0;
+}
+
+fn viewport_tabs_draw() {
+    let r: Rect = viewport_tabs_rect();
+    let xx: int = r.x;
+    let scene_label: string = "(no scene)";
+    if (proj_loaded() == 1 && proj_scene_count() > 0) scene_label = path_basename(proj_scene_rel(proj_active_scene()));
+    let w: int = vtab_w(scene_label, 1);
+    let hit: int = vtab(xx, w, "scene", scene_label, vtab_on("scene"), "chevron_down");
+    if (hit == 1) viewport_show("scene");
+    if (hit == 2) {
+        if (scene_picker_open == 1) scene_picker_open = 0;
+        else {
+            scene_picker_open = 1;
+            scene_picker_just_opened = 1;
+            scene_picker_x = xx;
+            scene_picker_y = r.y + r.h;
+        }
+    }
+    xx = xx + w + 1;
+
+    w = vtab_w("UI", 0);
+    if (vtab(xx, w, "panel", "UI", vtab_on("ui"), "") == 1) viewport_show("ui");
+    xx = xx + w + 1;
+    w = vtab_w("Play", 0);
+    if (vtab(xx, w, "game", "Play", vtab_on("play"), "") == 1) viewport_show("play");
+    xx = xx + w + 1;
+    w = vtab_w("Animation", 0);
+    if (vtab(xx, w, "person", "Animation", vtab_on("rig"), "") == 1) viewport_show("rig");
+    xx = xx + w + 1;
+
+    let cur_path: string = bp_tab_path();
+    if (cur_path.len() > 0) {
+        let stitle: string = path_basename(cur_path);
+        if (bp_tab_dirty() == 1) stitle = stitle + " *";
+        let icon: string = "script";
+        if (bp_is_open() == 1) icon = "blueprint";
+        w = vtab_w(stitle, 1);
+        hit = vtab(xx, w, icon, stitle, vtab_on("script"), "win_close");
+        if (hit == 1) viewport_show("script");
+        if (hit == 2) {
+            bp_tab_close();
+            viewport_show("scene");
+        }
+    }
+}
+
+// ----- toolbar ---------------------------------------------------------------------
+
+let TB_SAVE: int = 0;
+let TB_ADD: int = 1;
+let TB_BLUEPRINT: int = 2;
+let TB_BUILD: int = 3;
+let TB_PLAY: int = 4;
+let TB_PAUSE: int = 5;
+let TB_STOP: int = 6;
+let TB_EXPORT: int = 7;
+let TB_COUNT: int = 8;
+let TB_UNDO: int = 10;
+let TB_REDO: int = 11;
+let TB_SETTINGS: int = 12;
+
+fn tb_label(id: int): string {
+    if (id == TB_ADD) return "Add";
+    if (id == TB_BLUEPRINT) return "Blueprint";
+    if (id == TB_BUILD) return "Build";
+    if (id == TB_EXPORT) return "Export";
+    if (id == TB_SETTINGS) return "Settings";
+    return "";
+}
+
+fn tb_width(id: int): int {
+    if (id == TB_ADD) return 82;
+    if (id == TB_BLUEPRINT) return 100;
+    if (id == TB_BUILD) return 74;
+    if (id == TB_EXPORT) return 80;
+    if (id == TB_SETTINGS) return 92;
+    return 34;
+}
+
+/* room before the item, where a line separates the groups */
+fn tb_gap(id: int): int {
+    if (id == TB_ADD || id == TB_BUILD || id == TB_PLAY || id == TB_EXPORT) return 17;
+    if (id == TB_PAUSE || id == TB_STOP) return 0;
+    return 3;
+}
+
+fn tb_rect(id: int): Rect {
+    let y: int = toolbar_y() + (TOOLBAR_H - 30) / 2;
+    if (id >= TB_UNDO) {
+        let x: int = WIN_W - 10 - tb_width(TB_SETTINGS);
+        if (id == TB_SETTINGS) return rect(x, y, tb_width(id), 30);
+        x = x - 17 - 34;
+        if (id == TB_REDO) return rect(x, y, 34, 30);
+        return rect(x - 37, y, 34, 30);
+    }
+    let x: int = 10;
+    let i: int = 0;
+    while (i < id) {
+        x = x + tb_width(i) + tb_gap(i + 1);
+        i = i + 1;
+    }
+    return rect(x, y, tb_width(id), 30);
+}
+
+fn tb_hit(id: int): int {
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), tb_rect(id))) return 1;
+    return 0;
+}
+
+fn tb_draw(id: int, icon: string, tip: string, c: Color, enabled: int) {
+    let r: Rect = tb_rect(id);
+    let st: int = mouse_hover_held(r);
+    if (enabled == 0) { st = 0; c = rgb(92, 92, 92); }
+    if (st >= 1) {
+        let f: Color = col_ui_panel_hi();
+        if (st == 2) f = col_ui_header();
+        th_fill(r, 4, f);
+    }
+    let label: string = tb_label(id);
+    let s: int = 18;
+    if (label.len() == 0) {
+        icon_draw(icon, r.x + (r.w - s) / 2, r.y + (r.h - s) / 2, s, s, c);
+    } else {
+        icon_draw(icon, r.x + 9, r.y + (r.h - 16) / 2, 16, 16, c);
+        th_font(12);
+        let tc: Color = col_text_main();
+        if (st >= 1) tc = th_white();
+        if (enabled == 0) tc = rgb(92, 92, 92);
+        draw_text(r.x + 32, th_text_y(r.y, r.h), label, tc);
+        th_font(14);
+        if (id == TB_ADD) icon_draw("chevron_down", r.x + r.w - 18, r.y + (r.h - 10) / 2, 10, 10, col_text_dim());
+    }
+    if (st >= 1 && tip.len() > 0 && menu_open.len() == 0) tooltip_request(tip, r);
+}
+
+fn tb_line(id: int) {
+    let r: Rect = tb_rect(id);
+    draw_fill_rect(rect(r.x - 9, r.y + 4, 1, r.h - 8), rgb(64, 64, 64));
+}
+
+fn toolbar_draw() {
+    draw_fill_rect(toolbar_rect(), col_ui_panel());
+    draw_fill_rect(rect(0, toolbar_y() + TOOLBAR_H - 1, WIN_W, 1), col_bg_deep());
+    let edit: int = 0;
+    if (app_state == "edit") edit = 1;
+    let c: Color = col_text_main();
+
+    tb_draw(TB_SAVE, "save", "Save the scene  (Ctrl+S)", c, edit);
+    tb_line(TB_ADD);
+    tb_draw(TB_ADD, "plus", "Add an object to the scene", col_ui_success(), edit);
+    tb_draw(TB_BLUEPRINT, "blueprint", "Make a new blueprint", rgb(84, 164, 250), edit);
+    tb_line(TB_BUILD);
+    tb_draw(TB_BUILD, "build", "Compile the scripts  (Ctrl+B)", c, edit);
+
+    /* the play controls sit on one dark plate */
+    tb_line(TB_PLAY);
+    let p: Rect = tb_rect(TB_PLAY);
+    th_fill(rect(p.x, p.y, p.w * 3, p.h), 4, col_ui_bg());
+    tb_draw(TB_PLAY, "play", "Play  (Ctrl+P)", col_ui_success(), edit);
+    let running: int = 1 - edit;
+    if (play_paused == 1) tb_draw(TB_PAUSE, "play", "Resume", c, running);
+    else                  tb_draw(TB_PAUSE, "pause", "Pause", c, running);
+    tb_draw(TB_STOP, "stop", "Stop", rgb(232, 84, 72), running);
+
+    tb_line(TB_EXPORT);
+    tb_draw(TB_EXPORT, "export", "Make a game out of the project  (Ctrl+E)", c, edit);
+
+    let can_undo: int = 0;
+    if (edit == 1 && (undo_depth() > 0 || text_is_target() == 1)) can_undo = 1;
+    let can_redo: int = 0;
+    if (edit == 1 && (redo_depth() > 0 || text_is_target() == 1)) can_redo = 1;
+    tb_draw(TB_UNDO, "undo", "Undo  (Ctrl+Z)", c, can_undo);
+    tb_draw(TB_REDO, "redo", "Redo  (Ctrl+Y)", c, can_redo);
+    tb_line(TB_SETTINGS);
+    tb_draw(TB_SETTINGS, "settings", "Project settings", c, edit);
+}
+
+fn toolbar_input() {
+    if (mouse_pressed(MOUSE_LEFT) == 0) return;
+    if (vtool_h() > 0) vtool_input();
+    if (app_state == "edit") {
+        if (tb_hit(TB_PLAY) == 1) { want_play = 1; return; }
+    } else {
+        if (tb_hit(TB_STOP) == 1) { want_stop = 1; return; }
+        if (tb_hit(TB_PAUSE) == 1) {
+            if (play_paused == 1) play_paused = 0;
+            else                  play_paused = 1;
+        }
+        return;
+    }
+    if (tb_hit(TB_SAVE) == 1) { save_active_scene(); if (te_dirty() == 1) te_save(); return; }
+    if (tb_hit(TB_BUILD) == 1) { compile_begin("idle"); return; }
+    if (tb_hit(TB_EXPORT) == 1) { export_show(0); return; }
+    if (tb_hit(TB_UNDO) == 1) { edit_undo(); return; }
+    if (tb_hit(TB_REDO) == 1) { edit_redo(); return; }
+    if (tb_hit(TB_SETTINGS) == 1) { settings_show(); return; }
+    if (tb_hit(TB_ADD) == 1) {
+        let a: Rect = tb_rect(TB_ADD);
+        if (viewport_mode != "scene" && viewport_mode != "ui") viewport_show("scene");
+        context_menu_open_for("hierarchy", a.x, a.y + a.h + 2);
+        context_menu_add = 1;
+        context_submenu = "create";
+        eng_mouse_block(1);
+        return;
+    }
+    if (tb_hit(TB_BLUEPRINT) == 1) {
+        let b: Rect = tb_rect(TB_BLUEPRINT);
+        bp_new_begin(b.x, b.y + b.h + 2, "");
+        eng_mouse_block(1);
+    }
+}
+
+// ----- the strip of tools over the viewport ------------------------------------------
+
+fn vtool_rect(i: int): Rect {
+    let y: int = body_top() + (VTOOL_H - 24) / 2;
+    if (i < 4) return rect(8 + i * 31, y, 30, 24);
+    return rect(8 + 4 * 31 + 12, y, 78, 24);      /* world or local axes */
+}
+
+/* On the right: 3D view or flat layout in a 3D scene, the screen shape for UI. */
+fn view3d_toggle_rect(): Rect {
+    let y: int = body_top() + (VTOOL_H - 24) / 2;
+    let w: int = 172;
+    if (viewport_mode == "ui") w = 134;
+    return rect(viewport_x() + viewport_w() - w - 8, y, w, 24);
+}
+
+fn vtool_input() {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (point_in_rect(mx, my, vtool_rect(0))) edit_tool = "hand";
+    if (point_in_rect(mx, my, vtool_rect(1))) edit_tool = "move";
+    if (point_in_rect(mx, my, vtool_rect(2))) edit_tool = "rotate";
+    if (point_in_rect(mx, my, vtool_rect(3))) edit_tool = "scale";
+    if (point_in_rect(mx, my, vtool_rect(4))) xform_local = 1 - xform_local;
+}
+
+fn vtool_draw() {
+    if (vtool_h() == 0) return;
+    let r: Rect = rect(viewport_x(), body_top(), viewport_w(), VTOOL_H);
+    draw_fill_rect(r, col_ui_panel());
+    let icons = ["pan", "move", "rotate", "scale"];
+    let names = ["Pan the view  (Q)", "Move  (W)", "Rotate  (E)", "Scale  (R)"];
+    let ids   = ["hand", "move", "rotate", "scale"];
+    let plate: Rect = vtool_rect(0);
+    th_fill(rect(plate.x - 2, plate.y - 1, 4 * 31 + 3, plate.h + 2), 4, col_ui_bg());
+    let i: int = 0;
+    while (i < 4) {
+        let b: Rect = vtool_rect(i);
+        let hover: int = 0;
+        if (mouse_hover_held(b) >= 1) hover = 1;
+        let c: Color = col_text_main();
+        if (edit_tool == ids[i]) { th_fill(b, 3, col_ui_accent()); c = th_white(); }
+        else if (hover == 1) { th_fill(b, 3, col_ui_panel_hi()); c = th_white(); }
+        icon_draw(icons[i], b.x + (b.w - 16) / 2, b.y + (b.h - 16) / 2, 16, 16, c);
+        if (hover == 1) tooltip_request(names[i], b);
+        i = i + 1;
+    }
+    let sp: Rect = vtool_rect(4);
+    let sh: int = 0;
+    if (mouse_hover_held(sp) >= 1) sh = 1;
+    if (sh == 1) th_fill(sp, 3, col_ui_panel_hi());
+    let sl: string = "World";
+    let si: string = "world";
+    if (xform_local == 1) { sl = "Local"; si = "local"; }
+    icon_draw(si, sp.x + 9, sp.y + (sp.h - 14) / 2, 14, 14, col_text_main());
+    th_font(12);
+    draw_text(sp.x + 29, th_text_y(sp.y, sp.h), sl, col_text_main());
+    th_font(14);
+    if (sh == 1) tooltip_request("Move and turn along the world's axes, or the object's own  (L)", sp);
+
+    /* right end */
+    let t: Rect = view3d_toggle_rect();
+    let edge: int = r.x + r.w - 10;
+    if (viewport_mode == "ui") {
+        ui_aspect_toggle_draw();
+        edge = t.x - 12;
+    } else if (scene_render3d() == 1) {
+        let mx: int = eng_mouse_x();
+        let my: int = eng_mouse_y();
+        let half: int = t.w / 2;
+        let a: Rect = rect(t.x, t.y, half - 1, t.h);
+        let b: Rect = rect(t.x + half + 1, t.y, half - 1, t.h);
+        let ha: int = 0;
+        let hb: int = 0;
+        if (point_in_rect(mx, my, a)) ha = 1;
+        if (point_in_rect(mx, my, b)) hb = 1;
+        th_segment(a, "3D View", 1 - view3d_flat, ha);
+        th_segment(b, "2D Layout", view3d_flat, hb);
+        if (ha == 1 || hb == 1) tooltip_request("Switch between the 3D view and the flat x/y layout", t);
+        edge = t.x - 12;
+    }
+    th_font(12);
+    let info: string = "";
+    if (viewport_mode == "scene") {
+        if (view3d_active() == 1) info = "Fly speed  " + view3d_fmt_m(view3d_units_m(orb_fly_speed)) + " m/s";
+        else {
+            let z: int = cam_zoom * 100;
+            info = "Zoom  " + z + "%";
+        }
+    }
+    if (info.len() > 0) draw_text(edge - eng_text_width(info), th_text_y(r.y, r.h), info, col_text_dim());
+    th_font(14);
+}
+
+// ----- status bar -------------------------------------------------------------------
+
+fn sb_button(x: int, icon: string, label: string, on: int): Rect {
+    let r: Rect = statusbar_rect();
+    th_font(12);
+    let b: Rect = rect(x, r.y + 3, eng_text_width(label) + 34, r.h - 6);
+    let hover: int = 0;
+    if (mouse_hover_held(b) >= 1) hover = 1;
+    let c: Color = col_text_main();
+    if (on == 1) { th_fill(b, 3, col_ui_panel_hi()); c = th_white(); }
+    else if (hover == 1) { th_fill(b, 3, col_ui_header()); c = th_white(); }
+    icon_draw(icon, b.x + 8, b.y + (b.h - 14) / 2, 14, 14, c);
+    draw_text(b.x + 27, th_text_y(b.y, b.h), label, c);
+    th_font(14);
+    return b;
+}
+
+fn statusbar_draw() {
+    let r: Rect = statusbar_rect();
+    draw_fill_rect(r, col_ui_panel());
+    draw_fill_rect(rect(r.x, r.y, r.w, 1), col_bg_deep());
+
+    let tabs   = ["project", "console", "search", "keys"];
+    let labels = ["Content Browser", "Output Log", "Find in Scripts", "Keyframes"];
+    let icons  = ["drawer", "log", "search", "keys"];
+    let x: int = 6;
+    let i: int = 0;
+    while (i < 4) {
+        let on: int = 0;
+        if (dock_open == 1 && dock_tab == tabs[i] && viewport_mode != "rig") on = 1;
+        let b: Rect = sb_button(x, icons[i], labels[i], on);
+        if (viewport_mode != "rig" && point_in_rect(eng_mouse_x(), eng_mouse_y(), b) && mouse_pressed(MOUSE_LEFT)) dock_toggle(tabs[i]);
+        x = b.x + b.w + 4;
+        i = i + 1;
+    }
+
+    /* right end: what the frame costs, what is picked */
+    th_font(12);
+    let dt: float = frame_dt_ms();
+    if (dt < 0.1) dt = 0.1;
+    let fps_int: int = 1000.0 / dt;
+    let right_text: string = "" + fps_int + " fps";
+    let rx: int = r.x + r.w - 12;
+    let ty: int = th_text_y(r.y, r.h);
+    draw_text(rx - eng_text_width(right_text), ty, right_text, col_text_dim());
+    rx = rx - 62;
+    let state: string = "";
+    let sc: Color = col_text_dim();
+    if (app_state == "play") {
+        state = "Playing";
+        sc = col_ui_success();
+        if (play_paused == 1) { state = "Paused"; sc = col_ui_warn(); }
+    } else if (sel_count() > 0) state = "" + sel_count() + " selected";
+    if (state.len() > 0) {
+        draw_text(rx - eng_text_width(state), ty, state, sc);
+        rx = rx - eng_text_width(state) - 20;
+    }
+
+    /* middle: how to use the tool in hand */
+    let help: string = "";
+    if (app_state == "edit" && (viewport_mode == "ui" || (viewport_mode == "scene" && view3d_active() == 0))) help = tool_help_text();
+    if (app_state == "edit" && viewport_mode == "scene" && view3d_active() == 1) help = "Hold the right mouse button and use W A S D to fly. The wheel sets the speed.";
+    if (help.len() > 0 && x + 16 + eng_text_width(help) < rx - 10) {
+        draw_fill_rect(rect(x + 6, r.y + 7, 1, r.h - 14), rgb(64, 64, 64));
+        draw_text(x + 18, ty, help, col_text_dim());
+    }
+    th_font(14);
+}
+
+// ----- Outliner ---------------------------------------------------------------------
+// The scene's objects. Typing in the search box shows every object whose name,
+// kind or script fits, without the tree.
+
+let ol_find: string = "";
+let HIER_TOP: int = 88;       /* tab, search box, column names */
+let HIER_ROW: int = 22;
+let HIER_FOOT: int = 24;
+
+fn ol_match(s: int): int {
+    if (text_has(ent_name(s), ol_find) == 1) return 1;
+    if (text_has(ol_kind(s), ol_find) == 1) return 1;
+    return text_has(ent_script(s), ol_find);
+}
+
+fn ol_count(): int {
+    if (ol_find.len() == 0) return ent_hier_count();
+    let n: int = 0;
+    let i: int = ent_iter_next(0);
+    while (i >= 0) {
+        if (ol_match(i) == 1) n = n + 1;
+        i = ent_iter_next(i + 1);
+    }
+    return n;
+}
+
+fn ol_slot(row: int): int {
+    if (ol_find.len() == 0) return ent_hier_slot(row);
+    let n: int = 0;
+    let i: int = ent_iter_next(0);
+    while (i >= 0) {
+        if (ol_match(i) == 1) {
+            if (n == row) return i;
+            n = n + 1;
+        }
+        i = ent_iter_next(i + 1);
+    }
+    return -1;
+}
+
+fn ol_depth(row: int): int {
+    if (ol_find.len() == 0) return ent_hier_depth(row);
+    return 0;
+}
+
+/* The object's kind in plain words, for the Type column. */
+fn ol_kind(s: int): string {
+    let k: string = ent_kind(s);
+    if (ent_is_camera_ent(s) == 1) return "Camera";
+    if (ent_is_empty(s) == 1) return "Empty";
+    if (k == "label") return "Label";
+    if (k == "ui_label") return "UI Label";
+    if (k == "light_spot") return "Spot Light";
+    if (k == "light_ambient") return "Ambient Light";
+    if (k == "light_directional") return "Directional Light";
+    if (k == "light_point") return "Point Light";
+    if (k == "sprite2d") return "Sprite";
+    if (k == "trail3d") return "Trail";
+    if (k == "fog_volume") return "Fog";
+    if (k == "nav_area") return "Nav Area";
+    if (k == "reflection_probe") return "Reflection Probe";
+    if (k == "light_probe_volume") return "Bounce Light";
+    let out: string = k;
+    inline_cpp! {
+        bool up = true;
+        for (char& c : out) {
+            if (c == '_') { c = ' '; up = true; continue; }
+            if (up && c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+            up = false;
+        }
+        if (out.rfind("Ui ", 0) == 0) out[1] = 'I';
+    }
+    return out;
+}
+
+fn hier_eye_rect_at(r: Rect, depth: int, hrow: int): Rect {
+    let row_y: int = r.y + HIER_TOP + (hrow - hier_scroll) * HIER_ROW;
+    return rect(r.x + 6, row_y + 3, 16, HIER_ROW - 6);
+}
+
+/* where a row's fold arrow is */
+fn hier_fold_rect(r: Rect, depth: int, hrow: int): Rect {
+    let row_y: int = r.y + HIER_TOP + (hrow - hier_scroll) * HIER_ROW;
+    return rect(r.x + 28 + depth * 14, row_y + 3, 16, HIER_ROW - 6);
+}
+
+fn hier_icon_color(slot: int, icn: string): Color {
+    if (icn == "label" || icn == "empty" || icn == "camera") return col_text_main();
+    let c: Color = rgb(ent_r(slot), ent_g(slot), ent_b(slot));
+    /* a black object still needs a visible icon */
+    if (c.r + c.g + c.b < 210) c = th_shade(c, 90);
+    return c;
+}
+
+fn hierarchy_draw(r: Rect) {
+    insp_name_field_done = 0;
+    draw_fill_rect(r, col_panel_dark());
+    draw_fill_rect(rect(r.x, r.y, r.w, PANEL_TAB_H), col_bg_deep());
+    panel_tab(rect(r.x, r.y, r.w, PANEL_TAB_H), "outliner", "Outliner", 1);
+
+    /* search box, fold everything, unfold everything */
+    draw_fill_rect(rect(r.x, r.y + PANEL_TAB_H, r.w, 34), col_ui_panel());
+    let by: int = r.y + PANEL_TAB_H + 5;
+    ol_find = search_box("ol_find", rect(r.x + 8, by, r.w - 78, 24), ol_find, "Search...");
+    if (ui_chrome_icon(rect(r.x + r.w - 62, by, 26, 24), "minus", "Close every parent", "ghost") == 1) ent_hier_collapse_all();
+    if (ui_chrome_icon(rect(r.x + r.w - 34, by, 26, 24), "plus", "Open every parent", "ghost") == 1) ent_hier_expand_all();
+
+    /* column names */
+    let hy: int = r.y + PANEL_TAB_H + 34;
+    let type_x: int = r.x + r.w - (r.w * 34) / 100;
+    draw_fill_rect(rect(r.x, hy, r.w, 24), col_ui_header());
+    draw_fill_rect(rect(type_x - 8, hy, 1, 24), col_bg_deep());
+    th_font(12);
+    icon_draw("eye", r.x + 7, hy + 5, 14, 14, col_text_dim());
+    draw_text(r.x + 32, th_text_y(hy, 24), "Item Label", col_text_main());
+    draw_text(type_x, th_text_y(hy, 24), "Type", col_text_main());
+    th_font(14);
+
+    hierarchy_input(r);
+
+    let list: Rect = rect(r.x, r.y + HIER_TOP, r.w, r.h - HIER_TOP - HIER_FOOT);
+    eng_set_clip(list.x, list.y, list.w, list.h);
+    let visible_rows: int = list.h / HIER_ROW;
+    let total: int = ol_count();
+    let max_scroll: int = total - visible_rows;
+    if (max_scroll < 0) max_scroll = 0;
+    if (hier_scroll > max_scroll) hier_scroll = max_scroll;
+    if (hier_scroll < 0) hier_scroll = 0;
+
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let in_list: bool = point_in_rect(mx, my, list);
+
+    let row: int = hier_scroll;
+    let drawn: int = 0;
+    while (row < total && drawn < visible_rows + 1) {
+        let slot: int = ol_slot(row);
+        let depth: int = ol_depth(row);
+        if (slot < 0) {
+            row = row + 1;
+            continue;
+        }
+        let yy: int = list.y + drawn * HIER_ROW;
+        let row_rect: Rect = rect(r.x, yy, r.w, HIER_ROW);
+        let is_sel: int = ent_selected(slot);
+        let hover: bool = false;
+        if (in_list) hover = point_in_rect(mx, my, row_rect);
+        let is_drop: int = 0;
+        if (hier_drag_active == 1 && hier_drop_target == slot) is_drop = 1;
+
+        if (row % 2 == 1) draw_fill_rect(row_rect, rgb(30, 30, 30));
+        if (is_drop == 1) {
+            th_fill_a(row_rect, 0, col_play(), 70);
+            draw_outline_rect(row_rect, 1, col_play());
+        } else if (is_sel == 1) draw_fill_rect(row_rect, col_ui_accent());
+        else if (hover) draw_fill_rect(row_rect, col_ui_header());
+
+        /* the eye: always there for hidden ones, on hover for the rest */
+        let eye: Rect = hier_eye_rect_at(r, depth, row);
+        let shown: int = ent_visible(slot);
+        if (shown == 0 || hover) {
+            let ec: Color = col_text_dim();
+            if (is_sel == 1) ec = th_white();
+            if (point_in_rect(mx, my, eye)) { ec = th_white(); tooltip_request("Show or hide this object", eye); }
+            if (shown == 1) icon_draw("eye", eye.x + 1, eye.y + 1, 14, 14, ec);
+            else            icon_draw("eye_off", eye.x + 1, eye.y + 1, 14, 14, ec);
+        }
+
+        /* one line per parent, then the fold arrow */
+        let g: int = 1;
+        while (g <= depth) {
+            draw_fill_rect(rect(r.x + 21 + g * 14, yy, 1, HIER_ROW), rgb(58, 58, 58));
+            g = g + 1;
+        }
+        let cc: int = ent_child_count(slot);
+        let fold: Rect = hier_fold_rect(r, depth, row);
+        if (cc > 0 && ol_find.len() == 0) {
+            let arrow: string = "chevron_right";
+            if (ent_hier_expanded(slot) == 1) arrow = "chevron_down";
+            let fc: Color = col_text_dim();
+            if (is_sel == 1 || point_in_rect(mx, my, fold)) fc = th_white();
+            icon_in_rect(arrow, fold, 2, fc);
+        }
+        let text_x: int = fold.x + 17;
+
+        let icn: string = hier_icon_name(slot);
+        let ic: Color = hier_icon_color(slot, icn);
+        if (is_sel == 1) ic = th_white();
+        icon_draw(icn, text_x, yy + (HIER_ROW - 14) / 2, 14, 14, ic);
+        text_x = text_x + 20;
+
+        let nm: string = ent_name(slot);
+        if (nm.len() == 0) nm = "(unnamed)";
+        th_font(12);
+        let ty: int = th_text_y(yy, HIER_ROW);
+        let hier_rename_ate: int = 0;
+        if (edit_target == "insp_name" && rename_ent_slot == slot) {
+            let name_r: Rect = rect(text_x - 4, yy + 1, type_x - 12 - text_x, HIER_ROW - 2);
+            if (name_r.w < 60) name_r.w = 60;
+            let got: string = ui_field("insp_name", name_r, ent_name(slot));
+            insp_name_field_done = 1;
+            if (got != ent_name(slot)) {
+                undo_save_modify(slot);
+                ent_set_name(slot, got);
+                if (last_inspector_slot == slot) insp_buf_name = got;
+            }
+            if (edit_target != "insp_name") rename_ent_slot = -1;
+            if (point_in_rect(mx, my, name_r) && mouse_pressed(MOUSE_LEFT)) hier_rename_ate = 1;
+            eng_set_clip(list.x, list.y, list.w, list.h);
+        } else {
+            let name_c: Color = col_text_main();
+            if (ent_shown(slot) == 0) name_c = rgb(104, 104, 104);
+            if (is_sel == 1) name_c = th_white();
+            draw_text(text_x, ty, ui_field_fit_text(nm, type_x - 14 - text_x), name_c);
+        }
+
+        /* the Type column: the script it runs, or what it is */
+        th_font(12);
+        let tc: Color = col_text_dim();
+        if (is_sel == 1) tc = th_white();
+        let sc: string = ent_script(slot);
+        let tw: int = r.x + r.w - 6 - type_x;
+        if (sc.len() > 0) {
+            if (is_sel == 0) tc = rgb(92, 160, 236);
+            draw_text(type_x, ty, ui_field_fit_text(path_basename(script_stem(sc)), tw), tc);
+        } else draw_text(type_x, ty, ui_field_fit_text(ol_kind(slot), tw), tc);
+        th_font(14);
+
+        if (hover && mouse_pressed(MOUSE_LEFT) && hier_drag_active == 0 && hier_range_active == 0 &&
+            hier_fold_ate_click == 0 && hier_eye_ate_click == 0 && hier_rename_ate == 0) {
+            if (rename_ent_slot >= 0 && rename_ent_slot != slot) inspector_end_rename();
+            details_page = 0;
+            if (shift_held()) {
+                /* select contiguous rows from the anchor to this one */
+                let anchor: int = hier_anchor_row;
+                if (anchor < 0) {
+                    let s0: int = sel_first();
+                    if (s0 >= 0) anchor = hier_row_of_slot(s0);
+                }
+                if (anchor < 0) anchor = row;
+                let additive: int = 0;
+                if (ctrl_held()) additive = 1;
+                hier_select_range(anchor, row, additive);
+                hier_press_row = -1;
+                hier_drag_slot = -1;
+            } else if (ctrl_held()) {
+                if (ent_selected(slot) == 1) ent_set_selected(slot, 0);
+                else                         ent_set_selected(slot, 1);
+                hier_anchor_row = row;
+                hier_press_row = -1;
+                hier_drag_slot = -1;
+            } else {
+                /* already-selected → keep multi and arm reparent; else select and arm range-drag */
+                let was_sel: int = ent_selected(slot);
+                if (was_sel == 0) sel_clear();
+                ent_set_selected(slot, 1);
+                hier_anchor_row    = row;
+                hier_press_row     = row;
+                hier_press_was_sel = was_sel;
+                hier_drag_slot     = slot;
+                hier_drag_x        = mx;
+                hier_drag_y        = my;
+                hier_drag_active   = 0;
+                hier_range_active  = 0;
+            }
+        }
+        if (hover && mouse_pressed(MOUSE_RIGHT)) {
+            if (ent_selected(slot) == 0) { sel_clear(); ent_set_selected(slot, 1); }
+            context_menu_open_for_entity("hierarchy", mx, my, slot);
+        }
+
+        drawn = drawn + 1;
+        row = row + 1;
+    }
+    eng_clear_clip();
+    panel_scrollbar(list, hier_scroll, total, visible_rows);
+
+    hier_range_box_draw(r);
+
+    /* footer: how many there are */
+    let foot: Rect = rect(r.x, r.y + r.h - HIER_FOOT, r.w, HIER_FOOT);
+    draw_fill_rect(foot, col_ui_panel());
+    th_font(12);
+    let n: int = 0;
+    let e: int = ent_iter_next(0);
+    while (e >= 0) { n = n + 1; e = ent_iter_next(e + 1); }
+    let info: string = "" + n + " objects";
+    if (n == 1) info = "1 object";
+    if (ol_find.len() > 0) info = "" + total + " of " + n + " objects";
+    if (sel_count() > 0) info = info + "  (" + sel_count() + " selected)";
+    draw_text(foot.x + 10, th_text_y(foot.y, foot.h), info, col_text_dim());
+    th_font(14);
+
+    /* scroll on wheel */
+    if (point_in_rect(mx, my, r)) {
+        let w: int = eng_mouse_wheel();
+        if (w != 0) hier_scroll = hier_scroll - w * 3;
+    }
+}
+
+/* A thin bar at the right edge of a list that does not fit. */
+fn panel_scrollbar(list: Rect, first: int, total: int, visible: int) {
+    if (total <= visible || visible < 1) return;
+    let h: int = (list.h * visible) / total;
+    if (h < 24) h = 24;
+    let y: int = list.y + ((list.h - h) * first) / (total - visible);
+    th_fill(rect(list.x + list.w - 7, y, 5, h), 2, rgb(76, 76, 76));
+}
+
+// ----- Content Browser ---------------------------------------------------------------
+// Folders on the left, what is in the open one on the right as tiles. app_subtab
+// is the kind of files (scenes, scripts, assets, prefabs), browse_* the folder.
+
+let cb_find: string = "";
+let cb_scroll: int = 0;
+let cb_scroll_key: string = "";
+let cb_n: int = 0;                 /* tiles placed so far this frame */
+let cb_left: int = 0;
+let cb_top: int = 0;
+let cb_cols: int = 1;
+let cb_view: Rect = rect(0, 0, 0, 0);
+let CB_BAR_H: int = 36;
+let CB_TREE_W: int = 200;
+let CB_FOOT_H: int = 24;
+let CB_TILE_W: int = 104;
+let CB_TILE_H: int = 132;
+let CB_PAD: int = 10;
+
+fn cb_browse(panel: string): string {
+    if (panel == "scenes") return browse_scenes;
+    if (panel == "scripts") return browse_scripts;
+    if (panel == "assets") return browse_assets;
+    return browse_prefabs;
+}
+
+fn cb_set_browse(panel: string, dir: string) {
+    if (panel == "scenes") browse_scenes = dir;
+    else if (panel == "scripts") browse_scripts = dir;
+    else if (panel == "assets") browse_assets = dir;
+    else browse_prefabs = dir;
+    app_subtab = panel;
+}
+
+fn cb_title(panel: string): string {
+    if (panel == "scenes") return "Scenes";
+    if (panel == "scripts") return "Scripts";
+    if (panel == "assets") return "Assets";
+    return "Prefabs";
+}
+
+/* One row of the folder tree; 1 when clicked. */
+fn cb_tree_row(x: int, y: int, w: int, depth: int, label: string, on: int, open: int): int {
+    let r: Rect = rect(x, y, w, 22);
+    let hover: int = 0;
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), r)) hover = 1;
+    if (on == 1) draw_fill_rect(r, col_ui_accent());
+    else if (hover == 1) draw_fill_rect(r, col_ui_header());
+    let ix: int = x + 10 + depth * 14;
+    let c: Color = rgb(214, 170, 82);
+    if (on == 1) c = th_white();
+    if (open == 1) icon_draw("folder_open", ix, y + 4, 14, 14, c);
+    else           icon_draw("folder", ix, y + 4, 14, 14, c);
+    let tc: Color = col_text_main();
+    if (on == 1) tc = th_white();
+    th_font(12);
+    draw_text(ix + 20, th_text_y(y, 22), ui_field_fit_text(label, x + w - ix - 24), tc);
+    th_font(14);
+    if (hover == 1 && mouse_pressed(MOUSE_LEFT)) return 1;
+    return 0;
+}
+
+/* The folders under dir of a kind. Returns the y below them. */
+fn cb_tree_folders(panel: string, dir: string, x: int, y: int, w: int, bottom: int, depth: int): int {
+    let abs_dir: string = browse_abs(panel, dir);
+    let i: int = 0;
+    while (i < 256 && y < bottom && depth < 7) {
+        let name: string = eng_fs_list(abs_dir, i);
+        if (name.len() == 0) return y;
+        if (eng_fs_is_dir(proj_path_join(abs_dir, name)) == 1) {
+            let rel: string = rel_join(dir, name);
+            let on: int = 0;
+            if (app_subtab == panel && cb_browse(panel) == rel) on = 1;
+            if (cb_tree_row(x, y, w, depth, name, on, on) == 1) cb_set_browse(panel, rel);
+            y = y + 22;
+            /* only the branch that leads to the open folder is unfolded */
+            let cur: string = cb_browse(panel);
+            if (cur == rel || (cur.len() > rel.len() && cur.substring(0, rel.len() + 1) == rel + "/"))
+                y = cb_tree_folders(panel, rel, x, y, w, bottom, depth + 1);
+        }
+        i = i + 1;
+    }
+    return y;
+}
+
+fn cb_tree_draw(r: Rect) {
+    draw_fill_rect(r, col_panel_dark());
+    eng_set_clip(r.x, r.y, r.w, r.h);
+    let y: int = r.y + 6;
+    th_font_semi(12);
+    draw_text(r.x + 10, th_text_y(y, 20), ui_field_fit_text(proj_name(), r.w - 20), col_text_dim());
+    th_font(14);
+    y = y + 22;
+    let panels = ["scenes", "scripts", "assets", "prefabs"];
+    let i: int = 0;
+    while (i < 4) {
+        let p: string = panels[i];
+        let on: int = 0;
+        let open: int = 0;
+        if (app_subtab == p) {
+            open = 1;
+            if (cb_browse(p).len() == 0) on = 1;
+        }
+        if (cb_tree_row(r.x, y, r.w, 0, cb_title(p), on, open) == 1) cb_set_browse(p, "");
+        y = y + 22;
+        if (open == 1) y = cb_tree_folders(p, "", r.x, y, r.w, r.y + r.h, 1);
+        i = i + 1;
+    }
+    eng_clear_clip();
+}
+
+/* A flat button of the Content Browser's own bar. */
+fn cb_button(x: int, y: int, icon: string, label: string, tip: string, c: Color): Rect {
+    th_font(12);
+    let w: int = 28;
+    if (label.len() > 0) w = eng_text_width(label) + 38;
+    let r: Rect = rect(x, y, w, 24);
+    let st: int = mouse_hover_held(r);
+    let f: Color = col_ui_panel_hi();
+    if (st >= 1) f = col_ui_hot();
+    if (label.len() > 0 || st >= 1) th_fill(r, 4, f);
+    let ix: int = r.x + 9;
+    if (label.len() == 0) ix = r.x + (r.w - 14) / 2;
+    icon_draw(icon, ix, r.y + 5, 14, 14, c);
+    if (label.len() > 0) draw_text(r.x + 28, th_text_y(r.y, r.h), label, col_text_main());
+    if (st >= 1 && tip.len() > 0) tooltip_request(tip, r);
+    th_font(14);
+    return r;
+}
+
+fn cb_clicked(r: Rect): int {
+    if (mouse_pressed(MOUSE_LEFT) && point_in_rect(eng_mouse_x(), eng_mouse_y(), r)) return 1;
+    return 0;
+}
+
+/* One step of the path; returns the x after it. */
+fn cb_crumb(x: int, y: int, label: string, last: int): int {
+    th_font(12);
+    let w: int = eng_text_width(label);
+    let r: Rect = rect(x - 4, y, w + 8, 24);
+    let c: Color = col_text_dim();
+    if (last == 1) c = col_text_main();
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), r)) c = th_white();
+    draw_text(x, th_text_y(y, 24), label, c);
+    if (last == 0) icon_draw("chevron_right", x + w + 5, y + 7, 10, 10, col_text_dim());
+    th_font(14);
+    return x + w + 20;
+}
+
+fn cb_bar_draw(b: Rect) {
+    draw_fill_rect(b, col_ui_panel());
+    draw_fill_rect(rect(b.x, b.y + b.h - 1, b.w, 1), col_bg_deep());
+    let y: int = b.y + 6;
+    let r: Rect = cb_button(b.x + 8, y, "plus", "Add", "Make a folder, script, blueprint or scene here", col_ui_success());
+    if (cb_clicked(r) == 1) {
+        assets_cm_kind = "";
+        assets_cm_rel = "";
+        assets_cm_path = "";
+        assets_cm_idx = -1;
+        context_menu_open_for("assets", r.x, r.y + r.h + 2);
+        context_submenu = "assets_create";
+        context_submenu_x = r.x;
+        context_submenu_y = r.y + r.h + 2;
+        context_menu_add = 1;
+        eng_mouse_block(1);
+    }
+    r = cb_button(r.x + r.w + 6, y, "import", "Import", "Bring in a picture, a sound or a model", col_text_main());
+    if (cb_clicked(r) == 1) import_asset_dialog();
+    r = cb_button(r.x + r.w + 6, y, "save", "Save All", "Save the scene and the open script  (Ctrl+S)", col_text_main());
+    if (cb_clicked(r) == 1) {
+        save_active_scene();
+        if (te_dirty() == 1) te_save();
+        if (bp_is_open() == 1 && bp_dirty() == 1) bp_save();
+    }
+
+    /* the path */
+    let x: int = r.x + r.w + 16;
+    draw_fill_rect(rect(x - 9, y + 3, 1, 18), rgb(64, 64, 64));
+    let cur: string = cb_browse(app_subtab);
+    let ico: Color = rgb(214, 170, 82);
+    icon_draw("folder", x, y + 5, 14, 14, ico);
+    x = x + 22;
+    let last: int = 0;
+    if (cur.len() == 0) last = 1;
+    let nx: int = cb_crumb(x, y, cb_title(app_subtab), last);
+    if (cb_clicked(rect(x - 4, y, nx - x, 24)) == 1) cb_set_browse(app_subtab, "");
+    x = nx;
+    if (cur.len() > 0) {
+        let part = cur.split("/");
+        let sofar: string = "";
+        let i: int = 0;
+        while (i < len(part)) {
+            sofar = rel_join(sofar, part[i]);
+            last = 0;
+            if (i == len(part) - 1) last = 1;
+            nx = cb_crumb(x, y, part[i], last);
+            if (cb_clicked(rect(x - 4, y, nx - x, 24)) == 1) cb_set_browse(app_subtab, sofar);
+            x = nx;
+            i = i + 1;
+        }
+    }
+
+    /* right end */
+    let sw: int = 220;
+    if (b.w < 900) sw = 140;
+    let sx: int = b.x + b.w - sw - 8;
+    cb_find = search_box("cb_find", rect(sx, y, sw, 24), cb_find, "Search " + cb_title(app_subtab));
+    r = cb_button(sx - 34, y, "refresh", "", "Look at the folder again", col_text_main());
+    if (cb_clicked(r) == 1) {
+        proj_rescan_scripts();
+        proj_rescan_assets();
+        proj_rescan_prefabs();
+    }
+    r = cb_button(sx - 64, y, "folder_open", "", "Show this folder in Windows", col_text_main());
+    if (cb_clicked(r) == 1 && proj_loaded() == 1) {
+        let dir: string = browse_abs(app_subtab, cur);
+        eng_fs_make_dir(dir);
+        open_folder(dir);
+    }
+}
+
+// ----- tiles
+
+/* The next tile's place. */
+fn cb_next(): Rect {
+    let x: int = cb_left + (cb_n % cb_cols) * (CB_TILE_W + CB_PAD);
+    let y: int = cb_top + (cb_n / cb_cols) * (CB_TILE_H + CB_PAD) - cb_scroll;
+    cb_n = cb_n + 1;
+    return rect(x, y, CB_TILE_W, CB_TILE_H);
+}
+
+fn cb_on_screen(t: Rect): int {
+    if (t.y + t.h < cb_view.y || t.y > cb_view.y + cb_view.h) return 0;
+    return 1;
+}
+
+fn cb_hover(t: Rect): int {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (point_in_rect(mx, my, t) && point_in_rect(mx, my, cb_view)) return 1;
+    return 0;
+}
+
+/* The plate with its picture area and the coloured line that tells the kind. */
+fn cb_tile(t: Rect, icon: string, picture: string, c: Color, active: int, hover: int) {
+    let pic_h: int = 76;
+    let fill: Color = rgb(42, 42, 42);
+    if (hover == 1) fill = col_ui_panel_hi();
+    if (active == 1) fill = rgb(0, 78, 158);
+    th_shadow(t, 4);
+    th_fill(t, 4, fill);
+    let p: Rect = rect(t.x + 1, t.y + 1, t.w - 2, pic_h);
+    let back: Color = rgb(18, 18, 18);
+    eng_fill_round_a(p.x, p.y, p.w, p.h, 3, back.r, back.g, back.b, 255);
+    let id: int = 0;
+    if (picture.len() > 0) id = eng_image_load_thumb(picture, 128);
+    if (id != 0) {
+        let iw: int = eng_image_w(id);
+        let ih: int = eng_image_h(id);
+        if (iw > 0 && ih > 0) {
+            let dw: int = p.w - 8;
+            let dh: int = (ih * dw) / iw;
+            if (dh > p.h - 8) { dh = p.h - 8; dw = (iw * dh) / ih; }
+            if (dw < 1) dw = 1;
+            if (dh < 1) dh = 1;
+            eng_image_blit_scaled(id, p.x + (p.w - dw) / 2, p.y + (p.h - dh) / 2, dw, dh);
+        }
+    } else icon_draw(icon, p.x + (p.w - 40) / 2, p.y + (p.h - 40) / 2, 40, 40, c);
+    draw_fill_rect(rect(t.x, t.y + pic_h + 1, t.w, 3), c);
+    if (active == 1) th_ring(t, 4, 2, col_ui_accent());
+    else if (hover == 1) th_edge(t, 4, rgb(120, 120, 120));
+}
+
+/* Name (up to two lines) and kind under the picture. */
+fn cb_tile_text(t: Rect, name: string, kind: string) {
+    let y: int = t.y + 84;
+    let w: int = t.w - 12;
+    th_font(12);
+    if (eng_text_width(name) <= w) draw_text(t.x + 6, y, name, col_text_main());
+    else {
+        let n: int = name.len();
+        let i: int = 1;
+        while (i < n && eng_text_width(name.substring(0, i + 1)) <= w) i = i + 1;
+        draw_text(t.x + 6, y, name.substring(0, i), col_text_main());
+        draw_text(t.x + 6, y + 14, ui_field_fit_text(name.substring(i, n - i), w), col_text_main());
+    }
+    th_font(11);
+    draw_text(t.x + 6, t.y + t.h - 17, kind, col_text_dim());
+    th_font(14);
+}
+
+fn cb_rename_rect(t: Rect): Rect { return rect(t.x + 3, t.y + 83, t.w - 6, 22); }
+
+/* Name, or the field to change it (folders, scenes, assets, prefabs). */
+fn cb_tile_name(t: Rect, kind: string, rel: string, path: string, name: string, label: string): int {
+    if (assets_renaming_this(kind, rel, path) == 0) { cb_tile_text(t, name, label); return 0; }
+    let was: string = edit_target;
+    let got: string = ui_field("assets_rename", cb_rename_rect(t), rename_buf);
+    if (was == "assets_rename" && edit_target != "assets_rename") assets_rename_finish(got);
+    return 1;
+}
+
+fn cb_wanted(name: string): int {
+    if (cb_find.len() == 0) return 1;
+    return text_has(name, cb_find);
+}
+
+/* 1 when a file of this kind belongs in the open folder (a search looks in all) */
+fn cb_here(rel: string, dir: string): int {
+    if (cb_find.len() > 0) return text_has(path_basename(rel), cb_find);
+    if (rel_folder(rel) == dir) return 1;
+    return 0;
+}
+
+/* Folders first. 0 when one was opened: its files are for the next frame. */
+fn cb_folders(panel: string): int {
+    let dir: string = cb_browse(panel);
+    let abs_dir: string = browse_abs(panel, dir);
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let i: int = 0;
+    while (i < 512) {
+        let name: string = eng_fs_list(abs_dir, i);
+        if (name.len() == 0) return 1;
+        let full: string = proj_path_join(abs_dir, name);
+        if (eng_fs_is_dir(full) == 1 && cb_wanted(name) == 1) {
+            let t: Rect = cb_next();
+            if (cb_on_screen(t) == 1) {
+                let hover: int = cb_hover(t);
+                let rel: string = rel_join(dir, name);
+                if (hover == 1) th_fill(t, 4, col_ui_panel_hi());
+                icon_draw("folder", t.x + 18, t.y + 6, 68, 68, rgb(214, 170, 82));
+                /* taken before the name: a click that ends the renaming must
+                   not also open the folder */
+                let renaming: int = cb_tile_name(t, "folder", rel, full, name, "Folder");
+                if (hover == 1 && renaming == 0) {
+                    if (mouse_pressed(MOUSE_LEFT)) { browse_enter(panel, dir, name); return 0; }
+                    if (mouse_pressed(MOUSE_RIGHT)) assets_cm_open_item("folder", rel, full, -1, mx, my);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn cb_tiles_scenes() {
+    proj_poll_folder(0);
+    if (cb_folders("scenes") == 0) return;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let i: int = 0;
+    while (i < proj_scene_count()) {
+        let rel: string = proj_scene_rel(i);
+        if (cb_here(rel, browse_scenes) == 1) {
+            let t: Rect = cb_next();
+            if (cb_on_screen(t) == 1) {
+                let active: int = 0;
+                if (i == proj_active_scene()) active = 1;
+                let hover: int = cb_hover(t);
+                cb_tile(t, "scene", "", rgb(232, 126, 44), active, hover);
+                let renaming: int = cb_tile_name(t, "scene", rel, "", path_basename(rel), "Scene");
+                if (hover == 1 && renaming == 0) {
+                    if (mouse_pressed(MOUSE_LEFT)) { switch_active_scene(i); viewport_show("scene"); }
+                    if (mouse_pressed(MOUSE_RIGHT)) assets_cm_open_item("scene", rel, proj_scene_abs(i), i, mx, my);
+                }
+            }
+        }
+        i = i + 1;
+    }
+}
+
+/* Name of a script or blueprint, or the field to rename it. */
+fn cb_script_name(t: Rect, rel: string, title: string, label: string): int {
+    if (rename_rel != rel) { cb_tile_text(t, title, label); return 0; }
+    let was: string = edit_target;
+    let got: string = ui_field("script_rename", cb_rename_rect(t), rename_buf);
+    if (was == "script_rename" && edit_target != "script_rename") script_rename_finish(rel, got);
+    return 1;
+}
+
+fn cb_tiles_scripts() {
+    proj_poll_folder(1);
+    if (cb_folders("scripts") == 0) return;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let i: int = 0;
+    while (i < proj_bp_count()) {
+        let rel: string = proj_bp_name(i);
+        if (cb_here(rel, browse_scripts) == 1) {
+            let t: Rect = cb_next();
+            if (cb_on_screen(t) == 1) {
+                let active: int = 0;
+                if (viewport_mode == "script" && bp_is_open() == 1 && paths_same(bp_path(), proj_bp_path(i)) == 1) active = 1;
+                let hover: int = cb_hover(t);
+                cb_tile(t, "blueprint", "", rgb(64, 140, 240), active, hover);
+                let renaming: int = cb_script_name(t, proj_bp_script(i), path_basename(script_stem(rel)), "Blueprint");
+                if (hover == 1 && renaming == 0) {
+                    if (mouse_pressed(MOUSE_LEFT)) {
+                        /* arm a drag; a release without moving opens it (drag_update) */
+                        drag_pending_name = proj_bp_script(i);
+                        drag_pending_idx  = -1;
+                        drag_pending_bp   = i;
+                        drag_pending_x    = mx;
+                        drag_pending_y    = my;
+                    }
+                    if (mouse_pressed(MOUSE_RIGHT)) assets_cm_open_item("blueprint", proj_bp_script(i), proj_bp_path(i), i, mx, my);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < proj_script_count()) {
+        let rel: string = proj_script_name(i);
+        if (proj_script_generated(i) == 0 && cb_here(rel, browse_scripts) == 1) {
+            let t: Rect = cb_next();
+            if (cb_on_screen(t) == 1) {
+                let active: int = 0;
+                if (viewport_mode == "script" && bp_is_open() == 0 && te_path() == proj_script_path(i)) active = 1;
+                let hover: int = cb_hover(t);
+                cb_tile(t, "script", "", rgb(168, 118, 248), active, hover);
+                let renaming: int = cb_script_name(t, rel, path_basename(rel), "Script");
+                if (hover == 1 && renaming == 0) {
+                    if (mouse_pressed(MOUSE_LEFT)) {
+                        drag_pending_name = rel;
+                        drag_pending_idx  = i;
+                        drag_pending_bp   = -1;
+                        drag_pending_x    = mx;
+                        drag_pending_y    = my;
+                    }
+                    if (mouse_pressed(MOUSE_RIGHT)) assets_cm_open_item("script", rel, proj_script_path(i), i, mx, my);
+                }
+            }
+        }
+        i = i + 1;
+    }
+}
+
+fn cb_tiles_assets() {
+    if (sound_listen_path.len() > 0 && sfx_preview_on() == 0) sound_listen_path = "";
+    proj_poll_folder(2);
+    if (cb_folders("assets") == 0) return;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let i: int = 0;
+    while (i < proj_asset_count()) {
+        let rel: string = proj_asset_name(i);
+        if (cb_here(rel, browse_assets) == 1) {
+            let t: Rect = cb_next();
+            if (cb_on_screen(t) == 1) {
+                let full: string = proj_asset_path(i);
+                let store: string = proj_asset_rel(i);
+                let is_snd: int = path_is_sound(rel);
+                let label: string = "File";
+                let icon: string = "label";
+                let c: Color = rgb(128, 128, 128);
+                let pic: string = "";
+                let active: int = 0;
+                if (path_is_image(rel) == 1) { label = "Texture"; icon = "sprite"; c = rgb(196, 62, 62); pic = full; }
+                else if (path_is_model(rel) == 1) { label = "Model"; icon = "model"; c = rgb(40, 190, 200); }
+                else if (is_snd == 1) {
+                    label = "Sound";
+                    icon = "sound";
+                    c = rgb(82, 122, 232);
+                    if (sound_listen_path == full) active = 1;
+                }
+                let hover: int = cb_hover(t);
+                cb_tile(t, icon, pic, c, active, hover);
+                let renaming: int = cb_tile_name(t, "asset", store, full, path_basename(rel), label);
+                if (hover == 1 && renaming == 0) {
+                    if (is_snd == 1) tooltip_request("Double-click to listen", t);
+                    if (mouse_pressed(MOUSE_LEFT)) {
+                        let now: float = eng_now_ms();
+                        let gap: float = now - asset_click_ms;
+                        if (is_snd == 1 && asset_click_path == full && gap > 40.0 && gap < 450.0) {
+                            sound_preview(full);
+                            asset_click_path = "";
+                            asset_click_ms = 0.0;
+                        } else {
+                            asset_click_path = full;
+                            asset_click_ms = now;
+                            drag_pending_asset_idx  = i;
+                            drag_pending_asset_path = full;
+                            drag_pending_asset_rel  = store;
+                            drag_pending_x          = mx;
+                            drag_pending_y          = my;
+                        }
+                    }
+                    if (mouse_pressed(MOUSE_RIGHT)) assets_cm_open_item("asset", store, full, i, mx, my);
+                }
+            }
+        }
+        i = i + 1;
+    }
+}
+
+fn cb_tiles_prefabs() {
+    proj_poll_folder(3);
+    if (cb_folders("prefabs") == 0) return;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let i: int = 0;
+    while (i < proj_prefab_count()) {
+        let rel: string = proj_prefab_name(i);
+        if (cb_here(rel, browse_prefabs) == 1) {
+            let t: Rect = cb_next();
+            if (cb_on_screen(t) == 1) {
+                let full: string = proj_prefab_path(i);
+                let hover: int = cb_hover(t);
+                cb_tile(t, "prefab", "", rgb(74, 184, 92), 0, hover);
+                let renaming: int = cb_tile_name(t, "prefab", rel, full, path_basename(rel), "Prefab");
+                if (hover == 1 && renaming == 0) {
+                    tooltip_request("Click to add one to the scene", t);
+                    if (mouse_pressed(MOUSE_LEFT)) {
+                        let v: Rect = viewport_rect();
+                        let wxf: float = screen_to_world_x(v.x + v.w / 2);
+                        let wyf: float = screen_to_world_y(v.y + v.h / 2);
+                        let wxi: int = wxf;
+                        let wyi: int = wyf;
+                        let spawned: int = proj_spawn_prefab(i, wxi, wyi);
+                        if (spawned >= 0) undo_save_create(spawned);
+                    }
+                    if (mouse_pressed(MOUSE_RIGHT)) assets_cm_open_item("prefab", rel, full, i, mx, my);
+                }
+            }
+        }
+        i = i + 1;
+    }
+}
+
+fn cb_empty_text(): string {
+    if (cb_find.len() > 0) return "Nothing here is called that.";
+    if (app_subtab == "scenes") return "No scenes in this folder. Add makes one.";
+    if (app_subtab == "scripts") return "No scripts in this folder. Add makes a script or a blueprint.";
+    if (app_subtab == "assets") return "No assets in this folder. Drop pictures, sounds and models here, or use Import.";
+    return "No prefabs yet. Right-click an object in the scene and pick Save as Prefab.";
+}
+
+fn project_panel_draw(r: Rect) {
+    let bar: Rect = rect(r.x, r.y, r.w, CB_BAR_H);
+    let below: int = r.h - CB_BAR_H;
+    let tree: Rect = rect(r.x, r.y + CB_BAR_H, CB_TREE_W, below);
+    let view: Rect = rect(r.x + CB_TREE_W + 2, tree.y, r.w - CB_TREE_W - 2, below - CB_FOOT_H);
+    draw_fill_rect(rect(view.x, view.y, view.w, below), col_ui_bg());
+
+    /* the open folder; another one starts at the top */
+    let where: string = app_subtab + "|" + cb_browse(app_subtab) + "|" + cb_find;
+    if (where != cb_scroll_key) { cb_scroll_key = where; cb_scroll = 0; }
+    cb_view = view;
+    cb_n = 0;
+    cb_left = view.x + CB_PAD;
+    cb_top = view.y + CB_PAD;
+    cb_cols = (view.w - CB_PAD - 8) / (CB_TILE_W + CB_PAD);
+    if (cb_cols < 1) cb_cols = 1;
+    assets_rmb_used = 0;
+    eng_set_clip(view.x, view.y, view.w, view.h);
+    if      (app_subtab == "scenes")  cb_tiles_scenes();
+    else if (app_subtab == "scripts") cb_tiles_scripts();
+    else if (app_subtab == "assets")  cb_tiles_assets();
+    else                              cb_tiles_prefabs();
+    if (cb_n == 0) {
+        th_font(12);
+        draw_text(view.x + 16, view.y + 16, cb_empty_text(), col_text_dim());
+        th_font(14);
+    }
+    eng_clear_clip();
+
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let rows: int = (cb_n + cb_cols - 1) / cb_cols;
+    let full_h: int = rows * (CB_TILE_H + CB_PAD) + CB_PAD;
+    if (point_in_rect(mx, my, view)) {
+        let wh: int = eng_mouse_wheel();
+        if (wh != 0) cb_scroll = cb_scroll - wh * 60;
+    }
+    if (cb_scroll > full_h - view.h) cb_scroll = full_h - view.h;
+    if (cb_scroll < 0) cb_scroll = 0;
+    panel_scrollbar(view, cb_scroll, full_h, view.h);
+
+    /* Empty space opens Create (folder, script, ...). */
+    if (proj_loaded() == 1 && assets_rmb_used == 0 && point_in_rect(mx, my, view) && mouse_pressed(MOUSE_RIGHT)) {
+        assets_cm_kind = "";
+        assets_cm_rel = "";
+        assets_cm_path = "";
+        assets_cm_idx = -1;
+        context_menu_open_for("assets", mx, my);
+    }
+
+    /* footer */
+    let foot: Rect = rect(view.x, view.y + view.h, view.w, CB_FOOT_H);
+    draw_fill_rect(foot, col_ui_panel());
+    th_font(12);
+    let info: string = "" + cb_n + " items";
+    if (cb_n == 1) info = "1 item";
+    draw_text(foot.x + 12, th_text_y(foot.y, foot.h), info, col_text_dim());
+    let tip: string = "";
+    if (app_subtab == "assets") tip = "Drag onto an object, the Details panel or the view";
+    if (app_subtab == "scripts") tip = "Drag onto an object to attach";
+    draw_text(foot.x + foot.w - 12 - eng_text_width(tip), th_text_y(foot.y, foot.h), tip, col_text_dim());
+    th_font(14);
+
+    cb_tree_draw(tree);
+    draw_fill_rect(rect(tree.x + tree.w, tree.y, 2, tree.h), col_bg_deep());
+    cb_bar_draw(bar);
+}
+
+// ----- the bottom panel ----------------------------------------------------------------
+
+fn dock_draw() {
+    if (dock_h() == 0) return;
+    let r: Rect = dock_rect();
+    draw_fill_rect(r, col_panel_dark());
+    let strip: Rect = dock_tabs_rect();
+    draw_fill_rect(strip, col_bg_deep());
+    let tabs   = ["project", "console", "search", "keys"];
+    let labels = ["Content Browser", "Output Log", "Find in Scripts", "Keyframes"];
+    let icons  = ["drawer", "log", "search", "keys"];
+    let x: int = strip.x;
+    let i: int = 0;
+    while (i < 4) {
+        let active: int = 0;
+        if (dock_tab == tabs[i]) active = 1;
+        let nx: int = panel_tab(rect(x, strip.y, strip.w - x, strip.h), icons[i], labels[i], active);
+        if (panel_tab_hit(strip, x, nx) == 1) {
+            if (i == 2) search_show();
+            else        dock_tab = tabs[i];
+        }
+        x = nx;
+        i = i + 1;
+    }
+    let close: Rect = rect(strip.x + strip.w - 28, strip.y + 4, 22, 20);
+    if (ui_chrome_icon(close, "win_close", "Hide this panel. The buttons in the status bar bring it back.", "ghost") == 1) {
+        dock_open = 0;
+        split_save();
+    }
+
+    let body: Rect = dock_body_rect();
+    if (dock_tab == "console")     console_body_draw(body);
+    else if (dock_tab == "search") search_body_draw(body);
+    else if (dock_tab == "keys")   kf_draw(body);
+    else                           project_panel_draw(body);
+}
+
+fn left_draw() {
+    /* the gaps between the panels (never over the view: the 3D picture is there) */
+    let o: Rect = outl_rect();
+    draw_fill_rect(rect(dock_w(), body_top(), PANEL_GAP, statusbar_top() - body_top()), col_bg_deep());
+    draw_fill_rect(rect(o.x, o.y + o.h, o.w, PANEL_GAP), col_bg_deep());
+    if (dock_h() > 0) draw_fill_rect(rect(0, dock_top() - PANEL_GAP, dock_w(), PANEL_GAP), col_bg_deep());
+    hierarchy_draw(o);
+    vtool_draw();
+}

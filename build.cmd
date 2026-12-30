@@ -80,6 +80,8 @@ if exist "%USERPROFILE%\.nexa\packages\eyescire" copy /y engine\*.nxa "%USERPROF
 echo == copying editor icons
 if not exist build\icons mkdir build\icons
 copy /y icons\*.png build\icons\ >nul
+if not exist build\fonts mkdir build\fonts
+copy /y fonts\*.* build\fonts\ >nul
 
 rem the small games on the New Project screen
 echo == copying project templates

@@ -1670,6 +1670,12 @@ EYESCIRE_API int  engine_mouse_locked();
 EYESCIRE_API void engine_mouse_lock_poll();   /* once a frame while locked */
 EYESCIRE_API int  engine_mouse_lock_dx();     /* screen px since the last poll */
 EYESCIRE_API int  engine_mouse_lock_dy();
+EYESCIRE_API int  engine_font_add(const char* path);
+EYESCIRE_API void engine_window_own_caption(int on);
+EYESCIRE_API void engine_window_drag_area(int x, int y, int w, int h);
+EYESCIRE_API int  engine_window_maximized();
+EYESCIRE_API void engine_window_command(int what);
+EYESCIRE_API void engine_cursor(int kind);
 EYESCIRE_API int  engine_client_w();
 EYESCIRE_API int  engine_client_h();
 EYESCIRE_API int  engine_fit_buffer(int w, int h); /* resize the back buffer, not the window */

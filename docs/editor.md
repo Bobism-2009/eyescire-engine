@@ -1,21 +1,35 @@
 # The editor
 
-- **Toolbar:** select, move, rotate and scale tools; local/world space; grid
-  snapping; Play / Pause / Stop.
-- **Hierarchy:** entities and their parent/child tree. Supports multi-select
-  (Ctrl+click) and box select.
+![The editor with a 3D scene open](images/editor.png)
+
+- **Tabs:** the scene, the UI, Play, Animation and every open script or
+  blueprint each have a tab at the top.
+- **Toolbar:** save, **Add** an object, new blueprint, build, Play / Pause /
+  Stop, export, undo and redo, and settings. The select, move, rotate and scale
+  tools sit right above the view, with local/world space.
+- **Outliner:** every object in the scene, with what kind it is and its
+  parent/child tree. Search it by name. Supports multi-select (Ctrl+click) and
+  box select.
 - **Viewport:** 2D, or 3D with gizmos. Play runs in its own tab, so you can
   switch back to the scene view.
-- **Inspector:** per-kind properties, physics, lights, materials, audio,
-  particles, UI styling, and a script's public variables.
+- **Details:** what is selected: place, turn and size, physics, lights,
+  materials, audio, particles, UI styling, and a script's public variables.
+  Drag the letter in front of a number to change it, or click to type. The
+  search box finds a setting by name, and the small arrow puts a value back.
+- **World Settings:** the tab beside Details, for the whole scene: sky,
+  weather, fog, wind, shadows, bounce light, gravity, day and night.
 - **Undo:** Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) cover objects and the scene
   settings (sky, clouds, weather, fog, wind, shadows, gravity, day and
   night). A slider drag or a typed value is one step.
 - **Safe saving:** scenes, scripts, blueprints, prefabs and project files are
   written to a temporary file and swapped in whole, so a crash or a full disk
-  keeps the last good copy. A save that fails says why in the console.
-- **Project panel:** scenes, prefabs, assets, scripts and blueprints, with a
-  built-in script editor.
+  keeps the last good copy. A save that fails says why in the Output Log.
+- **Content Browser:** scenes, scripts, blueprints, assets and prefabs, in
+  folders. Double-click to open one, or drag it onto an object or into the
+  scene. **Output Log**, **Find in Scripts** and **Keyframes** are the tabs
+  beside it; the buttons at the bottom of the window open and close them.
+- **Layout:** drag the edges between the panels to resize them. The editor
+  remembers the sizes. **Window** lists every panel.
 - **Script editor:** select by dragging, Shift+click, Shift+arrows,
   double-click (word) or triple-click (line), then Ctrl+C / X / V. Ctrl+A
   selects all, and Ctrl+Left / Right moves by word. Ctrl+Z and Ctrl+Y (or
@@ -24,10 +38,10 @@
   Enter) step through the matches. Tab and Shift+Tab indent the selected
   lines, and Ctrl+/ comments them in or out. Ctrl+G goes to a line, and the
   bracket at the cursor is highlighted with its partner (red when it has
-  none). When a build fails, click an error in the console to open the
+  none). When a build fails, click an error in the Output Log to open the
   script on that line; the error is underlined there until the line changes,
   with its message on hover. Ctrl+Shift+F searches every script and
-  extension of the project in the Search tab. "Open in VS Code" and "Open in
+  extension of the project in the Find in Scripts tab. "Open in VS Code" and "Open in
   Cursor" (when installed) open the script there at the same line, and what
   another program saves is loaded again here. If both have changes you pick
   one; saving first keeps the other version as `<name>.outside`. The Edit menu and the toolbar

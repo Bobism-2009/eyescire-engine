@@ -13,6 +13,7 @@ where NexaC >nul 2>&1 || (echo NexaC not on PATH & exit /b 1)
 if exist installer\payload rmdir /s /q installer\payload
 mkdir installer\payload
 mkdir installer\payload\icons
+mkdir installer\payload\fonts
 mkdir installer\payload\package
 
 copy /y "release\editor.exe"           "installer\payload\" >nul
@@ -29,6 +30,7 @@ copy /y "release\libc++.dll"           "installer\payload\" >nul
 if errorlevel 1 (echo failed to copy libc++.dll & exit /b 1)
 copy /y "release\libunwind.dll"        "installer\payload\" >nul
 if exist "release\icons\*.png" copy /y "release\icons\*.png" "installer\payload\icons\" >nul
+if exist "release\fonts\*.*" copy /y "release\fonts\*.*" "installer\payload\fonts\" >nul
 xcopy /e /i /q /y "release\export\web" "installer\payload\export\web" >nul
 xcopy /e /i /q /y "release\templates" "installer\payload\templates" >nul
 copy /y "release\LICENSE.txt"          "installer\payload\" >nul

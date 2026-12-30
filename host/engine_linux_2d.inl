@@ -231,6 +231,13 @@ extern "C" void engine_mouse_lock_poll() {
 extern "C" int engine_mouse_lock_dx() { return g_mouseLockDx; }
 extern "C" int engine_mouse_lock_dy() { return g_mouseLockDy; }
 
+/* editor window chrome: Windows only */
+extern "C" int engine_font_add(const char*) { return 0; }
+extern "C" void engine_window_own_caption(int) {}
+extern "C" void engine_window_drag_area(int, int, int, int) {}
+extern "C" int engine_window_maximized() { return 0; }
+extern "C" void engine_window_command(int) {}
+extern "C" void engine_cursor(int) {}
 extern "C" int engine_client_w() { return g.clientW; }
 extern "C" int engine_client_h() { return g.clientH; }
 extern "C" int engine_fit_buffer(int w, int h) { return engine_resize(w, h); }

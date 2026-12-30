@@ -91,6 +91,16 @@ The engine is now under the MIT License.
 
 ### Editor
 
+- A new look for the whole editor: dark and flat, with tabs across the top, an
+  Outliner with a Type column, and a Details panel with one tidy row per
+  setting. Search finds a setting by name, and dragging the letter in front of
+  a number changes it.
+- World Settings has its own tab, so the sky, weather and light of a scene are
+  there while an object is selected.
+- The Content Browser shows scenes, scripts, assets and prefabs as tiles in
+  folders. Panels can be resized, and the sizes are remembered.
+- Blueprints have colored title bars, arrows for the flow and a finer grid.
+- Undo works while a number box is still in use, and a typed number is one step.
 - New Project screen with templates: empty 2D and 3D scenes, and Third
   Person, a character that runs and jumps with a camera that follows.
 - Script editor: undo and redo, selection, find and replace, go to line,
@@ -119,7 +129,7 @@ The engine is now under the MIT License.
 - Clearer names, such as Every Frame, Wait, If True and Walk To. Older blueprints
   open as before.
 - Tidy button (or T) that lines up a graph.
-- Values can be shown in the Inspector and set for each object.
+- Values can be shown in Details and set for each object.
 - Named events between blueprints, and Call On Object to run a function of another
   object's blueprint. Scripts can use `send_event`, `send_event_to_all`,
   `call_blueprint` and `script_event`.

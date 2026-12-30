@@ -561,6 +561,12 @@ extern "C" int    engine_mouse_locked();
 extern "C" void   engine_mouse_lock_poll();
 extern "C" int    engine_mouse_lock_dx();
 extern "C" int    engine_mouse_lock_dy();
+extern "C" int    engine_font_add(const char*);
+extern "C" void   engine_window_own_caption(int);
+extern "C" void   engine_window_drag_area(int, int, int, int);
+extern "C" int    engine_window_maximized();
+extern "C" void   engine_window_command(int);
+extern "C" void   engine_cursor(int);
 extern "C" int    engine_client_w();
 extern "C" int    engine_client_h();
 extern "C" int    engine_fit_buffer(int, int);
@@ -2724,6 +2730,13 @@ fn eng_mouse_lock(on: int) { inline_cpp! { engine_mouse_lock(on); } }
 fn eng_mouse_lock_poll() { inline_cpp! { engine_mouse_lock_poll(); } }
 fn eng_mouse_lock_dx(): int { let r: int = 0; inline_cpp! { r = engine_mouse_lock_dx(); } return r; }
 fn eng_mouse_lock_dy(): int { let r: int = 0; inline_cpp! { r = engine_mouse_lock_dy(); } return r; }
+/* editor window: own title bar, cursors, fonts from files */
+fn eng_font_add(path: string): int { let r: int = 0; inline_cpp! { r = engine_font_add(path.c_str()); } return r; }
+fn eng_window_own_caption(on: int) { inline_cpp! { engine_window_own_caption(on); } }
+fn eng_window_drag_area(x: int, y: int, w: int, h: int) { inline_cpp! { engine_window_drag_area(x, y, w, h); } }
+fn eng_window_maximized(): int { let r: int = 0; inline_cpp! { r = engine_window_maximized(); } return r; }
+fn eng_window_command(what: int) { inline_cpp! { engine_window_command(what); } }
+fn eng_cursor(kind: int) { inline_cpp! { engine_cursor(kind); } }
 fn eng_client_w(): int { let r: int = 0; inline_cpp! { r = engine_client_w(); } return r; }
 fn eng_client_h(): int { let r: int = 0; inline_cpp! { r = engine_client_h(); } return r; }
 fn eng_fit_buffer(w: int, h: int): int { let r: int = 0; inline_cpp! { r = engine_fit_buffer(w, h); } return r; }

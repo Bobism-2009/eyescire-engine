@@ -103,7 +103,7 @@ const BpKindInfo kBpKinds[] = {
     { BP_FADE, "Fade To", BC_LOOK, "Fades this object to an opacity over so many seconds: 0 cannot be seen, 1 is solid.", "tween alpha transparent opacity" },
 
     { BP_SELF, "This Object", BC_OBJECTS, "The object this blueprint is on.", "self me entity owner" },
-    { BP_OBJECT, "Scene Object", BC_OBJECTS, "One object from your scene. Drag it in from the Hierarchy. The pins on the right read it; run it to write the ones on the left.", "entity reference pick" },
+    { BP_OBJECT, "Scene Object", BC_OBJECTS, "One object from your scene. Drag it in from the Outliner. The pins on the right read it; run it to write the ones on the left.", "entity reference pick" },
     { BP_FIND, "Find Object", BC_OBJECTS, "Finds an object by its name. Found is false when there is none.", "entity search name get lookup" },
     { BP_SPAWN, "Create 2D Object", BC_OBJECTS, "Makes a new 2D object while the game runs.", "spawn make new instantiate add rect circle" },
     { BP_SPAWN3, "Create 3D Object", BC_OBJECTS, "Makes a new 3D object while the game runs. It can be given a blueprint or script of its own.", "spawn actor make new instantiate bullet sphere cube" },

@@ -5,12 +5,12 @@ There are two kinds of animation in 3D scenes:
 - **Characters and models** play the animations that come in their file.
 - **Any object** can move on **keyframes**: doors, lifts, cameras, lights.
 
-For 2D sprites and UI, use **Edit animation** in the Inspector instead.
+For 2D sprites and UI, use **Edit animation** in Details instead.
 
 ## Characters
 
 Add a model with bones or moving parts (`.fbx`, `.glb` or `.gltf`; Mixamo
-characters work). In the Inspector, **Animation > Plays** says what it does:
+characters work). In Details, **Animation > Plays** says what it does:
 
 - **Nothing**: it stands still until a script plays something.
 - **A clip**: it plays that clip from the start of the game.
@@ -47,7 +47,7 @@ Rules ask about values:
 ### Objects held by a bone
 
 Make a sword a child of the character, select it, and pick a bone under **Held
-by a bone** in the Inspector. **Put it on the bone** moves it there; then place
+by a bone** in Details. **Put it on the bone** moves it there; then place
 it with the usual arrows.
 
 ### From a script
@@ -79,7 +79,7 @@ fn script_update() {
 1. Select one object in the 3D view and open the **Keyframes** tab at the
    bottom.
 2. Drag the playhead to a time, such as one second.
-3. Move, turn or size the object, with the arrows or in the Inspector. That
+3. Move, turn or size the object, with the arrows or in Details. That
    sets a key.
 
 **Play** shows the result. Drag a key to change its time, right-click it to

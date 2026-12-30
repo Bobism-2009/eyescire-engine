@@ -27,7 +27,7 @@ const BpExample kBpExamples[] = {
  {"name":"Home Y","type":"number","value":0},
  {"name":"Home Z","type":"number","value":0}],
 "event":{"nodes":[
- {"id":"note","type":"comment","text":"DOOR: put it on the object that should move. Its settings are in the Inspector.","a":700,"b":80},
+ {"id":"note","type":"comment","text":"DOOR: put it on the object that should move. Its settings are in Details.","a":700,"b":80},
  {"id":"start","type":"init"},
  {"id":"here","type":"get_position"},
  {"id":"hx","type":"set_value","variable":"Home X"},
@@ -106,7 +106,7 @@ const BpExample kBpExamples[] = {
  {"name":"Speed","type":"number","value":120,"inspector":true},
  {"name":"Damage","type":"number","value":1,"inspector":true}],
 "event":{"nodes":[
- {"id":"note","type":"comment","text":"ENEMY: goes after the object named in Chases. Its settings are in the Inspector.","a":700,"b":80},
+ {"id":"note","type":"comment","text":"ENEMY: goes after the object named in Chases. Its settings are in Details.","a":700,"b":80},
  {"id":"tick","type":"update"},
  {"id":"should","type":"branch"},
  {"id":"both","type":"and_or","operation":"and"},
@@ -144,7 +144,7 @@ const BpExample kBpExamples[] = {
  {"name":"Home Y","type":"number","value":0},
  {"name":"Home Z","type":"number","value":0}],
 "event":{"nodes":[
- {"id":"note","type":"comment","text":"MOVING PLATFORM: how far it goes and how fast is in the Inspector.","a":700,"b":80},
+ {"id":"note","type":"comment","text":"MOVING PLATFORM: how far it goes and how fast is in Details.","a":700,"b":80},
  {"id":"start","type":"init"},
  {"id":"here","type":"get_position"},
  {"id":"hx","type":"set_value","variable":"Home X"},

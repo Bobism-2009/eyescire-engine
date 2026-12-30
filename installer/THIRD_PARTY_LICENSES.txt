@@ -1245,3 +1245,12 @@ Universal Animation Library (Third Person template)
 The character and animations in templates/third-person/assets/mannequin.glb are
 by Quaternius (https://quaternius.com), recolored. They are in the public domain
 under CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
+
+==============================================================================
+Roboto (the editor's font)
+==============================================================================
+
+Copyright 2011 Google Inc. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0. The full text is in
+fonts\Roboto-LICENSE.txt.

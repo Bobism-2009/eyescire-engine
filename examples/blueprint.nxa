@@ -710,7 +710,7 @@ fn bp_type_color(t: int): Color {
     if (t == 2) return rgb(96, 196, 128);
     if (t == 3) return rgb(220, 164, 72);
     if (t == 4) return rgb(96, 156, 230);
-    return rgb(232, 234, 238);
+    return rgb(234, 234, 234);
 }
 
 fn bp_text_head(t: string): string {
@@ -804,7 +804,11 @@ fn bp_wire_t(x0: int, y0: int, x1: int, y1: int, col: Color, t: int) {
 }
 
 fn bp_wire(x0: int, y0: int, x1: int, y1: int, col: Color) {
-    bp_wire_t(x0, y0, x1, y1, col, 2);
+    /* The flow is drawn thicker than values. */
+    let t: int = 2;
+    if (col.r == 234 && col.g == 234 && col.b == 234) t = 3;
+    if (bp_zoom >= 140) t = t + 1;
+    bp_wire_t(x0, y0, x1, y1, col, t);
 }
 
 fn bp_playing(): int {
@@ -915,12 +919,11 @@ fn bp_draw_tabs() {
     let t: Rect = bp_tabs();
     if (bp_tab_scroll > bp_tab_max_scroll()) bp_tab_scroll = bp_tab_max_scroll();
     if (bp_tab_scroll < 0) bp_tab_scroll = 0;
-    draw_fill_rect(t, rgb(24, 26, 30));
-    draw_fill_rect(rect(t.x, t.y + t.h - 1, t.w, 1), col_border_soft());
+    draw_fill_rect(t, col_bg_deep());
     if (bp_is_own_node() == 1) {
         let br: Rect = rect(t.x + 8, t.y + 2, 90, 24);
-        if (point_in_rect(eng_mouse_x(), eng_mouse_y(), br) == 1) draw_fill_rect(br, rgb(46, 52, 64));
-        else draw_fill_rect(br, rgb(34, 38, 46));
+        if (point_in_rect(eng_mouse_x(), eng_mouse_y(), br) == 1) draw_fill_rect(br, rgb(52, 52, 52));
+        else draw_fill_rect(br, rgb(38, 38, 38));
         th_font(13);
         draw_text(br.x + 12, th_text_y(br.y, br.h), "<  Back", col_text_main());
         let to: string = "One of your own nodes. Changing it changes it everywhere it is used.";
@@ -935,20 +938,18 @@ fn bp_draw_tabs() {
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
     while (i < n) {
-        let rr: Rect = rect(bp_tab_x(i), t.y + 2, bp_tab_w(i), 24);
+        let rr: Rect = rect(bp_tab_x(i), t.y + 3, bp_tab_w(i), 25);
         let on: int = 0;
         if (i == 0 && bp_editing() < 0) on = 1;
         if (i > 0 && i <= bp_fn_count() && bp_editing() == i - 1) on = 1;
-        if (on == 1) draw_fill_rect(rr, rgb(46, 52, 64));
-        else if (point_in_rect(mx, my, rr) == 1) draw_fill_rect(rr, rgb(36, 40, 48));
-        else draw_fill_rect(rr, rgb(30, 32, 38));
-        if (on == 1) {
-            let ac: Color = col_accent();
-            draw_fill_rect(rect(rr.x, rr.y + rr.h - 2, rr.w, 2), ac);
-        }
-        let lx: int = rr.x + 10;
-        if (i >= bp_fn_count() + 1) lx = rr.x + 8;
-        draw_text(lx, th_text_y(rr.y, rr.h), bp_tab_label(i), col_text_main());
+        let hov: int = 0;
+        if (point_in_rect(mx, my, rr) == 1) hov = 1;
+        th_tab_plate(rr, on, hov);
+        let tc: Color = col_text_dim();
+        if (on == 1) tc = th_white();
+        else if (hov == 1) tc = col_text_main();
+        th_font(12);
+        draw_text_centered(rr.x, rr.y, rr.w, rr.h, bp_tab_label(i), tc);
         i = i + 1;
     }
     eng_clear_clip();
@@ -1329,17 +1330,17 @@ fn bp_jump_to(i: int) {
 fn bp_draw_find() {
     if (bp_find_open == 0) return;
     let b: Rect = bp_find_box();
-    eng_fill_round_a(b.x - 1, b.y + 5, b.w + 2, b.h + 2, 10, 0, 0, 0, 120);
-    eng_fill_round_a(b.x, b.y, b.w, b.h, 10, 29, 32, 40, 255);
-    eng_outline_round_a(b.x, b.y, b.w, b.h, 10, 1, 56, 62, 76, 255);
+    eng_fill_round_a(b.x - 1, b.y + 5, b.w + 2, b.h + 2, 4, 0, 0, 0, 120);
+    eng_fill_round_a(b.x, b.y, b.w, b.h, 4, 36, 36, 36, 255);
+    eng_outline_round_a(b.x, b.y, b.w, b.h, 4, 1, 70, 70, 70, 255);
     th_font(14);
     let field: Rect = rect(b.x + 10, b.y + 10, b.w - 20, 28);
     bp_find_query = ui_field("bp_jump_find", field, bp_find_query);
     th_font(13);
-    if (bp_find_query.len() == 0) draw_text(field.x + 10, th_text_y(field.y, field.h), "Find a node by name", rgb(116, 126, 144));
+    if (bp_find_query.len() == 0) draw_text(field.x + 10, th_text_y(field.y, field.h), "Find a node by name", rgb(125, 125, 125));
     let matches: int = bp_find_match_count(bp_find_query);
     if (matches == 0) {
-        draw_text(b.x + 16, b.y + 50, "No node matches", rgb(116, 126, 144));
+        draw_text(b.x + 16, b.y + 50, "No node matches", rgb(125, 125, 125));
         th_font(14);
         return;
     }
@@ -1351,15 +1352,15 @@ fn bp_draw_find() {
         let rr: Rect = rect(b.x + 8, b.y + 46 + row * 30, b.w - 16, 28);
         let hot: int = 0;
         if (point_in_rect(eng_mouse_x(), eng_mouse_y(), rr)) hot = 1;
-        if (hot == 1 || (row == 0 && bp_find_query.len() > 0)) eng_fill_round_a(rr.x, rr.y, rr.w, rr.h, 6, 44, 54, 74, 249);
+        if (hot == 1 || (row == 0 && bp_find_query.len() > 0)) eng_fill_round_a(rr.x, rr.y, rr.w, rr.h, 2, 0, 112, 224, 255);
         let hc: Color = bp_head_color(bp_node_kind(idx));
         let dy: int = rr.y + rr.h / 2;
         eng_fill_round_a(rr.x + 11, dy - 3, 6, 6, 3, hc.r, hc.g, hc.b, 249);
         th_font(13);
-        draw_text(rr.x + 26, th_text_y(rr.y, rr.h), bp_find_label(idx), rgb(222, 228, 238));
+        draw_text(rr.x + 26, th_text_y(rr.y, rr.h), bp_find_label(idx), col_text_main());
         th_font(11);
         let kn: string = bp_kind_name(bp_node_kind(idx));
-        draw_text(rr.x + rr.w - eng_text_width(kn) - 10, th_text_y(rr.y, rr.h), kn, rgb(132, 142, 160));
+        draw_text(rr.x + rr.w - eng_text_width(kn) - 10, th_text_y(rr.y, rr.h), kn, rgb(141, 141, 141));
         if (hot == 1 && mouse_pressed(MOUSE_LEFT)) bp_jump_to(idx);
         row = row + 1;
     }
@@ -1438,8 +1439,8 @@ fn bp_draw_minimap() {
     bp_mini_fit();
     let m: Rect = bp_mini_rect();
     let s: int = bp_mini_scale();
-    eng_fill_round_a(m.x, m.y, m.w, m.h, 8, 22, 24, 30, 255);
-    eng_outline_round_a(m.x, m.y, m.w, m.h, 8, 1, 54, 60, 74, 255);
+    eng_fill_round_a(m.x, m.y, m.w, m.h, 4, 21, 21, 21, 255);
+    eng_outline_round_a(m.x, m.y, m.w, m.h, 4, 1, 60, 60, 60, 255);
     let i: int = 0;
     let n: int = bp_node_count();
     while (i < n) {
@@ -1451,9 +1452,9 @@ fn bp_draw_minimap() {
         if (w < 3) w = 3;
         if (h < 2) h = 2;
         let hc: Color = bp_head_color(k);
-        if (k == 46) eng_fill_round_a(x, y, w, h, 2, 70, 92, 136, 90);
+        if (k == 46) eng_fill_round_a(x, y, w, h, 2, 130, 130, 130, 60);
         else if (bp_sel_get(i) == 1) {
-            let ac: Color = col_accent();
+            let ac: Color = bp_pick_color();
             draw_fill_rect(rect(x, y, w, h), ac);
         } else draw_fill_rect(rect(x, y, w, h), hc);
         if (bp_issue_level(i) >= 2) draw_fill_rect(rect(x + w - 3, y, 3, 3), rgb(230, 80, 80));
@@ -1535,9 +1536,9 @@ fn bp_draw_tip() {
     let y: int = bp_tip_y;
     if (x + w > view.x + view.w - 6) x = view.x + view.w - 6 - w;
     if (y + h > view.y + view.h - 6) y = bp_tip_y - h - 24;
-    eng_fill_round_a(x, y, w, h, 6, 14, 15, 19, 245);
-    eng_outline_round_a(x, y, w, h, 6, 1, 70, 76, 92, 255);
-    bp_wrap_draw(x + 10, y + 7, w - 20, bp_tip, rgb(232, 236, 244));
+    eng_fill_round_a(x, y, w, h, 4, 15, 15, 15, 245);
+    eng_outline_round_a(x, y, w, h, 4, 1, 76, 76, 76, 255);
+    bp_wrap_draw(x + 10, y + 7, w - 20, bp_tip, rgb(236, 236, 236));
     th_font(14);
 }
 
@@ -1556,22 +1557,67 @@ fn bp_first_issue(): int {
 }
 
 fn bp_draw_grid(c: Rect) {
-    let step: int = 24 * bp_zoom / 100;
-    if (step < 14) step = 14;
-    let ox: int = bp_pan_x() % step;
-    let oy: int = bp_pan_y() % step;
-    if (ox < 0) ox = ox + step;
-    if (oy < 0) oy = oy + step;
-    let dot: int = 2;
-    let y: int = c.y + oy;
-    while (y < c.y + c.h) {
-        let x: int = c.x + ox;
-        while (x < c.x + c.w) {
-            draw_fill_rect(rect(x, y, dot, dot), rgb(46, 51, 62));
-            x = x + step;
-        }
-        y = y + step;
+    /* Fine lines, and a dark one every eighth. */
+    let step: int = 16 * bp_zoom / 100;
+    let every: int = 8;
+    if (step < 8) {
+        step = step * 4;
+        every = 2;
     }
+    if (step < 6) step = 6;
+    let big: int = step * every;
+    let ox: int = bp_pan_x() % big;
+    let oy: int = bp_pan_y() % big;
+    if (ox > 0) ox = ox - big;
+    if (oy > 0) oy = oy - big;
+    let fine: Color = rgb(38, 38, 38);
+    let dark: Color = rgb(17, 17, 17);
+    let i: int = 0;
+    while (ox + i * step < c.w) {
+        if (i % every != 0) draw_fill_rect(rect(c.x + ox + i * step, c.y, 1, c.h), fine);
+        i = i + 1;
+    }
+    i = 0;
+    while (oy + i * step < c.h) {
+        if (i % every != 0) draw_fill_rect(rect(c.x, c.y + oy + i * step, c.w, 1), fine);
+        i = i + 1;
+    }
+    i = 0;
+    while (ox + i * big < c.w) {
+        draw_fill_rect(rect(c.x + ox + i * big, c.y, 1, c.h), dark);
+        i = i + 1;
+    }
+    i = 0;
+    while (oy + i * big < c.h) {
+        draw_fill_rect(rect(c.x, c.y + oy + i * big, c.w, 1), dark);
+        i = i + 1;
+    }
+}
+
+fn bp_pack(c: Color): int { return c.r * 65536 + c.g * 256 + c.b; }
+
+/* The ring around what is picked. */
+fn bp_pick_color(): Color { return rgb(241, 170, 0); }
+
+/* Flow pins are arrows, value pins are dots. Filled once wired. */
+fn bp_draw_pin(x: int, y: int, t: int, conn: int) {
+    let tc: Color = bp_type_color(t);
+    if (t == 0) {
+        let s: int = 14 * bp_zoom / 100;
+        if (s < 7) s = 7;
+        if (conn == 1) icon_draw("pin", x - s / 2, y - s / 2, s, s, tc);
+        else icon_draw("pin_open", x - s / 2, y - s / 2, s, s, tc);
+        return;
+    }
+    let ps: int = 11 * bp_zoom / 100;
+    if (ps < 6) ps = 6;
+    let pr: int = ps / 2;
+    if (conn == 1) {
+        eng_fill_round_a(x - pr, y - pr, ps, ps, pr, tc.r, tc.g, tc.b, 249);
+        return;
+    }
+    eng_fill_round_a(x - pr, y - pr, ps, ps, pr, 14, 14, 14, 249);
+    eng_outline_round_a(x - pr, y - pr, ps, ps, pr, 2, tc.r, tc.g, tc.b, 255);
 }
 
 fn bp_pin_connected(node: int, pin: int): int {
@@ -1625,21 +1671,21 @@ fn bp_draw_comment(i: int) {
     let nw: int = bp_node_w(i);
     let nh: int = bp_node_h(i);
     let hh: int = bp_hdr();
-    eng_fill_round_a(nx, ny, nw, nh, 8, 70, 92, 136, 40);
-    eng_fill_round_a(nx, ny, nw, hh, 8, 70, 92, 136, 120);
-    th_font(bp_font_px());
-    draw_text(nx + 10, th_text_y(ny, hh), bp_node_title(i), rgb(230, 236, 246));
+    eng_fill_round_a(nx, ny, nw, nh, 4, 150, 150, 150, 26);
+    eng_fill_round_a(nx, ny, nw, hh, 4, 150, 150, 150, 74);
+    th_font_semi(bp_font_px());
+    draw_text(nx + 10, th_text_y(ny, hh), bp_node_title(i), rgb(235, 235, 235));
     if (bp_sel_get(i) == 1) {
-        let ac: Color = col_accent();
-        eng_outline_round_a(nx, ny, nw, nh, 8, 2, ac.r, ac.g, ac.b, 255);
+        let ac: Color = bp_pick_color();
+        eng_outline_round_a(nx, ny, nw, nh, 4, 2, ac.r, ac.g, ac.b, 255);
     } else {
-        eng_outline_round_a(nx, ny, nw, nh, 8, 1, 92, 112, 152, 200);
+        eng_outline_round_a(nx, ny, nw, nh, 4, 1, 92, 92, 92, 200);
     }
     /* resize grip */
     let gx: int = nx + nw - 5;
     let gy: int = ny + nh - 5;
-    eng_line(gx - 9, gy, gx, gy - 9, 150, 166, 196);
-    eng_line(gx - 5, gy, gx, gy - 5, 150, 166, 196);
+    eng_line(gx - 9, gy, gx, gy - 9, 150, 150, 150);
+    eng_line(gx - 5, gy, gx, gy - 5, 150, 150, 150);
 }
 
 fn bp_draw_reroute(i: int) {
@@ -1647,10 +1693,10 @@ fn bp_draw_reroute(i: int) {
     let nx: int = bp_node_sx(i);
     let ny: int = bp_node_sy(i);
     let tc: Color = bp_type_color(bp_node_pin_type(i, 1));
-    eng_fill_round_a(nx - 1, ny - 1, s + 2, s + 2, s / 2 + 1, 21, 23, 28, 249);
+    eng_fill_round_a(nx - 1, ny - 1, s + 2, s + 2, s / 2 + 1, 23, 23, 23, 249);
     eng_fill_round_a(nx + 3, ny + 3, s - 6, s - 6, s / 2 - 3, tc.r, tc.g, tc.b, 249);
     if (bp_sel_get(i) == 1) {
-        let ac: Color = col_accent();
+        let ac: Color = bp_pick_color();
         eng_outline_round_a(nx - 2, ny - 2, s + 4, s + 4, s / 2 + 2, 2, ac.r, ac.g, ac.b, 255);
     }
 }
@@ -1664,7 +1710,7 @@ fn bp_draw_badge(i: int, nx: int, ny: int, nw: int) {
     let cy: int = ny - 2;
     if (lv >= 2) eng_fill_round_a(cx - r, cy - r, r * 2, r * 2, r, 214, 70, 70, 249);
     else eng_fill_round_a(cx - r, cy - r, r * 2, r * 2, r, 222, 160, 52, 249);
-    eng_outline_round_a(cx - r, cy - r, r * 2, r * 2, r, 1, 18, 19, 22, 255);
+    eng_outline_round_a(cx - r, cy - r, r * 2, r * 2, r, 1, 19, 19, 19, 255);
     th_font(12);
     let tw: int = eng_text_width("!");
     draw_text(cx - tw / 2, th_text_y(cy - r, r * 2), "!", rgb(255, 255, 255));
@@ -1694,7 +1740,7 @@ fn bp_draw_values_on_pins(i: int) {
                 let w: int = eng_text_width(v) + 10;
                 let x: int = at.x + 9;
                 let y: int = at.y - 18;
-                eng_fill_round_a(x, y, w, 15, 7, 16, 18, 22, 235);
+                eng_fill_round_a(x, y, w, 15, 7, 18, 18, 18, 235);
                 eng_outline_round_a(x, y, w, 15, 7, 1, 120, 96, 40, 255);
                 draw_text(x + 5, y + 1, v, rgb(255, 214, 120));
             }
@@ -1704,7 +1750,7 @@ fn bp_draw_values_on_pins(i: int) {
 }
 
 fn bp_draw_nodes() {
-    let rad: int = 8 * bp_zoom / 100;
+    let rad: int = 6 * bp_zoom / 100;
     if (rad < 4) rad = 4;
     if (rad > 12) rad = 12;
     let playing: int = bp_playing();
@@ -1754,35 +1800,28 @@ fn bp_draw_nodes() {
         }
 
         /* soft drop shadow */
-        eng_fill_round_a(nx - 1, ny + 4, nw + 2, nh + 1, rad, 0, 0, 0, 85);
+        eng_fill_round_a(nx - 1, ny + 4, nw + 2, nh + 1, rad, 0, 0, 0, 110);
 
-        /* rounded dark slate body (a=249 uses antialiased GDI+ corners) */
-        eng_fill_round_a(nx, ny, nw, nh, rad, 30, 33, 40, 249);
-
-        /* sleek dark header band + colored left-edge accent bar */
-        eng_fill_round_a(nx + 1, ny + 1, nw - 2, hh, rad - 1, 38, 42, 52, 249);
-        draw_fill_rect(rect(nx + 1, ny + hh - rad, nw - 2, rad), rgb(38, 42, 52));
-        draw_fill_rect(rect(nx + 1, ny + hh, nw - 2, 1), rgb(46, 51, 63));
-
+        /* a dark body, and a title bar that fades out from the colour of its group */
+        eng_fill_round_a(nx, ny, nw, nh, rad, 20, 20, 20, 249);
         let head: Color = bp_head_color(kind);
-        let bar_w: int = 4 * bp_zoom / 100;
-        if (bar_w < 3) bar_w = 3;
-        let bar_pad: int = 6 * bp_zoom / 100;
-        if (bar_pad < 4) bar_pad = 4;
-        eng_fill_round_a(nx + bar_pad + 1, ny + bar_pad, bar_w, hh - bar_pad * 2 + 1, 2, head.r, head.g, head.b, 249);
+        let c0: int = bp_pack(col_lerp(head, rgb(0, 0, 0), 38));
+        let c1: int = bp_pack(col_lerp(head, rgb(26, 26, 26), 84));
+        eng_fill_round_grad(nx + 1, ny + 1, nw - 2, hh, rad, c0, c1, 255, 2);
+        eng_fill_round_grad(nx + 1, ny + 1 + hh - rad, nw - 2, rad, 0, c0, c1, 255, 2);
 
-        th_font(bp_font_px());
-        let title_x: int = nx + bar_pad + bar_w + 7;
+        th_font_semi(bp_font_px());
+        let title_x: int = nx + 10 * bp_zoom / 100;
         let title: string = bp_node_title(i);
         if (kind == 5 && bp_node_text(i).len() > 0) title = bp_node_text(i);
-        draw_text(title_x, th_text_y(ny, hh), ui_field_fit_text(title, nx + nw - title_x - 8), rgb(236, 240, 246));
+        draw_text(title_x, th_text_y(ny, hh), ui_field_fit_text(title, nx + nw - title_x - 8), rgb(246, 246, 246));
 
         /* card border or selection outline */
         if (bp_sel_get(i) == 1) {
-            let ac: Color = col_accent();
-            eng_outline_round_a(nx, ny, nw, nh, rad, 2, ac.r, ac.g, ac.b, 255);
+            let ac: Color = bp_pick_color();
+            eng_outline_round_a(nx - 1, ny - 1, nw + 2, nh + 2, rad + 1, 2, ac.r, ac.g, ac.b, 255);
         } else {
-            eng_outline_round_a(nx, ny, nw, nh, rad, 1, 54, 60, 74, 255);
+            eng_outline_round_a(nx, ny, nw, nh, rad, 1, 8, 8, 8, 255);
         }
 
         /* edge socket pins + labels */
@@ -1790,18 +1829,7 @@ fn bp_draw_nodes() {
         let p: int = 0;
         while (p < pc) {
             let at: Rect = bp_pin_at(i, p);
-            let tc: Color = bp_type_color(bp_node_pin_type(i, p));
-            let ps: int = 10 * bp_zoom / 100;
-            if (ps < 6) ps = 6;
-            let pr: int = ps / 2;
-            let conn: int = bp_pin_connected(i, p);
-            eng_fill_round_a(at.x - pr - 1, at.y - pr - 1, ps + 2, ps + 2, pr + 1, 21, 23, 28, 249);
-            if (conn == 1) {
-                eng_fill_round_a(at.x - pr, at.y - pr, ps, ps, pr, tc.r, tc.g, tc.b, 249);
-            } else {
-                eng_fill_round_a(at.x - pr, at.y - pr, ps, ps, pr, 26, 29, 36, 249);
-                eng_outline_round_a(at.x - pr, at.y - pr, ps, ps, pr, 2, tc.r, tc.g, tc.b, 255);
-            }
+            bp_draw_pin(at.x, at.y, bp_node_pin_type(i, p), bp_pin_connected(i, p));
             let label: string = bp_node_pin_name(i, p);
             if (label.len() > 0) {
                 th_font(bp_font_px());
@@ -1812,9 +1840,9 @@ fn bp_draw_nodes() {
                 if (inset < 8) inset = 8;
                 if (bp_node_pin_dir(i, p) == 1) {
                     let tw: int = eng_text_width(label);
-                    draw_text(nx + nw - inset - tw, row_y, label, rgb(210, 216, 228));
+                    draw_text(nx + nw - inset - tw, row_y, label, rgb(216, 216, 216));
                 } else {
-                    draw_text(nx + inset, row_y, label, rgb(210, 216, 228));
+                    draw_text(nx + inset, row_y, label, rgb(216, 216, 216));
                 }
             }
             p = p + 1;
@@ -2002,8 +2030,8 @@ fn bp_draw_key_picker(fx: int, y: int, fw: int, which: int): int {
             let rr: Rect = rect(fx, sy + 32 + row * 26, fw, 26);
             let hot: int = 0;
             if (point_in_rect(eng_mouse_x(), eng_mouse_y(), rr)) hot = 1;
-            if (hot == 1) draw_fill_rect(rr, rgb(46, 78, 140));
-            else draw_fill_rect(rr, rgb(24, 26, 32));
+            if (hot == 1) draw_fill_rect(rr, col_ui_accent());
+            else draw_fill_rect(rr, rgb(26, 26, 26));
             th_font(14);
             if (idx >= 0) draw_text(fx + 10, th_text_y(rr.y, rr.h), bp_key_name(idx), col_text_main());
             if (hot == 1 && bp_key_ignore == 0 && mouse_pressed(MOUSE_LEFT) && idx >= 0) {
@@ -2122,8 +2150,8 @@ fn bp_draw_var_fields(vi: int, fx: int, y: int, fw: int, step: int): int {
     y = y + 40;
     if (bp_host_on == 0) {
         let shown: int = bp_var_shown(vi);
-        let lab: string = "Show In Inspector";
-        if (shown == 1) lab = "Shown In Inspector";
+        let lab: string = "Show in Details";
+        if (shown == 1) lab = "Shown in Details";
         if (ui_pill(rect(fx, y, fw, 28), lab, shown) == 1) bp_var_set_shown(vi, 1 - shown);
         y = y + 34;
         if (shown == 1) y = bp_note(fx, y, fw, "Each object can start with its own. Pick an object and look under Script.");
@@ -2155,12 +2183,30 @@ fn bp_draw_values(fx: int, y: int, fw: int, step: int): int {
     while (i < n) {
         let on: int = 0;
         if (i == bp_var_edit) on = 1;
-        let label: string = bp_var_name(i) + "  -  " + bp_type_label(bp_var_type(i));
-        if (ui_pill(rect(fx, y, fw, 26), label, on) == 1) {
+        let rr: Rect = rect(fx - 11, y, fw + 22, 24);
+        let hov: int = 0;
+        if (settings_block_ui == 0 && point_in_rect(eng_mouse_x(), eng_mouse_y(), rr)) hov = 1;
+        th_row(rr, on, hov);
+        let pc: Color = bp_type_color(bp_var_type(i));
+        eng_fill_round_a(fx, y + 8, 16, 8, 4, pc.r, pc.g, pc.b, 249);
+        let tc: Color = col_text_main();
+        let kc: Color = col_text_dim();
+        if (on == 1) {
+            tc = th_white();
+            kc = th_white();
+        }
+        th_font(13);
+        let kl: string = bp_type_label(bp_var_type(i));
+        let kw: int = eng_text_width(kl);
+        draw_text(fx + fw - kw, th_text_y(y, 24), kl, kc);
+        draw_text(fx + 25, th_text_y(y, 24), ui_field_fit_text(bp_var_name(i), fw - 35 - kw), tc);
+        th_font(14);
+        if (hov == 1 && mouse_pressed(MOUSE_LEFT)) {
+            bp_clear_edit();
             if (on == 1) bp_var_edit = -1;
             else bp_var_edit = i;
         }
-        y = y + 30;
+        y = y + 24;
         i = i + 1;
     }
     if (bp_var_edit >= 0) y = bp_draw_var_fields(bp_var_edit, fx, y + 8, fw, step);
@@ -2255,7 +2301,7 @@ fn bp_draw_multi(fx: int, y: int, fw: int, step: int): int {
             if (at >= 0) {
                 bp_select_only(at);
                 eng_log("[blueprint] made the node " + bp_node_name(at) + ". Find it under My Nodes in every blueprint.");
-            } else dock_tab = "console";
+            } else { dock_tab = "console"; dock_open = 1; }
         }
         y = y + 34;
         y = bp_note(fx, y, fw, "You can use it again in every blueprint, under My Nodes. Double-click it to open it.");
@@ -2770,8 +2816,9 @@ fn bp_draw_object_tween(fx: int, y: int, fw: int, step: int): int {
 fn bp_draw_props() {
     bp_own_name_done();
     let p: Rect = bp_props();
-    draw_fill_rect(p, col_panel_dark());
-    draw_fill_rect(rect(p.x, p.y, 1, p.h), col_border_soft());
+    draw_fill_rect(p, col_ui_panel());
+    draw_fill_rect(rect(p.x, p.y, 1, p.h), col_bg_deep());
+    draw_fill_rect(rect(p.x + 1, p.y, p.w - 1, 28), col_ui_header());
     let what: string = "Values";
     let id: string = "v";
     let many: int = 0;
@@ -2786,19 +2833,19 @@ fn bp_draw_props() {
         if (bp_node_kind(bp_sel) == 93) what = ui_field_fit_text(bp_node_name(bp_sel), p.w - 40);
         id = "" + bp_sel;
         let hc: Color = bp_head_color(bp_node_kind(bp_sel));
-        eng_fill_round_a(p.x + 12, p.y + 11, 4, 16, 2, hc.r, hc.g, hc.b, 249);
+        eng_fill_round_a(p.x + 12, p.y + 6, 4, 16, 2, hc.r, hc.g, hc.b, 249);
     } else if (bp_is_own_node() == 1) {
         what = "This Node";
         id = "o";
     }
     let tx: int = p.x + 12;
     if (one == 1) tx = p.x + 24;
-    th_font_semi(14);
-    draw_text(tx, th_text_y(p.y, 36), what, col_text_main());
+    th_font_semi(13);
+    draw_text(tx, th_text_y(p.y, 28), what, col_text_main());
     th_font(14);
 
     /* The rest scrolls when it is taller than the panel. */
-    let body: Rect = rect(p.x + 1, p.y + 36, p.w - 1, p.h - 36);
+    let body: Rect = rect(p.x + 1, p.y + 28, p.w - 1, p.h - 28);
     if (id != bp_prop_id) {
         bp_prop_id = id;
         bp_prop_scroll = 0;
@@ -2810,7 +2857,7 @@ fn bp_draw_props() {
     let was_block: int = settings_block_ui;
     if (point_in_rect(eng_mouse_x(), eng_mouse_y(), body) == false || bp_menu_open == 1) settings_block_ui = 1;
     eng_set_clip(body.x, body.y, body.w, body.h);
-    let y0: int = p.y + 42 - bp_prop_scroll;
+    let y0: int = p.y + 36 - bp_prop_scroll;
     let step: int = eng_text_height() + 8;
     let fx: int = p.x + 12;
     let fw: int = p.w - 24;
@@ -2826,7 +2873,7 @@ fn bp_draw_props() {
         let th: int = body.h * body.h / bp_prop_tall;
         if (th < 24) th = 24;
         let ty: int = body.y + (body.h - th) * bp_prop_scroll / (bp_prop_tall - body.h);
-        eng_fill_round_a(p.x + p.w - 6, ty, 4, th, 2, 92, 100, 120, 200);
+        eng_fill_round_a(p.x + p.w - 6, ty, 4, th, 2, 100, 100, 100, 200);
     }
     th_font(14);
 }
@@ -2953,8 +3000,8 @@ fn bp_menu_keys() {
 /* The card beside the list: what the row under the mouse does. */
 fn bp_draw_menu_info(x: int, y: int, h: int, row: int) {
     let w: int = BP_MENU_INFO;
-    eng_fill_round_a(x, y, w, h, 10, 24, 27, 34, 252);
-    eng_outline_round_a(x, y, w, h, 10, 1, 56, 62, 76, 255);
+    eng_fill_round_a(x, y, w, h, 4, 36, 36, 36, 255);
+    eng_outline_round_a(x, y, w, h, 4, 1, 70, 70, 70, 255);
     if (row < 0) return;
     let t: int = bp_menu_type(row);
     let c: Color = bp_int_color(bp_cat_color(bp_menu_cat_at(row)));
@@ -2962,16 +3009,16 @@ fn bp_draw_menu_info(x: int, y: int, h: int, row: int) {
     th_font_semi(14);
     let title: string = bp_menu_label(row);
     if (t == 2) title = bp_cat_name(bp_menu_cat_at(row));
-    draw_text(x + 26, th_text_y(y + 12, 22), title, rgb(238, 242, 248));
+    draw_text(x + 26, th_text_y(y + 12, 22), title, rgb(241, 241, 241));
     let yy: int = y + 42;
     th_font(13);
     if (t == 1) {
         th_font(11);
-        draw_text(x + 26, y + 34, bp_cat_name(bp_menu_cat_at(row)), rgb(132, 142, 160));
+        draw_text(x + 26, y + 34, bp_cat_name(bp_menu_cat_at(row)), rgb(141, 141, 141));
         yy = y + 58;
         th_font(13);
     }
-    bp_wrap_draw(x + 14, yy, w - 28, bp_menu_help(row), rgb(196, 204, 218));
+    bp_wrap_draw(x + 14, yy, w - 28, bp_menu_help(row), rgb(203, 203, 203));
     th_font(14);
 }
 
@@ -2999,20 +3046,24 @@ fn bp_draw_add_menu() {
     bp_menu_bw = all;
     bp_menu_bh = mh;
 
-    eng_fill_round_a(x - 1, y + 5, all + 2, mh + 2, 10, 0, 0, 0, 110);
-    eng_fill_round_a(x, y, mw, mh, 10, 29, 32, 40, 252);
-    eng_outline_round_a(x, y, mw, mh, 10, 1, 56, 62, 76, 255);
+    if (mouse_pressed(MOUSE_LEFT) && point_in_rect(eng_mouse_x(), eng_mouse_y(), rect(x, y, all, mh)) == false && point_in_rect(eng_mouse_x(), eng_mouse_y(), bp_canvas()) == false) {
+        bp_menu_close();
+        return;
+    }
+    eng_fill_round_a(x - 1, y + 5, all + 2, mh + 2, 4, 0, 0, 0, 110);
+    eng_fill_round_a(x, y, mw, mh, 4, 36, 36, 36, 255);
+    eng_outline_round_a(x, y, mw, mh, 4, 1, 70, 70, 70, 255);
 
     th_font(11);
-    let head: string = "ADD NODE";
-    if (bp_menu_wire >= 0) head = "ADD A NODE TO THIS WIRE";
+    let head: string = "Add Node";
+    if (bp_menu_wire >= 0) head = "Add a Node to This Wire";
     if (bp_menu_query.len() == 0 && bp_menu_cat >= 0) head = bp_cat_name(bp_menu_cat);
-    draw_text(x + 14, y + 8, head, rgb(134, 144, 162));
+    draw_text(x + 14, y + 8, head, rgb(143, 143, 143));
     let esc_r: Rect = rect(x + mw - 42, y + 6, 30, 16);
     let esc_hot: bool = point_in_rect(eng_mouse_x(), eng_mouse_y(), esc_r);
-    if (esc_hot) eng_fill_round_a(esc_r.x, esc_r.y, esc_r.w, esc_r.h, 4, 54, 62, 78, 249);
-    else eng_fill_round_a(esc_r.x, esc_r.y, esc_r.w, esc_r.h, 4, 38, 42, 54, 249);
-    draw_text(esc_r.x + (esc_r.w - eng_text_width("ESC")) / 2, esc_r.y + 2, "ESC", rgb(148, 158, 176));
+    if (esc_hot) eng_fill_round_a(esc_r.x, esc_r.y, esc_r.w, esc_r.h, 4, 61, 61, 61, 249);
+    else eng_fill_round_a(esc_r.x, esc_r.y, esc_r.w, esc_r.h, 4, 42, 42, 42, 249);
+    draw_text(esc_r.x + (esc_r.w - eng_text_width("Esc")) / 2, esc_r.y + 2, "Esc", rgb(157, 157, 157));
     if (esc_hot && mouse_pressed(MOUSE_LEFT)) {
         bp_menu_close();
         th_font(14);
@@ -3033,7 +3084,7 @@ fn bp_draw_add_menu() {
         if (bp_menu_query.len() == 0) bp_menu_cat = -1;
     }
     th_font(13);
-    if (bp_menu_query.len() == 0) draw_text(search.x + 10, th_text_y(search.y, search.h), "Search: jump, sound, distance...", rgb(116, 126, 144));
+    if (bp_menu_query.len() == 0) draw_text(search.x + 10, th_text_y(search.y, search.h), "Search: jump, sound, distance...", rgb(125, 125, 125));
 
     let n: int = bp_menu_rows();
     if (bp_menu_at >= n) bp_menu_at = n - 1;
@@ -3054,7 +3105,7 @@ fn bp_draw_add_menu() {
     if (n == 0) {
         let none: string = "No node matches that.";
         if (bp_menu_wire >= 0) none = "Nothing that fits this wire matches.";
-        draw_text(x + 16, th_text_y(y + list_off, row_h), none, rgb(116, 126, 144));
+        draw_text(x + 16, th_text_y(y + list_off, row_h), none, rgb(125, 125, 125));
         bp_draw_menu_info(x + mw + 6, y, mh, -1);
         th_font(14);
         return;
@@ -3063,7 +3114,7 @@ fn bp_draw_add_menu() {
     let row: int = 0;
     while (row < vis && bp_menu_scroll + row < n) {
         let i: int = bp_menu_scroll + row;
-        let rr: Rect = rect(x + 8, y + list_off + row * row_h, mw - 20, row_h - 2);
+        let rr: Rect = rect(x + 6, y + list_off + row * row_h, mw - 16, row_h - 2);
         if (point_in_rect(mx, my, rr)) {
             if (moved == 1) bp_menu_at = i;
             if (mouse_pressed(MOUSE_LEFT)) {
@@ -3073,15 +3124,17 @@ fn bp_draw_add_menu() {
         }
         let hot: int = 0;
         if (i == bp_menu_at) hot = 1;
-        if (hot == 1) eng_fill_round_a(rr.x, rr.y, rr.w, rr.h, 6, 44, 54, 74, 252);
+        if (hot == 1) eng_fill_round_a(rr.x, rr.y, rr.w, rr.h, 2, 0, 112, 224, 255);
         let t: int = bp_menu_type(i);
         let cat: int = bp_menu_cat_at(i);
-        let tc: Color = rgb(214, 220, 232);
-        if (hot == 1) tc = rgb(246, 249, 253);
+        let tc: Color = rgb(220, 220, 220);
+        if (hot == 1) tc = rgb(249, 249, 249);
+        let dc: Color = rgb(140, 140, 140);
+        if (hot == 1) dc = rgb(226, 236, 250);
         th_font(13);
         let lx: int = rr.x + 28;
         if (t == 2) {
-            tc = rgb(148, 158, 176);
+            if (hot == 0) tc = rgb(157, 157, 157);
             lx = rr.x + 10;
         } else {
             let c: Color = bp_int_color(bp_cat_color(cat));
@@ -3093,13 +3146,13 @@ fn bp_draw_add_menu() {
         let room: int = rr.w - (lx - rr.x) - 8;
         if (t == 0) {
             let cnt: string = "" + bp_menu_count(i) + "  >";
-            draw_text(rr.x + rr.w - eng_text_width(cnt) - 8, th_text_y(rr.y, rr.h), cnt, rgb(126, 136, 154));
+            draw_text(rr.x + rr.w - eng_text_width(cnt) - 8, th_text_y(rr.y, rr.h), cnt, dc);
         } else if (t == 1 && bp_menu_query.len() > 0) {
             let cn: string = bp_cat_name(cat);
             let lw: int = eng_text_width(lab);
             th_font(11);
             let cw: int = eng_text_width(cn);
-            if (lw + cw + 14 < room) draw_text(rr.x + rr.w - cw - 8, th_text_y(rr.y, rr.h), cn, rgb(122, 132, 150));
+            if (lw + cw + 14 < room) draw_text(rr.x + rr.w - cw - 8, th_text_y(rr.y, rr.h), cn, dc);
             th_font(13);
         }
         draw_text(lx, th_text_y(rr.y, rr.h), ui_field_fit_text(lab, room), tc);
@@ -3110,7 +3163,7 @@ fn bp_draw_add_menu() {
         let th: int = track * vis / n;
         if (th < 20) th = 20;
         let ty: int = y + list_off + (track - th) * bp_menu_scroll / (n - vis);
-        eng_fill_round_a(x + mw - 8, ty, 4, th, 2, 84, 92, 112, 220);
+        eng_fill_round_a(x + mw - 8, ty, 4, th, 2, 92, 92, 92, 220);
     }
     bp_draw_menu_info(x + mw + 6, y, mh, bp_menu_at);
     th_font(14);
@@ -3127,6 +3180,7 @@ let bp_new_name: string = "";
 
 /* name "": it is called after what is picked. */
 fn bp_new_begin(x: int, y: int, name: string) {
+    bp_menu_close();
     bp_new_open = 1;
     bp_new_fresh = 1;
     bp_new_x = x;
@@ -3136,7 +3190,7 @@ fn bp_new_begin(x: int, y: int, name: string) {
 
 fn bp_new_box(): Rect {
     let w: int = 420;
-    let h: int = 42 + bp_example_count() * 58 + 8;
+    let h: int = 42 + bp_example_count() * 62 + 8;
     let x: int = bp_new_x;
     let y: int = bp_new_y;
     if (x + w > WIN_W - 6) x = WIN_W - 6 - w;
@@ -3155,7 +3209,7 @@ fn bp_new_make(which: int) {
     if (bp_is_open() == 1 && bp_dirty() == 1) bp_save();
     if (te_dirty() == 1) te_save();
     if (bp_create_example(nm, which) == 0) {
-        dock_tab = "console";
+        dock_tab = "console"; dock_open = 1;
         return;
     }
     te_clear();
@@ -3192,7 +3246,7 @@ fn bp_new_draw() {
     let i: int = 0;
     let pick: int = -1;
     while (i < bp_example_count()) {
-        let rr: Rect = rect(b.x + 6, b.y + 40 + i * 58, b.w - 12, 56);
+        let rr: Rect = rect(b.x + 6, b.y + 40 + i * 62, b.w - 12, 60);
         let hot: int = 0;
         if (point_in_rect(mx, my, rr)) hot = 1;
         th_menu_row(rr, hot);
@@ -3247,7 +3301,7 @@ fn bp_editor_draw() {
     }
     let chip_x: int = r.x + 12 + eng_text_width(title) + 10;
     if (bp_dirty() == 1 && (open_rel.len() == 0 || rename_rel != open_rel)) {
-        th_chip(rect(chip_x, strip.y + 5, 72, strip.h - 10), "UNSAVED", col_warn());
+        th_chip(rect(chip_x, strip.y + 5, 72, strip.h - 10), "Unsaved", col_warn());
         chip_x = chip_x + 80;
     }
     if (open_rel.len() == 0 || rename_rel != open_rel) {
@@ -3274,40 +3328,43 @@ fn bp_editor_draw() {
         }
     }
     th_font(14);
-    let bx: int = r.x + r.w - 190;
-    if (bp_host_on == 1) bx = r.x + r.w - 96;
-    if (ui_pill(rect(bx, r.y + 3, 80, strip.h - 6), "Save", 0) == 1) {
+    let by: int = strip.y + 4;
+    let on_c: Color = rgb(200, 200, 200);
+    let off_c: Color = rgb(84, 84, 84);
+    let bx: int = r.x + r.w - 10;
+    if (bp_host_on == 0) {
+        bx = bx - 84;
+        if (ui_pill(rect(bx, by, 84, 24), "Build", 1) == 1) compile_begin("idle");
+    }
+    bx = bx - 76;
+    if (cb_clicked(cb_button(bx, by, "save", "Save", "Save this blueprint (Ctrl+S)", on_c)) == 1) {
         if (bp_save() == 1) {
             eng_log("[blueprint] saved " + path_basename(bp_path()));
             if (bp_host_on == 1) bp_host_want_save = 1;
         } else eng_log("[blueprint] save failed");
     }
-    if (bp_host_on == 0) {
-        if (ui_pill(rect(bx + 86, r.y + 3, 96, strip.h - 6), "Build", 1) == 1) compile_begin("idle");
+    th_font(12);
+    let zlabel: string = "" + bp_zoom + "%";
+    bx = bx - 46;
+    draw_text(bx, th_text_y(strip.y, strip.h), zlabel, col_text_dim());
+    if (bx - 150 > r.x + 300) {
+        bx = bx - 38;
+        let rc: Color = off_c;
+        if (bp_can_redo() == 1) rc = on_c;
+        if (cb_clicked(cb_button(bx, by, "redo", "", "Redo (Ctrl+Y)", rc)) == 1 && bp_can_redo() == 1) bp_do_redo();
+        bx = bx - 30;
+        let uc: Color = off_c;
+        if (bp_can_undo() == 1) uc = on_c;
+        if (cb_clicked(cb_button(bx, by, "undo", "", "Undo (Ctrl+Z)", uc)) == 1 && bp_can_undo() == 1) bp_do_undo();
+        bx = bx - 78;
+        if (cb_clicked(cb_button(bx, by, "tidy", "Tidy", "Line the nodes up (T)", on_c)) == 1) bp_tidy_now();
     }
     th_font(14);
-    let zlabel: string = "" + bp_zoom + "%";
-    let zx: int = bx - eng_text_width(zlabel) - 16;
-    draw_text(zx, th_text_y(strip.y, strip.h), zlabel, col_text_dim());
-    let ux: int = zx - 12 - 64 - 6 - 64;
-    if (ux - 74 > r.x + 300) {
-        if (ui_pill(rect(ux - 74, r.y + 3, 60, strip.h - 6), "Tidy", 0) == 1) bp_tidy_now();
-    }
-    if (ux > r.x + 300) {
-        let uh: int = strip.h - 6;
-        if (bp_can_undo() == 1) {
-            if (ui_pill(rect(ux, r.y + 3, 64, uh), "Undo", 0) == 1) bp_do_undo();
-        } else th_button(rect(ux, r.y + 3, 64, uh), "Undo", "disabled", 0, 0);
-        if (bp_can_redo() == 1) {
-            if (ui_pill(rect(ux + 70, r.y + 3, 64, uh), "Redo", 0) == 1) bp_do_redo();
-        } else th_button(rect(ux + 70, r.y + 3, 64, uh), "Redo", "disabled", 0, 0);
-        th_font(14);
-    }
     bp_draw_tabs();
 
     let c: Rect = bp_canvas();
     eng_set_clip(c.x, c.y, c.w, c.h);
-    draw_fill_rect(c, rgb(18, 19, 22));
+    draw_fill_rect(c, rgb(31, 31, 31));
     bp_draw_grid(c);
     bp_draw_nodes();
     if (bp_mode == 4) {

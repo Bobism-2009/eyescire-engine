@@ -49,3 +49,6 @@ filament_check.ppm
 
 # Website, kept locally
 /website/
+
+# Copy of the editor from before the new look (also the git tag classic-ui)
+/backup/classic-ui/

@@ -14,7 +14,7 @@ axis-aligned (their rotation is ignored).
 
 - **Waypoint** (Add > Navigation): a named spot, dropped on the surface
   under the mouse.
-- **Agents:** Inspector > Navigation > **Make it walk** on any object.
+- **Agents:** Details > Navigation > **Make it walk** on any object.
   **Speed**, **Turn speed**, **Stop within**, **Steer round others**
   (agents slow and sidestep instead of walking into each other),
   **Face where it walks**, **Follow** (an object's name), **Route**
@@ -39,7 +39,7 @@ axis-aligned (their rotation is ignored).
 
 ## Senses
 
-**Senses (AI sight and hearing)**, 2D and 3D. Inspector > Senses >
+**Senses (AI sight and hearing)**, 2D and 3D. Details > Senses >
 **Give it senses** on any object. **Watch for** takes names, comma
 separated; a name also matches names that start with it ("Player"
 matches "Player 2").

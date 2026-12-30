@@ -732,6 +732,177 @@ def build_all():
     ic.save("sound")
 
 
+def build_chrome():
+    """Glyphs of the panels, toolbars and title bar."""
+    W = 1.7
+
+    def new(name, draw):
+        ic = Icon()
+        draw(ic)
+        ic.save(name)
+
+    def P(*pts):
+        return [(px(x), px(y)) for x, y in pts]
+
+    def search(ic):
+        ic.gring((4.2, 4.2, 15.8, 15.8), 1.9)
+        ic.gstroke([(14.6, 14.6), (19.8, 19.8)], 2.1)
+
+    def gear(ic):
+        cx, cy = 12.0, 12.0
+        for k in range(8):
+            a = math.radians(k * 45 + 22.5)
+            c, s = math.cos(a), math.sin(a)
+            nx, ny = -s, c
+            pts = []
+            for rad, half in ((6.0, 1.9), (9.0, 1.35)):
+                pts.append((cx + c * rad + nx * half, cy + s * rad + ny * half))
+            for rad, half in ((9.0, -1.35), (6.0, -1.9)):
+                pts.append((cx + c * rad + nx * half, cy + s * rad + ny * half))
+            ic.fill_poly(P(*pts))
+        ic.gfill_ellipse((5.3, 5.3, 18.7, 18.7))
+        ic.gpunch_ellipse((9.0, 9.0, 15.0, 15.0))
+
+    def folder(ic):
+        ic.gfill_rrect((3.2, 7.4, 20.8, 19.6), 1.5)
+        ic.gfill_rrect((3.2, 4.8, 11.0, 10.0), 1.3)
+
+    def folder_open(ic):
+        ic.gfill_rrect((3.2, 4.8, 10.6, 10.0), 1.2, 150)
+        ic.gfill_rrect((3.2, 6.8, 18.8, 18.6), 1.3, 150)
+        ic.fill_poly(P((6.6, 10.4), (22.0, 10.4), (18.6, 19.4), (3.4, 19.4)))
+
+    def import_(ic):
+        ic.gstroke([(12, 4.0), (12, 13.0)], 2.0)
+        ic.head((px(12), px(15.6)), (0, 1), px(5.0), px(4.4))
+        ic.gstroke([(4.4, 14.6), (4.4, 19.6), (19.6, 19.6), (19.6, 14.6)], 2.0)
+
+    def export(ic):
+        ic.gstroke([(12, 7.4), (12, 15.4)], 2.0)
+        ic.head((px(12), px(3.4)), (0, -1), px(5.0), px(4.4))
+        ic.gstroke([(4.4, 14.6), (4.4, 19.6), (19.6, 19.6), (19.6, 14.6)], 2.0)
+
+    def log(ic):
+        ic.gframe((3.2, 4.8, 20.8, 19.2), 1.6, W)
+        ic.gstroke([(6.8, 9.0), (9.8, 12.0), (6.8, 15.0)], W)
+        ic.gstroke([(12.0, 15.2), (16.8, 15.2)], W)
+
+    def drawer(ic):
+        ic.gframe((3.2, 4.6, 20.8, 19.4), 1.6, W)
+        ic.gfill_rrect((3.2, 12.6, 20.8, 19.4), 1.4)
+
+    def keys(ic):
+        ic.fill_poly(P((7.4, 7.6), (11.8, 12.0), (7.4, 16.4), (3.0, 12.0)))
+        ic.fill_poly(P((16.6, 7.6), (21.0, 12.0), (16.6, 16.4), (12.2, 12.0)), 150)
+
+    def world(ic):
+        ic.gring((3.6, 3.6, 20.4, 20.4), W)
+        ic.gring((8.3, 3.6, 15.7, 20.4), 1.4)
+        ic.gstroke([(4.2, 12), (19.8, 12)], 1.4)
+
+    def local(ic):
+        ic.gframe((3.8, 8.6, 15.4, 20.2), 1.0, W)
+        ic.gstroke([(9.6, 14.4), (17.6, 6.4)], W)
+        ic.head((px(20.2), px(3.8)), (1, -1), px(4.8), px(3.0))
+
+    def outliner(ic):
+        for y, x in ((6.0, 4.0), (12.0, 7.6), (18.0, 7.6)):
+            ic.gfill_rrect((x, y - 1.5, x + 3.0, y + 1.5), 0.6)
+            ic.gstroke([(x + 5.6, y), (19.6, y)], W)
+
+    def details(ic):
+        for y, k in ((6.4, 15.0), (12.0, 8.2), (17.6, 13.0)):
+            ic.gstroke([(4.2, y), (19.8, y)], W)
+            ic.gfill_ellipse((k - 2.5, y - 2.5, k + 2.5, y + 2.5))
+
+    def refresh(ic):
+        ic.garc(12, 12, 6.8, 20, 300, 1.9)
+        ic.arc_head(px(12), px(12), px(6.8), 300, True, px(5.0), px(3.6))
+
+    def duplicate(ic):
+        ic.gframe((3.8, 3.8, 14.8, 14.8), 1.2, W)
+        ic.gfill_rrect((9.2, 9.2, 20.2, 20.2), 1.4)
+
+    def trash(ic):
+        ic.gstroke([(4.6, 6.8), (19.4, 6.8)], W)
+        ic.gstroke([(9.6, 4.4), (14.4, 4.4)], W)
+        ic.fill_poly(P((6.2, 8.8), (17.8, 8.8), (16.8, 20.2), (7.2, 20.2)))
+
+    def person(ic):
+        ic.gfill_ellipse((9.6, 2.8, 14.4, 7.6))
+        ic.gstroke([(12, 9.6), (11.4, 14.4)], 2.8)
+        ic.gstroke([(11.8, 10.2), (16.4, 11.8), (18.4, 9.2)], W)
+        ic.gstroke([(11.8, 10.2), (7.6, 12.2), (7.0, 15.0)], W)
+        ic.gstroke([(11.4, 14.4), (15.0, 17.0), (14.6, 21.0)], 2.0)
+        ic.gstroke([(11.4, 14.4), (9.0, 17.8), (5.0, 18.6)], 2.0)
+
+    def game(ic):
+        ic.gfill_rrect((2.8, 7.4, 21.2, 17.4), 4.8)
+        for box in ((6.4, 11.6, 10.6, 13.2), (7.7, 10.3, 9.3, 14.5)):
+            ic.punch_rrect(tuple(px(v) for v in box), px(0.3))
+        ic.gpunch_ellipse((13.4, 12.2, 15.6, 14.4))
+        ic.gpunch_ellipse((16.0, 10.0, 18.2, 12.2))
+
+    def wmin(ic):
+        ic.gstroke([(5.0, 12), (19.0, 12)], 1.5)
+
+    def wmax(ic):
+        ic.gframe((5.0, 5.0, 19.0, 19.0), 0.4, 1.5)
+
+    def wrestore(ic):
+        ic.gframe((8.2, 4.8, 19.2, 15.8), 0.4, 1.5)
+        ic.punch_rrect(tuple(px(v) for v in (4.8, 8.2, 15.8, 19.2)), px(0.4))
+        ic.gframe((4.8, 8.2, 15.8, 19.2), 0.4, 1.5)
+
+    def wclose(ic):
+        ic.gstroke([(5.4, 5.4), (18.6, 18.6)], 1.5)
+        ic.gstroke([(18.6, 5.4), (5.4, 18.6)], 1.5)
+
+    def view3d(ic):
+        ic.gstroke([(4.0, 7.0), (12, 3.2), (20.0, 7.0), (20.0, 16.6), (12, 20.8), (4.0, 16.6), (4.0, 7.0)], 1.5)
+        ic.gstroke([(4.0, 7.0), (12, 11.2), (20.0, 7.0)], 1.5)
+        ic.gstroke([(12, 11.2), (12, 20.8)], 1.5)
+
+    def select(ic):
+        ic.fill_poly(P((6.0, 3.0), (18.6, 13.0), (12.6, 13.8), (16.2, 20.0), (13.4, 21.4), (10.0, 15.2), (6.0, 19.2)))
+
+    def info(ic):
+        ic.gring((3.6, 3.6, 20.4, 20.4), W)
+        ic.gfill_ellipse((10.8, 6.6, 13.2, 9.0))
+        ic.gstroke([(12, 11.4), (12, 17.0)], 2.0)
+
+    def clock(ic):
+        ic.gring((3.6, 3.6, 20.4, 20.4), W)
+        ic.gstroke([(12, 7.0), (12, 12.4), (15.8, 14.4)], W)
+
+    PIN = ((3.4, 3.6), (12.4, 3.6), (21.2, 12), (12.4, 20.4), (3.4, 20.4))
+
+    def pin(ic):
+        ic.fill_poly(P(*PIN))
+
+    def pin_open(ic):
+        ic.gstroke(list(PIN) + [PIN[0]], 3.0)
+
+    def tidy(ic):
+        ic.gframe((3.4, 4.0, 10.0, 9.4), 0.8, 1.6)
+        ic.gframe((14.0, 4.0, 20.6, 9.4), 0.8, 1.6)
+        ic.gframe((14.0, 14.6, 20.6, 20.0), 0.8, 1.6)
+        ic.gstroke([(10.0, 6.7), (14.0, 6.7)], 1.6)
+        ic.gstroke([(12.0, 6.7), (12.0, 17.3), (14.0, 17.3)], 1.6)
+
+    for name, draw in (
+        ("pin", pin), ("pin_open", pin_open), ("tidy", tidy),
+        ("search", search), ("settings", gear), ("folder", folder), ("folder_open", folder_open),
+        ("import", import_), ("export", export), ("log", log), ("drawer", drawer), ("keys", keys),
+        ("world", world), ("local", local), ("outliner", outliner), ("details", details),
+        ("refresh", refresh), ("duplicate", duplicate), ("trash", trash), ("person", person),
+        ("game", game), ("win_min", wmin), ("win_max", wmax), ("win_restore", wrestore),
+        ("win_close", wclose), ("view3d", view3d), ("select", select), ("info", info), ("clock", clock),
+    ):
+        new(name, draw)
+
+
 if __name__ == "__main__":
     eyescire_mark()
     build_all()
+    build_chrome()
