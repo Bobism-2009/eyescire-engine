@@ -809,6 +809,7 @@ static void ui_behave_scene_loaded();
 static void ui_style_base_rgb(int s, int& r, int& g_, int& b);
 static bool tfx_wants();
 static void tfx_draw(int kind, int x, int y, int w, int h, const char* s, int ha, int va, int scale);
+static bool text_over_3d(int kind, int x, int y, int w, int h, const char* s, int rgb, int ha, int va);
 static std::string g_uiFontOverride;   /* font file eng_set_font uses instead of the face asked for */
 
 /* Scatter paint mask: kScatterMask x kScatterMask cells of (grass, rock). */
@@ -2741,6 +2742,7 @@ extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
         spin_text(x, y, 0, 0, s, r, g_, b, 0, 0, 0);
         return;
     }
+    if (text_over_3d(0, x, y, 0, 0, s, (r << 16) | (g_ << 8) | b, 0, 0)) return;
     clip_hold();
     SetBkMode(g.backDC, TRANSPARENT);
     SetTextAlign(g.backDC, TA_LEFT | TA_TOP);
@@ -2757,6 +2759,7 @@ extern "C" void engine_text_box(int x, int y, int w, int h, const char* s, int r
         spin_text(x, y, w, h, s, r, g_, b, 0, 0, 1);
         return;
     }
+    if (text_over_3d(1, x, y, w, h, s, (r << 16) | (g_ << 8) | b, 0, 0)) return;
     clip_hold();
     SetBkMode(g.backDC, TRANSPARENT);
     SetTextAlign(g.backDC, TA_LEFT | TA_TOP | TA_NOUPDATECP);
@@ -2775,6 +2778,7 @@ extern "C" void engine_text_box_align(int x, int y, int w, int h, const char* s,
         spin_text(x, y, w, h, s, r, g_, b, ha, va, 1);
         return;
     }
+    if (text_over_3d(2, x, y, w, h, s, (r << 16) | (g_ << 8) | b, ha, va)) return;
     clip_hold();
     SetBkMode(g.backDC, TRANSPARENT);
     SetTextAlign(g.backDC, TA_LEFT | TA_TOP | TA_NOUPDATECP);
@@ -3041,6 +3045,11 @@ extern "C" void engine_fill_rect_a(int x, int y, int w, int h, int r, int g_, in
    numbers, as in GDI+, so the shape covers [x, x+w] like the path did.
    grow widens the shape on every side (0.5 makes edge pixels solid).
    ring > 0 draws only an outline that wide, centered on the edge. */
+/* render3d.inl: a partly covered pixel of a shape over the 3D view, blended
+   with the picture behind instead of the see-through key color. */
+static bool ov_shape_px(int x, int y, uint32_t* p, uint32_t col, int k);
+static bool ov_shapes_on();
+
 static bool soft_round(int x, int y, int w, int h, int rad, float grow, float ring,
                        int r, int g_, int b, int a) {
     if (!g.backBits || fabsf(g_spinDeg) >= 0.05f || a <= 0) return g.backBits != nullptr && a <= 0;
@@ -3066,11 +3075,13 @@ static bool soft_round(int x, int y, int w, int h, int rad, float grow, float ri
     GdiFlush();
     const uint32_t col = ((uint32_t)r << 16) | ((uint32_t)g_ << 8) | (uint32_t)b;
     const int ia = a;
-    auto put = [&](uint32_t* p, float cov) {
+    const bool ov = ov_shapes_on();
+    auto put = [&](uint32_t* p, int px, int py, float cov) {
         if (cov <= 0.f) return;
         int k = (int)(cov * ia + 0.5f);
         if (k >= 255) { *p = col; return; }
         if (k <= 0) return;
+        if (ov && ov_shape_px(px, py, p, col, k)) return;
         uint32_t d = *p;
         uint32_t rb = ((col & 0xFF00FFu) * k + (d & 0xFF00FFu) * (255 - k) + 0x800080u) >> 8;
         uint32_t gg = ((col & 0x00FF00u) * k + (d & 0x00FF00u) * (255 - k) + 0x008000u) >> 8;
@@ -3116,18 +3127,19 @@ static bool soft_round(int x, int y, int w, int h, int rad, float grow, float ri
             if (ilo > ihi) { ilo = hi + 1; ihi = hi; }
         }
         const int edgeEnd = std::min(ilo, hi + 1);
-        for (int px = lo; px < edgeEnd; ++px) put(row + px, cover(dist((float)px, (float)py)));
+        for (int px = lo; px < edgeEnd; ++px) put(row + px, px, py, cover(dist((float)px, (float)py)));
         if (ilo <= ihi && ring <= 0) {
             if (solid) std::fill_n(row + ilo, ihi - ilo + 1, col);
             else
                 for (int px = ilo; px <= ihi; ++px) {
+                    if (ov && ov_shape_px(px, py, row + px, col, ia)) continue;
                     uint32_t d = row[px];
                     uint32_t rb = (crb + (d & 0xFF00FFu) * kb + 0x800080u) >> 8;
                     uint32_t gg = (cg + (d & 0x00FF00u) * kb + 0x008000u) >> 8;
                     row[px] = (rb & 0xFF00FFu) | (gg & 0x00FF00u);
                 }
         }
-        for (int px = std::max(ihi + 1, lo); px <= hi; ++px) put(row + px, cover(dist((float)px, (float)py)));
+        for (int px = std::max(ihi + 1, lo); px <= hi; ++px) put(row + px, px, py, cover(dist((float)px, (float)py)));
     }
     return true;
 }
@@ -3199,6 +3211,7 @@ extern "C" void engine_fill_ring_a(int cx, int cy, int r0, int r1, float a0, flo
         const uint32_t col = ((uint32_t)r << 16) | ((uint32_t)g_ << 8) | (uint32_t)b;
         const float mid = (a0 + a1) * 0.5f * kPi / 180.f, half = (a1 - a0) * 0.5f * kPi / 180.f;
         const float mx = sinf(mid), my = -cosf(mid);
+        const bool ov = ov_shapes_on();
         for (int py = y0; py < y1; ++py) {
             uint32_t* row = (uint32_t*)g.backBits + (size_t)py * g.backW;
             for (int px = x0; px < x1; ++px) {
@@ -3222,6 +3235,7 @@ extern "C" void engine_fill_ring_a(int cx, int cy, int r0, int r1, float a0, flo
                 uint32_t* p = row + px;
                 if (k >= 255) { *p = col; continue; }
                 if (k <= 0) continue;
+                if (ov && ov_shape_px(px, py, p, col, k)) continue;
                 const uint32_t dd = *p;
                 const uint32_t rb = ((col & 0xFF00FFu) * k + (dd & 0xFF00FFu) * (255 - k) + 0x800080u) >> 8;
                 const uint32_t gg = ((col & 0x00FF00u) * k + (dd & 0x00FF00u) * (255 - k) + 0x008000u) >> 8;

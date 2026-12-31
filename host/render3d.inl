@@ -3835,6 +3835,7 @@ static std::vector<OvFade> g_ovFades;
 static std::vector<uint32_t> g_ovSoft;
 static int g_ovSoftW = 0, g_ovSoftH = 0;
 static RECT g_ovSoftBox{ 0, 0, 0, 0 };
+static int g_ovSoftMul = 255;   /* opacity of the element being drawn (engine_ui_layer_begin) */
 static void ov_soft_clear() {
     if (g_ovSoftBox.right <= g_ovSoftBox.left) return;
     for (int y = g_ovSoftBox.top; y < g_ovSoftBox.bottom; ++y)
@@ -3918,6 +3919,48 @@ extern "C" void engine_r3d_overlay_layer(int x0, int y0, int w, int h, int a, co
         g_ovAlphaBox.right = std::max<LONG>(g_ovAlphaBox.right, x0 + w);
         g_ovAlphaBox.bottom = std::max<LONG>(g_ovAlphaBox.bottom, y0 + h);
     }
+}
+/* One color over a pixel of a see-through element (a dialog's dim): the two
+   alphas stack, so the 3D picture keeps showing through. False: the pixel
+   under it is solid. */
+static bool ov_stack(int x, int y, uint32_t& d, uint32_t r, uint32_t gg, uint32_t b, uint32_t a) {
+    if (g_ovAlphaBox.right <= g_ovAlphaBox.left || g_ovAlphaW != g.backW || g_ovAlphaH != g.backH) return false;
+    if (x < 0 || y < 0 || x >= g_ovAlphaW || y >= g_ovAlphaH) return false;
+    const size_t i = (size_t)y * g_ovAlphaW + x;
+    if (g_ovAlpha[i] >= 255 || g_ovAlphaCol[i] != (d & 0x00FFFFFFu)) return false;
+    const uint32_t oa = g_ovAlpha[i] * (255 - a) / 255, ta = std::max(1u, a + oa);
+    const uint32_t key = ((uint32_t)g_frameClearR << 16) | ((uint32_t)g_frameClearG << 8) | (uint32_t)g_frameClearB;
+    uint32_t v = ((r * a + ((d >> 16) & 255) * oa) / ta) << 16 | ((gg * a + ((d >> 8) & 255) * oa) / ta) << 8 |
+                 (b * a + (d & 255) * oa) / ta;
+    if (v == key) v ^= 1u;
+    g_ovAlpha[i] = (uint8_t)std::min(255u, ta);
+    g_ovAlphaCol[i] = v;
+    d = v;
+    return true;
+}
+static bool ov_shapes_on() { return g_glFrame && g.backBits && g.width == g.backW && g.height == g.backH; }
+static bool ov_shape_px(int x, int y, uint32_t* p, uint32_t col, int k) {
+    const size_t i = (size_t)y * g.backW + x;
+    if (x < r3d::C.sx || y < r3d::C.sy || x >= r3d::C.sx + r3d::T.w || y >= r3d::C.sy + r3d::T.h) return false;
+    const uint32_t key = ((uint32_t)g_frameClearR << 16) | ((uint32_t)g_frameClearG << 8) | (uint32_t)g_frameClearB;
+    const uint32_t r = (col >> 16) & 255, gg = (col >> 8) & 255, b = col & 255;
+    if ((*p & 0x00FFFFFFu) != key) return ov_stack(x, y, *p, r, gg, b, (uint32_t)k);
+    if (g_ovSoftW != g.width || g_ovSoftH != g.height) {
+        g_ovSoftW = g.width; g_ovSoftH = g.height;
+        g_ovSoft.assign((size_t)g_ovSoftW * g_ovSoftH, 0u);
+        g_ovSoftBox = RECT{ 0, 0, 0, 0 };
+    }
+    const uint32_t a = (uint32_t)(k * g_ovSoftMul / 255), ia = 255 - a;
+    uint32_t& q = g_ovSoft[i];
+    q = (a + (q >> 24) * ia / 255) << 24 | ((r * a + ((q >> 16) & 255) * ia) / 255) << 16 |
+        ((gg * a + ((q >> 8) & 255) * ia) / 255) << 8 | (b * a + (q & 255) * ia) / 255;
+    RECT& bx = g_ovSoftBox;
+    if (bx.right <= bx.left) bx = RECT{ x, y, x + 1, y + 1 };
+    else {
+        bx.left = std::min<LONG>(bx.left, x); bx.top = std::min<LONG>(bx.top, y);
+        bx.right = std::max<LONG>(bx.right, x + 1); bx.bottom = std::max<LONG>(bx.bottom, y + 1);
+    }
+    return true;
 }
 static void ov_alpha_clear() {
     if (g_ovAlphaBox.right <= g_ovAlphaBox.left) return;
@@ -4046,16 +4089,6 @@ void r3d::overlay_present() {
             }
             dirty0 = 0; dirty1 = T.h;
         }
-        if (g_ovSoftBox.right > g_ovSoftBox.left) {
-            int x0 = std::max<int>(g_ovSoftBox.left, C.sx), x1 = std::min<int>(g_ovSoftBox.right, C.sx + T.w);
-            int y0 = std::max<int>(g_ovSoftBox.top, C.sy), y1 = std::min<int>(g_ovSoftBox.bottom, C.sy + T.h);
-            for (int y = y0; y < y1; ++y)
-                for (int x = x0; x < x1; ++x) {
-                    uint32_t sp = g_ovSoft[(size_t)y * g_ovSoftW + x];
-                    uint32_t& q = px[(size_t)(y - C.sy) * T.w + (x - C.sx)];
-                    if (sp && q == 0) { q = sp; any = true; }
-                }
-        }
         /* see-through elements over the 3D view: their own pixels only */
         if (g_ovAlphaBox.right > g_ovAlphaBox.left && g.backBits && g_ovAlphaW == g.backW && g_ovAlphaH == g.backH) {
             int x0 = std::max<int>(g_ovAlphaBox.left, C.sx), x1 = std::min<int>(g_ovAlphaBox.right, C.sx + T.w);
@@ -4070,6 +4103,23 @@ void r3d::overlay_present() {
                     uint32_t qa = (q >> 24) * ma / 255;
                     uint32_t r = ((q >> 16) & 255) * ma / 255, gg = ((q >> 8) & 255) * ma / 255, b = (q & 255) * ma / 255;
                     q = (qa << 24) | (r << 16) | (gg << 8) | b;
+                }
+        }
+        if (g_ovSoftBox.right > g_ovSoftBox.left) {
+            int x0 = std::max<int>(g_ovSoftBox.left, C.sx), x1 = std::min<int>(g_ovSoftBox.right, C.sx + T.w);
+            int y0 = std::max<int>(g_ovSoftBox.top, C.sy), y1 = std::min<int>(g_ovSoftBox.bottom, C.sy + T.h);
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) {
+                    uint32_t sp = g_ovSoft[(size_t)y * g_ovSoftW + x];
+                    uint32_t& q = px[(size_t)(y - C.sy) * T.w + (x - C.sx)];
+                    if (!sp) continue;
+                    uint32_t qa = q >> 24;
+                    if (qa == 255) continue;   /* covered by something solid drawn later */
+                    /* under a see-through element (a dialog's dim) it still shows */
+                    uint32_t k = 255 - qa;
+                    q += ((sp >> 24) * k / 255) << 24 | (((sp >> 16) & 255) * k / 255) << 16 |
+                         (((sp >> 8) & 255) * k / 255) << 8 | (sp & 255) * k / 255;
+                    any = true;
                 }
         }
         /* see-through areas: premultiplied, as UpdateLayeredWindow wants */

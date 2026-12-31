@@ -463,9 +463,11 @@ static bool ov_soft_draw(Gdiplus::Bitmap* bmp, int x, int y, int w, int h) {
         g_ovSoft.assign((size_t)g_ovSoftW * g_ovSoftH, 0u);
         g_ovSoftBox = RECT{ 0, 0, 0, 0 };
     }
+    /* straight in the back buffer when it can be reached, else through a copy */
+    const bool direct = g.backBits && x1 <= g.backW && y1 <= g.backH;
     static HDC tdc = nullptr; static HBITMAP tbmp = nullptr; static void* tbits = nullptr;
     static int tw = 0, th = 0;
-    if (!tdc || rw > tw || rh > th) {
+    if (!direct && (!tdc || rw > tw || rh > th)) {
         if (tbmp) DeleteObject(tbmp);
         if (!tdc) tdc = CreateCompatibleDC(nullptr);
         tw = std::max(rw, tw); th = std::max(rh, th);
@@ -479,15 +481,18 @@ static bool ov_soft_draw(Gdiplus::Bitmap* bmp, int x, int y, int w, int h) {
     Gdiplus::BitmapData bd;
     Gdiplus::Rect lr(x0 - x, y0 - y, rw, rh);
     if (bmp->LockBits(&lr, Gdiplus::ImageLockModeRead, PixelFormat32bppPARGB, &bd) != Gdiplus::Ok) return false;
-    int saved = SaveDC(g.backDC);
-    SelectClipRgn(g.backDC, nullptr);
-    BitBlt(tdc, 0, 0, rw, rh, g.backDC, x0, y0, SRCCOPY);
+    if (direct) gdip_flush();
+    int saved = direct ? 0 : SaveDC(g.backDC);
+    if (!direct) {
+        SelectClipRgn(g.backDC, nullptr);
+        BitBlt(tdc, 0, 0, rw, rh, g.backDC, x0, y0, SRCCOPY);
+    }
     GdiFlush();
     uint32_t key = ((uint32_t)g_frameClearR << 16) | ((uint32_t)g_frameClearG << 8) | (uint32_t)g_frameClearB;
     bool soft = false;
     for (int yy = 0; yy < rh; ++yy) {
         const uint32_t* src = (const uint32_t*)((const uint8_t*)bd.Scan0 + yy * bd.Stride);
-        uint32_t* dst = (uint32_t*)tbits + (size_t)yy * tw;
+        uint32_t* dst = direct ? g.backBits + (size_t)(y0 + yy) * g.backW + x0 : (uint32_t*)tbits + (size_t)yy * tw;
         int by = y0 + yy;
         bool rowIn = by >= vy0 && by < vy1;
         for (int xx = 0; xx < rw; ++xx) {
@@ -502,10 +507,20 @@ static bool ov_soft_draw(Gdiplus::Bitmap* bmp, int x, int y, int w, int h) {
                 return (std::min(r, 255u) << 16) | (std::min(gg, 255u) << 8) | std::min(b, 255u);
             };
             if (rowIn && bx >= vx0 && bx < vx1 && d == key) {
+                if (g_ovSoftMul < 255) {
+                    const uint32_t m = (uint32_t)g_ovSoftMul;
+                    sp = (sa * m / 255) << 24 | (((sp >> 16) & 255) * m / 255) << 16 |
+                         (((sp >> 8) & 255) * m / 255) << 8 | (sp & 255) * m / 255;
+                    sa = sp >> 24;
+                    ia = 255 - sa;
+                }
                 uint32_t& q = g_ovSoft[(size_t)by * g_ovSoftW + bx];
                 uint32_t qa = q >> 24;
                 q = ((sa + qa * ia / 255) << 24) | over(q);
                 soft = true;
+            } else if (ov_stack(bx, by, d, std::min(255u, ((sp >> 16) & 255) * 255 / sa),
+                                std::min(255u, ((sp >> 8) & 255) * 255 / sa), std::min(255u, (sp & 255) * 255 / sa), sa)) {
+                dst[xx] = d;
             } else {
                 uint32_t v = over(d);
                 if (v == key) v ^= 1u;  /* must not turn see-through */
@@ -514,8 +529,10 @@ static bool ov_soft_draw(Gdiplus::Bitmap* bmp, int x, int y, int w, int h) {
         }
     }
     bmp->UnlockBits(&bd);
-    BitBlt(g.backDC, x0, y0, rw, rh, tdc, 0, 0, SRCCOPY);
-    RestoreDC(g.backDC, saved);
+    if (!direct) {
+        BitBlt(g.backDC, x0, y0, rw, rh, tdc, 0, 0, SRCCOPY);
+        RestoreDC(g.backDC, saved);
+    }
     if (soft) {
         RECT& b = g_ovSoftBox;
         if (b.right <= b.left) b = RECT{ x0, y0, x1, y1 };
@@ -766,13 +783,90 @@ static bool tfx_wants() {
     return g_tfx.on && !g_tfxBusy && g.backDC && fabsf(g_spinDeg) < 0.05f && g.width > 0 && g.height > 0;
 }
 
+/* The words themselves in one color, from their coverage. */
+static Gdiplus::Bitmap* tfx_build_plain(int rw, int rh, const std::vector<float>& A, int rgb) {
+    auto* bmp = new Gdiplus::Bitmap(rw, rh, PixelFormat32bppPARGB);
+    Gdiplus::BitmapData bd;
+    Gdiplus::Rect lr(0, 0, rw, rh);
+    if (bmp->LockBits(&lr, Gdiplus::ImageLockModeWrite, PixelFormat32bppPARGB, &bd) != Gdiplus::Ok) {
+        delete bmp;
+        return nullptr;
+    }
+    int r, gg, b;
+    ui_unpack(rgb, r, gg, b);
+    for (int y = 0; y < rh; ++y) {
+        uint32_t* row = (uint32_t*)((uint8_t*)bd.Scan0 + y * bd.Stride);
+        for (int x = 0; x < rw; ++x) {
+            const float a = A[(size_t)y * rw + x];
+            row[x] = ((uint32_t)(a * 255.f + 0.5f) << 24) | ((uint32_t)(r * a + 0.5f) << 16) |
+                     ((uint32_t)(gg * a + 0.5f) << 8) | (uint32_t)(b * a + 0.5f);
+        }
+    }
+    bmp->UnlockBits(&bd);
+    return bmp;
+}
+
 /* kind 0 engine_text, 1 engine_text_box, 2 engine_text_box_align, 3 engine_text_px */
+static void tfx_draw_as(int kind, int x, int y, int w, int h, const char* s, int ha, int va, int scale, int plain,
+                        int bw = 0, int bh = 0);
 static void tfx_draw(int kind, int x, int y, int w, int h, const char* s, int ha, int va, int scale) {
-    if (!tfx_wants() || !s || !*s) return;
+    if (tfx_wants()) tfx_draw_as(kind, x, y, w, h, s, ha, va, scale, -1);
+}
+
+/* Words over the 3D view. Drawn straight into the back buffer their
+   soft edges would mix with the see-through key color and stay behind as a
+   thick dark rim, so they go out with their own alpha (ov_soft_draw).
+   False: nothing see-through under them, draw as usual. */
+static bool text_over_3d(int kind, int x, int y, int w, int h, const char* s, int rgb, int ha, int va) {
+    if (!g_glFrame || g_tfxBusy || !g.backBits || !s || !*s) return false;
+    int bw = w, bh = h;
+    if (kind != 2) {
+        /* the same words come back every frame: measure them once */
+        static std::unordered_map<std::string, SIZE> sizes;
+        char head[64];
+        std::snprintf(head, sizeof(head), "%d|%d|%p|", kind, kind == 0 ? 0 : w, (void*)GetCurrentObject(g.backDC, OBJ_FONT));
+        std::string key = std::string(head) + g.fontFace + std::to_string(g.fontSize) + "|" + s;
+        auto it = sizes.find(key);
+        if (it == sizes.end()) {
+            RECT rc{ 0, 0, kind == 0 ? 1 << 20 : w, 0 };
+            std::wstring ws = utf8_to_wide(s);
+            DrawTextW(g.backDC, ws.c_str(), (int)ws.size(), &rc,
+                      DT_LEFT | DT_TOP | DT_NOPREFIX | DT_CALCRECT | (kind == 0 ? DT_SINGLELINE : DT_WORDBREAK));
+            if (sizes.size() > 1000) sizes.clear();
+            it = sizes.emplace(std::move(key), SIZE{ rc.right, rc.bottom }).first;
+        }
+        bw = it->second.cx;
+        bh = kind == 0 ? (int)it->second.cy : std::min(h, (int)it->second.cy);
+        if (bw <= 0 || bh <= 0) return false;
+    }
+    const int x0 = std::max({ x, r3d::C.sx, 0 }), y0 = std::max({ y, r3d::C.sy, 0 });
+    const int x1 = std::min({ x + bw, r3d::C.sx + r3d::T.w, g.backW }), y1 = std::min({ y + bh, r3d::C.sy + r3d::T.h, g.backH });
+    if (x1 <= x0 || y1 <= y0) return false;
+    gdip_flush();
+    GdiFlush();
+    const uint32_t key = ((uint32_t)g_frameClearR << 16) | ((uint32_t)g_frameClearG << 8) | (uint32_t)g_frameClearB;
+    bool clear = false;
+    for (int yy = y0; yy < y1 && !clear; ++yy) {
+        const uint32_t* row = g.backBits + (size_t)yy * g.backW;
+        for (int xx = x0; xx < x1; ++xx) if ((row[xx] & 0x00FFFFFFu) == key) { clear = true; break; }
+    }
+    if (!clear) return false;
+    tfx_draw_as(kind, x, y, w, h, s, ha, va, 0, rgb & 0xFFFFFF, bw, bh);
+    return true;
+}
+
+/* plain: -1 the effects under the words, else the words themselves in that color. */
+static void tfx_draw_as(int kind, int x, int y, int w, int h, const char* s, int ha, int va, int scale, int plain,
+                        int bw, int bh) {
+    if (!s || !*s) return;
     HFONT font = (HFONT)GetCurrentObject(g.backDC, OBJ_FONT);
-    std::wstring ws = utf8_to_wide(s);
-    int bx = x, by = y, bw = w, bh = h;
-    if (kind == 0) {
+    int bx = x, by = y;
+    const bool measured = bw > 0;   /* the caller knows the size */
+    if (!measured) { bw = w; bh = h; }
+    std::wstring ws;
+    if (!measured && kind < 2) ws = utf8_to_wide(s);
+    if (measured) {
+    } else if (kind == 0) {
         SIZE sz{};
         GetTextExtentPoint32W(g.backDC, ws.c_str(), (int)ws.size(), &sz);
         bw = sz.cx; bh = sz.cy;
@@ -785,17 +879,18 @@ static void tfx_draw(int kind, int x, int y, int w, int h, const char* s, int ha
         bw = (int)strlen(s) * 6 * scale; bh = 7 * scale;
     }
     if (bw <= 0 || bh <= 0) return;
-    int M = g_tfx.outline + (g_tfx.mode ? g_tfx.size * 2 + g_tfx.size / 2 + 2 : 0) + 2;
+    int M = plain >= 0 ? 2 : g_tfx.outline + (g_tfx.mode ? g_tfx.size * 2 + g_tfx.size / 2 + 2 : 0) + 2;
     int rx = bx - M, ry = by - M, rw = bw + 2 * M, rh = bh + 2 * M;
     int cx0 = std::max(rx, 0), cy0 = std::max(ry, 0);
     int cx1 = std::min(rx + rw, g.width), cy1 = std::min(ry + rh, g.height);
     if (cx1 <= cx0 || cy1 <= cy0) return;
     bool whole = cx0 == rx && cy0 == ry && cx1 == rx + rw && cy1 == ry + rh;
     char head[256];
-    std::snprintf(head, sizeof(head), "%d|%d|%d|%d|%d|%d|%p|%d|%d|%d|%d|%d|%d|%d|%d|%d|",
+    std::snprintf(head, sizeof(head), "%d|%d|%d|%d|%d|%d|%d|%p|%d|%d|%d|%d|%d|%d|%d|%d|%d|",
+                  plain,
                   kind, w, h, ha, va, scale, (void*)font, g_tfx.outline, g_tfx.oc, g_tfx.mode,
                   g_tfx.fc, g_tfx.size, g_tfx.alpha, bw, bh, M);
-    std::string key = std::string(head) + s;
+    std::string key = std::string(head) + g.fontFace + std::to_string(g.fontSize) + "|" + s;
     Gdiplus::Bitmap* bmp = nullptr;
     bool owned = false;
     auto hit = whole ? g_tfxCache.find(key) : g_tfxCache.end();
@@ -828,11 +923,17 @@ static void tfx_draw(int kind, int x, int y, int w, int h, const char* s, int ha
             const uint32_t* src = g_tfxBits + (size_t)yy * g_tfxW;
             for (int xx = cx0; xx < cx1; ++xx) {
                 uint32_t p = src[xx];
+                if (plain >= 0) {
+                    /* the three subpixels' share, evened out */
+                    A[(size_t)(yy - ry) * rw + (xx - rx)] =
+                        (((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255)) / 765.f;
+                    continue;
+                }
                 int c = std::max({ (int)((p >> 16) & 255), (int)((p >> 8) & 255), (int)(p & 255) });
                 A[(size_t)(yy - ry) * rw + (xx - rx)] = c / 255.f;
             }
         }
-        bmp = tfx_build(rw, rh, A);
+        bmp = plain >= 0 ? tfx_build_plain(rw, rh, A, plain) : tfx_build(rw, rh, A);
         if (!bmp) return;
         if (whole) {
             if (g_tfxCache.size() > 400) tfx_cache_clear();
@@ -882,5 +983,6 @@ extern "C" void engine_text_fx_off() {}
 namespace {
 static bool tfx_wants() { return false; }
 static void tfx_draw(int, int, int, int, int, const char*, int, int, int) {}
+static bool text_over_3d(int, int, int, int, int, const char*, int, int, int) { return false; }
 } // namespace
 #endif

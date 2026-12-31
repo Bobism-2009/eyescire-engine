@@ -85,6 +85,8 @@ The engine is now under the MIT License.
 - A new built-in look that matches the editor: gray panels, flat buttons, dark
   fields, a blue accent and Roboto text, on desktop and web. Exports carry the
   font. Elements already in a project keep the colors stored in them.
+- Text and rounded shapes over a 3D view have clean, soft edges instead of a dark,
+  jagged rim, and see-through panels show the 3D scene behind them.
 - Themes color the accents of dropdowns, tabs, slots and radial menus, which used
   to take the panel or button color.
 - Anchors, scaling with the screen, row, column and grid panels, and scrolling.

@@ -635,6 +635,7 @@ static void ui_behave_scene_loaded() {
 struct UiLayer {
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0, a = 255;
     bool overlay = false;
+    int softMul = 255;   /* what g_ovSoftMul was before */
     std::vector<uint32_t> under;
 };
 static std::vector<UiLayer> g_uiLayers;
@@ -656,6 +657,8 @@ extern "C" void engine_ui_layer_begin(int x, int y, int w, int h, int a) {
 #ifdef _WIN32
     /* over a 3D view the overlay fades just the pixels this element changes */
     if (g_glFrame) L.overlay = true;
+    L.softMul = g_ovSoftMul;
+    g_ovSoftMul = g_ovSoftMul * L.a / 255;
     if (!g.backBits) { g_uiLayers.push_back(std::move(L)); return; }
     L.x0 = std::max(0, L.x0); L.y0 = std::max(0, L.y0);
     L.x1 = std::min(g.backW, L.x1); L.y1 = std::min(g.backH, L.y1);
@@ -679,6 +682,7 @@ extern "C" void engine_ui_layer_end() {
     UiLayer L = std::move(g_uiLayers.back());
     g_uiLayers.pop_back();
 #ifdef _WIN32
+    g_ovSoftMul = L.softMul;
     if (!g.backBits || L.under.empty() || L.a >= 255) return;
     gdip_flush();
     GdiFlush();
