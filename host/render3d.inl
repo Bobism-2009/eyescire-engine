@@ -644,46 +644,32 @@ static bool model_load_image_at(const std::string& path, MapImg& im) {
         for (char& c : ext) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
         if (ext == ".tga" && model_load_tga(path, im)) return im.w > 0;
     }
-    cairo_surface_t* src = cairo_image_surface_create_from_png(path.c_str());
-    if (!src || cairo_surface_status(src) != CAIRO_STATUS_SUCCESS) {
-        if (src) cairo_surface_destroy(src);
-        return false;
-    }
-    int sw = cairo_image_surface_get_width(src);
-    int sh = cairo_image_surface_get_height(src);
-    if (sw < 1 || sh < 1) { cairo_surface_destroy(src); return false; }
-    int side = sw > sh ? sw : sh;
-    int tw = sw, th = sh;
+    cairo_surface_t* src = lx_picture(path);
+    if (!src) return false;
+    int w = cairo_image_surface_get_width(src), h = cairo_image_surface_get_height(src);
+    const int side = std::max(w, h);
     if (side > 2048) {
-        float s = 2048.f / (float)side;
-        tw = std::max(1, (int)(sw * s));
-        th = std::max(1, (int)(sh * s));
+        w = std::max(1, (int)((int64_t)w * 2048 / side));
+        h = std::max(1, (int)((int64_t)h * 2048 / side));
+        cairo_surface_t* small = lx_resized(src, w, h);
+        cairo_surface_destroy(src);
+        if (!(src = small)) return false;
     }
-    cairo_surface_t* dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, tw, th);
-    cairo_t* cr = cairo_create(dst);
-    cairo_scale(cr, (double)tw / (double)sw, (double)th / (double)sh);
-    cairo_set_source_surface(cr, src, 0, 0);
-    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
-    cairo_paint(cr);
-    cairo_destroy(cr);
-    cairo_surface_destroy(src);
-    cairo_surface_flush(dst);
-    const unsigned char* data = cairo_image_surface_get_data(dst);
-    int stride = cairo_image_surface_get_stride(dst);
-    im.w = tw;
-    im.h = th;
-    im.rgb.assign((size_t)tw * th * 3, 0);
-    for (int j = 0; j < th; ++j) {
-        int srcRow = th - 1 - j;
-        const unsigned char* row = data + srcRow * stride;
-        for (int i = 0; i < tw; ++i) {
-            size_t p = ((size_t)j * tw + i) * 3;
-            im.rgb[p]     = row[i * 4 + 2];
-            im.rgb[p + 1] = row[i * 4 + 1];
-            im.rgb[p + 2] = row[i * 4];
+    const unsigned char* data = cairo_image_surface_get_data(src);
+    const int stride = cairo_image_surface_get_stride(src);
+    im.w = w;
+    im.h = h;
+    im.rgb.assign((size_t)w * h * 3, 0);
+    for (int j = 0; j < h; ++j) {
+        const unsigned char* row = data + (size_t)(h - 1 - j) * stride;
+        unsigned char* o = &im.rgb[(size_t)j * w * 3];
+        for (int i = 0; i < w; ++i, row += 4, o += 3) {
+            /* the color itself, not faded by its alpha */
+            const int a = row[3];
+            for (int c = 0; c < 3; ++c) o[c] = a ? (unsigned char)std::min(255, (row[2 - c] * 255 + a / 2) / a) : 0;
         }
     }
-    cairo_surface_destroy(dst);
+    cairo_surface_destroy(src);
     return true;
 }
 #endif
@@ -2754,19 +2740,101 @@ static void show_window(const void* bits, int w, int h) {
 
 } /* namespace glb */
 #else
+/* The 3D view is a child window that Filament draws into. Without Filament
+   the software renderer below draws into the back buffer instead. */
 namespace glb {
 static int g_armCapture = 0;
 static std::vector<unsigned char> g_capRGBA;
 static int g_capW = 0, g_capH = 0;
-static bool alive() { return false; }
+
+struct State {
+    bool tried = false, ok = false, shown = false;
+    Window wnd = 0;
+    Colormap map = 0;
+};
+static State S;
+
+static bool alive() { return S.ok && S.shown; }
 static bool is_core() { return false; }
 static bool is_vk() { return false; }
-static bool is_filament() { return false; }
-static bool ready() { return false; }
-static void drop() {}
-static void hide_view() {}
-static void place_view(int, int) {}
-static void show_window(const void*, int, int) {}
+static bool is_filament() { return S.ok; }
+
+static void drop() {
+    if (!S.wnd) return;
+    XDestroyWindow(eyescire_linux::g_lx.dpy, S.wnd);
+    XFreeColormap(eyescire_linux::g_lx.dpy, S.map);
+    S.wnd = 0;
+    S.ok = S.shown = false;
+}
+
+static bool ready() {
+    if (S.tried) return S.ok;
+    S.tried = true;
+    using eyescire_linux::g_lx;
+    if (!g_lx.win || !g_wantFilament) return false;
+    if (!fil_bind()) { log_push(std::string("3D: ") + fil_error() + ". Using the simple renderer."); return false; }
+    /* the same choice Filament makes, so its context fits this window */
+    const int want[] = { GLX_RENDER_TYPE, GLX_RGBA_BIT, GLX_DRAWABLE_TYPE, GLX_WINDOW_BIT, GLX_X_RENDERABLE, 1, GLX_DOUBLEBUFFER, 1,
+                         GLX_RED_SIZE, 8, GLX_GREEN_SIZE, 8, GLX_BLUE_SIZE, 8, GLX_DEPTH_SIZE, 24, 0 };
+    int n = 0;
+    GLXFBConfig* cfg = glXChooseFBConfig(g_lx.dpy, g_lx.screen, want, &n);
+    XVisualInfo* vi = cfg && n > 0 ? glXGetVisualFromFBConfig(g_lx.dpy, cfg[0]) : nullptr;
+    if (cfg) XFree(cfg);
+    if (!vi) { log_push("3D: no OpenGL here. Using the simple renderer."); return false; }
+    XSetWindowAttributes at{};
+    S.map = XCreateColormap(g_lx.dpy, g_lx.root, vi->visual, AllocNone);
+    at.colormap = S.map;
+    at.border_pixel = 0;
+    at.background_pixmap = 0;
+    /* no events of its own: mouse and keys go on to the main window */
+    S.wnd = XCreateWindow(g_lx.dpy, g_lx.win, 0, 0, 16, 16, 0, vi->depth, InputOutput, vi->visual,
+                          CWColormap | CWBorderPixel | CWBackPixmap, &at);
+    XFree(vi);
+    XSync(g_lx.dpy, 0);
+    if (S.wnd && fil_init((void*)(uintptr_t)S.wnd)) { S.ok = true; return true; }
+    log_push(std::string("3D: ") + fil_error() + ". Using the simple renderer.");
+    fil_shutdown();
+    drop();
+    return false;
+}
+
+static void hide_view() {
+    if (!S.wnd || !S.shown) return;
+    XUnmapWindow(eyescire_linux::g_lx.dpy, S.wnd);
+    XFlush(eyescire_linux::g_lx.dpy);
+    S.shown = false;
+}
+static void place_view(int w, int h) {
+    static int px = -99999, py = -99999, pw = -1, ph = -1;
+    if (!S.wnd || w < 1 || h < 1) return;
+    if (S.shown && px == C.sx && py == C.sy && pw == w && ph == h) return;
+    px = C.sx; py = C.sy; pw = w; ph = h;
+    XMoveResizeWindow(eyescire_linux::g_lx.dpy, S.wnd, px, py, (unsigned)w, (unsigned)h);
+    if (!S.shown) XMapWindow(eyescire_linux::g_lx.dpy, S.wnd);
+    S.shown = true;
+    XSync(eyescire_linux::g_lx.dpy, 0);   /* Filament has a connection of its own */
+}
+
+/* The finished 3D picture with the HUD on top. bits: premultiplied, or null
+   when the HUD is empty; changed: not the same as last time. */
+static void show_window(const void* bits, int w, int h, bool changed) {
+    static bool had = false;
+    if (!S.ok) return;
+    if (p_fb_overlay && (changed || (bits != nullptr) != had)) p_fb_overlay(bits, w, h);
+    had = bits != nullptr;
+    if (p_fb_vsync) p_fb_vsync(g_vsync ? 1 : 0);
+    const int presented = p_fb_draw ? p_fb_draw(g_armCapture) : 0;
+    g_glPresented = presented && g_vsync ? 1 : 0;
+    if (!g_armCapture) return;
+    std::vector<unsigned char> rgba((size_t)w * h * 4);
+    int rw = 0, rh = 0;
+    if (p_fb_take_capture && p_fb_take_capture(rgba.data(), (int)rgba.size(), &rw, &rh) && rw > 0 && rh > 0) {
+        g_capW = rw;
+        g_capH = rh;
+        g_capRGBA.assign(rgba.begin(), rgba.begin() + (ptrdiff_t)rw * rh * 4);
+    }
+    g_armCapture = 0;
+}
 static bool begin(int, int, float, int, int, int) { return false; }
 static int  vk_begin(int, int, float, int, int, int) { return 0; }
 static void entity(const Entity&, int) {}
@@ -3519,14 +3587,14 @@ extern "C" void engine_r3d_end(int or_, int og, int ob) {
         /* Drop the panel clip too. Leaving the region selected makes the next
            popup fill stop at that panel while its labels paint across the view. */
         engine_clear_clip();
-#ifdef _WIN32
         if (!soft_rect(C.sx, C.sy, T.w, T.h, g_frameClearR, g_frameClearG, g_frameClearB)) {
+#ifdef _WIN32
             HBRUSH br = CreateSolidBrush(RGB(g_frameClearR, g_frameClearG, g_frameClearB));
             RECT rc{ C.sx, C.sy, C.sx + T.w, C.sy + T.h };
             FillRect(g.backDC, &rc, br);
             DeleteObject(br);
-        }
 #endif
+        }
         g_glFrame = true;
         g_viewSlot = -1;
         return;
@@ -3860,7 +3928,6 @@ extern "C" void engine_r3d_overlay_fade(int x, int y, int w, int h, int alpha) {
     g_ovFades.push_back({ x, y, w, h, alpha });
 }
 
-#ifdef _WIN32
 /* Opacity of HUD pixels that a see-through element drew straight over the
    3D view (back-buffer sized, 255 = solid). g_ovAlphaBox is the dirty area;
    overlay_present() applies and clears it. */
@@ -3980,7 +4047,6 @@ static void ov_alpha_clear() {
                   g_ovAlpha.begin() + (size_t)y * g_ovAlphaW + g_ovAlphaBox.right, (uint8_t)255);
     g_ovAlphaBox = RECT{ 0, 0, 0, 0 };
 }
-#endif
 
 #ifdef _WIN32
 static HDC g_ovDC = nullptr;
@@ -4006,6 +4072,8 @@ static void ensure_ov_dib(int w, int h) {
     g_ovW = w;
     g_ovH = h;
 }
+
+static void ov_window_hide() { if (g_ov && IsWindowVisible(g_ov)) ShowWindow(g_ov, SW_HIDE); }
 
 static void ensure_ov_window() {
     if (g_ov && IsWindow(g_ov)) return;
@@ -4035,19 +4103,33 @@ extern "C" void r3d_overlay_sync_pos() {
     ClientToScreen(g.hwnd, &pt);
     SetWindowPos(g_ov, nullptr, pt.x, pt.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
+#else
+/* the 3D view window draws the HUD itself */
+static void* g_ovBits = nullptr;
+static int g_ovW = 0, g_ovH = 0;
+static void ensure_ov_dib(int w, int h) {
+    static std::vector<uint32_t> store;
+    if (g_ovBits && g_ovW == w && g_ovH == h) return;
+    store.assign((size_t)w * h, 0);
+    g_ovBits = store.data();
+    g_ovW = w;
+    g_ovH = h;
+}
+static void ov_window_hide() {}
+#endif
 
 void r3d::overlay_present() {
     struct SoftClear { ~SoftClear() { ov_soft_clear(); ov_alpha_clear(); } } softClear;
     if (!g_glFrame) {
         g_ovFades.clear();
         glb::hide_view();
-        if (g_ov && IsWindowVisible(g_ov)) ShowWindow(g_ov, SW_HIDE);
+        ov_window_hide();
         view_hole(0, 0, 0, 0, 0);
         return;
     }
     g_glFrame = false;
     if (!g.hwnd || T.w < 2 || T.h < 2) {
-        if (g_ov && IsWindowVisible(g_ov)) ShowWindow(g_ov, SW_HIDE);
+        ov_window_hide();
         view_hole(0, 0, 0, 0, 0);
         return;
     }
@@ -4117,10 +4199,19 @@ void r3d::overlay_present() {
         } else {
             /* A panel clip still selected here would copy only that panel, so a
                menu drawn across the view would lose its fill inside the picture. */
+#ifdef _WIN32
             int saved = SaveDC(g.backDC);
             SelectClipRgn(g.backDC, nullptr);
             BitBlt(g_ovDC, 0, 0, T.w, T.h, g.backDC, C.sx, C.sy, SRCCOPY);
             RestoreDC(g.backDC, saved);
+#else
+            /* the view sticks out of the back buffer: nothing over that part */
+            for (int y = 0; y < T.h; ++y)
+                for (int x = 0; x < T.w; ++x) {
+                    const int bx = x + C.sx, by = y + C.sy;
+                    px[(size_t)y * T.w + x] = bx >= 0 && by >= 0 && bx < g.backW && by < g.backH ? g.backBits[(size_t)by * g.backW + bx] : key;
+                }
+#endif
             seen.clear();
             int n = T.w * T.h;
             for (int i = 0; i < n; ++i) {
@@ -4196,6 +4287,9 @@ void r3d::overlay_present() {
     lastX = C.sx; lastY = C.sy; lastW = T.w; lastH = T.h;
     /* Present the 3D scene without running HUD/popups through Filament's ACES
        tone-mapper, then composite the exact GDI overlay pixels via DWM. */
+#ifndef _WIN32
+    glb::show_window(any ? g_ovBits : nullptr, T.w, T.h, dirty0 < dirty1);
+#else
     glb::show_window(nullptr, T.w, T.h);
     if (any && !IsIconic(g.hwnd) && IsWindowVisible(g.hwnd)) {
         ensure_ov_window();
@@ -4225,18 +4319,19 @@ void r3d::overlay_present() {
                 UpdateLayeredWindowIndirect(g_ov, &ui);
             }
         }
-    } else if (g_ov && IsWindowVisible(g_ov)) {
-        ShowWindow(g_ov, SW_HIDE);
-    }
-}
-#else
-void r3d::overlay_present() {}
+    } else ov_window_hide();
 #endif
+}
 
 /* What the last frame actually drew with. Empty before the first frame. */
 static bool r3d_view_visible(int& sx, int& sy, int& w, int& h) {
 #ifdef _WIN32
     if (r3d::glb::S.wnd && IsWindowVisible(r3d::glb::S.wnd) && r3d::T.w > 1 && r3d::T.h > 1) {
+        sx = r3d::C.sx; sy = r3d::C.sy; w = r3d::T.w; h = r3d::T.h;
+        return true;
+    }
+#else
+    if (r3d::glb::alive() && r3d::T.w > 1 && r3d::T.h > 1) {
         sx = r3d::C.sx; sy = r3d::C.sy; w = r3d::T.w; h = r3d::T.h;
         return true;
     }

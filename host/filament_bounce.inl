@@ -437,7 +437,11 @@ struct BkPool {
     void start() {
         int n = std::clamp((int)std::thread::hardware_concurrency() / 2 - 1, 1, 4);
         for (int i = 0; i < n; ++i) threads.emplace_back([this] {
+#ifdef _WIN32
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#else
+            setpriority(PRIO_PROCESS, (id_t)gettid(), 5);
+#endif
             std::shared_ptr<BkBatch> last;
             for (;;) {
                 {

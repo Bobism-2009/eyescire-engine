@@ -300,13 +300,6 @@ fn draw_scene() {
     }
 }
 
-fn script_bin_ext(): string {
-    let ep: string = eng_engine_dll_path();
-    let n: int = ep.len();
-    if (n >= 3 && ep.substring(n - 3, 3) == ".so") return ".so";
-    return ".dll";
-}
-
 fn dispatch_scripts() {
     let ext: string = script_bin_ext();
     let s: int = ent_iter_next(0);

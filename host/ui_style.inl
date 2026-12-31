@@ -407,6 +407,163 @@ extern "C" const char* engine_ui_font_file(int i) {
     return out.c_str();
 }
 
+/* ---- shared by both systems ----------------------------------------------- */
+
+/* Premultiplied pixels laid over part of a 3D view's HUD, x0..x1, y0..y1 of
+   the back buffer: over pixels already drawn normally, over the see-through
+   key into g_ovSoft (render3d.inl), so they keep their soft alpha there. */
+static void ov_soft_rows(const uint8_t* srcPx, ptrdiff_t srcStride, uint32_t* dstPx, int dstW, int x0, int y0, int x1, int y1) {
+    const int vx0 = r3d::C.sx, vy0 = r3d::C.sy, vx1 = vx0 + r3d::T.w, vy1 = vy0 + r3d::T.h;
+    const int rw = x1 - x0, rh = y1 - y0;
+    if (g_ovSoftW != g.width || g_ovSoftH != g.height) {
+        g_ovSoftW = g.width; g_ovSoftH = g.height;
+        g_ovSoft.assign((size_t)g_ovSoftW * g_ovSoftH, 0u);
+        g_ovSoftBox = RECT{ 0, 0, 0, 0 };
+    }
+    uint32_t key = ((uint32_t)g_frameClearR << 16) | ((uint32_t)g_frameClearG << 8) | (uint32_t)g_frameClearB;
+    bool soft = false;
+    for (int yy = 0; yy < rh; ++yy) {
+        const uint32_t* src = (const uint32_t*)(srcPx + yy * srcStride);
+        uint32_t* dst = dstPx + (size_t)yy * dstW;
+        int by = y0 + yy;
+        bool rowIn = by >= vy0 && by < vy1;
+        for (int xx = 0; xx < rw; ++xx) {
+            uint32_t sp = src[xx], sa = sp >> 24;
+            if (!sa) continue;
+            int bx = x0 + xx;
+            uint32_t d = dst[xx] & 0x00FFFFFFu, ia = 255 - sa;
+            auto over = [&](uint32_t base) {
+                uint32_t r = ((sp >> 16) & 255) + ((base >> 16) & 255) * ia / 255;
+                uint32_t gg = ((sp >> 8) & 255) + ((base >> 8) & 255) * ia / 255;
+                uint32_t b = (sp & 255) + (base & 255) * ia / 255;
+                return (std::min(r, 255u) << 16) | (std::min(gg, 255u) << 8) | std::min(b, 255u);
+            };
+            if (rowIn && bx >= vx0 && bx < vx1 && d == key) {
+                if (g_ovSoftMul < 255) {
+                    const uint32_t m = (uint32_t)g_ovSoftMul;
+                    sp = (sa * m / 255) << 24 | (((sp >> 16) & 255) * m / 255) << 16 |
+                         (((sp >> 8) & 255) * m / 255) << 8 | (sp & 255) * m / 255;
+                    sa = sp >> 24;
+                    ia = 255 - sa;
+                }
+                uint32_t& q = g_ovSoft[(size_t)by * g_ovSoftW + bx];
+                uint32_t qa = q >> 24;
+                q = ((sa + qa * ia / 255) << 24) | over(q);
+                soft = true;
+            } else if (ov_stack(bx, by, d, std::min(255u, ((sp >> 16) & 255) * 255 / sa),
+                                std::min(255u, ((sp >> 8) & 255) * 255 / sa), std::min(255u, (sp & 255) * 255 / sa), sa)) {
+                dst[xx] = d;
+            } else {
+                uint32_t v = over(d);
+                if (v == key) v ^= 1u;  /* must not turn see-through */
+                dst[xx] = v;
+            }
+        }
+    }
+    if (soft) {
+        RECT& b = g_ovSoftBox;
+        if (b.right <= b.left) b = RECT{ x0, y0, x1, y1 };
+        else { b.left = std::min<LONG>(b.left, x0); b.top = std::min<LONG>(b.top, y0);
+               b.right = std::max<LONG>(b.right, x1); b.bottom = std::max<LONG>(b.bottom, y1); }
+    }
+}
+
+namespace {
+struct TextFx { int on = 0, outline = 0, oc = 0, mode = 0, fc = 0, size = 0, alpha = 255; };
+static TextFx g_tfx;
+static bool g_tfxBusy = false;
+
+/* Box blur in place (one axis), radius r. */
+static void tfx_blur_axis(std::vector<float>& a, int w, int h, int r, bool horiz) {
+    if (r < 1) return;
+    std::vector<float> line(horiz ? w : h), out(horiz ? w : h);
+    int n = horiz ? w : h, m = horiz ? h : w;
+    float inv = 1.f / (2 * r + 1);
+    for (int k = 0; k < m; ++k) {
+        for (int i = 0; i < n; ++i) line[i] = horiz ? a[k * w + i] : a[i * w + k];
+        float acc = 0;
+        for (int i = -r; i <= r; ++i) acc += line[std::clamp(i, 0, n - 1)];
+        for (int i = 0; i < n; ++i) {
+            out[i] = acc * inv;
+            acc += line[std::min(i + r + 1, n - 1)] - line[std::max(i - r, 0)];
+        }
+        for (int i = 0; i < n; ++i) (horiz ? a[k * w + i] : a[i * w + k]) = out[i];
+    }
+}
+
+/* The effects under the words, premultiplied, from the words' coverage. */
+static void tfx_pixels(int rw, int rh, const std::vector<float>& A, PixImage& out) {
+    std::vector<float> O;
+    const std::vector<float>* base = &A;
+    if (g_tfx.outline > 0) {
+        float t = (float)g_tfx.outline;
+        int ti = g_tfx.outline + 1;
+        struct Off { int dx, dy; float w; };
+        std::vector<Off> offs;
+        for (int dy = -ti; dy <= ti; ++dy)
+            for (int dx = -ti; dx <= ti; ++dx) {
+                float d = sqrtf((float)(dx * dx + dy * dy));
+                float wgt = std::clamp(t + 0.5f - d, 0.f, 1.f);
+                if (wgt > 0) offs.push_back({ dx, dy, wgt });
+            }
+        O.assign(A.size(), 0.f);
+        for (int y = 0; y < rh; ++y)
+            for (int x = 0; x < rw; ++x) {
+                float v = A[y * rw + x];
+                if (v <= 0) continue;
+                for (const Off& o : offs) {
+                    int X = x + o.dx, Y = y + o.dy;
+                    if (X < 0 || Y < 0 || X >= rw || Y >= rh) continue;
+                    float& d = O[Y * rw + X];
+                    float c = v * o.w;
+                    if (c > d) d = c;
+                }
+            }
+        base = &O;
+    }
+    std::vector<float> S;
+    int sdx = 0, sdy = 0;
+    float gain = 1.f;
+    if (g_tfx.mode > 0) {
+        S = *base;
+        int r = g_tfx.mode == 2 ? std::max(1, g_tfx.size) : std::max(1, g_tfx.size / 2);
+        int r3 = std::max(1, r * 2 / 3);
+        for (int pass = 0; pass < 3; ++pass) {
+            tfx_blur_axis(S, rw, rh, r3, true);
+            tfx_blur_axis(S, rw, rh, r3, false);
+        }
+        if (g_tfx.mode == 1) { sdx = sdy = std::max(1, g_tfx.size / 3); gain = 0.6f; }
+        else gain = 0.95f;
+    }
+    out.w = rw;
+    out.h = rh;
+    out.px.resize((size_t)rw * rh);
+    int orr, og, ob, fr, fg, fb;
+    ui_unpack(g_tfx.oc, orr, og, ob);
+    ui_unpack(g_tfx.fc, fr, fg, fb);
+    float alpha = std::clamp(g_tfx.alpha, 0, 255) / 255.f;
+    for (int y = 0; y < rh; ++y) {
+        uint32_t* row = &out.px[(size_t)y * rw];
+        for (int x = 0; x < rw; ++x) {
+            float pr = 0, pg = 0, pb = 0, pa = 0;
+            if (!S.empty()) {
+                int X = x - sdx, Y = y - sdy;
+                float s = (X >= 0 && Y >= 0 && X < rw && Y < rh) ? S[Y * rw + X] * gain : 0.f;
+                s = std::min(1.f, s) * alpha;
+                pr = fr * s; pg = fg * s; pb = fb * s; pa = s;
+            }
+            if (!O.empty()) {
+                float o = O[y * rw + x] * alpha;
+                pr = orr * o + pr * (1 - o); pg = og * o + pg * (1 - o); pb = ob * o + pb * (1 - o);
+                pa = o + pa * (1 - o);
+            }
+            row[x] = ((uint32_t)(pa * 255.f + 0.5f) << 24) | ((uint32_t)(pr + 0.5f) << 16) |
+                     ((uint32_t)(pg + 0.5f) << 8) | (uint32_t)(pb + 0.5f);
+        }
+    }
+}
+} // namespace
+
 #ifdef _WIN32
 /* ---- drawing (GDI+) ----------------------------------------------------- */
 /* image_gfx leaves the shared context on half-pixel offsets; a 1 px outline
@@ -458,11 +615,6 @@ static bool ov_soft_draw(Gdiplus::Bitmap* bmp, int x, int y, int w, int h) {
     int x1 = std::min({ x + w, (int)cb.right, g.width }), y1 = std::min({ y + h, (int)cb.bottom, g.height });
     if (x1 <= x0 || y1 <= y0) return true;
     int rw = x1 - x0, rh = y1 - y0;
-    if (g_ovSoftW != g.width || g_ovSoftH != g.height) {
-        g_ovSoftW = g.width; g_ovSoftH = g.height;
-        g_ovSoft.assign((size_t)g_ovSoftW * g_ovSoftH, 0u);
-        g_ovSoftBox = RECT{ 0, 0, 0, 0 };
-    }
     /* straight in the back buffer when it can be reached, else through a copy */
     const bool direct = g.backBits && x1 <= g.backW && y1 <= g.backH;
     static HDC tdc = nullptr; static HBITMAP tbmp = nullptr; static void* tbits = nullptr;
@@ -488,56 +640,12 @@ static bool ov_soft_draw(Gdiplus::Bitmap* bmp, int x, int y, int w, int h) {
         BitBlt(tdc, 0, 0, rw, rh, g.backDC, x0, y0, SRCCOPY);
     }
     GdiFlush();
-    uint32_t key = ((uint32_t)g_frameClearR << 16) | ((uint32_t)g_frameClearG << 8) | (uint32_t)g_frameClearB;
-    bool soft = false;
-    for (int yy = 0; yy < rh; ++yy) {
-        const uint32_t* src = (const uint32_t*)((const uint8_t*)bd.Scan0 + yy * bd.Stride);
-        uint32_t* dst = direct ? g.backBits + (size_t)(y0 + yy) * g.backW + x0 : (uint32_t*)tbits + (size_t)yy * tw;
-        int by = y0 + yy;
-        bool rowIn = by >= vy0 && by < vy1;
-        for (int xx = 0; xx < rw; ++xx) {
-            uint32_t sp = src[xx], sa = sp >> 24;
-            if (!sa) continue;
-            int bx = x0 + xx;
-            uint32_t d = dst[xx] & 0x00FFFFFFu, ia = 255 - sa;
-            auto over = [&](uint32_t base) {
-                uint32_t r = ((sp >> 16) & 255) + ((base >> 16) & 255) * ia / 255;
-                uint32_t gg = ((sp >> 8) & 255) + ((base >> 8) & 255) * ia / 255;
-                uint32_t b = (sp & 255) + (base & 255) * ia / 255;
-                return (std::min(r, 255u) << 16) | (std::min(gg, 255u) << 8) | std::min(b, 255u);
-            };
-            if (rowIn && bx >= vx0 && bx < vx1 && d == key) {
-                if (g_ovSoftMul < 255) {
-                    const uint32_t m = (uint32_t)g_ovSoftMul;
-                    sp = (sa * m / 255) << 24 | (((sp >> 16) & 255) * m / 255) << 16 |
-                         (((sp >> 8) & 255) * m / 255) << 8 | (sp & 255) * m / 255;
-                    sa = sp >> 24;
-                    ia = 255 - sa;
-                }
-                uint32_t& q = g_ovSoft[(size_t)by * g_ovSoftW + bx];
-                uint32_t qa = q >> 24;
-                q = ((sa + qa * ia / 255) << 24) | over(q);
-                soft = true;
-            } else if (ov_stack(bx, by, d, std::min(255u, ((sp >> 16) & 255) * 255 / sa),
-                                std::min(255u, ((sp >> 8) & 255) * 255 / sa), std::min(255u, (sp & 255) * 255 / sa), sa)) {
-                dst[xx] = d;
-            } else {
-                uint32_t v = over(d);
-                if (v == key) v ^= 1u;  /* must not turn see-through */
-                dst[xx] = v;
-            }
-        }
-    }
+    ov_soft_rows((const uint8_t*)bd.Scan0, bd.Stride, direct ? g.backBits + (size_t)y0 * g.backW + x0 : (uint32_t*)tbits,
+                 direct ? g.backW : tw, x0, y0, x1, y1);
     bmp->UnlockBits(&bd);
     if (!direct) {
         BitBlt(g.backDC, x0, y0, rw, rh, tdc, 0, 0, SRCCOPY);
         RestoreDC(g.backDC, saved);
-    }
-    if (soft) {
-        RECT& b = g_ovSoftBox;
-        if (b.right <= b.left) b = RECT{ x0, y0, x1, y1 };
-        else { b.left = std::min<LONG>(b.left, x0); b.top = std::min<LONG>(b.top, y0);
-               b.right = std::max<LONG>(b.right, x1); b.bottom = std::max<LONG>(b.bottom, y1); }
     }
     return true;
 }
@@ -639,9 +747,6 @@ extern "C" int engine_entity_blit_nine(int s, int x, int y, int w, int h, int sc
    grown (outline) and blurred (shadow / glow), colored, and laid under the
    words. Results are cached, so still text costs one blit a frame. */
 namespace {
-struct TextFx { int on = 0, outline = 0, oc = 0, mode = 0, fc = 0, size = 0, alpha = 255; };
-static TextFx g_tfx;
-static bool g_tfxBusy = false;
 static HDC g_tfxDC = nullptr;
 static HBITMAP g_tfxBmp = nullptr;
 static HGDIOBJ g_tfxOld = nullptr;
@@ -682,67 +787,9 @@ static void tfx_cache_clear() {
     g_tfxCache.clear();
 }
 
-/* Box blur in place (one axis), radius r. */
-static void tfx_blur_axis(std::vector<float>& a, int w, int h, int r, bool horiz) {
-    if (r < 1) return;
-    std::vector<float> line(horiz ? w : h), out(horiz ? w : h);
-    int n = horiz ? w : h, m = horiz ? h : w;
-    float inv = 1.f / (2 * r + 1);
-    for (int k = 0; k < m; ++k) {
-        for (int i = 0; i < n; ++i) line[i] = horiz ? a[k * w + i] : a[i * w + k];
-        float acc = 0;
-        for (int i = -r; i <= r; ++i) acc += line[std::clamp(i, 0, n - 1)];
-        for (int i = 0; i < n; ++i) {
-            out[i] = acc * inv;
-            acc += line[std::min(i + r + 1, n - 1)] - line[std::max(i - r, 0)];
-        }
-        for (int i = 0; i < n; ++i) (horiz ? a[k * w + i] : a[i * w + k]) = out[i];
-    }
-}
-
 static Gdiplus::Bitmap* tfx_build(int rw, int rh, const std::vector<float>& A) {
-    std::vector<float> O;
-    const std::vector<float>* base = &A;
-    if (g_tfx.outline > 0) {
-        float t = (float)g_tfx.outline;
-        int ti = g_tfx.outline + 1;
-        struct Off { int dx, dy; float w; };
-        std::vector<Off> offs;
-        for (int dy = -ti; dy <= ti; ++dy)
-            for (int dx = -ti; dx <= ti; ++dx) {
-                float d = sqrtf((float)(dx * dx + dy * dy));
-                float wgt = std::clamp(t + 0.5f - d, 0.f, 1.f);
-                if (wgt > 0) offs.push_back({ dx, dy, wgt });
-            }
-        O.assign(A.size(), 0.f);
-        for (int y = 0; y < rh; ++y)
-            for (int x = 0; x < rw; ++x) {
-                float v = A[y * rw + x];
-                if (v <= 0) continue;
-                for (const Off& o : offs) {
-                    int X = x + o.dx, Y = y + o.dy;
-                    if (X < 0 || Y < 0 || X >= rw || Y >= rh) continue;
-                    float& d = O[Y * rw + X];
-                    float c = v * o.w;
-                    if (c > d) d = c;
-                }
-            }
-        base = &O;
-    }
-    std::vector<float> S;
-    int sdx = 0, sdy = 0;
-    float gain = 1.f;
-    if (g_tfx.mode > 0) {
-        S = *base;
-        int r = g_tfx.mode == 2 ? std::max(1, g_tfx.size) : std::max(1, g_tfx.size / 2);
-        int r3 = std::max(1, r * 2 / 3);
-        for (int pass = 0; pass < 3; ++pass) {
-            tfx_blur_axis(S, rw, rh, r3, true);
-            tfx_blur_axis(S, rw, rh, r3, false);
-        }
-        if (g_tfx.mode == 1) { sdx = sdy = std::max(1, g_tfx.size / 3); gain = 0.6f; }
-        else gain = 0.95f;
-    }
+    PixImage p;
+    tfx_pixels(rw, rh, A, p);
     auto* bmp = new Gdiplus::Bitmap(rw, rh, PixelFormat32bppPARGB);
     Gdiplus::BitmapData bd;
     Gdiplus::Rect lr(0, 0, rw, rh);
@@ -750,32 +797,12 @@ static Gdiplus::Bitmap* tfx_build(int rw, int rh, const std::vector<float>& A) {
         delete bmp;
         return nullptr;
     }
-    int orr, og, ob, fr, fg, fb;
-    ui_unpack(g_tfx.oc, orr, og, ob);
-    ui_unpack(g_tfx.fc, fr, fg, fb);
-    float alpha = std::clamp(g_tfx.alpha, 0, 255) / 255.f;
-    for (int y = 0; y < rh; ++y) {
-        uint32_t* row = (uint32_t*)((uint8_t*)bd.Scan0 + y * bd.Stride);
-        for (int x = 0; x < rw; ++x) {
-            float pr = 0, pg = 0, pb = 0, pa = 0;
-            if (!S.empty()) {
-                int X = x - sdx, Y = y - sdy;
-                float s = (X >= 0 && Y >= 0 && X < rw && Y < rh) ? S[Y * rw + X] * gain : 0.f;
-                s = std::min(1.f, s) * alpha;
-                pr = fr * s; pg = fg * s; pb = fb * s; pa = s;
-            }
-            if (!O.empty()) {
-                float o = O[y * rw + x] * alpha;
-                pr = orr * o + pr * (1 - o); pg = og * o + pg * (1 - o); pb = ob * o + pb * (1 - o);
-                pa = o + pa * (1 - o);
-            }
-            row[x] = ((uint32_t)(pa * 255.f + 0.5f) << 24) | ((uint32_t)(pr + 0.5f) << 16) |
-                     ((uint32_t)(pg + 0.5f) << 8) | (uint32_t)(pb + 0.5f);
-        }
-    }
+    for (int y = 0; y < rh; ++y)
+        std::memcpy((uint8_t*)bd.Scan0 + y * bd.Stride, &p.px[(size_t)y * rw], (size_t)rw * 4);
     bmp->UnlockBits(&bd);
     return bmp;
 }
+
 } // namespace
 
 namespace {
@@ -954,6 +981,151 @@ static void tfx_draw_as(int kind, int x, int y, int w, int h, const char* s, int
 }
 } // namespace
 
+
+#else
+/* ---- drawing (Cairo) ---------------------------------------------------- */
+
+extern "C" void engine_fill_round_grad(int x, int y, int w, int h, int radius, int c1, int c2, int a, int dir) {
+    if (w <= 0 || h <= 0) return;
+    int r1, g1, b1, r2, g2, b2;
+    ui_unpack(c1, r1, g1, b1);
+    ui_unpack(c2, r2, g2, b2);
+    if (dir <= 0) { engine_fill_round_a(x, y, w, h, radius, r1, g1, b1, a); return; }
+    cairo_t* cr = lx_begin(); if (!cr) return;
+    const double al = std::clamp(a, 0, 255) / 255.0;
+    cairo_pattern_t* p = cairo_pattern_create_linear(x, y, dir == 1 ? x : x + w, dir == 2 ? y : y + h);
+    cairo_pattern_add_color_stop_rgba(p, 0, r1 / 255.0, g1 / 255.0, b1 / 255.0, al);
+    cairo_pattern_add_color_stop_rgba(p, 1, r2 / 255.0, g2 / 255.0, b2 / 255.0, al);
+    lx_round_path(cr, x + 0.5, y + 0.5, w, h, radius);
+    cairo_set_source(cr, p);
+    cairo_fill(cr);
+    cairo_pattern_destroy(p);
+    cairo_restore(cr);
+}
+
+/* A premultiplied picture 1:1 at (x, y), over a 3D view's HUD or anything else. */
+static void lx_soft_draw(const PixImage& img, int x, int y) {
+    const int vx0 = r3d::C.sx, vy0 = r3d::C.sy;
+    if (!g_glFrame || g.width != g.backW || g.height != g.backH ||
+        x >= vx0 + r3d::T.w || y >= vy0 + r3d::T.h || x + img.w <= vx0 || y + img.h <= vy0) { pix_draw(&img, x, y); return; }
+    int x0 = std::max(x, 0), y0 = std::max(y, 0), x1 = std::min(x + img.w, g.backW), y1 = std::min(y + img.h, g.backH);
+    if (g_clipBox.on) {
+        x0 = std::max(x0, g_clipBox.x0); y0 = std::max(y0, g_clipBox.y0);
+        x1 = std::min(x1, g_clipBox.x1); y1 = std::min(y1, g_clipBox.y1);
+    }
+    if (x0 >= x1 || y0 >= y1) return;
+    ov_soft_rows((const uint8_t*)(img.px.data() + (size_t)(y0 - y) * img.w + (x0 - x)), (ptrdiff_t)img.w * 4,
+                 g.backBits + (size_t)y0 * g.backW + x0, g.backW, x0, y0, x1, y1);
+}
+
+/* A soft halo size px wide around a rounded rect, built once per size and color. */
+extern "C" void engine_glow_round(int x, int y, int w, int h, int radius, int size, int rgb, int a) {
+    if (!g.backBits || w <= 0 || h <= 0 || size <= 0 || a <= 0 || w > 4096 || h > 4096) return;
+    static std::unordered_map<std::string, PixImage> cache;
+    char key[96];
+    std::snprintf(key, sizeof(key), "%d|%d|%d|%d|%d|%d", w, h, radius, size, rgb, a);
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+        PixImage img;
+        img.w = w + size * 2;
+        img.h = h + size * 2;
+        img.px.assign((size_t)img.w * img.h, 0);
+        cairo_surface_t* s = cairo_image_surface_create_for_data((unsigned char*)img.px.data(), CAIRO_FORMAT_ARGB32, img.w, img.h, img.w * 4);
+        cairo_t* cr = cairo_create(s);
+        int r, gg, b;
+        ui_unpack(rgb, r, gg, b);
+        const int steps = std::min(size, 16);
+        for (int i = steps; i >= 1; --i) {
+            const float t = 1.f - (float)(i - 1) / steps;
+            const int la = std::min(255, (int)(a * 0.30f * t * t / steps * 3.f));
+            if (la < 1) continue;
+            const int gi = (int)((float)size * i / steps + 0.5f);
+            lx_round_path(cr, size - gi, size - gi, w + gi * 2, h + gi * 2, radius + gi);
+            lx_color(cr, r, gg, b, la);
+            cairo_fill(cr);
+        }
+        cairo_destroy(cr);
+        cairo_surface_destroy(s);
+        if (cache.size() > 256) cache.clear();
+        it = cache.emplace(key, std::move(img)).first;
+    }
+    lx_soft_draw(it->second, x - size, y - size);
+}
+
+/* The element's picture cut in nine: corners keep their size (scale1000 /
+   1000 screen px per picture px), edges stretch one way, the middle both. */
+extern "C" int engine_entity_blit_nine(int s, int x, int y, int w, int h, int scale1000) {
+    if (!active_slot(s) || w <= 0 || h <= 0) return 0;
+    Entity& e = g.entities[s];
+    if (e.sprite.empty()) return 0;
+    Image* im = lx_image(e.spriteId ? e.spriteId : engine_image_load_cached(asset_resolve(e.sprite).c_str()));
+    if (!im) return 0;
+    const int iw = im->w, ih = im->h;
+    const int l = std::clamp(e.uiNineL, 0, iw), r = std::clamp(e.uiNineR, 0, iw - l);
+    const int t = std::clamp(e.uiNineT, 0, ih), b = std::clamp(e.uiNineB, 0, ih - t);
+    const float sc = scale1000 / 1000.f;
+    float dl = l * sc, dr = r * sc, dt = t * sc, db = b * sc;
+    if (dl + dr > w) { float f = w / (dl + dr); dl *= f; dr *= f; }
+    if (dt + db > h) { float f = h / (dt + db); dt *= f; db *= f; }
+    const int X[4] = { x, x + (int)lroundf(dl), x + w - (int)lroundf(dr), x + w };
+    const int Y[4] = { y, y + (int)lroundf(dt), y + h - (int)lroundf(db), y + h };
+    const int SX[4] = { 0, l, iw - r, iw };
+    const int SY[4] = { 0, t, ih - b, ih };
+    for (int j = 0; j < 3; ++j)
+        for (int i = 0; i < 3; ++i) {
+            const int sw = SX[i + 1] - SX[i], sh = SY[j + 1] - SY[j];
+            if (sw > 0 && sh > 0)
+                image_blit_rot(im->bmp, iw, ih, X[i], Y[j], X[i + 1] - X[i], Y[j + 1] - Y[j], 0, std::clamp(e.a, 0, 255),
+                               e.pixel ? 1 : 0, SX[i], SY[j], sw, sh);
+        }
+    return 1;
+}
+
+namespace {
+static bool tfx_wants() { return g_tfx.on && g.backBits && !lx_turned(); }
+
+/* Outline, shadow and glow under the words, made from the words' own mask and kept.
+   kind 0 engine_text, 2 engine_text_box_align, 3 engine_text_px */
+static void tfx_draw(int kind, int x, int y, int w, int h, const char* s, int ha, int va, int scale) {
+    if (!s || !*s) return;
+    static std::unordered_map<std::string, PixImage> cache;
+    const LxWords* W = kind == 3 ? nullptr : &lx_words(s, kind == 0 ? -1 : w, w, ha);
+    int ox = 0, oy = 0, mw = (int)strlen(s) * 6 * scale, mh = 8 * scale;
+    if (W) {
+        if (W->a.empty()) return;
+        ox = W->ox; oy = W->oy; mw = W->mw; mh = W->mh;
+        if (kind == 2) y += lx_text_down(va, h, W->h);
+    }
+    const int M = g_tfx.outline + (g_tfx.mode ? g_tfx.size * 2 + g_tfx.size / 2 + 2 : 0) + 2;
+    const int rw = mw + 2 * M, rh = mh + 2 * M;
+    if ((size_t)rw * rh > (size_t)16 << 20) return;
+    char head[200];
+    std::snprintf(head, sizeof(head), "%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|", kind, kind == 2 ? w : 0, ha, scale, lx_font().id,
+                  g_tfx.outline, g_tfx.oc, g_tfx.mode, g_tfx.fc, g_tfx.size, g_tfx.alpha);
+    const std::string key = std::string(head) + s;
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+        std::vector<float> A((size_t)rw * rh, 0.f);
+        if (W) {
+            for (int j = 0; j < mh; ++j)
+                for (int i = 0; i < mw; ++i) A[(size_t)(j + M) * rw + i + M] = W->a[(size_t)j * W->stride + i] / 255.f;
+        } else {
+            pixel_font_walk(M, M, s, scale, [&](int px, int py, int sz) {
+                for (int j = std::max(py, 0); j < std::min(py + sz, rh); ++j)
+                    for (int i = std::max(px, 0); i < std::min(px + sz, rw); ++i) A[(size_t)j * rw + i] = 1.f;
+            });
+        }
+        PixImage img;
+        tfx_pixels(rw, rh, A, img);
+        if (cache.size() > 400) cache.clear();
+        it = cache.emplace(key, std::move(img)).first;
+    }
+    lx_soft_draw(it->second, x + ox - M, y + oy - M);
+}
+static bool text_over_3d(int, int, int, int, int, const char*, int, int, int) { return false; }   /* words blend themselves here */
+} // namespace
+#endif
+
 extern "C" void engine_text_fx(int outline, int outline_rgb, int mode, int fx_rgb, int size, int alpha) {
     g_tfx.outline = std::clamp(outline, 0, 40);
     g_tfx.oc = outline_rgb < 0 ? 0 : outline_rgb;
@@ -964,25 +1136,3 @@ extern "C" void engine_text_fx(int outline, int outline_rgb, int mode, int fx_rg
     g_tfx.on = (g_tfx.outline > 0 || g_tfx.mode > 0) ? 1 : 0;
 }
 extern "C" void engine_text_fx_off() { g_tfx.on = 0; }
-
-#else
-/* ---- other platforms: plain fallbacks ---------------------------------- */
-extern "C" void engine_fill_round_grad(int x, int y, int w, int h, int radius, int c1, int c2, int a, int dir) {
-    (void)dir;
-    int r1, g1, b1, r2, g2, b2;
-    ui_unpack(c1, r1, g1, b1);
-    ui_unpack(c2, r2, g2, b2);
-    engine_fill_round_a(x, y, w, h, radius, (r1 + r2) / 2, (g1 + g2) / 2, (b1 + b2) / 2, a);
-}
-extern "C" void engine_glow_round(int, int, int, int, int, int, int, int) {}
-extern "C" int engine_entity_blit_nine(int s, int x, int y, int w, int h, int) {
-    return engine_entity_blit_sprite(s, x, y, w, h);
-}
-extern "C" void engine_text_fx(int, int, int, int, int, int) {}
-extern "C" void engine_text_fx_off() {}
-namespace {
-static bool tfx_wants() { return false; }
-static void tfx_draw(int, int, int, int, int, const char*, int, int, int) {}
-static bool text_over_3d(int, int, int, int, int, const char*, int, int, int) { return false; }
-} // namespace
-#endif

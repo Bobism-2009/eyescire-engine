@@ -1,5 +1,5 @@
-/* Loads filament_bridge.dll from beside engine.dll. Filament is MSVC C++;
-   this file only calls it through the C API. */
+/* Loads the Filament bridge (filament_bridge.dll, libfilament_bridge.so) from
+   beside the engine library. This file only calls it through the C API. */
 
 static HMODULE g_filMod = nullptr;
 static int g_filTried = 0;
@@ -79,12 +79,10 @@ static void (*p_fb_gi_follow)(int, const int*, const float*) = nullptr;         
 static void (*p_fb_gi_show)(int) = nullptr;                                    /* optional */
 
 static int fil_bind() {
-#ifndef _WIN32
-    return 0;
-#else
     if (g_filMod) return p_fb_init ? 1 : 0;
     if (g_filTried) return 0;
     g_filTried = 1;
+#ifdef _WIN32
     wchar_t path[MAX_PATH];
     HMODULE self = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -99,6 +97,14 @@ static int fil_bind() {
     if (used + 22 >= MAX_PATH) return 0;
     wcscpy(path + used, L"filament_bridge.dll");
     g_filMod = LoadLibraryW(path);
+#else
+    Dl_info self{};
+    std::string dir = eyescire_linux::exe_dir();
+    if (dladdr((void*)&fil_bind, &self) && self.dli_fname && std::strrchr(self.dli_fname, '/'))
+        dir.assign(self.dli_fname, std::strrchr(self.dli_fname, '/'));
+    g_filMod = LoadLibraryA((dir + "/libfilament_bridge.so").c_str());
+    if (!g_filMod) if (const char* why = dlerror()) std::fprintf(stderr, "[eyescire] %s\n", why);
+#endif
     if (!g_filMod) return 0;
     auto sym = [](const char* name) { return GetProcAddress(g_filMod, name); };
     p_fb_init = (decltype(p_fb_init))sym("fb_init");
@@ -168,7 +174,6 @@ static int fil_bind() {
         return 0;
     }
     return 1;
-#endif
 }
 
 static void fil_shutdown() {
@@ -182,6 +187,10 @@ static int fil_init(void* hwnd) {
 
 static const char* fil_error() {
     if (p_fb_last_error) return p_fb_last_error();
+#ifdef _WIN32
     if (!g_filMod) return "filament_bridge.dll was not next to engine.dll";
+#else
+    if (!g_filMod) return "libfilament_bridge.so did not load";
+#endif
     return "filament bridge failed";
 }

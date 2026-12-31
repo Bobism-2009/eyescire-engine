@@ -462,11 +462,19 @@ fn editor_data_dir(): string {
     if (eng_fs_exists(dir + "\\VERSION") == 0) return dir;
     let local: string = "";
     inline_cpp! {
+    #if defined(__linux__)
+        const char* v = std::getenv("XDG_DATA_HOME");
+        const char* home = std::getenv("HOME");
+        if (v && *v) local = v;
+        else if (home && *home) local = std::string(home) + "/.local/share";
+    #else
         const char* v = std::getenv("LOCALAPPDATA");
         if (v) local = v;
+    #endif
     }
     if (local.len() == 0) return dir;
     let own: string = local + "\\Eyescire";
+    if (is_linux_host() == 1) own = local + "/eyescire";
     eng_fs_make_dir(own);
     if (eng_fs_exists(own) == 0) return dir;
     return own;
@@ -1278,6 +1286,7 @@ fn project_open_path(path: string): int {
     eng_ext_load_enabled(1);
     eng_log("[project] opened " + path);
     app_state = "edit";
+    edit_target = "";   /* a field of the project browser may still have had the keys */
     return 1;
 }
 
@@ -1396,6 +1405,7 @@ fn mcp_op_export_project(preset_s: string, dest: string) {
     let preset: int = 0;
     if (preset_s == "web" || preset_s == "html" || preset_s == "1") preset = 1;
     else if (preset_s == "linux" || preset_s == "2") preset = 2;
+    else if (preset_s == "desktop" || preset_s.len() == 0) { if (is_linux_host() == 1) preset = 2; }
     else if (preset_s != "desktop" && preset_s != "windows" && preset_s != "0" && preset_s.len() > 0) {
         eng_mcp_edit_done(0, "unknown export preset '" + preset_s + "' (use desktop, web, or linux)");
         return;
@@ -2094,7 +2104,7 @@ fn welcome_draw_new_details(px: int, py: int, pw: int, ph: int) {
     new_proj_loc = ui_field("new_loc", loc_r, new_proj_loc);
     let loc_focus: int = 0;
     if (edit_target == "new_loc") loc_focus = 1;
-    ui_field_placeholder(loc_r, new_proj_loc, loc_focus, "e.g. D:\\Games");
+    ui_field_placeholder(loc_r, new_proj_loc, loc_focus, new_proj_loc_hint());
     if (ui_pill(rect(px + pw - 18 - 76, y + 18, 76, 32), "Browse...", 0) == 1) {
         let picked: string = eng_open_folder_dialog("Choose where the new project goes", new_proj_loc);
         if (picked.len() > 0) {
@@ -2377,8 +2387,17 @@ fn build_check_remove(target: string) {
     let f: string = build_check_file(target);
     if (eng_fs_exists(f) == 1) eng_fs_remove_file(f);
 }
+fn new_proj_loc_hint(): string {
+    if (is_linux_host() == 1) return "e.g. /home/me/Games";
+    return "e.g. D:\\Games";
+}
 fn nexac_command(src: string, target: string): string {
     let check: string = build_check_file(target);
+    if (is_linux_host() == 1) {
+        let lx: string = "NexaC \"" + src + "\" --shared --link \"" + eng_engine_lib() + "\" -p -o \"" + target + "\"";
+        lx = lx + " || { NexaC \"" + src + "\" --shared -p -g --source \"" + check + "\"";
+        return lx + " && ${CXX:-clang++} -std=c++20 -fsyntax-only -w \"" + check + "\"; exit 1; }";
+    }
     let cmd: string = "cmd /c NexaC \"" + src + "\" --dll --link \"" + eng_engine_lib() + "\" -p -o \"" + target + "\"";
     cmd = cmd + " || (NexaC \"" + src + "\" --dll -p -g --source \"" + check + "\"";
     cmd = cmd + " && clang++ -std=c++17 -fsyntax-only -w \"" + check + "\" & exit 1)";
@@ -2454,7 +2473,7 @@ fn compile_script_finish(i: int, code: int): int {
         while (k < nlines && shown < 12) {
             let ln: string = lines[k];
             if (match_substr(ln, "error") == 1 || match_substr(ln, "Error") == 1
-                || match_substr(ln, "not recognized") == 1) {
+                || match_substr(ln, "not recognized") == 1 || match_substr(ln, "not found") == 1) {
                 eng_log("    " + ln);
                 if (first_err.len() == 0) first_err = ln;
                 shown = shown + 1;
@@ -3083,8 +3102,8 @@ fn rename_script_rel(old_nxa: string, new_base: string): int {
     if (eng_fs_exists(old_ebp) == 1) {
         if (eng_fs_copy_file(old_ebp, new_ebp) == 1) eng_fs_remove_file(old_ebp);
     }
-    let old_dll: string = proj_path_join(proj_path_join(proj_root(), "bin"), script_stem(old_nxa) + ".dll");
-    let new_dll: string = proj_path_join(proj_path_join(proj_root(), "bin"), script_stem(new_nxa) + ".dll");
+    let old_dll: string = proj_path_join(proj_path_join(proj_root(), "bin"), script_stem(old_nxa) + script_bin_ext());
+    let new_dll: string = proj_path_join(proj_path_join(proj_root(), "bin"), script_stem(new_nxa) + script_bin_ext());
     if (eng_fs_exists(old_dll) == 1) {
         ensure_parent_dir(new_dll);
         if (eng_fs_copy_file(old_dll, new_dll) == 1) eng_fs_remove_file(old_dll);
@@ -3161,7 +3180,7 @@ fn delete_script_named(nxa_name: string) {
     let scripts: string = proj_path_join(proj_root(), "scripts");
     let nxa: string = proj_path_join(scripts, stem + ".nxa");
     let ebp: string = proj_path_join(scripts, stem + ".ebp");
-    let dll: string = proj_path_join(proj_path_join(proj_root(), "bin"), stem + ".dll");
+    let dll: string = proj_path_join(proj_path_join(proj_root(), "bin"), stem + script_bin_ext());
     eng_dll_unload_all();
     close_script_editor_if(nxa);
     close_script_editor_if(ebp);
@@ -18840,9 +18859,9 @@ fn web_splash_json(web_dir: string): string {
 }
 
 fn web_template_root(): string {
-    let beside: string = eng_exe_dir() + "\\export\\web";   /* installed copy */
-    if (eng_fs_exists(beside + "\\boot.js") == 1) return beside;
-    return eng_exe_dir() + "\\..\\export\\web";
+    let beside: string = eng_exe_dir() + "/export/web";   /* installed copy */
+    if (eng_fs_exists(beside + "/boot.js") == 1) return beside;
+    return eng_exe_dir() + "/../export/web";
 }
 
 fn web_json_escape(s: string): string {
@@ -18869,7 +18888,7 @@ fn web_script_js_rel(script_name: string): string {
 fn web_emit_script_file(web_dir: string, script_name: string) {
     let dst: string = proj_path_join(web_dir, web_script_js_rel(script_name));
     ensure_parent_dir(dst);
-    let tpl_player: string = proj_path_join(web_template_root(), "scripts\\player.js");
+    let tpl_player: string = proj_path_join(web_template_root(), "scripts/player.js");
     if (script_name == "player.nxa" && eng_fs_exists(tpl_player) == 1) {
         eng_fs_copy_file(tpl_player, dst);
         return;
@@ -19437,6 +19456,7 @@ fn export_ship_fonts(dist_dir: string) {
 
 /* EyescirePlayer3D.exe (examples/player3d.nxa), next to the editor */
 fn player3d_exe_path(): string {
+    if (is_linux_host() == 1) return eng_exe_dir() + "/EyescirePlayer3D";
     return eng_exe_dir() + "\\EyescirePlayer3D.exe";
 }
 
@@ -19445,7 +19465,7 @@ fn player3d_exe_path(): string {
 fn launch_play_3d() {
     let exe: string = player3d_exe_path();
     if (eng_fs_exists(exe) == 0) {
-        eng_log("[play3d] EyescirePlayer3D.exe not found at " + exe + " (rebuild with build.cmd)");
+        eng_log("[play3d] the 3D player was not found at " + exe + " (build the engine again)");
         return;
     }
     save_active_scene();
@@ -20087,7 +20107,7 @@ fn export_draw() {
     }
     if (export_preset == 2) {
         th_font(12);
-        draw_text(x, y, "Bundles EyescirePlayer, libEyescirePlayer.so, and libengine.so (from build.sh).", col_text_dim());
+        draw_text(x, y, "The player and libengine.so come from build.sh, beside the editor.", col_text_dim());
         th_font(14);
     }
 
@@ -20165,16 +20185,16 @@ fn extbuild_compile_index(i: int): int {
     let src: string = eng_ext_source(i);
     let folder: string = eng_ext_folder(i);
     let id: string = eng_ext_id(i);
-    let dll: string = proj_path_join(folder, id + ".dll");
+    let dll: string = proj_path_join(folder, id + script_bin_ext());
     /* Build to a temp name so the linker never has to overwrite a still-mapped DLL. */
-    let tmp: string = proj_path_join(folder, id + ".build.dll");
+    let tmp: string = proj_path_join(folder, id + ".build" + script_bin_ext());
     let lib: string = eng_engine_lib();
     if (src.len() == 0) {
         eng_log("[ext] no source for " + id);
         return 0;
     }
     if (eng_fs_exists(lib) == 0) {
-        eng_log("[ext] engine.lib missing: " + lib);
+        eng_log("[ext] engine library missing: " + lib);
         return 0;
     }
     eng_ext_prepare_rebuild(dll);
@@ -20182,7 +20202,9 @@ fn extbuild_compile_index(i: int): int {
     let lang: int = eng_ext_lang(i);
     let cmd: string = "";
     if (lang == 1) {
-        cmd = "cmd /c clang++ -std=c++17 -O2 -femulated-tls -shared \"" + src + "\" \"" + lib + "\" -o \"" + tmp + "\"";
+        if (is_linux_host() == 1)
+            cmd = "${CXX:-clang++} -std=c++17 -O2 -fPIC -shared '-D__declspec(x)=__attribute__((visibility(\"default\")))' \"" + src + "\" \"" + lib + "\" -o \"" + tmp + "\"";
+        else cmd = "cmd /c clang++ -std=c++17 -O2 -femulated-tls -shared \"" + src + "\" \"" + lib + "\" -o \"" + tmp + "\"";
     } else {
         cmd = nexac_command(src, tmp);
     }
@@ -20200,7 +20222,7 @@ fn extbuild_compile_index(i: int): int {
         while (k < nlines && shown < 12) {
             let ln: string = lines[k];
             if (match_substr(ln, "error") == 1 || match_substr(ln, "Error") == 1
-                || match_substr(ln, "not recognized") == 1
+                || match_substr(ln, "not recognized") == 1 || match_substr(ln, "not found") == 1
                 || match_substr(ln, "Permission") == 1) {
                 eng_log("    " + ln);
                 shown = shown + 1;
@@ -20849,6 +20871,10 @@ fn build_game_begin() {
         mcp_export_finish(0, "no project open");
         return;
     }
+    if (is_linux_host() == 1) {
+        export_fail("A Windows game has to be exported by the editor on Windows. Choose Linux Desktop or Web here.");
+        return;
+    }
     if (scene_render3d() == 1) {
         if (eng_fs_exists(player3d_exe_path()) == 0) {
             let em: string = "EyescirePlayer3D.exe not found at " + player3d_exe_path() + " (rebuild with build.cmd)";
@@ -20974,7 +21000,7 @@ fn is_linux_host(): int {
 fn open_folder(path: string) {
     if (path.len() == 0) return;
     if (is_linux_host() == 1) {
-        eng_run_command("xdg-open \"" + path + "\" &");
+        eng_launch("xdg-open \"" + path + "\"", "");
         return;
     }
     let p: string = path.replace("/", "\\");
@@ -21029,6 +21055,28 @@ fn export_parent_dir(p: string): string {
     }
     if (slash <= 0) return ".";
     return p.substring(0, slash);
+}
+
+/* The files a Linux game needs from beside the editor, or "" and a list of what
+   is missing. A 3D game is EyescirePlayer3D, a 2D one a launcher + library. */
+let linux_missing: string = "";
+fn export_linux_file(name: string): string {
+    let p: string = export_find_runtime_dll(name);
+    if (p.len() == 0) linux_missing = linux_missing + name + " ";
+    return p;
+}
+fn export_linux_check(): int {
+    linux_missing = "";
+    export_linux_file("libengine.so");
+    if (scene_render3d() == 1) {
+        export_linux_file("EyescirePlayer3D");
+    } else {
+        export_linux_file("EyescirePlayer");
+        export_linux_file("libEyescirePlayer.so");
+    }
+    if (linux_missing.len() == 0) return 1;
+    export_fail("Linux runtime files missing next to editor: " + linux_missing + "(run ./build.sh on Linux or WSL first)");
+    return 0;
 }
 
 /* Cross-compile project .nxa scripts to bin/<stem>.so on Windows using NexaC + WSL. */
@@ -21099,17 +21147,8 @@ fn build_linux_begin() {
         mcp_export_finish(0, "no project open");
         return;
     }
-    let launcher_src: string = export_find_runtime_dll("EyescirePlayer");
-    let player_so:    string = export_find_runtime_dll("libEyescirePlayer.so");
-    let engine_so:    string = export_find_runtime_dll("libengine.so");
-    if (launcher_src.len() == 0 || player_so.len() == 0 || engine_so.len() == 0) {
-        let missing: string = "";
-        if (launcher_src.len() == 0) missing = missing + "EyescirePlayer ";
-        if (player_so.len() == 0)    missing = missing + "libEyescirePlayer.so ";
-        if (engine_so.len() == 0)    missing = missing + "libengine.so ";
-        export_fail("Linux runtime files missing next to editor: " + missing + "(run ./build.sh on Linux or WSL first)");
-        return;
-    }
+    if (export_linux_check() == 0) return;
+    let engine_so: string = export_find_runtime_dll("libengine.so");
     save_active_scene();
     if (is_linux_host() == 1) {
         compile_begin("export_linux");
@@ -21131,31 +21170,30 @@ fn do_export_linux() {
     let dist_dir: string = export_default_dir(2);
     if (export_dest.len() > 0) dist_dir = export_dest;
 
-    let launcher_src: string = export_find_runtime_dll("EyescirePlayer");
-    let player_so:    string = export_find_runtime_dll("libEyescirePlayer.so");
-    let engine_so:    string = export_find_runtime_dll("libengine.so");
-    if (launcher_src.len() == 0 || player_so.len() == 0 || engine_so.len() == 0) {
-        export_fail("Linux runtime binaries (EyescirePlayer / libEyescirePlayer.so / libengine.so) not found. Run ./build.sh first.");
-        return;
-    }
+    if (export_linux_check() == 0) return;
+    let is3d: int = scene_render3d();
+    let launcher: string = "EyescirePlayer";
+    if (is3d == 1) launcher = "EyescirePlayer3D";
 
     eng_log("[export] linux target: " + dist_dir);
     eng_fs_remove_tree(dist_dir);
     eng_fs_make_dir(dist_dir);
 
     let runtime_dst: string = proj_path_join(dist_dir, pname);
-    if (eng_fs_copy_file(launcher_src, runtime_dst) == 0) {
-        export_fail("FAILED to copy EyescirePlayer launcher"); return;
+    if (eng_fs_copy_file(export_find_runtime_dll(launcher), runtime_dst) == 0) {
+        export_fail("FAILED to copy " + launcher); return;
     }
-    if (eng_fs_copy_file(player_so, proj_path_join(dist_dir, "libEyescirePlayer.so")) == 0) {
+    if (is3d == 0 && eng_fs_copy_file(export_find_runtime_dll("libEyescirePlayer.so"), proj_path_join(dist_dir, "libEyescirePlayer.so")) == 0) {
         export_fail("FAILED to copy libEyescirePlayer.so"); return;
     }
-    if (eng_fs_copy_file(engine_so, proj_path_join(dist_dir, "libengine.so")) == 0) {
+    if (eng_fs_copy_file(export_find_runtime_dll("libengine.so"), proj_path_join(dist_dir, "libengine.so")) == 0) {
         export_fail("FAILED to copy libengine.so"); return;
     }
-    let fil_so: string = export_find_runtime_dll("libfilament_bridge.so");
-    if (fil_so.len() > 0) {
-        eng_fs_copy_file(fil_so, proj_path_join(dist_dir, "libfilament_bridge.so"));
+    /* Filament is the 3D renderer. A 2D build does not ship it. */
+    if (is3d == 1) {
+        let fil_so: string = export_find_runtime_dll("libfilament_bridge.so");
+        if (fil_so.len() > 0) eng_fs_copy_file(fil_so, proj_path_join(dist_dir, "libfilament_bridge.so"));
+        else eng_log("[export] libfilament_bridge.so not found: this game gets the simple 3D renderer");
     }
     export_ship_fonts(dist_dir);
 
@@ -21265,6 +21303,11 @@ fn do_export_linux() {
     if (eng_content_ship_game_cfg(proj_path_join(dist_dir, "game.cfg"), 0) == 0)
         eng_log("[export] FAILED to write game.cfg");
 
+    let ext_src: string = proj_path_join(root, "extensions");
+    if (is_linux_host() == 1 && eng_fs_exists(ext_src) == 1) {
+        if (eng_content_ship_extensions(ext_src, proj_path_join(dist_dir, "extensions"), 0) == 0)
+            eng_log("[export] FAILED to ship extensions");
+    }
     let ext_cfg: string = proj_path_join(root, "extensions.cfg");
     if (eng_fs_exists(ext_cfg) == 1) eng_content_ship_file(ext_cfg, proj_path_join(dist_dir, "extensions.cfg"), 0);
 
@@ -21710,7 +21753,7 @@ fn enter_play() {
     /* Scripts are already built by the compile pipeline.
      * Load every DLL, fire script_init once, then flip into play state. */
     if (eng_splash_run() == 0) return;
-    play_snapshot_path = editor_data_dir() + "\\_play_snapshot.scene";
+    play_snapshot_path = proj_path_join(editor_data_dir(), "_play_" + process_id() + ".scene");   /* one for each editor that is open */
     play_saved_scene_idx = proj_active_scene();
     eng_scene_save(play_snapshot_path);
     eng_ui_play(1);
@@ -21749,6 +21792,7 @@ fn exit_play() {
     eng_ui_play(0);
     if (play_snapshot_path.len() > 0 && eng_fs_exists(play_snapshot_path) == 1) {
         eng_scene_load(play_snapshot_path);
+        eng_fs_remove_file(play_snapshot_path);
         if (proj_loaded() == 1 && play_saved_scene_idx >= 0 && play_saved_scene_idx < proj_scene_count()) {
             proj_set_active_scene(play_saved_scene_idx);
         }
@@ -21788,7 +21832,7 @@ fn play_dispatch_scripts() {
         if (paused == 1 && sc != "pause.nxa") run = 0;
         if (run == 1 && sc.len() > 0) {
             let dll: string = proj_path_join(proj_path_join(proj_root(), "bin"),
-                                             sc.replace(".nxa", ".dll"));
+                                             sc.replace(".nxa", script_bin_ext()));
             if (eng_fs_exists(dll) == 1) {
                 let h: int = eng_dll_load(dll);
                 if (h != 0) {
@@ -21808,7 +21852,7 @@ fn play_dispatch_draw() {
         let sc: string = ent_script(s);
         if (sc.len() > 0) {
             let dll: string = proj_path_join(proj_path_join(proj_root(), "bin"),
-                                             sc.replace(".nxa", ".dll"));
+                                             sc.replace(".nxa", script_bin_ext()));
             if (eng_fs_exists(dll) == 1) {
                 let h: int = eng_dll_load(dll);
                 if (h != 0) {

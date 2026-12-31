@@ -233,6 +233,17 @@ fn ent_next_by_depth(after_slot: int): int {
     return best;
 }
 
+/* Scripts are built to bin/<name>.dll on Windows, bin/<name>.so on Linux. */
+fn script_bin_ext(): string {
+    let ext: string = ".dll";
+    inline_cpp! {
+    #if defined(__linux__)
+        ext = ".so";
+    #endif
+    }
+    return ext;
+}
+
 /* Click flips a toggle button and runs its On click function.
    The caller has already laid out the canvas. The last hit wins, matching paint order. */
 fn ui_button_call(slot: int) {
@@ -253,10 +264,7 @@ fn ui_button_call(slot: int) {
         }
     }
     if (sym.len() == 0) return;
-    let ep: string = eng_engine_dll_path();
-    let bin_ext: string = ".dll";
-    if (ep.len() >= 3 && ep.substring(ep.len() - 3, 3) == ".so") bin_ext = ".so";
-    let dll_rel: string = sc.substring(0, sc.len() - 4) + bin_ext;
+    let dll_rel: string = sc.substring(0, sc.len() - 4) + script_bin_ext();
     let dll: string = proj_path_join(proj_path_join(proj_root(), "bin"), dll_rel);
     if (eng_fs_exists(dll) == 0) {
         eng_log("[button] missing " + dll_rel);

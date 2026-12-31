@@ -333,27 +333,8 @@ static std::string te_clip_get() {
     return out;
 }
 #else
-/* xclip when it is installed; copy and paste inside the editor work without it. */
-static std::string g_teClip;
-static bool te_clip_set(const std::string& text) {
-    g_teClip = text;
-    if (FILE* p = popen("command -v xclip >/dev/null 2>&1 && xclip -i -selection clipboard >/dev/null 2>&1", "w")) {
-        void (*old)(int) = signal(SIGPIPE, SIG_IGN);
-        std::fwrite(text.data(), 1, text.size(), p);
-        pclose(p);
-        signal(SIGPIPE, old);
-    }
-    return true;
-}
-static std::string te_clip_get() {
-    std::string out;
-    FILE* p = popen("command -v xclip >/dev/null 2>&1 && xclip -o -selection clipboard 2>/dev/null", "r");
-    if (!p) return g_teClip;
-    char buf[4096];
-    size_t n;
-    while ((n = std::fread(buf, 1, sizeof buf, p)) > 0) out.append(buf, n);
-    return pclose(p) == 0 ? out : g_teClip;
-}
+static bool te_clip_set(const std::string& text) { eyescire_linux::clipboard_set(text); return true; }
+static std::string te_clip_get() { return eyescire_linux::clipboard_get(); }
 #endif
 
 } // namespace
@@ -439,6 +420,7 @@ static void te_take(const std::vector<std::string>& lines) {
 /* Loading the open file again keeps the cursor and undo steps when the text
    on disk is what the buffer already holds. */
 extern "C" int engine_te_load(const char* path) {
+    OS_PATH(path);
     if (!path) return 0;
     std::vector<std::string> lines;
     bool found = te_read(path, lines);
@@ -511,6 +493,7 @@ extern "C" int engine_te_save() {
 }
 
 extern "C" int engine_te_save_as(const char* path) {
+    OS_PATH(path);
     if (!path) return 0;
     g.tePath = path;
     g_teConflict = false;

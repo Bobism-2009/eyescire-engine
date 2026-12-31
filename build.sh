@@ -1,131 +1,148 @@
 #!/usr/bin/env bash
 # -----------------------------------------------------------------------
-# Eyescire Engine - one-shot build for Linux (X11 + Cairo + GLX).
+# Eyescire Engine - one-shot build for Linux (X11 + Cairo + Filament).
 #
 # Dependencies (Debian/Ubuntu):
-#   sudo apt install clang llvm pkg-config libx11-dev libcairo2-dev libgl-dev zenity
+#   sudo apt install clang libc++-dev libc++abi-dev pkg-config python3 curl \
+#                    libx11-dev libxext-dev libcairo2-dev \
+#                    libfontconfig-dev libfreetype-dev libgl-dev zenity
+# and NexaC (https://github.com/Bobism-2009/Nexa-Lang) in PATH.
 #
-# 1. Build Box2D (third_party/box2d) into bin/libbox2d.a (once) — 2D physics.
-# 2. Build Jolt  (third_party/jolt)  into bin/libjolt.a  (once) — 3D physics.
-# 3. Compile the native engine (host/engine_linux.cpp) to build/libengine.so.
-# 4. Build each .nxa app against build/libengine.so (when NexaC is installed).
+# 1. Build Box2D, Jolt, ufbx and miniaudio into bin/*.a (once).
+# 2. Fetch Google's Filament package (once) and build build/libfilament_bridge.so,
+#    the 3D renderer. EYESCIRE_NO_FILAMENT=1 skips it (basic 3D only).
+# 3. Compile the native engine to build/libengine.so.
+# 4. Build the editor and both players against it.
 # -----------------------------------------------------------------------
 set -euo pipefail
 
 cd "$(dirname "$0")"
-mkdir -p build bin scenes
+mkdir -p build bin
 
 CXX="${CXX:-clang++}"
 AR="${AR:-llvm-ar}"
 if ! command -v "$AR" >/dev/null 2>&1; then AR="ar"; fi
+JOBS="${JOBS:-$(nproc)}"
 
 BOX2D_INC="-Ithird_party/box2d/include"
 JOLT_INC="-Ithird_party/jolt"
 JOLT_DEFS="-DNDEBUG -DJPH_DISABLE_CUSTOM_ALLOCATOR"
 
-echo "== building Box2D (bin/libbox2d.a)"
+# compile_lib <archive> <source folder> <flags...>: every .cpp under the folder
+compile_lib() {
+  local lib="$1" src="$2"; shift 2
+  local obj="bin/obj_$(basename "$lib" .a)"
+  rm -rf "$obj"; mkdir -p "$obj"
+  export CXX
+  find "$src" -name '*.cpp' -print0 | xargs -0 -P "$JOBS" -I{} bash -c '
+    f="$1"; obj="$2"; root="$3"; shift 3
+    rel="${f#"$root"/}"
+    "$CXX" -std=c++17 -O2 -fPIC -c "$@" "$f" -o "$obj/${rel//\//_}.o"' _ {} "$obj" "$src" "$@"
+  "$AR" rcs "$lib" "$obj"/*.o
+  rm -rf "$obj"
+}
+
 if [ ! -f bin/libbox2d.a ]; then
-  mkdir -p third_party/box2d/obj_linux
-  for f in third_party/box2d/src/*.c third_party/box2d/src/*.cpp; do
-    [ -e "$f" ] || continue
-    base="$(basename "${f%.*}")"
-    "$CXX" -std=c++17 -O2 -fPIC -c -Ithird_party/box2d/include -Ithird_party/box2d/src "$f" -o "third_party/box2d/obj_linux/${base}.o"
-  done
-  "$AR" rcs bin/libbox2d.a third_party/box2d/obj_linux/*.o
+  echo "== building Box2D (bin/libbox2d.a)"
+  compile_lib bin/libbox2d.a third_party/box2d/src $BOX2D_INC -Ithird_party/box2d/src
 fi
-
-echo "== building Jolt (bin/libjolt.a)"
 if [ ! -f bin/libjolt.a ]; then
-  mkdir -p third_party/jolt/obj_linux
-  while IFS= read -r -d '' f; do
-    rel="${f#third_party/jolt/Jolt/}"
-    obj="third_party/jolt/obj_linux/${rel//\//_}.o"
-    "$CXX" -std=c++17 -O2 -fPIC -c $JOLT_INC $JOLT_DEFS "$f" -o "$obj"
-  done < <(find third_party/jolt/Jolt -name '*.cpp' -print0)
-  "$AR" rcs bin/libjolt.a third_party/jolt/obj_linux/*.o
+  echo "== building Jolt (bin/libjolt.a)"
+  compile_lib bin/libjolt.a third_party/jolt/Jolt $JOLT_INC $JOLT_DEFS
 fi
-
-X11_CFLAGS="$(pkg-config --cflags x11 cairo gl 2>/dev/null || echo '-I/usr/include/cairo')"
-X11_LIBS="$(pkg-config --libs x11 cairo gl 2>/dev/null || echo '-lX11 -lcairo -lGL')"
-
 if [ ! -f bin/libufbx.a ]; then
   echo "== building ufbx (bin/libufbx.a)"
-  "$CXX" -x c -O2 -fPIC -c third_party/ufbx/ufbx.c -o third_party/ufbx/ufbx_linux.o
-  "$AR" rcs bin/libufbx.a third_party/ufbx/ufbx_linux.o
+  "$CXX" -x c -O2 -fPIC -c third_party/ufbx/ufbx.c -o bin/ufbx_linux.o
+  "$AR" rcs bin/libufbx.a bin/ufbx_linux.o
+fi
+if [ ! -f bin/libsound.a ] || [ -n "$(find host/sound_linux.* -newer bin/libsound.a)" ]; then
+  echo "== building miniaudio (bin/libsound.a)"
+  "$CXX" -x c -O2 -fPIC -w -c host/sound_linux.c -o bin/sound_linux.o
+  "$AR" rcs bin/libsound.a bin/sound_linux.o
 fi
 
+# The Filament renderer. Google's Linux package is built with libc++, so it
+# only meets the engine through the C functions of this library, and libc++
+# is linked into it: players need nothing extra installed.
+FILAMENT_VERSION=1.78.0
+FILAMENT_DIR="${FILAMENT_DIR:-bin/filament-linux/filament}"
+if [ -z "${EYESCIRE_NO_FILAMENT:-}" ]; then
+  if [ ! -f "$FILAMENT_DIR/lib/x86_64/libfilament.a" ]; then
+    echo "== downloading Filament $FILAMENT_VERSION"
+    mkdir -p "$(dirname "$FILAMENT_DIR")"
+    curl -fL -o bin/filament-linux.tgz \
+      "https://github.com/google/filament/releases/download/v$FILAMENT_VERSION/filament-v$FILAMENT_VERSION-linux.tgz"
+    tar xzf bin/filament-linux.tgz -C "$(dirname "$FILAMENT_DIR")"
+    rm -f bin/filament-linux.tgz
+  fi
+  if [ ! -f bin/libfilament_bridge.so ] || [ -n "$(find host/filament_*.cpp host/filament_*.inl host/filament_bridge.h -newer bin/libfilament_bridge.so)" ]; then
+    echo "== compiling libfilament_bridge.so"
+    FL="$FILAMENT_DIR/lib/x86_64"
+    "$CXX" -std=c++20 -stdlib=libc++ ${FILAMENT_CXXFLAGS:-} -O2 -fPIC -shared -fno-rtti -w \
+      -fvisibility=hidden -fvisibility-inlines-hidden -DFILAMENT_BRIDGE_EXPORTS \
+      -I"$FILAMENT_DIR/include" -Ihost/filament_linux host/filament_bridge.cpp \
+      -Wl,--start-group \
+      "$FL/libfilament.a" "$FL/libbackend.a" "$FL/libbluegl.a" "$FL/libbluevk.a" \
+      "$FL/libfilabridge.a" "$FL/libfilaflat.a" "$FL/libfilamat.a" "$FL/libgeometry.a" \
+      "$FL/libutils.a" "$FL/libshaders.a" "$FL/libsmol-v.a" "$FL/libzstd.a" \
+      "$FL/libmikktspace.a" "$FL/libmeshoptimizer.a" "$FL/libibl-lite.a" "$FL/libabseil.a" \
+      "$FL/libperfetto.a" "$FL/libwebgpu_dawn.a" \
+      -Wl,--end-group \
+      -static-libstdc++ -Wl,-Bstatic -lc++abi -Wl,-Bdynamic \
+      -Wl,--exclude-libs,ALL -Wl,-Bsymbolic -Wl,--gc-sections -Wl,-s \
+      -lX11 -lGL -lpthread -ldl -lm -o bin/libfilament_bridge.so
+  fi
+  cp -f bin/libfilament_bridge.so build/
+fi
+
+X11_CFLAGS="$(pkg-config --cflags x11 xext cairo fontconfig freetype2 gl 2>/dev/null || echo '-I/usr/include/cairo -I/usr/include/freetype2')"
+X11_LIBS="$(pkg-config --libs x11 xext cairo fontconfig freetype2 gl 2>/dev/null || echo '-lX11 -lXext -lcairo -lfontconfig -lfreetype -lGL')"
+
 echo "== compiling build/libengine.so"
-"$CXX" -std=c++17 -O2 -fPIC -shared -DEYESCIRE_BUILDING=1 \
+"$CXX" -std=c++17 -O2 -w -fPIC -shared -Wl,-soname,libengine.so -DEYESCIRE_BUILDING=1 \
   $BOX2D_INC $JOLT_INC $JOLT_DEFS $X11_CFLAGS \
-  host/engine.cpp bin/libbox2d.a bin/libjolt.a bin/libufbx.a \
+  host/engine.cpp bin/libbox2d.a bin/libjolt.a bin/libufbx.a bin/libsound.a \
   -o build/libengine.so \
   $X11_LIBS -ldl -lpthread -lm
 cp -f build/libengine.so bin/libengine.so
 
-echo "== copying editor icons"
-mkdir -p build/icons
+echo "== copying icons, fonts and project templates"
+mkdir -p build/icons build/fonts
 cp -f icons/*.png build/icons/
-
-echo "== copying fonts"
-mkdir -p build/fonts
 cp -f fonts/* build/fonts/
-
-echo "== copying project templates"
 rm -rf build/templates
 cp -r templates build/templates
 
-if command -v NexaC >/dev/null 2>&1; then
-  echo "== compiling editor"
-  python3 - <<'PY'
-import os, re
-seen = set()
-inc_re = re.compile(r'^\s*#include\s+"([^"]+)"')
-def flatten(path):
-    ap = os.path.abspath(path)
-    if ap in seen: return ''
-    seen.add(ap)
-    d = os.path.dirname(ap)
-    out = []
-    with open(ap, 'r', encoding='utf-8') as f:
-        for line in f:
-            m = inc_re.match(line)
-            if m:
-                out.append(flatten(os.path.join(d, m.group(1))))
-            else:
-                out.append(line)
-    return ''.join(out)
-with open('build/_editor_bundle.nxa', 'w', encoding='utf-8') as f:
-    f.write(flatten('examples/editor.nxa'))
-PY
-  NexaC build/_editor_bundle.nxa --link build/libengine.so -p -o build/editor
-  rm -f build/_editor_bundle.nxa
-
-  echo "== compiling libEyescirePlayer.so"
-  NexaC examples/runtime.nxa -p --source bin/EyescirePlayer.cpp
-  "$CXX" -std=c++20 -O2 -w -fPIC -shared \
-    '-D__declspec(x)=__attribute__((visibility("default")))' \
-    bin/EyescirePlayer.cpp -Lbuild -lengine \
-    -Wl,-rpath,'$ORIGIN' -lpthread -ldl -lm -o build/libEyescirePlayer.so
-else
-  if [ -f build/_editor_linux.cpp ]; then
-    echo "== compiling build/editor (from pre-emitted C++)"
-    "$CXX" -std=c++20 -O2 -w build/_editor_linux.cpp -Lbuild -lengine \
-      -Wl,-rpath,'$ORIGIN' -lpthread -ldl -lm -o build/editor
-  else
-    echo "Note: NexaC not found in PATH — libengine.so built, skipping editor compilation."
-  fi
-  if [ -f build/_runtime_linux.cpp ]; then
-    echo "== compiling build/libEyescirePlayer.so (from pre-emitted C++)"
-    "$CXX" -std=c++20 -O2 -w -fPIC -shared \
-      '-D__declspec(x)=__attribute__((visibility("default")))' \
-      build/_runtime_linux.cpp -Lbuild -lengine \
-      -Wl,-rpath,'$ORIGIN' -lpthread -ldl -lm -o build/libEyescirePlayer.so
-  fi
+if ! command -v NexaC >/dev/null 2>&1; then
+  echo "NexaC was not found in PATH: libengine.so is built, but not the editor and players." >&2
+  exit 1
 fi
 
-echo "== compiling build/EyescirePlayer"
+# game scripts compile against the eyescire package (#include <eyescire/script>):
+# keep it in step with engine/ so they see the same API as libengine.so
+mkdir -p "$HOME/.nexa/packages/eyescire"
+cp -f engine/*.nxa "$HOME/.nexa/packages/eyescire/"
+
+# NexaC writes C++; each app is then one clang++ call, all at the same time
+APPFLAGS=(-std=c++20 -O2 -w -Lbuild -Wl,-rpath,'$ORIGIN')
+app() {   # app <source.nxa> <output>
+  local tmp="bin/linux_$(basename "$2").cpp"
+  NexaC "$1" -p --source "$tmp"
+  "$CXX" "${APPFLAGS[@]}" "$tmp" -lengine -lpthread -ldl -lm -o "$2"
+}
+echo "== compiling the editor and the players"
+app examples/editor.nxa build/editor & P1=$!
+app examples/player3d.nxa build/EyescirePlayer3D & P2=$!
+(
+  NexaC examples/runtime.nxa -p --source bin/EyescirePlayer_linux.cpp
+  "$CXX" "${APPFLAGS[@]}" -fPIC -shared '-D__declspec(x)=__attribute__((visibility("default")))' \
+    bin/EyescirePlayer_linux.cpp -lengine -lpthread -ldl -lm -o build/libEyescirePlayer.so
+) & P3=$!
 "$CXX" -std=c++17 -O2 host/player_launcher_linux.cpp -ldl -o build/EyescirePlayer
+wait $P1; wait $P2; wait $P3
 
 echo
 echo "Linux build complete:"
-ls -lh build/libengine.so build/editor build/libEyescirePlayer.so build/EyescirePlayer 2>/dev/null || ls -lh build/libengine.so build/EyescirePlayer
+ls -lh build/libengine.so build/editor build/EyescirePlayer3D build/libEyescirePlayer.so build/EyescirePlayer
+echo
+echo "Try:  build/editor"

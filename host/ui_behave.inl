@@ -642,9 +642,7 @@ static std::vector<UiLayer> g_uiLayers;
 
 }  // namespace
 
-#ifdef _WIN32
 extern "C" void engine_r3d_overlay_layer(int x0, int y0, int w, int h, int a, const uint32_t* under);
-#endif
 
 /* Begin drawing an element at opacity a (0..255) around back-buffer rect
    (x, y, w, h); room is kept for glows and shadows. End with
@@ -654,7 +652,6 @@ extern "C" void engine_ui_layer_begin(int x, int y, int w, int h, int a) {
     L.a = std::clamp(a, 0, 255);
     const int pad = 48;
     L.x0 = x - pad; L.y0 = y - pad; L.x1 = x + w + pad; L.y1 = y + h + pad;
-#ifdef _WIN32
     /* over a 3D view the overlay fades just the pixels this element changes */
     if (g_glFrame) L.overlay = true;
     L.softMul = g_ovSoftMul;
@@ -670,10 +667,6 @@ extern "C" void engine_ui_layer_begin(int x, int y, int w, int h, int a) {
         for (int yy = L.y0; yy < L.y1; ++yy)
             std::memcpy(&L.under[(size_t)(yy - L.y0) * rw], g.backBits + (size_t)yy * g.backW + L.x0, rw * sizeof(uint32_t));
     }
-#else
-    if (g.backDC) cairo_push_group((cairo_t*)g.backDC);
-    L.overlay = g.backDC != nullptr;
-#endif
     g_uiLayers.push_back(std::move(L));
 }
 
@@ -681,7 +674,6 @@ extern "C" void engine_ui_layer_end() {
     if (g_uiLayers.empty()) return;
     UiLayer L = std::move(g_uiLayers.back());
     g_uiLayers.pop_back();
-#ifdef _WIN32
     g_ovSoftMul = L.softMul;
     if (!g.backBits || L.under.empty() || L.a >= 255) return;
     gdip_flush();
@@ -703,13 +695,6 @@ extern "C" void engine_ui_layer_end() {
             row[xx] = rb | gg;
         }
     }
-#else
-    if (L.overlay && g.backDC) {
-        cairo_t* cr = (cairo_t*)g.backDC;
-        cairo_pop_group_to_source(cr);
-        cairo_paint_with_alpha(cr, L.a / 255.0);
-    }
-#endif
 }
 
 /* Play starts (1) or stops (0): animations, tweens, screens and focus. */

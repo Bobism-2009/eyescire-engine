@@ -3569,6 +3569,7 @@ extern "C" int engine_bp_create(const char* name) {
 }
 
 extern "C" int engine_bp_open(const char* path) {
+    OS_PATH(path);
     if (!path || !path[0]) return 0;
     BpDoc d;
     if (!load_into(d, path)) {
@@ -3586,6 +3587,7 @@ extern "C" int engine_bp_is_open() { return g_bp.open ? 1 : 0; }
 extern "C" const char* engine_bp_path() { return g_bp.path.c_str(); }
 
 extern "C" int engine_paths_same(const char* a, const char* b) {
+    OS_PATH(a); OS_PATH(b);
     if (!a || !b || !a[0] || !b[0]) return 0;
     return same_path(a, b) ? 1 : 0;
 }

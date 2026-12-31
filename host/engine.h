@@ -339,6 +339,7 @@ EYESCIRE_API int engine_typed_pop();
 /*  Time                                                                    */
 /* ======================================================================== */
 
+EYESCIRE_API int    engine_process_id();
 EYESCIRE_API double engine_now_ms();
 EYESCIRE_API void   engine_sleep_ms(int ms);
 EYESCIRE_API double engine_dt_seconds();

@@ -163,8 +163,13 @@ The engine is now under the MIT License.
 
 ### Export and platforms
 
-- Linux: the editor and the 2D player run there, and there is a Linux export
-  preset.
+- Linux has the whole engine now: 3D with the Filament renderer, a 3D player and
+  3D export, sound and music, sharp text and the same look as on Windows, glows
+  and text effects, fullscreen, file dialogs, the clipboard and extensions.
+  Projects made on Windows open there, also when a script writes paths the Windows
+  way or with other capitals.
+- Two editors open at the same time no longer mix up their scenes when Play stops.
+- Esc stops Play in a project that was only just created.
 - Stronger content protection for Windows games, now with AES-256-GCM.
 - Fixed `.obj` models turning into plain boxes in Windows games exported with
   content protection. Their materials and `.tga` pictures load there too.

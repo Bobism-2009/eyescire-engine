@@ -42,6 +42,7 @@ void mv_edges(const r3d::Model& m) {
 /* Puts a model file on the stage. Returns its slot number, or -1 when the file
    cannot be read. "" takes it off again. */
 extern "C" int engine_model_view(const char* path) {
+    OS_PATH(path);
     for (int& p : g_mvPic) { if (p) engine_image_free(p); p = 0; }
     r3d::g_modelView = Entity{};
     if (!path || !*path) return -1;

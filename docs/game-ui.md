@@ -82,8 +82,6 @@ wider screens get more room across, narrower ones less.
   `ui_theme`, `ui_font`, `ui_nine*`, `ui_gradient*`, `ui_text_*`,
   `ui_glow*`; `eyescire_ui_theme` lists, adds, sets, renames and removes
   themes. Colors are `0xRRGGBB` or `'#rrggbb'`.
-- Linux builds draw gradients as a flat average and skip glows and text
-  effects.
 
 ## Game UI behavior
 

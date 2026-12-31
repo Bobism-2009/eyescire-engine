@@ -1002,9 +1002,23 @@ static bool save_backbuffer_png(const std::string& path, bool composite3d = fals
     if (!wp.empty() && wp.back() == 0) wp.pop_back();
     return bmp.Save(wp.c_str(), &clsid, nullptr) == Gdiplus::Ok;
 #else
-    if (!eyescire_linux::g_lx.backSurf) return false;
-    cairo_surface_flush(eyescire_linux::g_lx.backSurf);
-    return cairo_surface_write_to_png(eyescire_linux::g_lx.backSurf, path.c_str()) == CAIRO_STATUS_SUCCESS;
+    if (!g.backBits) return false;
+    std::vector<uint32_t> px(g.backBits, g.backBits + (size_t)g.backW * g.backH);
+    int sx = 0, sy = 0, vw = 0, vh = 0;
+    if (composite3d && r3d_view_visible(sx, sy, vw, vh) && !r3d::glb::g_capRGBA.empty()) {
+        const int cw = r3d::glb::g_capW, ch = r3d::glb::g_capH;
+        for (int y = 0; y < std::min(vh, ch); ++y)   /* the HUD is in it already */
+            for (int x = 0; x < std::min(vw, cw); ++x) {
+                const int dx = sx + x, dy = sy + y;
+                if (dx < 0 || dy < 0 || dx >= g.backW || dy >= g.backH) continue;
+                const unsigned char* c = &r3d::glb::g_capRGBA[((size_t)y * cw + x) * 4];
+                px[(size_t)dy * g.backW + dx] = (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2];
+            }
+    }
+    cairo_surface_t* s = cairo_image_surface_create_for_data((unsigned char*)px.data(), CAIRO_FORMAT_RGB24, g.backW, g.backH, g.backW * 4);
+    const bool ok = cairo_surface_write_to_png(s, path.c_str()) == CAIRO_STATUS_SUCCESS;
+    cairo_surface_destroy(s);
+    return ok;
 #endif
 }
 

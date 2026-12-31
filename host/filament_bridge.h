@@ -1,8 +1,11 @@
 /* C API for filament_bridge.dll. The engine is built with llvm-mingw, and
-   Filament is an MSVC C++ library, so the two only meet through this DLL. */
+   Filament is an MSVC C++ library, so the two only meet through this DLL.
+   On Linux it is libfilament_bridge.so: Filament there uses libc++. */
 #pragma once
 
-#ifdef FILAMENT_BRIDGE_EXPORTS
+#ifndef _WIN32
+#define FB_API __attribute__((visibility("default")))
+#elif defined(FILAMENT_BRIDGE_EXPORTS)
 #define FB_API __declspec(dllexport)
 #else
 #define FB_API __declspec(dllimport)
@@ -12,7 +15,8 @@
 extern "C" {
 #endif
 
-/* 1 when the view is ready. hwnd is the child window Filament presents into.
+/* 1 when the view is ready. hwnd is the child window Filament presents into
+   (an X11 window id on Linux).
    The window must not already have a pixel format. */
 FB_API int fb_init(void* hwnd);
 FB_API void fb_shutdown(void);
@@ -116,7 +120,7 @@ FB_API void fb_screen(float x0, float y0, float x1, float y1, int r, int g, int 
    Returns 1 when the point is in front of the camera. */
 FB_API int fb_project(float wx, float wy, float wz, float* sx, float* sy);
 
-/* Top-down BGRA, or null when the HUD is empty. */
+/* Top-down BGRA, or null when the HUD is empty. Kept until the next call. */
 FB_API void fb_overlay(const void* bgra, int w, int h);
 
 /* Presents the frame. capture=1 also reads it back. Returns 1 if a frame was shown. */

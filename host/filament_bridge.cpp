@@ -1,13 +1,16 @@
-/* Filament 1.78 view for Eyescire. Built with MSVC and loaded by engine.dll.
+/* Filament 1.78 view for Eyescire. Built with MSVC and loaded by engine.dll
+   (on Linux: clang with libc++, loaded by libengine.so).
    Lighting, shadows, sky, materials, and textures go through Filament.
    The editor's 2D chrome is a transparent overlay on top of this swap chain. */
 
+#include <map>
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include <map>
 #include <windows.h>
 
 #include <backend/platforms/PlatformWGL.h>
+#endif
 #include "filament_bridge.h"
 
 #include <filament/Camera.h>
@@ -47,6 +50,23 @@
 #include <math/vec3.h>
 #include <math/vec4.h>
 
+#ifndef _WIN32
+/* last: Xlib's macros would break the headers above */
+#include <backend/platforms/PlatformGLX.h>
+#include <GL/glx.h>
+#include <dlfcn.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#undef None
+#undef Success
+#undef Bool
+#undef Status
+#undef Always
+#undef Convex
+#endif
+
+#include <filesystem>
+#include <fstream>
 #include <algorithm>
 #include <chrono>
 #include <complex>
@@ -283,7 +303,7 @@ struct App {
     float camFar = 4000.f;
     int width = 16, height = 16;
     float clearR = 0, clearG = 0, clearB = 0;
-    HWND hwnd = nullptr;
+    void* hwnd = nullptr;
 };
 
 App* A = nullptr;
@@ -299,12 +319,30 @@ std::mutex g_paceLock;
 std::condition_variable g_paceCv;
 uint64_t g_paceSent = 0, g_paceDone = 0;   /* frames handed over / through the GPU */
 
-class EsPlatform final : public backend::PlatformWGL {
+#ifdef _WIN32
+#define ES_GLAPI WINAPI
+using GlPlatform = backend::PlatformWGL;
+static void* gl_proc(const char* name) { return (void*)wglGetProcAddress(name); }
+#else
+#define ES_GLAPI
+using GlPlatform = backend::PlatformGLX;
+static void* gl_proc(const char* name) { return (void*)glXGetProcAddressARB((const GLubyte*)name); }
+#endif
+
+class EsPlatform final : public GlPlatform {
     using GlSync = struct EsSync_*;
+#ifdef _WIN32
     using SwapFn = BOOL (WINAPI*)(int);
-    using FenceFn = GlSync (WINAPI*)(unsigned, unsigned);
-    using WaitFn = unsigned (WINAPI*)(GlSync, unsigned, uint64_t);
-    using DelFn = void (WINAPI*)(GlSync);
+    void swap_interval(int n) { swap_(n); }
+    static constexpr const char* kSwapName = "wglSwapIntervalEXT";
+#else
+    using SwapFn = void (*)(Display*, GLXDrawable, int);
+    void swap_interval(int n) { swap_(glXGetCurrentDisplay(), glXGetCurrentDrawable(), n); }
+    static constexpr const char* kSwapName = "glXSwapIntervalEXT";
+#endif
+    using FenceFn = GlSync (ES_GLAPI*)(unsigned, unsigned);
+    using WaitFn = unsigned (ES_GLAPI*)(GlSync, unsigned, uint64_t);
+    using DelFn = void (ES_GLAPI*)(GlSync);
     SwapFn swap_ = nullptr;
     FenceFn fence_ = nullptr;
     WaitFn wait_ = nullptr;
@@ -318,14 +356,14 @@ class EsPlatform final : public backend::PlatformWGL {
     void commit(SwapChain* sc) noexcept override {
         if (!loaded_) {
             loaded_ = true;
-            swap_ = (SwapFn)wglGetProcAddress("wglSwapIntervalEXT");
-            fence_ = (FenceFn)wglGetProcAddress("glFenceSync");
-            wait_ = (WaitFn)wglGetProcAddress("glClientWaitSync");
-            del_ = (DelFn)wglGetProcAddress("glDeleteSync");
+            swap_ = (SwapFn)gl_proc(kSwapName);
+            fence_ = (FenceFn)gl_proc("glFenceSync");
+            wait_ = (WaitFn)gl_proc("glClientWaitSync");
+            del_ = (DelFn)gl_proc("glDeleteSync");
         }
         const int want = g_swapWant.load();
-        if (swap_ && (want != applied_ || sc != on_)) { swap_(want); applied_ = want; on_ = sc; }
-        PlatformWGL::commit(sc);
+        if (swap_ && (want != applied_ || sc != on_)) { swap_interval(want); applied_ = want; on_ = sc; }
+        GlPlatform::commit(sc);
         /* at most one frame waits behind the one the GPU is drawing */
         if (fence_ && wait_ && del_) {
             GlSync now = fence_(0x9117 /* GL_SYNC_GPU_COMMANDS_COMPLETE */, 0);
@@ -353,8 +391,10 @@ void free_buf(void*, size_t, void* user) {
 }
 
 void note(const char* s) {
+#ifdef _WIN32
     OutputDebugStringA(s);
     OutputDebugStringA("\n");
+#endif
 }
 
 /* Cloud shadows from the live sky (filament_sky.inl): the picture of tiling
@@ -804,7 +844,8 @@ void water_bind(MaterialInstance* mi) {
         mi->setParameter("rainOcc", g_rainOcc ? g_rainOcc : A->black, A->sampEdge);
 }
 
-/* Compiled materials are kept on disk (%LOCALAPPDATA%\Eyescire\shader-cache).
+/* Compiled materials are kept on disk (%LOCALAPPDATA%\Eyescire\shader-cache, or
+   ~/.cache/eyescire/shader-cache on Linux).
    Compiling them from source took about a second each time the first 3D
    scene opened. A package is found again by its key (what the call site
    puts in it, e.g. the name and options) together with this bridge build
@@ -815,19 +856,28 @@ static uint64_t pkg_fnv(uint64_t h, const void* data, size_t n) {
     return h;
 }
 
-static const std::wstring& pkg_cache_dir() {
-    static std::wstring dir;
+namespace stdfs = std::filesystem;
+
+static const stdfs::path& pkg_cache_dir() {
+    static stdfs::path dir;
     static bool done = false;
     if (done) return dir;
     done = true;
+#ifdef _WIN32
     wchar_t buf[MAX_PATH];
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) return dir;
-    std::wstring d = std::wstring(buf) + L"\\Eyescire";
-    CreateDirectoryW(d.c_str(), nullptr);
-    d += L"\\shader-cache";
-    CreateDirectoryW(d.c_str(), nullptr);
-    dir = d;
+    stdfs::path d = stdfs::path(buf) / L"Eyescire";
+#else
+    const char* cache = std::getenv("XDG_CACHE_HOME");
+    const char* home = std::getenv("HOME");
+    if ((!cache || !*cache) && (!home || !*home)) return dir;
+    stdfs::path d = (cache && *cache ? stdfs::path(cache) : stdfs::path(home) / ".cache") / "eyescire";
+#endif
+    d /= "shader-cache";
+    std::error_code ec;
+    stdfs::create_directories(d, ec);
+    if (stdfs::is_directory(d, ec)) dir = d;
     return dir;
 }
 
@@ -835,17 +885,23 @@ static uint64_t pkg_build_id() {
     static uint64_t id = 0;
     if (id) return id;
     id = 0xCBF29CE484222325ull;
-    HMODULE self = nullptr;
+    stdfs::path self;
+#ifdef _WIN32
+    HMODULE mod = nullptr;
     wchar_t path[MAX_PATH];
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           (LPCWSTR)(void*)&pkg_build_id, &self) &&
-        GetModuleFileNameW(self, path, MAX_PATH)) {
-        WIN32_FILE_ATTRIBUTE_DATA fa{};
-        if (GetFileAttributesExW(path, GetFileExInfoStandard, &fa)) {
-            id = pkg_fnv(id, &fa.ftLastWriteTime, sizeof(fa.ftLastWriteTime));
-            id = pkg_fnv(id, &fa.nFileSizeLow, sizeof(fa.nFileSizeLow));
-            id = pkg_fnv(id, &fa.nFileSizeHigh, sizeof(fa.nFileSizeHigh));
-        }
+                           (LPCWSTR)(void*)&pkg_build_id, &mod) && GetModuleFileNameW(mod, path, MAX_PATH))
+        self = path;
+#else
+    Dl_info info{};
+    if (dladdr((void*)&pkg_build_id, &info) && info.dli_fname) self = info.dli_fname;
+#endif
+    std::error_code ec;
+    const auto when = stdfs::last_write_time(self, ec).time_since_epoch().count();
+    const uint64_t size = ec ? 0 : (uint64_t)stdfs::file_size(self, ec);
+    if (!ec) {
+        id = pkg_fnv(id, &when, sizeof(when));
+        id = pkg_fnv(id, &size, sizeof(size));
     }
     return id;
 }
@@ -868,24 +924,19 @@ static void pkg_unnumber_blocks(char* p, size_t n) {
 }
 
 Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& key) {
-    std::wstring file;
-    const std::wstring& dir = pkg_cache_dir();
+    stdfs::path file;
+    const stdfs::path& dir = pkg_cache_dir();
     if (!dir.empty()) {
-        uint64_t h = pkg_fnv(pkg_build_id(), key.data(), key.size());
-        wchar_t name[40];
-        swprintf(name, 40, L"\\%016llx.filamat", (unsigned long long)h);
-        file = dir + name;
-        HANDLE f = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (f != INVALID_HANDLE_VALUE) {
-            LARGE_INTEGER sz{};
-            std::vector<char> data;
-            if (GetFileSizeEx(f, &sz) && sz.QuadPart > 0 && sz.QuadPart < (64ll << 20)) {
-                data.resize((size_t)sz.QuadPart);
-                DWORD got = 0;
-                if (!ReadFile(f, data.data(), (DWORD)data.size(), &got, nullptr) || got != data.size()) data.clear();
-            }
-            CloseHandle(f);
-            if (!data.empty()) {
+        char name[40];
+        std::snprintf(name, sizeof(name), "%016llx.filamat",
+                      (unsigned long long)pkg_fnv(pkg_build_id(), key.data(), key.size()));
+        file = dir / name;
+        std::ifstream in(file, std::ios::binary | std::ios::ate);
+        const std::streamoff size = in ? (std::streamoff)in.tellg() : 0;
+        if (size > 0 && size < (64ll << 20)) {
+            std::vector<char> data((size_t)size);
+            in.seekg(0);
+            if (in.read(data.data(), size)) {
                 Material* m = Material::Builder().package(data.data(), data.size()).build(*A->engine);
                 if (m) return m;
             }
@@ -896,15 +947,14 @@ Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& ke
     pkg_unnumber_blocks((char*)pkg.getData(), pkg.getSize());
     if (!file.empty()) {
         /* written beside, then moved in place, so a half-written file is never read */
-        std::wstring tmp = file + L".tmp";
-        HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-        if (f != INVALID_HANDLE_VALUE) {
-            DWORD put = 0;
-            BOOL ok = WriteFile(f, pkg.getData(), (DWORD)pkg.getSize(), &put, nullptr);
-            CloseHandle(f);
-            if (ok && put == pkg.getSize()) MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING);
-            else DeleteFileW(tmp.c_str());
-        }
+        stdfs::path tmp = file;
+        tmp += ".tmp";
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write((const char*)pkg.getData(), (std::streamsize)pkg.getSize());
+        out.close();
+        std::error_code ec;
+        if (out) stdfs::rename(tmp, file, ec);
+        if (!out || ec) stdfs::remove(tmp, ec);
     }
     return Material::Builder().package(pkg.getData(), pkg.getSize()).build(*A->engine);
 }
@@ -1957,7 +2007,6 @@ void destroy_frame() {
     water_collect();
     A->mirrors.clear();
     A->sunCol[0] = A->sunCol[1] = A->sunCol[2] = 0.f;
-    A->haveOverlay = 0;
     for (Texture* t : A->junkTex) A->engine->destroy(t);
     A->junkTex.clear();
 }
@@ -2752,7 +2801,7 @@ extern "C" int fb_init(void* hwnd) {
     g_err.clear();
     if (!hwnd) { set_err("no window"); return 0; }
     A = new App();
-    A->hwnd = (HWND)hwnd;
+    A->hwnd = hwnd;
     A->samp = TextureSampler(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR, TextureSampler::MagFilter::LINEAR,
                              TextureSampler::WrapMode::REPEAT);
     A->samp.setAnisotropy(8.0f);
@@ -3134,14 +3183,16 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     if (h < 1) h = 1;
     /* Keep the child window's client size exact. A mismatch stretches the
        swap chain relative to the editor overlay and shifts every 2D gizmo. */
-    if (A->hwnd) {
+#ifdef _WIN32
+    if (A->hwnd) {   /* on Linux the engine has just sized it */
         RECT cr{};
-        GetClientRect(A->hwnd, &cr);
+        GetClientRect((HWND)A->hwnd, &cr);
         if (cr.right != w || cr.bottom != h) {
-            SetWindowPos(A->hwnd, nullptr, 0, 0, w, h,
+            SetWindowPos((HWND)A->hwnd, nullptr, 0, 0, w, h,
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
+#endif
     A->width = w;
     A->height = h;
     A->shadows = shadows ? 1 : 0;

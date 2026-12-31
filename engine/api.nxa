@@ -13,6 +13,7 @@
 #include <std/inline>
 
 inline_cpp! {
+#include <math.h>   /* atan2, sin, ... below; libstdc++ does not bring them in */
 extern "C" int    engine_init(int, int, const char*);
 extern "C" void   engine_shutdown();
 extern "C" void   engine_quit();
@@ -272,6 +273,7 @@ extern "C" int    engine_key_pressed(int);
 extern "C" int    engine_key_released(int);
 extern "C" int    engine_typed_pop();
 
+extern "C" int    engine_process_id();
 extern "C" double engine_now_ms();
 extern "C" void   engine_sleep_ms(int);
 extern "C" double engine_dt_seconds();
@@ -1339,6 +1341,8 @@ fn eng_music_play(path: string, loop: int): int {
     inline_cpp! { r = engine_music_play(path.c_str(), loop); }
     return r;
 }
+/* a number no other running program has */
+fn process_id(): int { let r: int = 0; inline_cpp! { r = engine_process_id(); } return r; }
 fn eng_music_stop() { inline_cpp! { engine_music_stop(); } }
 fn eng_music_playing(): int { let r: int = 0; inline_cpp! { r = engine_music_playing(); } return r; }
 fn eng_music_set_volume(percent: int) { inline_cpp! { engine_music_set_volume(percent); } }

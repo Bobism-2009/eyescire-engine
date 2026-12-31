@@ -53,10 +53,8 @@ struct SenseNoise { float u, h, v, radius; int srcId; };
 static std::vector<SenseNoise> g_senseNoises;          /* waiting for the next step */
 static std::unordered_map<int, std::array<float, 4>> g_senseLastPos;   /* movement noise: u, h, v, seconds since */
 static bool g_sensePlaying = false;
-#ifdef _WIN32
 static int g_senseSfxSeen[16] = { 0 };   /* which sound slots were already heard starting */
 static std::string g_senseSfxPath[16];
-#endif
 
 static int* sense_field(int s, int which, int* lo, int* hi) {
     if (!active_slot(s)) return nullptr;
@@ -485,11 +483,10 @@ static void sense_collect_noises(float dt, bool flat) {
         float radius = std::min(speed * 1.6f, 20.f) * ppm;
         g_senseNoises.push_back({ u, flat ? 0.f : h - t.h * 0.5f, v, radius, t.id });
     }
-#ifdef _WIN32
     /* sounds starting */
     for (int i = 0; i < kSfxMax && i < 16; ++i) {
         const SfxSlot& sl = g_sfxSlot[i];
-        bool on = sl.used && !sl.done.load() && sl.spatial;
+        bool on = sl.used && !sl.voice.done.load() && sl.spatial;
         if (!on) { g_senseSfxSeen[i] = 0; continue; }
         if (g_senseSfxSeen[i] && g_senseSfxPath[i] == sl.path) continue;
         g_senseSfxSeen[i] = 1;
@@ -498,7 +495,6 @@ static void sense_collect_noises(float dt, bool flat) {
         if (flat) g_senseNoises.push_back({ sl.x, 0.f, sl.y, (float)std::max(50, sl.range), src });
         else g_senseNoises.push_back({ sl.x, sl.y, sl.z, (float)std::max(50, sl.range), src });
     }
-#endif
 }
 
 static void sense_agent_step(int slot, float dt) {
@@ -648,9 +644,7 @@ static void sense_begin_hook() {
     g_senseRun.clear();
     /* noises are kept: Init (which runs just before) may have made some */
     g_senseLastPos.clear();
-#ifdef _WIN32
     for (int i = 0; i < 16; ++i) { g_senseSfxSeen[i] = 0; g_senseSfxPath[i].clear(); }
-#endif
     g_sensePlaying = true;
 }
 static void sense_end_hook() {

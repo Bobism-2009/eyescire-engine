@@ -91,14 +91,14 @@ static int path_is_payload(const std::string& path) {
     if (path_has_folder(n, "scenes") || ext == ".scene") return 1;
     if (path_has_folder(n, "prefabs") || ext == ".prefab") return 1;
     if (path_has_folder(n, "assets")) return 1;
-    if (path_has_folder(n, "bin") && ext == ".dll") return 1;
-    if (path_has_folder(n, "extensions") && ext == ".dll") return 1;
+    if (path_has_folder(n, "bin") && ext == kScriptBinExt) return 1;
+    if (path_has_folder(n, "extensions") && ext == kScriptBinExt) return 1;
     return 0;
 }
 
 static int path_is_ext_ship(const std::string& path) {
-    /* Player builds: DLL only — no extension.json / source metadata. */
-    return lower_ext(path) == ".dll" ? 1 : 0;
+    /* Player builds: the library only — no extension.json / source metadata. */
+    return lower_ext(path) == kScriptBinExt ? 1 : 0;
 }
 
 #ifdef _WIN32
@@ -1397,16 +1397,35 @@ static void content_temps_cleanup() {}
 static void content_guard_tick() {}
 extern "C" int engine_anticheat_debugger() { return 0; }
 extern "C" int engine_anticheat_tripped() { return 0; }
-extern "C" int engine_guard_int_new(long long value) { (void)value; return 0; }
-extern "C" long long engine_guard_int_get(int) { return 0; }
-extern "C" void engine_guard_int_set(int, long long) {}
-extern "C" void engine_guard_int_free(int) {}
+/* Guarded numbers are kept masked, so a search of the memory does not find them. */
+struct GuardInt { long long masked, mask; };
+static std::unordered_map<int, GuardInt> g_guardInts;
+extern "C" void engine_guard_int_set(int handle, long long value) {
+    auto it = g_guardInts.find(handle);
+    if (it == g_guardInts.end()) return;
+    static std::mt19937_64 rng{ std::random_device{}() };
+    it->second.mask = (long long)rng();
+    it->second.masked = value ^ it->second.mask;
+}
+extern "C" int engine_guard_int_new(long long value) {
+    static int next = 1;
+    const int handle = next++;
+    g_guardInts[handle] = {};
+    engine_guard_int_set(handle, value);
+    return handle;
+}
+extern "C" long long engine_guard_int_get(int handle) {
+    auto it = g_guardInts.find(handle);
+    return it == g_guardInts.end() ? 0 : it->second.masked ^ it->second.mask;
+}
+extern "C" void engine_guard_int_free(int handle) { g_guardInts.erase(handle); }
 extern "C" void engine_content_guard_watch(const void*) {}
 extern "C" void engine_content_guard_unwatch(const void*) {}
 
 #endif
 
 extern "C" int engine_content_ship_file(const char* src, const char* dst, int encrypt) {
+    OS_PATH(src); OS_PATH(dst);
     if (!src || !dst) return 0;
     if (encrypt && engine_content_key_loaded() && content_crypt::path_is_payload(dst))
         return engine_content_encrypt_file(src, dst);
@@ -1418,6 +1437,7 @@ extern "C" int engine_content_ship_file(const char* src, const char* dst, int en
 }
 
 extern "C" int engine_content_ship_tree(const char* src, const char* dst, int encrypt) {
+    OS_PATH(src); OS_PATH(dst);
     if (!src || !dst) return 0;
     std::error_code ec;
     if (!fs::exists(src, ec)) return 0;
@@ -1436,6 +1456,7 @@ extern "C" int engine_content_ship_tree(const char* src, const char* dst, int en
 }
 
 extern "C" int engine_content_ship_extensions(const char* src, const char* dst, int encrypt) {
+    OS_PATH(src); OS_PATH(dst);
     if (!src || !dst) return 0;
     std::error_code ec;
     if (!fs::is_directory(src, ec)) return 0;

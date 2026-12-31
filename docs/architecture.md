@@ -58,8 +58,15 @@ host/                       native engine (C++17)
   script_search.inl         search through every script
   code_editor.inl           opens a script in VS Code or Cursor
   sfx.inl, sky.inl, environ.inl, particles.inl
-  engine_linux_2d.inl, platform_linux.h, win32_compat_linux.h,
-  player_launcher_linux.cpp Linux (X11 + Cairo + GLX) port
+  soft_draw.inl, present.inl
+                            pixel drawing and showing frames, for every system
+  engine_linux_2d.inl       Linux: the window's frames, shapes and pictures
+  text_linux.inl            Linux: text (fontconfig + FreeType through Cairo)
+  platform_linux.h, win32_compat_linux.h
+                            Linux: X11 window, input, clipboard, file dialogs
+  sound_linux.c, .h         Linux: miniaudio, which sfx.inl mixes into
+  filament_linux/           a header Google's Filament package leaves out
+  player_launcher_linux.cpp Linux: starts libEyescirePlayer.so
 engine/                     Nexa engine layer
   api.nxa                   extern "C" declarations + eng_* wrappers
   engine.nxa                umbrella include for apps
@@ -82,7 +89,7 @@ fonts/                      Roboto, the font of the editor and of game UI (Apach
 test/jolt-demo/             sample 3D project
 templates/                  projects on the New Project screen (Third Person)
 test/modern-ui/             UI skin experiments
-third_party/                box2d, jolt, ufbx, cgltf, stb, filament (submodule)
+third_party/                box2d, jolt, ufbx, cgltf, stb, miniaudio, filament (submodule)
 backup/                     snapshots from before the UI rework
 build.cmd / build.sh        build for Windows / Linux
 release.cmd                 assemble release\ from build\

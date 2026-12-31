@@ -27,7 +27,20 @@ let VK_ESC: int = 27;
 
 fn arg(i: int): string {
     let s: string = "";
-    inline_cpp! { if (i < __argc && __argv[i]) s = __argv[i]; }
+    inline_cpp! {
+    #if defined(__linux__)
+        if (FILE* f = fopen("/proc/self/cmdline", "rb")) {
+            int at = 0;
+            for (int c; (c = fgetc(f)) != EOF && at <= i; ) {
+                if (c == 0) ++at;
+                else if (at == i) s.push_back((char)c);
+            }
+            fclose(f);
+        }
+    #else
+        if (i < __argc && __argv[i]) s = __argv[i];
+    #endif
+    }
     return s;
 }
 
@@ -49,7 +62,7 @@ fn parse_uint_or(s: string, def: int): int {
 fn script_dll_for(slot: int): string {
     let sc: string = ent_script(slot);
     if (sc.len() == 0) return "";
-    return proj_path_join(proj_path_join(proj_root(), "bin"), sc.replace(".nxa", ".dll"));
+    return proj_path_join(proj_path_join(proj_root(), "bin"), sc.replace(".nxa", script_bin_ext()));
 }
 
 fn dispatch_draw() {

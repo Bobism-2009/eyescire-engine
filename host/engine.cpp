@@ -85,11 +85,26 @@
 #pragma clang diagnostic pop
 #endif
 #include <mutex>
+#include <random>
 #include <condition_variable>
 
 static void text_cache_clear();   /* labels kept as pixels, below */
 
 namespace fs = std::filesystem;
+
+/* A path a script or a project from Windows wrote with backslashes, usable
+   here. OS_PATH(name) replaces the argument called name. */
+#ifdef _WIN32
+#define OS_PATH(p)
+#else
+static const char* os_path(const char* p, std::string& keep) {
+    if (!p || !std::strchr(p, '\\')) return p;
+    keep = p;
+    for (char& c : keep) if (c == '\\') c = '/';
+    return keep.c_str();
+}
+#define OS_PATH(p) std::string p##_keep; p = os_path(p, p##_keep)
+#endif
 
 static int  g_rawDx = 0, g_rawDy = 0;
 static bool g_rawMouse = false;
@@ -1280,6 +1295,52 @@ static std::unordered_map<std::string, HFONT> g_fontCache;
  * time. GDI+ takes the DC's clip region when the context is built, so it is
  * dropped whenever the clip or the back buffer changes, and at present. Each
  * draw flushes so later GDI calls (TextOut) land on top in call order. */
+/* Two helper threads for work over whole-window pictures (fills, compares):
+   par_rows(n, f) runs f(from, to) over the rows 0..n in three parts, one of
+   them here, and returns when all are done. */
+struct RowPool {
+    std::mutex m;
+    std::condition_variable cv;
+    const std::function<void(int, int)>* f = nullptr;
+    int n = 0;
+    unsigned turn = 0;
+    std::atomic<int> left{ 0 };
+};
+static void par_rows(int n, const std::function<void(int, int)>& f) {
+    static const bool many = std::thread::hardware_concurrency() >= 4;
+    if (n < 3 || !many) { if (n > 0) f(0, n); return; }
+    static RowPool* p = nullptr;   /* never freed: its threads outlive static cleanup */
+    if (!p) {
+        p = new RowPool;
+        for (int k = 1; k < 3; ++k) std::thread([k] {
+            for (unsigned seen = 0;;) {
+                const std::function<void(int, int)>* f;
+                int n;
+                {
+                    std::unique_lock<std::mutex> l(p->m);
+                    p->cv.wait(l, [&] { return p->turn != seen; });
+                    seen = p->turn;
+                    f = p->f;
+                    n = p->n;
+                }
+                (*f)(n * k / 3, n * (k + 1) / 3);
+                p->left.fetch_sub(1, std::memory_order_release);
+            }
+        }).detach();
+    }
+    p->left.store(2, std::memory_order_relaxed);
+    { std::lock_guard<std::mutex> l(p->m); p->f = &f; p->n = n; ++p->turn; }
+    p->cv.notify_all();
+    f(0, n / 3);
+    while (p->left.load(std::memory_order_acquire) != 0) std::this_thread::yield();
+}
+
+/* The clip as a rectangle too (every clip is one), for drawing that writes
+   the back buffer's pixels itself. */
+struct ClipBox { int x0, y0, x1, y1; bool on; };
+static ClipBox g_clipBox{0, 0, 0, 0, false};
+static ClipBox g_clipBoxSaved[8];
+
 #ifdef _WIN32
 static Gdiplus::Graphics* g_roundGfx = nullptr;
 static int g_gdipDirty = 0;
@@ -1305,11 +1366,6 @@ static HRGN g_clipRgn = nullptr;
 static HRGN g_clipSaved[8];
 static int  g_clipDepth = 0;
 
-/* The clip as a rectangle too (every clip is one), for drawing that writes
-   the back buffer's pixels itself. */
-struct ClipBox { int x0, y0, x1, y1; bool on; };
-static ClipBox g_clipBox{0, 0, 0, 0, false};
-static ClipBox g_clipBoxSaved[8];
 
 static void clip_stack_reset() {
     while (g_clipDepth > 0) {
@@ -1483,14 +1539,18 @@ bool entity_shown(int slot) {
     }
     return true;
 }
-#ifdef _WIN32
 
 static void update_display_layout() {
+#ifdef _WIN32
     if (!g.hwnd) return;
     RECT rc{};
     GetClientRect(g.hwnd, &rc);
     g.clientW = rc.right - rc.left;
     g.clientH = rc.bottom - rc.top;
+#else
+    g.clientW = g.hwnd ? eyescire_linux::g_lx.width : g.width;
+    g.clientH = g.hwnd ? eyescire_linux::g_lx.height : g.height;
+#endif
     if (g.clientW < 1) g.clientW = 1;
     if (g.clientH < 1) g.clientH = 1;
     if (g.width < 1 || g.height < 1) return;
@@ -1539,6 +1599,7 @@ static void map_client_mouse(int cx, int cy) {
     g.mouseY = by;
 }
 
+#ifdef _WIN32
 static void release_front_buffer() {
     if (g.frontDC && g.oldFrontBmp) SelectObject(g.frontDC, g.oldFrontBmp);
     if (g.frontBmp) { DeleteObject(g.frontBmp); g.frontBmp = nullptr; }
@@ -1946,6 +2007,13 @@ extern "C" void engine_input_button(int b, int down) {
 }
 extern "C" void engine_input_wheel(int notches) { g.mouseWheelAccum += notches; }
 
+/* What a compiled script or extension is called. */
+#ifdef _WIN32
+static const char* kScriptBinExt = ".dll";
+#else
+static const char* kScriptBinExt = ".so";
+#endif
+
 /* Thread-local trust while an extension entry point runs.
    0 = host / unmarked scripts (unrestricted)
    1 = sandboxed extension
@@ -2253,171 +2321,17 @@ extern "C" int engine_pump() {
     return g.quit ? 0 : 1;
 }
 
-static int g_viewHole = 0, g_viewX = 0, g_viewY = 0, g_viewW = 0, g_viewH = 0;
-
-static void view_hole(int on, int x, int y, int w, int h) {
-    g_viewHole = on;
-    g_viewX = x;
-    g_viewY = y;
-    g_viewW = w;
-    g_viewH = h;
-}
-
 namespace r3d { void overlay_present(); void ent_maps_invalidate(); }
 
-/* 1 waits for the monitor. The 3D view uses the GL swap interval. A 2D frame
-   has no GL swap, so present waits with DwmFlush instead. */
-static int g_vsync = 1;
-static int g_hd = 0;          /* 1: the 3D picture is drawn at twice the resolution */
-static int g_aa = 1;          /* 1: smooth the edges of the 3D picture */
-static int g_shadows = 1;     /* 1: directional light casts a soft-edged shadow map */
-static int g_fog = 0;         /* 1: far objects fade into g_fogR/G/B */
-static int g_fogR = 168, g_fogG = 186, g_fogB = 206;
-static int g_fogDist = 4800;  /* scene pixels until an object is fully the fog color */
-static int g_fogQuality = 1;  /* volumetric fog: 0 low, 1 medium, 2 high */
-static int g_shadowQuality = 1; /* Filament shadows: 0 low (hard edge), 1 medium, 2 high */
-static int g_glPresented = 0;
-
-extern "C" int engine_vsync() { return g_vsync ? 1 : 0; }
-extern "C" int engine_aa() { return g_aa ? 1 : 0; }
-
-static void anim_tick() {
-    float dt = (float)g.dtSeconds;
-    if (dt < 0.f) dt = 0.f;
-    if (dt > 0.1f) dt = 0.1f;
-    if (dt == 0.f) return;
-    for (Entity& e : g.entities) {
-        if (!e.active || e.animHold || e.animFps <= 0) continue;
-        if (e.animMotion.empty()) e.animTime += dt;
-        else if (e.motionOn || !e.motionWait) {
-            e.animTime += dt * e.motionRate;
-            const double span = engine_entity_anim_span((int)(&e - g.entities.data())) / 1000.0;
-            if (e.motionRate < 0 && e.animTime <= 0) {
-                e.animTime = 0;
-                e.motionOn = 0;
-                if (e.motionWait == 0) e.animHold = 1;
-            } else if (e.motionOn && !e.animLoop && e.animTime >= span) { e.animTime = span; e.motionOn = 0; }
-        }
-        if (e.animTime > 100000.0) e.animTime = 0;
-    }
-}
-
-/* Two helper threads for work over whole-window pictures (fills, compares):
-   par_rows(n, f) runs f(from, to) over the rows 0..n in three parts, one of
-   them here, and returns when all are done. */
-struct RowPool {
-    std::mutex m;
-    std::condition_variable cv;
-    const std::function<void(int, int)>* f = nullptr;
-    int n = 0;
-    unsigned turn = 0;
-    std::atomic<int> left{ 0 };
-};
-static void par_rows(int n, const std::function<void(int, int)>& f) {
-    static const bool many = std::thread::hardware_concurrency() >= 4;
-    if (n < 3 || !many) { if (n > 0) f(0, n); return; }
-    static RowPool* p = nullptr;   /* never freed: its threads outlive static cleanup */
-    if (!p) {
-        p = new RowPool;
-        for (int k = 1; k < 3; ++k) std::thread([k] {
-            for (unsigned seen = 0;;) {
-                const std::function<void(int, int)>* f;
-                int n;
-                {
-                    std::unique_lock<std::mutex> l(p->m);
-                    p->cv.wait(l, [&] { return p->turn != seen; });
-                    seen = p->turn;
-                    f = p->f;
-                    n = p->n;
-                }
-                (*f)(n * k / 3, n * (k + 1) / 3);
-                p->left.fetch_sub(1, std::memory_order_release);
-            }
-        }).detach();
-    }
-    p->left.store(2, std::memory_order_relaxed);
-    { std::lock_guard<std::mutex> l(p->m); p->f = &f; p->n = n; ++p->turn; }
-    p->cv.notify_all();
-    f(0, n / 3);
-    while (p->left.load(std::memory_order_acquire) != 0) std::this_thread::yield();
-}
-
-/* When the window shows the back buffer 1:1, only the pixels that differ from
-   the last frame go to it: a 1080p window is 8 MB, and copying all of it (into
-   the front buffer, then to the window) took longer than drawing the scene.
-   A repaint, a resize or a moved 3D view sends everything again. */
-static std::vector<uint32_t> g_shown;      /* what the window holds */
-static bool g_shownOk = false;
-
-static bool present_changes() {
-    if (!g.backBits || g.letterboxEnabled || g.clientW != g.width || g.clientH != g.height ||
-        g.backW != g.width || g.backH != g.height) { g_shownOk = false; return false; }
-    if (g.frontDC) release_front_buffer();   /* WM_PAINT copies the back buffer meanwhile */
-    const int W = g.backW, H = g.backH;
-    static int hx0 = 0, hy0 = 0, hx1 = 0, hy1 = 0;
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;      /* the 3D child window: left uncovered */
-    if (g_viewHole && g_viewW > 0 && g_viewH > 0) {
-        x0 = std::clamp(g_viewX, 0, W); y0 = std::clamp(g_viewY, 0, H);
-        x1 = std::clamp(g_viewX + g_viewW, x0, W); y1 = std::clamp(g_viewY + g_viewH, y0, H);
-    }
-    if (g_shown.size() != (size_t)W * H) { g_shown.assign((size_t)W * H, 0); g_shownOk = false; }
-    if (x0 != hx0 || y0 != hy0 || x1 != hx1 || y1 != hy1) g_shownOk = false;
-    hx0 = x0; hy0 = y0; hx1 = x1; hy1 = y1;
-    const bool all = !g_shownOk;
+static HDC g_putDC = nullptr;
+static bool win_put_begin() {
     GdiFlush();
-    HDC dc = GetDC(g.hwnd);
-    if (!dc) return true;
-    const int band = 16, cell = 64;
-    /* one strip of the window, sent as runs of changed cells */
-    struct Strip { int x0, x1, y0, y1; std::vector<uint8_t> diff; };
-    static std::vector<Strip> strips;
-    size_t used = 0;
-    auto strip = [&](int sx0, int sx1, int sy0, int sy1) {
-        if (sx0 >= sx1 || sy0 >= sy1) return;
-        if (used == strips.size()) strips.emplace_back();
-        Strip& s = strips[used++];
-        s.x0 = sx0; s.x1 = sx1; s.y0 = sy0; s.y1 = sy1;
-        s.diff.assign((size_t)(sx1 - sx0 + cell - 1) / cell, 0);
-    };
-    auto compare = [&](Strip& s) {
-        for (int x = s.x0, c = 0; x < s.x1; x += cell, ++c) {
-            const size_t n = (size_t)(std::min(x + cell, s.x1) - x) * 4;
-            for (int y = s.y0; y < s.y1; ++y) {
-                const uint32_t* a = g.backBits + (size_t)y * W + x;
-                uint32_t* b = g_shown.data() + (size_t)y * W + x;
-                if (std::memcmp(a, b, n) != 0) { s.diff[(size_t)c] = 1; std::memcpy(b, a, n); }
-            }
-        }
-    };
-    auto send = [&](const Strip& s) {
-        const int sx0 = s.x0, sx1 = s.x1, sy0 = s.y0, sy1 = s.y1;
-        for (int x = sx0, run = -1, c = 0; x <= sx1; x += cell, ++c) {
-            const int xe = std::min(x + cell, sx1);
-            const bool diff = x < sx1 && (all || s.diff[(size_t)c]);
-            if (diff && run < 0) run = x;
-            if (run >= 0 && (!diff || xe >= sx1)) {
-                const int end = diff ? xe : x;
-                BitBlt(dc, run, sy0, end - run, sy1 - sy0, g.backDC, run, sy0, SRCCOPY);
-                run = -1;
-            }
-        }
-    };
-    for (int y = 0; y < H;) {
-        int ye = std::min(y + band, H);
-        const bool inHole = y >= y0 && y < y1;
-        if (y < y0) ye = std::min(ye, y0);
-        else if (inHole) ye = std::min(ye, y1);
-        if (inHole) { strip(0, x0, y, ye); strip(x1, W, y, ye); }
-        else strip(0, W, y, ye);
-        y = ye;
-    }
-    /* comparing is most of the work; the helper threads share it */
-    par_rows((int)used, [&](int a, int e) { for (int i = a; i < e; ++i) compare(strips[(size_t)i]); });
-    for (size_t i = 0; i < used; ++i) send(strips[i]);
-    ReleaseDC(g.hwnd, dc);
-    g_shownOk = true;
-    return true;
+    g_putDC = GetDC(g.hwnd);
+    return g_putDC != nullptr;
 }
+static void win_put(int x, int y, int w, int h) { BitBlt(g_putDC, x, y, w, h, g.backDC, x, y, SRCCOPY); }
+static void win_put_end() { ReleaseDC(g.hwnd, g_putDC); }
+#include "present.inl"
 
 extern "C" void engine_present() {
     if (!g.hwnd || !g.backDC) return;
@@ -2651,7 +2565,6 @@ extern "C" void engine_disable_letterbox() {
 /*  Drawing                                                     */
 /* ============================================================ */
 
-static int g_frameClearR = 21, g_frameClearG = 22, g_frameClearB = 25;
 
 /* The editor fills and strokes hundreds of rectangles a frame. Creating and
    destroying a GDI brush or pen per call was most of that cost. The stock
@@ -2661,28 +2574,7 @@ static HBRUSH fill_brush(int r, int g_, int b) {
     return (HBRUSH)GetStockObject(DC_BRUSH);
 }
 
-/* A solid rectangle written straight into the back buffer's pixels (inside
-   the clip). FillRect goes through the kernel for each call. */
-static bool soft_rect(int x, int y, int w, int h, int r, int g_, int b) {
-    if (!g.backBits) return false;
-    int x0 = std::max(x, 0), y0 = std::max(y, 0);
-    int x1 = std::min(x + w, g.backW), y1 = std::min(y + h, g.backH);
-    if (g_clipBox.on) {
-        x0 = std::max(x0, g_clipBox.x0); y0 = std::max(y0, g_clipBox.y0);
-        x1 = std::min(x1, g_clipBox.x1); y1 = std::min(y1, g_clipBox.y1);
-    }
-    if (x0 >= x1 || y0 >= y1) return true;
-    gdip_flush();
-    GdiFlush();
-    const uint32_t col = ((uint32_t)(r & 255) << 16) | ((uint32_t)(g_ & 255) << 8) | (uint32_t)(b & 255);
-    auto rows = [&](int a, int e) {
-        for (int yy = y0 + a; yy < y0 + e; ++yy)
-            std::fill_n(g.backBits + (size_t)yy * g.backW + x0, x1 - x0, col);
-    };
-    if ((size_t)(x1 - x0) * (y1 - y0) > 200000) par_rows(y1 - y0, rows);
-    else rows(0, y1 - y0);
-    return true;
-}
+#include "soft_draw.inl"
 
 extern "C" void engine_clear(int r, int g_, int b) {
     g_frameClearR = r;
@@ -2956,104 +2848,6 @@ extern "C" void engine_text_box_align(int x, int y, int w, int h, const char* s,
     DrawTextW(g.backDC, ws.c_str(), (int)ws.size(), &box, DT_WORDBREAK | DT_TOP | DT_NOPREFIX | horiz);
 }
 
-/* Column-major 5x7, bit 0 at the top. Copied from std/gfx so a 3D export
-   and the editor draw the same letters. Advance is 6 px, a line is 8. */
-static const unsigned char kFont5x7[95][5] = {
-    {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00},
-    {0x14,0x7F,0x14,0x7F,0x14}, {0x24,0x2A,0x7F,0x2A,0x12}, {0x23,0x13,0x08,0x64,0x62},
-    {0x36,0x49,0x56,0x20,0x50}, {0x00,0x08,0x07,0x03,0x00}, {0x00,0x1C,0x22,0x41,0x00},
-    {0x00,0x41,0x22,0x1C,0x00}, {0x2A,0x1C,0x7F,0x1C,0x2A}, {0x08,0x08,0x3E,0x08,0x08},
-    {0x00,0x80,0x70,0x30,0x00}, {0x08,0x08,0x08,0x08,0x08}, {0x00,0x00,0x60,0x60,0x00},
-    {0x20,0x10,0x08,0x04,0x02}, {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00},
-    {0x72,0x49,0x49,0x49,0x46}, {0x21,0x41,0x49,0x4D,0x33}, {0x18,0x14,0x12,0x7F,0x10},
-    {0x27,0x45,0x45,0x45,0x39}, {0x3C,0x4A,0x49,0x49,0x31}, {0x41,0x21,0x11,0x09,0x07},
-    {0x36,0x49,0x49,0x49,0x36}, {0x46,0x49,0x49,0x29,0x1E}, {0x00,0x00,0x14,0x00,0x00},
-    {0x00,0x40,0x34,0x00,0x00}, {0x00,0x08,0x14,0x22,0x41}, {0x14,0x14,0x14,0x14,0x14},
-    {0x00,0x41,0x22,0x14,0x08}, {0x02,0x01,0x59,0x09,0x06}, {0x3E,0x41,0x5D,0x59,0x4E},
-    {0x7C,0x12,0x11,0x12,0x7C}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
-    {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x09,0x01},
-    {0x3E,0x41,0x41,0x51,0x73}, {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00},
-    {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41}, {0x7F,0x40,0x40,0x40,0x40},
-    {0x7F,0x02,0x1C,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
-    {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46},
-    {0x26,0x49,0x49,0x49,0x32}, {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F},
-    {0x1F,0x20,0x40,0x20,0x1F}, {0x3F,0x40,0x38,0x40,0x3F}, {0x63,0x14,0x08,0x14,0x63},
-    {0x03,0x04,0x78,0x04,0x03}, {0x61,0x51,0x49,0x45,0x43}, {0x00,0x7F,0x41,0x41,0x41},
-    {0x02,0x04,0x08,0x10,0x20}, {0x00,0x41,0x41,0x41,0x7F}, {0x04,0x02,0x01,0x02,0x04},
-    {0x40,0x40,0x40,0x40,0x40}, {0x00,0x03,0x07,0x08,0x00}, {0x20,0x54,0x54,0x54,0x78},
-    {0x7F,0x48,0x44,0x44,0x38}, {0x38,0x44,0x44,0x44,0x20}, {0x38,0x44,0x44,0x48,0x7F},
-    {0x38,0x54,0x54,0x54,0x18}, {0x08,0x7E,0x09,0x01,0x02}, {0x18,0xA4,0xA4,0xA4,0x7C},
-    {0x7F,0x08,0x04,0x04,0x78}, {0x00,0x44,0x7D,0x40,0x00}, {0x40,0x80,0x84,0x7D,0x00},
-    {0x7F,0x10,0x28,0x44,0x00}, {0x00,0x41,0x7F,0x40,0x00}, {0x7C,0x04,0x78,0x04,0x78},
-    {0x7C,0x08,0x04,0x04,0x78}, {0x38,0x44,0x44,0x44,0x38}, {0xFC,0x18,0x24,0x24,0x18},
-    {0x18,0x24,0x24,0x18,0xFC}, {0x7C,0x08,0x04,0x04,0x08}, {0x48,0x54,0x54,0x54,0x24},
-    {0x04,0x3F,0x44,0x40,0x20}, {0x3C,0x40,0x40,0x20,0x7C}, {0x1C,0x20,0x40,0x20,0x1C},
-    {0x3C,0x40,0x30,0x40,0x3C}, {0x44,0x28,0x10,0x28,0x44}, {0x1C,0xA0,0xA0,0xA0,0x7C},
-    {0x44,0x64,0x54,0x4C,0x44}, {0x00,0x08,0x36,0x41,0x00}, {0x00,0x00,0x77,0x00,0x00},
-    {0x00,0x41,0x36,0x08,0x00}, {0x08,0x04,0x08,0x10,0x08}
-};
-
-/* Walks the 5x7 pixel font and calls fill(px, py, size) for every lit cell.
-   Shared by the plain GDI path and the rotated (hover-tilt) GDI+ path so the
-   two stay identical in layout. */
-template <typename Fill>
-static void pixel_font_walk(int x, int y, const char* s, int scale, Fill&& fill) {
-    static const unsigned char kGlyphMidDot[5] = {0x00, 0x00, 0x18, 0x18, 0x00}; /* U+00B7 · */
-    static const unsigned char kGlyphBullet[5] = {0x00, 0x1C, 0x1C, 0x1C, 0x00}; /* U+2022 • */
-    int cx = x, cy = y;
-    const int adv = 6 * scale;
-    const int lh = 8 * scale;
-    const int tab = 24 * scale;
-    const unsigned char* p = (const unsigned char*)s;
-    while (*p) {
-        uint32_t cp = *p++;
-        if (cp >= 0x80) {
-            /* Decode UTF-8 multi-byte codepoint so non-ASCII chars never emit "??". */
-            if ((cp & 0xE0) == 0xC0 && (p[0] & 0xC0) == 0x80) {
-                cp = ((cp & 0x1Fu) << 6) | (p[0] & 0x3Fu);
-                p += 1;
-            } else if ((cp & 0xF0) == 0xE0 && (p[0] & 0xC0) == 0x80 && (p[1] & 0xC0) == 0x80) {
-                cp = ((cp & 0x0Fu) << 12) | ((p[0] & 0x3Fu) << 6) | (p[1] & 0x3Fu);
-                p += 2;
-            } else if ((cp & 0xF8) == 0xF0 && (p[0] & 0xC0) == 0x80 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
-                cp = ((cp & 0x07u) << 18) | ((p[0] & 0x3Fu) << 12) | ((p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
-                p += 3;
-            } else {
-                cp = '?';
-            }
-        }
-        if (cp == '\n') { cx = x; cy += lh; continue; }
-        if (cp == '\t') {
-            int cell = cx - x;
-            if (cell < 0) cell = 0;
-            cx = x + ((cell / tab) + 1) * tab;
-            continue;
-        }
-        const unsigned char* col = nullptr;
-        if (cp == 0x00B7) {
-            col = kGlyphMidDot;
-        } else if (cp == 0x2022) {
-            col = kGlyphBullet;
-        } else {
-            int glyph = (int)cp;
-            if (cp == 0x00A0) glyph = ' ';
-            else if (cp == 0x2013 || cp == 0x2014 || cp == 0x2212) glyph = '-';
-            else if (cp == 0x2018 || cp == 0x2019) glyph = '\'';
-            else if (cp == 0x201C || cp == 0x201D) glyph = '"';
-            else if (cp == 0x00D7) glyph = 'x';
-            else if (cp < 32 || cp > 126) glyph = '?';
-            col = kFont5x7[glyph - 32];
-        }
-        for (int i = 0; i < 5; ++i) {
-            unsigned char bits = col[i];
-            for (int j = 0; j < 8; ++j) {
-                if (!(bits & (1u << j))) continue;
-                fill(cx + i * scale, cy + j * scale, scale);
-            }
-        }
-        cx += adv;
-    }
-}
 
 extern "C" void engine_text_px(int x, int y, const char* s, int r, int g_, int b, int scale) {
     if (!g.backDC || !s) return;
@@ -3192,110 +2986,6 @@ extern "C" void engine_fill_rect_a(int x, int y, int w, int h, int r, int g_, in
     gfx.FillRectangle(&brush, x, y, w, h);
 }
 
-/* Rounded rectangles drawn straight into the back buffer's pixels, with
-   antialiased edges. GDI+ paths and GDI regions cost far more per call, and
-   the editor draws hundreds of these a frame. Pixel centers sit on whole
-   numbers, as in GDI+, so the shape covers [x, x+w] like the path did.
-   grow widens the shape on every side (0.5 makes edge pixels solid).
-   ring > 0 draws only an outline that wide, centered on the edge. */
-/* render3d.inl: a partly covered pixel of a shape over the 3D view, blended
-   with the picture behind instead of the see-through key color. */
-static bool ov_shape_px(int x, int y, uint32_t* p, uint32_t col, int k);
-static bool ov_shapes_on();
-
-static bool soft_round(int x, int y, int w, int h, int rad, float grow, float ring,
-                       int r, int g_, int b, int a) {
-    if (!g.backBits || fabsf(g_spinDeg) >= 0.05f || a <= 0) return g.backBits != nullptr && a <= 0;
-    if (rad < 0) rad = 0;
-    if (rad * 2 > w) rad = w / 2;
-    if (rad * 2 > h) rad = h / 2;
-    const float hx = w * 0.5f + grow, hy = h * 0.5f + grow;
-    const float cx = x + w * 0.5f, cy = y + h * 0.5f;
-    const float R = rad > 0 ? rad + grow : 0.f;
-    const float half = ring * 0.5f;
-    const float pad = (ring > 0 ? half : 0.f) + 1.f;
-    int x0 = (int)floorf(cx - hx - pad), x1 = (int)ceilf(cx + hx + pad);
-    int y0 = (int)floorf(cy - hy - pad), y1 = (int)ceilf(cy + hy + pad);
-    int bx0 = 0, by0 = 0, bx1 = g.backW, by1 = g.backH;
-    if (g_clipBox.on) {
-        bx0 = std::max(bx0, g_clipBox.x0); by0 = std::max(by0, g_clipBox.y0);
-        bx1 = std::min(bx1, g_clipBox.x1); by1 = std::min(by1, g_clipBox.y1);
-    }
-    x0 = std::max(x0, bx0); y0 = std::max(y0, by0);
-    x1 = std::min(x1, bx1); y1 = std::min(y1, by1);
-    if (x0 >= x1 || y0 >= y1) return true;
-    gdip_flush();
-    GdiFlush();
-    const uint32_t col = ((uint32_t)r << 16) | ((uint32_t)g_ << 8) | (uint32_t)b;
-    const int ia = a;
-    const bool ov = ov_shapes_on();
-    auto put = [&](uint32_t* p, int px, int py, float cov) {
-        if (cov <= 0.f) return;
-        int k = (int)(cov * ia + 0.5f);
-        if (k >= 255) { *p = col; return; }
-        if (k <= 0) return;
-        if (ov && ov_shape_px(px, py, p, col, k)) return;
-        uint32_t d = *p;
-        uint32_t rb = ((col & 0xFF00FFu) * k + (d & 0xFF00FFu) * (255 - k) + 0x800080u) >> 8;
-        uint32_t gg = ((col & 0x00FF00u) * k + (d & 0x00FF00u) * (255 - k) + 0x008000u) >> 8;
-        *p = (rb & 0xFF00FFu) | (gg & 0x00FF00u);
-    };
-    /* signed distance to the edge: negative inside */
-    const float ex = hx - R, ey = hy - R;
-    auto dist = [&](float px, float py) {
-        float qx = fabsf(px - cx) - ex, qy = fabsf(py - cy) - ey;
-        float ox = qx > 0 ? qx : 0.f, oy = qy > 0 ? qy : 0.f;
-        float in = qx > qy ? qx : qy;
-        return sqrtf(ox * ox + oy * oy) + (in < 0 ? in : 0.f) - R;
-    };
-    auto cover = [&](float d) {
-        float c = ring > 0 ? half + 0.5f - fabsf(d) : 0.5f - d;
-        return c < 0 ? 0.f : (c > 1 ? 1.f : c);
-    };
-    const int stride = g.backW;
-    const bool solid = ia >= 255;
-    /* Per row, the pixels within w of the center column where the distance
-       is at most t, or -1 if none (closed form of dist() along a row). */
-    auto span = [&](float qy, float t) -> float {
-        if (qy > R + t) return -1.f;
-        if (qy <= 0.f) return hx + t;
-        float rr = R + t;
-        return ex + sqrtf(std::max(0.f, rr * rr - qy * qy));
-    };
-    /* constant-alpha blend for the inside of a translucent fill */
-    const uint32_t ka = (uint32_t)ia, kb = 255u - ka;
-    const uint32_t crb = (col & 0xFF00FFu) * ka, cg = (col & 0x00FF00u) * ka;
-    for (int py = y0; py < y1; ++py) {
-        uint32_t* row = g.backBits + (size_t)py * stride;
-        const float qy = fabsf(py - cy) - ey;
-        /* pixels outside [lo, hi] get nothing; inside [ilo, ihi] all the same */
-        const float wOut = span(qy, ring > 0 ? half + 0.5f : 0.5f);
-        if (wOut < 0.f) continue;
-        int lo = std::max(x0, (int)ceilf(cx - wOut - 1.f)), hi = std::min(x1 - 1, (int)floorf(cx + wOut + 1.f));
-        const float wIn = span(qy, ring > 0 ? -(half + 0.5f) : -0.5f);
-        int ilo = hi + 1, ihi = hi;   /* empty */
-        if (wIn >= 0.f) {
-            ilo = std::max(lo, (int)ceilf(cx - wIn));
-            ihi = std::min(hi, (int)floorf(cx + wIn));
-            if (ilo > ihi) { ilo = hi + 1; ihi = hi; }
-        }
-        const int edgeEnd = std::min(ilo, hi + 1);
-        for (int px = lo; px < edgeEnd; ++px) put(row + px, px, py, cover(dist((float)px, (float)py)));
-        if (ilo <= ihi && ring <= 0) {
-            if (solid) std::fill_n(row + ilo, ihi - ilo + 1, col);
-            else
-                for (int px = ilo; px <= ihi; ++px) {
-                    if (ov && ov_shape_px(px, py, row + px, col, ia)) continue;
-                    uint32_t d = row[px];
-                    uint32_t rb = (crb + (d & 0xFF00FFu) * kb + 0x800080u) >> 8;
-                    uint32_t gg = (cg + (d & 0x00FF00u) * kb + 0x008000u) >> 8;
-                    row[px] = (rb & 0xFF00FFu) | (gg & 0x00FF00u);
-                }
-        }
-        for (int px = std::max(ihi + 1, lo); px <= hi; ++px) put(row + px, px, py, cover(dist((float)px, (float)py)));
-    }
-    return true;
-}
 
 extern "C" void engine_fill_round_a(int x, int y, int w, int h, int radius, int r, int g_, int b, int a) {
     if (!g.backDC || w <= 0 || h <= 0) return;
@@ -3348,55 +3038,7 @@ extern "C" void engine_fill_ring_a(int cx, int cy, int r0, int r1, float a0, flo
     if (r0 < 0) r0 = 0;
     if (a1 < a0) std::swap(a0, a1);
     const bool full = a1 - a0 >= 359.9f;
-    const float kPi = 3.14159265f;
-    if (g.backBits && fabsf(g_spinDeg) < 0.05f) {
-        int x0 = cx - r1 - 1, x1 = cx + r1 + 2, y0 = cy - r1 - 1, y1 = cy + r1 + 2;
-        int bx0 = 0, by0 = 0, bx1 = g.backW, by1 = g.backH;
-        if (g_clipBox.on) {
-            bx0 = std::max(bx0, g_clipBox.x0); by0 = std::max(by0, g_clipBox.y0);
-            bx1 = std::min(bx1, g_clipBox.x1); by1 = std::min(by1, g_clipBox.y1);
-        }
-        x0 = std::max(x0, bx0); y0 = std::max(y0, by0);
-        x1 = std::min(x1, bx1); y1 = std::min(y1, by1);
-        if (x0 >= x1 || y0 >= y1) return;
-        gdip_flush();
-        GdiFlush();
-        const uint32_t col = ((uint32_t)r << 16) | ((uint32_t)g_ << 8) | (uint32_t)b;
-        const float mid = (a0 + a1) * 0.5f * kPi / 180.f, half = (a1 - a0) * 0.5f * kPi / 180.f;
-        const float mx = sinf(mid), my = -cosf(mid);
-        const bool ov = ov_shapes_on();
-        for (int py = y0; py < y1; ++py) {
-            uint32_t* row = (uint32_t*)g.backBits + (size_t)py * g.backW;
-            for (int px = x0; px < x1; ++px) {
-                const float dx = px + 0.5f - cx, dy = py + 0.5f - cy;
-                const float dist = sqrtf(dx * dx + dy * dy);
-                float d = std::max((float)r0 - dist, dist - (float)r1);
-                if (!full && dist > 0.001f) {
-                    /* how far past the slice's side lines */
-                    float c = (dx * mx + dy * my) / dist;
-                    c = std::clamp(c, -1.f, 1.f);
-                    const float ang = acosf(c);
-                    if (ang > half) {
-                        const float over = ang - half;
-                        d = std::max(d, over < kPi * 0.5f ? dist * sinf(over) : dist);
-                    }
-                }
-                float cov = 0.5f - d;
-                if (cov <= 0.f) continue;
-                if (cov > 1.f) cov = 1.f;
-                const int k = (int)(cov * a + 0.5f);
-                uint32_t* p = row + px;
-                if (k >= 255) { *p = col; continue; }
-                if (k <= 0) continue;
-                if (ov && ov_shape_px(px, py, p, col, k)) continue;
-                const uint32_t dd = *p;
-                const uint32_t rb = ((col & 0xFF00FFu) * k + (dd & 0xFF00FFu) * (255 - k) + 0x800080u) >> 8;
-                const uint32_t gg = ((col & 0x00FF00u) * k + (dd & 0x00FF00u) * (255 - k) + 0x008000u) >> 8;
-                *p = (rb & 0xFF00FFu) | (gg & 0x00FF00u);
-            }
-        }
-        return;
-    }
+    if (soft_ring(cx, cy, r0, r1, a0, a1, r, g_, b, a)) return;
     Gdiplus::Graphics* gfx = round_gfx();
     if (!gfx) return;
     Gdiplus::GraphicsPath path;
@@ -3572,10 +3214,7 @@ static Gdiplus::Graphics* image_gfx(Gdiplus::InterpolationMode filter) {
     return gfx;
 }
 
-struct PixImage;
-static bool pix_ok();
 static const PixImage* pix_scaled(int id, Gdiplus::Bitmap* src, int w, int h, int mode);
-static bool pix_draw(const PixImage* img, int x, int y);
 
 extern "C" void engine_image_blit(int id, int x, int y) {
     auto it = g.images.find(id);
@@ -3597,43 +3236,7 @@ extern "C" void engine_image_blit_scaled(int id, int x, int y, int w, int h) {
 
 /* A tinted icon is the same picture every frame. Build it once and blit the
    result, instead of running a color-matrix scale on every toolbar icon. */
-struct TintKey {
-    int id, w, h, rgb;
-    bool operator==(const TintKey& o) const {
-        return id == o.id && w == o.w && h == o.h && rgb == o.rgb;
-    }
-};
-struct TintHash {
-    size_t operator()(const TintKey& k) const {
-        size_t h = (size_t)k.id * 1315423911u;
-        h ^= ((size_t)k.w << 16) ^ (size_t)k.h;
-        h ^= (size_t)k.rgb + 0x9e3779b9u + (h << 6) + (h >> 2);
-        return h;
-    }
-};
 static std::unordered_map<TintKey, Gdiplus::Bitmap*, TintHash> g_tintCache;
-
-/* Pictures at the size they are drawn, premultiplied BGRA, blended
-   straight into the back buffer. GDI+ DrawImage scaled (and for a file
-   picture, asked the WIC decoder about it) on every draw of every frame.
-   rgb: the tint, or -1 untinted bilinear, -2 nearest neighbour. */
-struct PixImage { int w = 0, h = 0; std::vector<uint32_t> px; };
-static std::unordered_map<TintKey, PixImage, TintHash> g_pixCache;
-static size_t g_pixBytes = 0;
-
-static void pix_cache_clear() {
-    g_pixCache.clear();
-    g_pixBytes = 0;
-}
-
-static void pix_cache_drop_id(int id) {
-    for (auto it = g_pixCache.begin(); it != g_pixCache.end(); ) {
-        if (it->first.id == id) {
-            g_pixBytes -= it->second.px.size() * 4;
-            it = g_pixCache.erase(it);
-        } else ++it;
-    }
-}
 
 static bool pix_from_bitmap(Gdiplus::Bitmap* b, PixImage& out) {
     int w = (int)b->GetWidth(), h = (int)b->GetHeight();
@@ -3677,36 +3280,6 @@ static const PixImage* pix_scaled(int id, Gdiplus::Bitmap* src, int w, int h, in
     g_pixBytes += img.px.size() * 4;
     return &(g_pixCache[key] = std::move(img));
 }
-
-/* premultiplied over, inside the clip */
-static bool pix_draw(const PixImage* img, int x, int y) {
-    if (!img || !g.backBits) return false;
-    int x0 = std::max(x, 0), y0 = std::max(y, 0);
-    int x1 = std::min(x + img->w, g.backW), y1 = std::min(y + img->h, g.backH);
-    if (g_clipBox.on) {
-        x0 = std::max(x0, g_clipBox.x0); y0 = std::max(y0, g_clipBox.y0);
-        x1 = std::min(x1, g_clipBox.x1); y1 = std::min(y1, g_clipBox.y1);
-    }
-    if (x0 >= x1 || y0 >= y1) return true;
-    gdip_flush();
-    GdiFlush();
-    for (int yy = y0; yy < y1; ++yy) {
-        const uint32_t* sp = &img->px[(size_t)(yy - y) * img->w + (x0 - x)];
-        uint32_t* dp = g.backBits + (size_t)yy * g.backW + x0;
-        for (int n = x1 - x0; n > 0; --n, ++sp, ++dp) {
-            uint32_t s = *sp, a = s >> 24;
-            if (a == 0) continue;
-            if (a == 255) { *dp = s & 0x00FFFFFFu; continue; }
-            uint32_t d = *dp, k = 255 - a;
-            uint32_t rb = (s & 0xFF00FFu) + ((((d & 0xFF00FFu) * k + 0x800080u) >> 8) & 0xFF00FFu);
-            uint32_t gg = (s & 0x00FF00u) + ((((d & 0x00FF00u) * k + 0x008000u) >> 8) & 0x00FF00u);
-            *dp = (rb & 0xFF00FFu) | (gg & 0x00FF00u);
-        }
-    }
-    return true;
-}
-
-static bool pix_ok() { return g.backBits && fabsf(g_spinDeg) < 0.05f; }
 
 static void tint_cache_clear() {
     for (auto& kv : g_tintCache) delete kv.second;
@@ -4432,6 +4005,13 @@ extern "C" int engine_mouse_wheel() { return g.mouseWheelAccum; }
 extern "C" int engine_key_down(int vk) { return (vk >= 0 && vk < 256 && g.keyDown[vk]) ? 1 : 0; }
 extern "C" int engine_key_pressed(int vk) { return (vk >= 0 && vk < 256 && g.keyPressed[vk]) ? 1 : 0; }
 extern "C" int engine_key_released(int vk) { return (vk >= 0 && vk < 256 && g.keyReleased[vk]) ? 1 : 0; }
+extern "C" int engine_process_id() {
+#ifdef _WIN32
+    return (int)GetCurrentProcessId();
+#else
+    return (int)getpid();
+#endif
+}
 extern "C" int engine_typed_pop() {
     if (g.typedHead == g.typedTail) return 0;
     int c = g.typed[g.typedHead];
@@ -4453,6 +4033,12 @@ extern "C" double engine_now_ms() {
 extern "C" void engine_sleep_ms(int ms) {
     if (ms > 0) Sleep((DWORD)ms);
 }
+#else
+extern "C" double engine_now_ms() {
+    static const auto start = std::chrono::steady_clock::now();
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+extern "C" void engine_sleep_ms(int ms) { if (ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 #endif /* _WIN32 block D */
 
 extern "C" double engine_dt_seconds() { return g.dtSeconds; }
@@ -5629,9 +5215,44 @@ static std::string proj_relativise(const std::string& s) {
 
 /* Inverse of proj_relativise: turn a possibly-relative asset path into an
  * absolute path we can hand to the image loader. */
-static std::string asset_resolve(const std::string& s) {
-    if (s.empty()) return s;
-#ifdef _WIN32
+#ifndef _WIN32
+/* The file as it is really spelled. Windows does not care about capitals and
+   Linux does, so a project made there may ask for "Assets/Tree.PNG". */
+static std::string path_as_spelled(const std::string& path) {
+    struct Seen { std::string real; double until; };
+    static std::unordered_map<std::string, Seen> seen;
+    const double now = engine_now_ms();
+    auto it = seen.find(path);
+    if (it != seen.end() && (it->second.until < 0 || now < it->second.until)) return it->second.real;
+    if (seen.size() > 5000) seen.clear();
+    std::error_code ec;
+    if (fs::exists(path, ec)) { seen[path] = { path, -1 }; return path; }
+    fs::path real;
+    bool ok = true;
+    for (const fs::path& part : fs::path(path)) {
+        fs::path next = real / part;
+        if (ok && !fs::exists(next, ec)) {
+            ok = false;
+            for (auto d = fs::directory_iterator(real.empty() ? fs::path(".") : real, ec); !ec && d != fs::directory_iterator(); d.increment(ec))
+                if (strcasecmp(d->path().filename().c_str(), part.c_str()) == 0) { next = real / d->path().filename(); ok = true; break; }
+        }
+        real = next;
+    }
+    const std::string out = ok ? real.string() : path;
+    seen[path] = { out, now + 2000 };   /* it may be made any moment */
+    return out;
+}
+#endif
+
+static std::string asset_resolve(const std::string& given) {
+    if (given.empty()) return given;
+#ifndef _WIN32
+    std::string s = given;
+    for (char& c : s) if (c == '\\') c = '/';
+    if (s[0] != '/' && g.projLoaded && !g.projRoot.empty()) s = g.projRoot + (g.projRoot.back() == '/' ? "" : "/") + s;
+    return path_as_spelled(s);
+#else
+    const std::string& s = given;
     /* the usual "assets/x.png": joined by hand, since this runs for every
        picture drawn and a path object converts to wide letters and back */
     if (s[0] != '/' && s[0] != '\\' && s.find(':') == std::string::npos) {
@@ -5639,13 +5260,13 @@ static std::string asset_resolve(const std::string& s) {
         const char last = g.projRoot.back();
         return last == '/' || last == '\\' ? g.projRoot + s : g.projRoot + "\\" + s;
     }
-#endif
     fs::path p(s);
     if (p.is_absolute()) return s;
     if (g.projLoaded && !g.projRoot.empty()) {
         return (fs::path(g.projRoot) / p).string();
     }
     return s;
+#endif
 }
 
 /* A .ttf beside the project is not an installed Windows font. Reading its
@@ -5738,6 +5359,11 @@ static std::string font_family_for(const std::string& rel) {
         g_fontFamilies[full] = "";
         return {};
     }
+#else
+    if (!lx_font_file(full)) {
+        g_fontFamilies[full] = "";
+        return {};
+    }
 #endif
     g_fontFamilies[full] = face;
     return face;
@@ -5790,18 +5416,26 @@ extern "C" void engine_text_file(int x, int y, const char* s, int r, int g_, int
     if (prev) dc_font(prev);
 }
 #else
-extern "C" int engine_text_file_width(const char* s, int px, const char*) {
-    int prev = g.fontSize;
-    engine_set_font_size(px > 0 ? px : prev);
-    int w = engine_text_width(s);
-    engine_set_font_size(prev);
+/* Draws or measures with a font file, then puts the font back. */
+template <class Use>
+static void lx_with_font(const char* path, int px, Use use) {
+    const std::string face = path && *path ? font_family_for(path) : std::string();
+    if (face.empty()) return;
+    const std::string was = g.fontFace;
+    const int size = g.fontSize, bold = g.fontBold, italic = g.fontItalic;
+    g.fontFace = face;
+    g.fontSize = std::clamp(px, 6, 400);
+    g.fontBold = g.fontItalic = 0;
+    use();
+    g.fontFace = was; g.fontSize = size; g.fontBold = bold; g.fontItalic = italic;
+}
+extern "C" int engine_text_file_width(const char* s, int px, const char* path) {
+    int w = 0;
+    lx_with_font(path, px, [&] { w = engine_text_width(s); });
     return w;
 }
-extern "C" void engine_text_file(int x, int y, const char* s, int r, int g_, int b, int px, const char*) {
-    int prev = g.fontSize;
-    engine_set_font_size(px > 0 ? px : prev);
-    engine_text(x, y, s, r, g_, b);
-    engine_set_font_size(prev);
+extern "C" void engine_text_file(int x, int y, const char* s, int r, int g_, int b, int px, const char* path) {
+    lx_with_font(path, px, [&] { engine_text(x, y, s, r, g_, b); });
 }
 #endif
 
@@ -5902,9 +5536,8 @@ extern "C" int engine_music_play(const char* path, int loop) {
     return 1;
 }
 #else
-static void music_apply_volume() {}
-static void music_close() { g.musicPlaying = false; }
-extern "C" int engine_music_play(const char*, int) { return 0; }
+static void music_apply_volume();   /* sfx.inl */
+static void music_close();
 #endif
 
 extern "C" void engine_music_stop() {
@@ -8986,6 +8619,7 @@ static void scene_settings_apply(const std::string& text) {
 }
 
 extern "C" int engine_scene_save(const char* path) {
+    OS_PATH(path);
     if (!path) return 0;
     std::ostringstream f;
     f << "EYESCIRE_SCENE 9\n";
@@ -9099,6 +8733,7 @@ extern "C" int engine_scene_save(const char* path) {
 }
 
 extern "C" int engine_scene_load(const char* path) {
+    OS_PATH(path);
     if (!path) return 0;
     std::error_code ec;
     if (!fs::exists(path, ec)) return 0;
@@ -9568,6 +9203,7 @@ extern "C" int engine_scene_load(const char* path) {
 /* ============================================================ */
 
 extern "C" int engine_fs_make_dir(const char* path) {
+    OS_PATH(path);
     if (!path) return 0;
     if (ext_sandboxed_active() && !ext_path_in_project(path)) {
         ext_block("engine_fs_make_dir outside project");
@@ -9581,6 +9217,7 @@ extern "C" int engine_fs_make_dir(const char* path) {
 static bool dll_running(const char* path);
 
 extern "C" int engine_fs_exists(const char* path) {
+    OS_PATH(path);
     if (!path) return 0;
     /* asked for every script of every object, each frame: one that is running is there */
     if (dll_running(path)) return 1;
@@ -9589,12 +9226,14 @@ extern "C" int engine_fs_exists(const char* path) {
 }
 
 extern "C" int engine_fs_is_dir(const char* path) {
+    OS_PATH(path);
     if (!path) return 0;
     std::error_code ec;
     return fs::is_directory(path, ec) ? 1 : 0;
 }
 
 extern "C" long long engine_fs_mtime(const char* path) {
+    OS_PATH(path);
     if (!path) return 0;
     std::error_code ec;
     auto t = fs::last_write_time(path, ec);
@@ -9632,6 +9271,7 @@ void fs_list_fill(FsListCache& c) {
 } // namespace
 
 extern "C" const char* engine_fs_list(const char* dir, int i) {
+    OS_PATH(dir);
     if (!dir || i < 0) return nullptr;
     FsListCache* c = nullptr;
     for (FsListCache& e : g_fsLists) if (e.valid && e.dir == dir) { c = &e; break; }
@@ -9675,6 +9315,7 @@ extern "C" const char* engine_fs_list(const char* dir, int i) {
 }
 
 extern "C" int engine_fs_copy_file(const char* src, const char* dst) {
+    OS_PATH(src); OS_PATH(dst);
     if (!src || !dst) return 0;
     if (ext_sandboxed_active() && !ext_path_in_project(dst)) {
         ext_block("engine_fs_copy_file outside project");
@@ -9688,6 +9329,7 @@ extern "C" int engine_fs_copy_file(const char* src, const char* dst) {
 }
 
 extern "C" int engine_fs_copy_tree(const char* src, const char* dst) {
+    OS_PATH(src); OS_PATH(dst);
     if (ext_block("engine_fs_copy_tree")) return 0;
     if (!src || !dst) return 0;
     std::error_code ec;
@@ -9701,6 +9343,7 @@ extern "C" int engine_fs_copy_tree(const char* src, const char* dst) {
 }
 
 extern "C" int engine_fs_remove_tree(const char* path) {
+    OS_PATH(path);
     if (ext_block("engine_fs_remove_tree")) return 0;
     if (!path) return 0;
     std::error_code ec;
@@ -9733,6 +9376,7 @@ extern "C" int engine_fs_remove_tree(const char* path) {
 }
 
 extern "C" int engine_fs_remove_file(const char* path) {
+    OS_PATH(path);
     if (ext_block("engine_fs_remove_file")) return 0;
     if (!path) return 0;
     std::error_code ec;
@@ -10445,6 +10089,7 @@ static bool dll_running(const char* path) {
 }
 
 extern "C" int engine_dll_load(const char* path) {
+    OS_PATH(path);
     if (ext_block("engine_dll_load")) return 0;
     if (!path) return 0;
     auto raw = g_dllByRaw.find(path);
@@ -10488,6 +10133,7 @@ extern "C" int engine_dll_load(const char* path) {
 }
 
 extern "C" int engine_dll_reload(const char* path) {
+    OS_PATH(path);
     if (ext_block("engine_dll_reload")) return 0;
     if (!path) return 0;
     std::string norm = normalize_path(path);
@@ -10514,6 +10160,7 @@ extern "C" void engine_dll_unload(int handle) {
 }
 
 extern "C" int engine_dll_unload_path(const char* path) {
+    OS_PATH(path);
     if (!path || !path[0]) return 0;
     std::string norm = normalize_path(path);
     auto it = g.dllByPath.find(norm);
@@ -10800,15 +10447,18 @@ extern "C" void engine_ext_rescan() {
             info.enabled = cit->second.first;
             info.full = cit->second.second;
         }
+#ifndef _WIN32
+        info.dllName = fs::path(info.dllName).replace_extension(kScriptBinExt).string();
+#endif
         std::string dllAbs = ext_join(dir, info.dllName);
         if (!fs::exists(dllAbs, ec)) {
-            /* pick first .dll in the folder */
+            /* pick the first library in the folder */
             for (auto& fent : fs::directory_iterator(dir, ec)) {
                 if (ec) break;
                 if (!fent.is_regular_file()) continue;
                 auto ext = fent.path().extension().string();
                 for (char& c : ext) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-                if (ext == ".dll") {
+                if (ext == kScriptBinExt && fent.path().stem().extension() != ".build") {
                     info.dllName = fent.path().filename().string();
                     break;
                 }
@@ -10877,7 +10527,7 @@ extern "C" int engine_ext_install_dll(const char* dll_path) {
     std::string dir = ext_join(ext_join(g.projRoot, "extensions"), stem);
     std::error_code ec;
     fs::create_directories(dir, ec);
-    std::string dllName = stem + ".dll";
+    std::string dllName = stem + kScriptBinExt;
     std::string dst = ext_join(dir, dllName);
     fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
     if (ec) return 0;
@@ -11092,6 +10742,7 @@ extern "C" void engine_ext_prepare_rebuild(const char* dll_path) {
 }
 
 extern "C" int engine_fs_replace_file(const char* src, const char* dst) {
+    OS_PATH(src); OS_PATH(dst);
     if (!src || !dst || !src[0] || !dst[0]) return 0;
     if (ext_sandboxed_active() && !ext_path_in_project(dst)) {
         ext_block("engine_fs_replace_file outside project");
@@ -11238,11 +10889,6 @@ void proj_scan_dir(const std::string& dir,
 /* Export ships bin/<name>.dll (Windows) or bin/<name>.so (Linux) and leaves the
    .nxa source behind. A script still has to be found so script_init runs and can
    load its pictures. */
-#ifdef _WIN32
-static const char* kScriptBinExt = ".dll";
-#else
-static const char* kScriptBinExt = ".so";
-#endif
 
 void proj_note_compiled_scripts() {
     /* In shipped/exported games, scripts/*.nxa are stripped and only bin/ exists.
@@ -11528,6 +11174,7 @@ static const char* kGamePrefKey[] = {
 static const int kGamePrefCount = (int)(sizeof(kGamePrefKey) / sizeof(kGamePrefKey[0]));
 
 extern "C" int engine_content_ship_game_cfg(const char* dst, int encrypt) {
+    OS_PATH(dst);
     if (!dst || !dst[0] || !g.projLoaded) return 0;
     std::string body = "EYESCIRE_GAME 1\n";
     for (int i = 0; i < kGamePrefCount; ++i) {
@@ -11583,6 +11230,7 @@ static void ui_theme_load();
 static void ui_theme_reset();
 
 extern "C" int engine_project_open(const char* path) {
+    OS_PATH(path);
     if (!path) return 0;
     g.projLoaded = false;
     /* Convert to an absolute path so 'recent' entries survive cwd changes
@@ -11884,7 +11532,7 @@ static void splash_stage(int vw, int vh) {
     light.SetSurroundColors(&edge, &n);
     gfx.FillEllipse(&light, (vw - glow) / 2, (vh - glow) / 2 - vh / 18, glow, glow);
 #else
-    cairo_t* cr = lx_cr(); if (!cr) return;
+    cairo_t* cr = lx_begin(); if (!cr) return;
     cairo_pattern_t* bg = cairo_pattern_create_linear(0, 0, 0, vh);
     cairo_pattern_add_color_stop_rgb(bg, 0.0, 18/255.0, 22/255.0, 34/255.0);
     cairo_pattern_add_color_stop_rgb(bg, 1.0, 8/255.0, 9/255.0, 14/255.0);
@@ -11892,6 +11540,15 @@ static void splash_stage(int vw, int vh) {
     cairo_rectangle(cr, 0, 0, vw, vh);
     cairo_fill(cr);
     cairo_pattern_destroy(bg);
+    const double rad = std::min(vw, vh) / 3.0, mx = vw / 2.0, my = vh / 2.0 - vh / 18;
+    cairo_pattern_t* light = cairo_pattern_create_radial(mx, my, 0, mx, my, rad);
+    cairo_pattern_add_color_stop_rgba(light, 0, 72/255.0, 112/255.0, 176/255.0, 56/255.0);
+    cairo_pattern_add_color_stop_rgba(light, 1, 18/255.0, 22/255.0, 34/255.0, 0);
+    cairo_set_source(cr, light);
+    cairo_arc(cr, mx, my, rad, 0, 2 * 3.14159265358979);
+    cairo_fill(cr);
+    cairo_pattern_destroy(light);
+    cairo_restore(cr);
 #endif
 }
 
@@ -12275,6 +11932,7 @@ static int proj_copy_template(const std::string& from, const std::string& root, 
 }
 
 extern "C" int engine_project_create(const char* path, const char* name, const char* template_id) {
+    OS_PATH(path);
     if (!path || !name) return 0;
     std::string tpl = template_id ? template_id : "empty";
     const bool built_in = tpl == "empty" || tpl == "empty3d" || tpl == "topdown" || tpl == "3d";
@@ -13253,36 +12911,32 @@ extern "C" void engine_clipboard_set(const char* text) {
     CloseClipboard();
 }
 #else
-extern "C" const char* engine_open_file_dialog(const char* title, const char*, const char* initial_dir) {
-    static std::string cached;
-    std::string cmd = "zenity --file-selection";
-    if (title && *title) cmd += " --title=\"" + std::string(title) + "\"";
-    if (initial_dir && *initial_dir) cmd += " --filename=\"" + std::string(initial_dir) + "/\"";
-    cmd += " 2>/dev/null";
-    cached = eyescire_linux::run_dialog_cmd(cmd);
-    return cached.c_str();
+static const char* lx_pick(const char* title, const char* filter, const char* dir, bool folder) {
+    static std::string cached[2];
+    bool none = false;
+    std::string from = dir ? dir : "";
+    for (char& c : from) if (c == '\\') c = '/';
+    cached[folder] = eyescire_linux::pick_path(title, filter, from.c_str(), folder, none);
+    if (none) log_push("[editor] no file chooser found: install zenity or kdialog");
+    return cached[folder].c_str();
+}
+extern "C" const char* engine_open_file_dialog(const char* title, const char* filter, const char* initial_dir) {
+    return lx_pick(title, filter && *filter ? filter : "All files|*.*", initial_dir, false);
 }
 extern "C" const char* engine_open_folder_dialog(const char* title, const char* initial_dir) {
-    static std::string cached;
-    std::string cmd = "zenity --file-selection --directory";
-    if (title && *title) cmd += " --title=\"" + std::string(title) + "\"";
-    if (initial_dir && *initial_dir) cmd += " --filename=\"" + std::string(initial_dir) + "/\"";
-    cmd += " 2>/dev/null";
-    cached = eyescire_linux::run_dialog_cmd(cmd);
-    return cached.c_str();
+    return lx_pick(title, "", initial_dir, true);
 }
 extern "C" const char* engine_clipboard_line() {
     static std::string cached;
-    cached = eyescire_linux::run_dialog_cmd("xclip -o -selection clipboard 2>/dev/null");
+    cached = eyescire_linux::clipboard_get();
     size_t eol = cached.find_first_of("\r\n");
     if (eol != std::string::npos) cached.resize(eol);
+    size_t a = cached.find_first_not_of(" \t"), b = cached.find_last_not_of(" \t");
+    cached = a == std::string::npos ? std::string() : cached.substr(a, b - a + 1);
+    if (cached.size() >= 2 && cached.front() == '"' && cached.back() == '"') cached = cached.substr(1, cached.size() - 2);
     return cached.c_str();
 }
-extern "C" void engine_clipboard_set(const char* text) {
-    if (!text) return;
-    FILE* p = popen("xclip -i -selection clipboard 2>/dev/null", "w");
-    if (p) { std::fwrite(text, 1, std::strlen(text), p); pclose(p); }
-}
+extern "C" void engine_clipboard_set(const char* text) { eyescire_linux::clipboard_set(text ? text : ""); }
 #endif
 
 extern "C" int engine_project_recent_count() { return (int)g.projRecent.size(); }
@@ -13995,17 +13649,7 @@ static void image_stretch_blit(Image& img, int dx, int dy, int dw, int dh,
     else StretchBlt(g.backDC, dx, dy, dw, dh, img.hdc, sx, sy, sw, sh, SRCCOPY);
 #else
     (void)src_opaque;
-    cairo_t* cr = eyescire_linux::g_lx.cr;
-    if (!cr || !img.bmp || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
-    cairo_save(cr);
-    cairo_rectangle(cr, dx, dy, dw, dh);
-    cairo_clip(cr);
-    cairo_translate(cr, dx, dy);
-    cairo_scale(cr, (double)dw / (double)sw, (double)dh / (double)sh);
-    cairo_set_source_surface(cr, img.bmp, -sx, -sy);
-    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
-    cairo_paint(cr);
-    cairo_restore(cr);
+    lx_blit_sub(img.bmp, img.w, img.h, sx, sy, sw, sh, dx, dy, dw, dh, 255, 255, 255, 255);
 #endif
 }
 
@@ -14291,6 +13935,7 @@ extern "C" void engine_tilemap_draw(int fill_sky) {
 }
 
 extern "C" int engine_tilemap_save(const char* path) {
+    OS_PATH(path);
     if (!path || g_tiles.w <= 0) return 0;
     std::ostringstream f;
     f << "EYESCIRE_TILEMAP 1\n";
@@ -14303,6 +13948,7 @@ extern "C" int engine_tilemap_save(const char* path) {
 }
 
 extern "C" int engine_tilemap_load(const char* path) {
+    OS_PATH(path);
     if (!path) return 0;
     auto bytes = content_read_bytes(path);
     if (bytes.empty()) return 0;
@@ -15825,6 +15471,9 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 
 #include "blueprint.inl"
 #include "blueprint_tools.inl"
+#ifndef _WIN32
+#include "sound_linux.h"
+#endif
 #include "sfx.inl"
 #include "sky.inl"
 #include "particles.inl"

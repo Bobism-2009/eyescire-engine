@@ -17,14 +17,16 @@ Current version: **1.0-dev** (`installer/VERSION`), the work toward 1.0.
 **Linux (Debian/Ubuntu)**
 
 ```sh
-sudo apt install clang llvm pkg-config libx11-dev libcairo2-dev libgl-dev zenity
+sudo apt install clang libc++-dev libc++abi-dev pkg-config python3 curl \
+                 libx11-dev libxext-dev libcairo2-dev \
+                 libfontconfig-dev libfreetype-dev libgl-dev zenity
 ```
 
-Clone with submodules if you need Filament:
-
-```sh
-git clone --recurse-submodules <repo>
-```
+and [NexaC](https://github.com/Bobism-2009/Nexa-Lang) on PATH. `build.sh`
+downloads Google's Filament package (the 3D renderer) by itself. `zenity` (or
+`kdialog`) shows the file dialogs. Sound goes through PulseAudio, PipeWire or
+ALSA, whichever is there. The window is an X11 one; on a Wayland desktop it
+runs through XWayland.
 
 ## Build
 
@@ -47,14 +49,21 @@ build.cmd
 5. Syncs `engine\*.nxa` into `%USERPROFILE%\.nexa\packages\eyescire\`, so
    project scripts' `#include <eyescire/script>` sees the current API.
 
-On Linux, `./build.sh` builds `libengine.so`, and with NexaC installed also
-`build/editor` and `libEyescirePlayer.so`. Without NexaC it falls back to
-pre-emitted C++ in `build/`, if that's there. To make that C++ on Windows,
-flatten `examples/editor.nxa` the way `build.sh` does, then run
-`NexaC build\_editor_bundle.nxa -p --source build\_editor_linux.cpp` and
-`NexaC examples\runtime.nxa -p --source build\_runtime_linux.cpp`. WSL works
-for running `./build.sh`. On Linux a frame is held to 60 per second while
-VSync is on.
+On Linux, run `./build.sh`. It makes, in `build/`:
+
+- `editor`, `EyescirePlayer3D` (3D games), and `EyescirePlayer` with
+  `libEyescirePlayer.so` (2D games)
+- `libengine.so`, and `libfilament_bridge.so` for 3D
+
+Start it with `build/editor`. Scripts are compiled by NexaC and clang to
+`bin/<name>.so` in the project, next to the `.dll` files Windows makes, so one
+project folder works on both. `EYESCIRE_NO_FILAMENT=1 ./build.sh` skips Filament;
+3D is then drawn by the much simpler built-in renderer. An installed editor keeps
+its own files in `~/.local/share/eyescire`, compiled shaders are in
+`~/.cache/eyescire`.
+
+WSL works for all of it. Its 3D goes through the Windows graphics driver, which
+is a good deal slower than Linux on the same computer.
 
 Packaging:
 

@@ -288,14 +288,11 @@ extern "C" void engine_particles_draw_2d() {
         gfx.DrawImage(it->second.bmp, Gdiplus::Rect(sx, sy, sw, sh),
                       0, 0, it->second.w, it->second.h, Gdiplus::UnitPixel, &attr, nullptr, nullptr);
 #else
-        if (cairo_t* cr = eyescire_linux::g_lx.cr) {
-            cairo_save(cr);
-            cairo_translate(cr, sx, sy);
-            cairo_scale(cr, (double)sw / (double)std::max(1, it->second.w),
-                            (double)sh / (double)std::max(1, it->second.h));
-            cairo_set_source_surface(cr, it->second.bmp, 0, 0);
-            cairo_paint_with_alpha(cr, (double)a / 255.0);
-            cairo_restore(cr);
+        /* the picture recolored at this size, then faded */
+        if (const PixImage* pic = lx_scaled(p.image, it->second, sw, sh, (p.r & 255) << 16 | (p.g & 255) << 8 | (p.b & 255))) {
+            cairo_surface_t* s = cairo_image_surface_create_for_data((unsigned char*)pic->px.data(), CAIRO_FORMAT_ARGB32, sw, sh, sw * 4);
+            image_blit_rot(s, sw, sh, sx, sy, sw, sh, 0, a, 1);
+            cairo_surface_destroy(s);
         }
 #endif
     }

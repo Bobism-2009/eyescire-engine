@@ -1,6 +1,16 @@
 /* Overlapping effects. Music stays on its own path. A one-shot can sit at a
    point, or an entity can carry a sound that follows it: quieter with
-   distance, and shifted left or right. Wav and mp3 are decoded to PCM. */
+   distance, and shifted left or right. Wav and mp3 are decoded to PCM.
+   Windows plays through XAudio2, Linux through the small mixer below. */
+
+#include <atomic>
+#include <memory>
+
+static void sfx_log_once(const std::string& msg) {
+    static std::unordered_set<std::string> logged;
+    if (!logged.insert(msg).second) return;
+    log_push(msg);
+}
 
 #ifdef _WIN32
 #include <xaudio2.h>
@@ -9,21 +19,16 @@
 #include <mfreadwrite.h>
 /* In mfplat but missing from mingw's mfidl.h. */
 extern "C" HRESULT WINAPI MFCreateMFByteStreamOnStream(IStream* stream, IMFByteStream** out);
-#include <atomic>
-#include <memory>
-
-static int g_sfxLive = 0;
-static std::string g_previewPath;
 
 struct SfxCallback : IXAudio2VoiceCallback {
     std::atomic<int>* done = nullptr;
-    int* looping = nullptr;
+    bool looping = false;
     void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) override {}
     void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() override {}
     void STDMETHODCALLTYPE OnStreamEnd() override {}
     void STDMETHODCALLTYPE OnBufferStart(void*) override {}
     void STDMETHODCALLTYPE OnBufferEnd(void*) override {
-        if (looping && *looping) return;
+        if (looping) return;
         if (done) done->store(1);
     }
     void STDMETHODCALLTYPE OnLoopEnd(void*) override {}
@@ -38,36 +43,18 @@ struct PcmClip {
     WAVEFORMATEX* wf() { return fmt.size() >= sizeof(WAVEFORMATEX) ? (WAVEFORMATEX*)fmt.data() : nullptr; }
 };
 
-struct SfxSlot {
-    IXAudio2SourceVoice* voice = nullptr;
-    SfxCallback cb;
+struct SfxVoice {
     std::atomic<int> done{0};
-    int used = 0;
-    int loop = 0;
-    int spatial = 0;
-    int follow = 0;
-    int entity = -1;
-    float x = 0, y = 0, z = 0;
-    int range = 800;
-    std::string path;
-    PcmClip* clip = nullptr;
-    float gain = 1.f;   /* on top of the master volume (weather sounds fade) */
+    IXAudio2SourceVoice* x = nullptr;
+    SfxCallback cb;
 };
 
-static const int kSfxMax = 16;
-static SfxSlot g_sfxSlot[kSfxMax];
 static IXAudio2* g_xa = nullptr;
 static IXAudio2MasteringVoice* g_xaMaster = nullptr;
 static int g_xaReady = 0;
 static int g_xaFailed = 0;
 static int g_mfReady = 0;
 static std::unordered_map<std::string, std::unique_ptr<PcmClip>> g_pcmCache;
-static std::unordered_set<std::string> g_sfxLogged;
-
-static void sfx_log_once(const std::string& msg) {
-    if (!g_sfxLogged.insert(msg).second) return;
-    log_push(msg);
-}
 
 static std::wstring sfx_wide(const std::string& s) {
     if (s.empty()) return L"";
@@ -111,10 +98,6 @@ static int sfx_engine_ok() {
         g_xaFailed = 1;
         sfx_log_once("[sfx] audio device failed to start");
         return 0;
-    }
-    for (int i = 0; i < kSfxMax; ++i) {
-        g_sfxSlot[i].cb.done = &g_sfxSlot[i].done;
-        g_sfxSlot[i].cb.looping = &g_sfxSlot[i].loop;
     }
     g_xaReady = 1;
     return 1;
@@ -220,13 +203,287 @@ static PcmClip* sfx_decode(const std::string& path) {
     return ptr;
 }
 
-static void sfx_voice_stop(SfxSlot& s) {
-    if (s.voice) {
-        s.voice->Stop(0);
-        s.voice->FlushSourceBuffers();
-        s.voice->DestroyVoice();
-        s.voice = nullptr;
+static void sfx_voice_free(SfxVoice& v) {
+    if (!v.x) return;
+    v.x->Stop(0);
+    v.x->FlushSourceBuffers();
+    v.x->DestroyVoice();
+    v.x = nullptr;
+}
+
+/* Makes the voice for clip and hands it the samples. voice_go starts it. */
+static bool sfx_voice_new(SfxVoice& v, PcmClip* clip, bool loop) {
+    if (!clip->wf()) return false;
+    v.cb.done = &v.done;
+    v.cb.looping = loop;
+    if (FAILED(g_xa->CreateSourceVoice(&v.x, clip->wf(), 0, 1.0f, &v.cb)) || !v.x) { v.x = nullptr; return false; }
+    XAUDIO2_BUFFER buf{};
+    buf.AudioBytes = (UINT32)clip->pcm.size();
+    buf.pAudioData = clip->pcm.data();
+    buf.Flags = XAUDIO2_END_OF_STREAM;
+    if (loop) buf.LoopCount = XAUDIO2_LOOP_INFINITE;
+    if (SUCCEEDED(v.x->SubmitSourceBuffer(&buf))) return true;
+    sfx_voice_free(v);
+    return false;
+}
+
+static void sfx_voice_go(SfxVoice& v) { v.x->Start(0); }
+
+static void sfx_voice_volume(SfxVoice& v, PcmClip* clip, float gain, float left, float right) {
+    if (!v.x) return;
+    int nch = clip && clip->wf() && clip->wf()->nChannels > 0 ? std::min<int>(clip->wf()->nChannels, 8) : 2;
+    float ch[8] = { left, right, gain, gain, gain, gain, gain, gain };
+    if (nch == 1) ch[0] = gain;
+    v.x->SetChannelVolumes((UINT32)nch, ch);
+}
+
+/* 16-bit stereo samples made by the engine, as a clip */
+static std::unique_ptr<PcmClip> sfx_clip_of(const std::vector<int16_t>& stereo, int rate) {
+    auto clip = std::make_unique<PcmClip>();
+    clip->fmt.assign(sizeof(WAVEFORMATEX), 0);
+    WAVEFORMATEX* wf = (WAVEFORMATEX*)clip->fmt.data();
+    wf->wFormatTag = WAVE_FORMAT_PCM;
+    wf->nChannels = 2;
+    wf->nSamplesPerSec = (DWORD)rate;
+    wf->wBitsPerSample = 16;
+    wf->nBlockAlign = 4;
+    wf->nAvgBytesPerSec = (DWORD)rate * 4;
+    clip->pcm.resize(stereo.size() * 2);
+    std::memcpy(clip->pcm.data(), stereo.data(), clip->pcm.size());
+    return clip;
+}
+
+static void sfx_device_close() {
+    if (g_xaMaster) { g_xaMaster->DestroyVoice(); g_xaMaster = nullptr; }
+    if (g_xa) { g_xa->Release(); g_xa = nullptr; }
+    if (g_mfReady) { MFShutdown(); g_mfReady = 0; }
+    g_xaReady = 0;
+}
+
+#else  /* Linux: every voice and the music mixed into one device */
+
+struct PcmClip {
+    std::vector<int16_t> pcm;   /* stereo */
+    int rate = 44100;
+};
+
+struct SfxVoice {
+    std::atomic<int> done{ 0 };
+    const PcmClip* clip = nullptr;   /* null: not playing */
+    double pos = 0;                  /* in frames of the clip */
+    bool loop = false, on = false;
+    float left = 0, right = 0;       /* wanted volume, and the one now: */
+    float nowL = -1, nowR = -1;      /* it slides there, so nothing clicks */
+};
+
+static const int kMixRate = 48000;
+static ma_device g_mixDevice;
+static std::mutex g_mixLock;               /* voices and music, against the device's thread */
+static std::vector<SfxVoice*> g_mixVoices;
+static ma_decoder g_mixMusic;
+static bool g_mixMusicOn = false, g_mixMusicLoop = false;
+static std::vector<uint8_t> g_mixMusicFile;   /* the decoder reads from it */
+static std::atomic<float> g_mixMusicVolume{ 0.75f };
+static int g_xaReady = 0, g_xaFailed = 0;
+static std::unordered_map<std::string, std::unique_ptr<PcmClip>> g_pcmCache;
+
+static void mix_voice(SfxVoice& v, float* out, ma_uint32 frames) {
+    const int64_t n = (int64_t)v.clip->pcm.size() / 2;
+    const int16_t* p = v.clip->pcm.data();
+    const double step = (double)v.clip->rate / kMixRate;
+    if (v.nowL < 0) { v.nowL = v.left; v.nowR = v.right; }
+    const float dl = (v.left - v.nowL) / frames, dr = (v.right - v.nowR) / frames;
+    for (ma_uint32 i = 0; i < frames; ++i) {
+        if (v.pos >= (double)n) {
+            if (!v.loop) { v.on = false; v.done.store(1); return; }
+            v.pos = std::fmod(v.pos, (double)n);
+        }
+        const int64_t a = (int64_t)v.pos;
+        const int64_t b = a + 1 < n ? a + 1 : (v.loop ? 0 : a);
+        const float t = (float)(v.pos - (double)a);
+        v.nowL += dl;
+        v.nowR += dr;
+        out[i * 2]     += (p[a * 2]     + (p[b * 2]     - p[a * 2])     * t) / 32768.f * v.nowL;
+        out[i * 2 + 1] += (p[a * 2 + 1] + (p[b * 2 + 1] - p[a * 2 + 1]) * t) / 32768.f * v.nowR;
+        v.pos += step;
     }
+}
+
+static void mix_music(float* out, ma_uint32 frames) {
+    float part[512];
+    const float vol = g_mixMusicVolume.load();
+    bool rewound = false;
+    while (frames > 0) {
+        ma_uint64 got = 0;
+        ma_decoder_read_pcm_frames(&g_mixMusic, part, std::min<ma_uint32>(frames, 256), &got);
+        if (got == 0) {
+            if (!g_mixMusicLoop || rewound || ma_decoder_seek_to_pcm_frame(&g_mixMusic, 0) != MA_SUCCESS) {
+                g_mixMusicOn = false;
+                return;
+            }
+            rewound = true;
+            continue;
+        }
+        rewound = false;
+        for (ma_uint64 i = 0; i < got * 2; ++i) out[i] += part[i] * vol;
+        out += got * 2;
+        frames -= (ma_uint32)got;
+    }
+}
+
+/* on the device's thread */
+static void mix_callback(ma_device*, void* output, const void*, ma_uint32 frames) {
+    float* out = (float*)output;   /* silence already */
+    std::lock_guard<std::mutex> l(g_mixLock);
+    for (SfxVoice* v : g_mixVoices) if (v->on && v->clip) mix_voice(*v, out, frames);
+    if (g_mixMusicOn) mix_music(out, frames);
+}
+
+static int sfx_engine_ok() {
+    if (g_xaReady) return 1;
+    if (g_xaFailed) return 0;
+    ma_device_config c = ma_device_config_init(ma_device_type_playback);
+    c.playback.format = ma_format_f32;
+    c.playback.channels = 2;
+    c.sampleRate = kMixRate;
+    c.dataCallback = mix_callback;
+    if (ma_device_init(nullptr, &c, &g_mixDevice) != MA_SUCCESS || ma_device_start(&g_mixDevice) != MA_SUCCESS) {
+        g_xaFailed = 1;
+        sfx_log_once("[sfx] audio device failed to start");
+        return 0;
+    }
+    if (g_mixDevice.pContext->backend == ma_backend_null) sfx_log_once("[sfx] no sound output found on this computer");
+    g_xaReady = 1;
+    return 1;
+}
+
+static void sfx_device_close() {
+    if (g_xaReady) ma_device_uninit(&g_mixDevice);
+    g_xaReady = 0;
+}
+
+static PcmClip* sfx_decode(const std::string& path) {
+    auto found = g_pcmCache.find(path);
+    if (found != g_pcmCache.end()) return found->second.get();
+    const std::vector<uint8_t> file = content_read_bytes(path);
+    ma_decoder_config c = ma_decoder_config_init(ma_format_s16, 2, 0);   /* its own rate */
+    ma_decoder d;
+    if (file.empty() || ma_decoder_init_memory(file.data(), file.size(), &c, &d) != MA_SUCCESS) return nullptr;
+    auto clip = std::make_unique<PcmClip>();
+    clip->rate = (int)d.outputSampleRate;
+    std::vector<int16_t> part(8192 * 2);
+    for (ma_uint64 got = 0; ma_decoder_read_pcm_frames(&d, part.data(), 8192, &got), got > 0; got = 0)
+        clip->pcm.insert(clip->pcm.end(), part.begin(), part.begin() + (ptrdiff_t)got * 2);
+    ma_decoder_uninit(&d);
+    if (clip->pcm.empty() || clip->rate <= 0) return nullptr;
+    return (g_pcmCache[path] = std::move(clip)).get();
+}
+
+static void sfx_voice_free(SfxVoice& v) {
+    if (!v.clip) return;
+    std::lock_guard<std::mutex> l(g_mixLock);
+    g_mixVoices.erase(std::remove(g_mixVoices.begin(), g_mixVoices.end(), &v), g_mixVoices.end());
+    v.clip = nullptr;
+    v.on = false;
+}
+
+static bool sfx_voice_new(SfxVoice& v, PcmClip* clip, bool loop) {
+    if (clip->pcm.size() < 2) return false;
+    v.clip = clip;
+    v.loop = loop;
+    v.on = false;
+    v.pos = 0;
+    v.nowL = v.nowR = -1;
+    std::lock_guard<std::mutex> l(g_mixLock);
+    g_mixVoices.push_back(&v);
+    return true;
+}
+
+static void sfx_voice_go(SfxVoice& v) {
+    std::lock_guard<std::mutex> l(g_mixLock);
+    v.on = true;
+}
+
+static void sfx_voice_volume(SfxVoice& v, PcmClip*, float, float left, float right) {
+    std::lock_guard<std::mutex> l(g_mixLock);
+    v.left = left;
+    v.right = right;
+}
+
+static std::unique_ptr<PcmClip> sfx_clip_of(const std::vector<int16_t>& stereo, int rate) {
+    auto clip = std::make_unique<PcmClip>();
+    clip->pcm = stereo;
+    clip->rate = rate;
+    return clip;
+}
+
+/* ---- music: read from the file while it plays */
+
+static void music_apply_volume() { g_mixMusicVolume.store(g.musicVolume / 1000.f); }
+
+static void music_close() {
+    if (g_xaReady) {
+        std::lock_guard<std::mutex> l(g_mixLock);
+        g_mixMusicOn = false;
+    }
+    if (!g_mixMusicFile.empty()) ma_decoder_uninit(&g_mixMusic);
+    g_mixMusicFile.clear();
+    g_mixMusicFile.shrink_to_fit();
+    g.musicPlaying = false;
+}
+
+extern "C" int engine_music_play(const char* path, int loop) {
+    if (!path || !*path) return 0;
+    music_close();
+    std::string resolved = asset_resolve(path);
+    std::error_code ec;
+    if (!fs::exists(resolved, ec)) resolved = std::string(engine_exe_dir()) + "/" + path;
+    if (!fs::exists(resolved, ec)) {
+        log_push(std::string("[music] missing: ") + path);
+        return 0;
+    }
+    if (!sfx_engine_ok()) return 0;
+    g_mixMusicFile = content_read_bytes(resolved);
+    ma_decoder_config c = ma_decoder_config_init(ma_format_f32, 2, kMixRate);
+    if (g_mixMusicFile.empty()
+        || ma_decoder_init_memory(g_mixMusicFile.data(), g_mixMusicFile.size(), &c, &g_mixMusic) != MA_SUCCESS) {
+        g_mixMusicFile.clear();
+        log_push(std::string("[music] could not play: ") + resolved);
+        return 0;
+    }
+    music_apply_volume();
+    std::lock_guard<std::mutex> l(g_mixLock);
+    g_mixMusicLoop = loop != 0;
+    g_mixMusicOn = true;
+    g.musicPlaying = true;
+    return 1;
+}
+#endif
+
+/* ---- the sounds playing, the same everywhere */
+
+static int g_sfxLive = 0;
+static std::string g_previewPath;
+
+struct SfxSlot {
+    SfxVoice voice;
+    int used = 0;
+    int loop = 0;
+    int spatial = 0;
+    int follow = 0;
+    int entity = -1;
+    float x = 0, y = 0, z = 0;
+    int range = 800;
+    std::string path;
+    PcmClip* clip = nullptr;
+    float gain = 1.f;   /* on top of the master volume (weather sounds fade) */
+};
+
+static const int kSfxMax = 16;
+static SfxSlot g_sfxSlot[kSfxMax];
+
+static void sfx_voice_stop(SfxSlot& s) {
+    sfx_voice_free(s.voice);
     s.used = 0;
     s.loop = 0;
     s.follow = 0;
@@ -234,7 +491,7 @@ static void sfx_voice_stop(SfxSlot& s) {
     s.entity = -1;
     s.clip = nullptr;
     s.path.clear();
-    s.done.store(0);
+    s.voice.done.store(0);
 }
 
 static void sfx_stop_all() {
@@ -243,12 +500,10 @@ static void sfx_stop_all() {
 }
 
 static void sfx_shutdown() {
+    music_close();
     sfx_stop_all();
     g_pcmCache.clear();
-    if (g_xaMaster) { g_xaMaster->DestroyVoice(); g_xaMaster = nullptr; }
-    if (g_xa) { g_xa->Release(); g_xa = nullptr; }
-    if (g_mfReady) { MFShutdown(); g_mfReady = 0; }
-    g_xaReady = 0;
+    sfx_device_close();
 }
 
 struct SfxEar { float x, y, z, yaw; int mode; };
@@ -290,7 +545,6 @@ static SfxEar sfx_ear() {
 }
 
 static void sfx_apply(SfxSlot& s, const SfxEar& L) {
-    if (!s.voice) return;
     float master = g.sfxVolume / 1000.f;
     float atten = 1.f;
     float pan = 0.f;
@@ -323,19 +577,7 @@ static void sfx_apply(SfxSlot& s, const SfxEar& L) {
     float angle = (pan + 1.f) * 0.78539816f;
     float left = std::cos(angle) * gain;
     float right = std::sin(angle) * gain;
-    int nch = 2;
-    if (s.clip && s.clip->wf() && s.clip->wf()->nChannels > 0)
-        nch = s.clip->wf()->nChannels;
-    if (nch > 8) nch = 8;
-    float ch[8];
-    if (nch == 1) {
-        ch[0] = gain;
-    } else {
-        ch[0] = left;
-        ch[1] = right;
-        for (int i = 2; i < nch; ++i) ch[i] = gain;
-    }
-    s.voice->SetChannelVolumes((UINT32)nch, ch);
+    sfx_voice_volume(s.voice, s.clip, gain, left, right);
 }
 
 static int sfx_acquire() {
@@ -349,7 +591,7 @@ static int sfx_start_idx(const std::string& resolved, float x, float y, float z,
                          int range, int loop, int spatial, int follow, int entity, float gain = 1.f) {
     if (!sfx_engine_ok()) return -1;
     PcmClip* clip = sfx_decode(resolved);
-    if (!clip || !clip->wf()) {
+    if (!clip) {
         sfx_log_once(std::string("[sfx] could not play: ") + resolved);
         return -1;
     }
@@ -357,24 +599,11 @@ static int sfx_start_idx(const std::string& resolved, float x, float y, float z,
     if (idx < 0) return -1;
     SfxSlot& s = g_sfxSlot[idx];
     sfx_voice_stop(s);
-    HRESULT hr = g_xa->CreateSourceVoice(&s.voice, clip->wf(), 0, 1.0f, &s.cb);
-    if (FAILED(hr) || !s.voice) {
-        s.loop = 0;
+    if (!sfx_voice_new(s.voice, clip, loop != 0)) {
         sfx_log_once(std::string("[sfx] could not play: ") + resolved);
         return -1;
     }
     s.loop = loop ? 1 : 0;
-    XAUDIO2_BUFFER buf{};
-    buf.AudioBytes = (UINT32)clip->pcm.size();
-    buf.pAudioData = clip->pcm.data();
-    buf.Flags = XAUDIO2_END_OF_STREAM;
-    if (s.loop) buf.LoopCount = XAUDIO2_LOOP_INFINITE;
-    hr = s.voice->SubmitSourceBuffer(&buf);
-    if (FAILED(hr)) {
-        sfx_voice_stop(s);
-        sfx_log_once(std::string("[sfx] could not play: ") + resolved);
-        return -1;
-    }
     s.used = 1;
     s.spatial = spatial ? 1 : 0;
     s.follow = follow ? 1 : 0;
@@ -384,9 +613,9 @@ static int sfx_start_idx(const std::string& resolved, float x, float y, float z,
     s.path = resolved;
     s.clip = clip;
     s.gain = gain;
-    s.done.store(0);
+    s.voice.done.store(0);
     sfx_apply(s, sfx_ear());
-    s.voice->Start(0);
+    sfx_voice_go(s.voice);
     return idx;
 }
 
@@ -399,18 +628,7 @@ static int sfx_start(const std::string& resolved, float x, float y, float z,
    under a name that is not a file. */
 static void sfx_pcm_cache(const std::string& key, const std::vector<int16_t>& stereo, int rate) {
     if (g_pcmCache.count(key)) return;
-    auto clip = std::make_unique<PcmClip>();
-    clip->fmt.assign(sizeof(WAVEFORMATEX), 0);
-    WAVEFORMATEX* wf = (WAVEFORMATEX*)clip->fmt.data();
-    wf->wFormatTag = WAVE_FORMAT_PCM;
-    wf->nChannels = 2;
-    wf->nSamplesPerSec = (DWORD)rate;
-    wf->wBitsPerSample = 16;
-    wf->nBlockAlign = 4;
-    wf->nAvgBytesPerSec = (DWORD)rate * 4;
-    clip->pcm.resize(stereo.size() * 2);
-    std::memcpy(clip->pcm.data(), stereo.data(), clip->pcm.size());
-    g_pcmCache[key] = std::move(clip);
+    g_pcmCache[key] = sfx_clip_of(stereo, rate);
 }
 
 /* Plays it everywhere at once. The slot that plays it, or -1. */
@@ -431,7 +649,7 @@ static int sfx_play_pcm_at(const std::string& key, const std::vector<int16_t>& s
 
 /* Whether slot idx is still playing key. */
 static bool sfx_slot_is(int idx, const std::string& key) {
-    return idx >= 0 && idx < kSfxMax && g_sfxSlot[idx].used && !g_sfxSlot[idx].done.load()
+    return idx >= 0 && idx < kSfxMax && g_sfxSlot[idx].used && !g_sfxSlot[idx].voice.done.load()
         && g_sfxSlot[idx].path == key;
 }
 static void sfx_slot_gain(int idx, float gain) {
@@ -487,7 +705,7 @@ static void sfx_tick() {
     for (int i = 0; i < kSfxMax; ++i) {
         SfxSlot& s = g_sfxSlot[i];
         if (!s.used) continue;
-        if (s.done.load()) { sfx_voice_stop(s); continue; }
+        if (s.voice.done.load()) { sfx_voice_stop(s); continue; }
         if (s.follow) {
             if (s.entity < 0 || s.entity >= (int)g.entities.size() || !g.entities[s.entity].active
                 || g.entities[s.entity].sound.empty()) {
@@ -519,7 +737,7 @@ extern "C" int engine_sfx_preview(const char* path) {
         if (!g_previewPath.empty() && s.path == g_previewPath) mine = 1;
         if (s.path == resolved) mine = 1;
         if (!mine) continue;
-        if (s.path == resolved && !s.done.load()) same = 1;
+        if (s.path == resolved && !s.voice.done.load()) same = 1;
         sfx_voice_stop(s);
     }
     g_previewPath.clear();
@@ -533,7 +751,7 @@ extern "C" int engine_sfx_preview_on() {
     if (g_previewPath.empty()) return 0;
     for (int i = 0; i < kSfxMax; ++i) {
         SfxSlot& s = g_sfxSlot[i];
-        if (s.used && !s.follow && !s.done.load() && s.path == g_previewPath) return 1;
+        if (s.used && !s.follow && !s.voice.done.load() && s.path == g_previewPath) return 1;
     }
     g_previewPath.clear();
     return 0;
@@ -559,18 +777,3 @@ extern "C" void engine_sfx_set_live(int on) {
     if (want) sfx_restart_scene();
     else sfx_stop_all();
 }
-#else
-static void sfx_tick() {}
-static void sfx_on_scene_loaded() {}
-static void sfx_shutdown() {}
-extern "C" int engine_sfx_play(const char*) { return 0; }
-extern "C" int engine_sfx_preview(const char*) { return 0; }
-extern "C" int engine_sfx_preview_on() { return 0; }
-extern "C" int engine_sfx_play_at(const char*, float, float, float) { return 0; }
-extern "C" void engine_sfx_set_live(int) {}
-static int sfx_play_pcm(const std::string&, const std::vector<int16_t>&, int, int, float) { return -1; }
-static int sfx_play_pcm_at(const std::string&, const std::vector<int16_t>&, int, float, float, float, int, float) { return -1; }
-static bool sfx_slot_is(int, const std::string&) { return false; }
-static void sfx_slot_gain(int, float) {}
-static void sfx_slot_stop(int) {}
-#endif
