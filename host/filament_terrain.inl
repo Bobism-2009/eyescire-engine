@@ -182,6 +182,18 @@ void material(inout MaterialInputs material) {
         base += c * b[i];
         r += rough[i] * b[i];
     }
+    /* grass from afar (filament_scatter.inl): the lawn, over the ground */
+    float lawnK = 0.0;
+    if (materialParams.lawn.x > 0.0) {
+        vec2 lr = vec2(p.x - 0.5 * materialParams.size.x, p.z + 0.5 * materialParams.size.y);
+        float far = smoothstep(6.0, 50.0, length(getWorldPosition() - getWorldCameraPosition()));
+        float m = texture(materialParams_lawnMask, uv).r;
+        lawnK = clamp(m * materialParams.lawn.x * mix(2.2, 3.2, far), 0.0, 1.0) * mix(0.6, 1.0, far)
+              * smoothstep(0.15, 0.7, b[0] + 0.5 * b[1]);   /* not over the rock and sand in between */
+        vec3 lc = lawnColor(lr, materialParams.lawn.w, materialParams.lawn.z) * mix(0.45, 1.0, far) * lawnTufts(lr);
+        base = mix(base, lc, lawnK);
+        r = mix(r, 0.85, lawnK);
+    }
     /* hollows are a little darker */
     material.baseColor = vec4(base, 1.0);
     material.roughness = r;
@@ -200,7 +212,7 @@ const char* kTerrVert =
     "}";
 
 Material* terr_make_mat() {
-    std::string f = std::string(kGiShader) + kCloudShader + kContactShader + kTerrFrag;
+    std::string f = std::string(kGiShader) + kCloudShader + kContactShader + kLawnShader + kLawnDetail + kTerrFrag;
     filamat::MaterialBuilder b;
     b.name("EyescireTerrain")
         .shading(Shading::LIT)
@@ -233,6 +245,8 @@ Material* terr_make_mat() {
         .parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
         .parameter("splat", backend::SamplerType::SAMPLER_2D)
+        .parameter("lawnMask", backend::SamplerType::SAMPLER_2D)
+        .parameter("lawn", backend::UniformType::FLOAT4)
         .parameter("layers", backend::SamplerType::SAMPLER_2D_ARRAY)
         .parameter("size", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("texOn", backend::UniformType::FLOAT4)
@@ -636,6 +650,11 @@ void terrain_submit(int id, const float* xform, const float* heights, int N, int
     MaterialInstance* mi = g_terr.mat->createInstance();
     A->mats.push_back(mi);
     mi->setParameter("splat", r.splat ? r.splat : A->white, A->sampSprite);
+    /* the grass on it, from the frame before (scatter_draw comes after) */
+    auto sc = A->scatter.find(id);
+    const bool grassy = sc != A->scatter.end() && A->frameNo - sc->second.lastFrame < 3 && sc->second.lawn[1] > 0.f;
+    mi->setParameter("lawnMask", grassy && sc->second.mask ? sc->second.mask : A->white, A->sampSprite);
+    mi->setParameter("lawn", grassy ? float4{ sc->second.lawn[0], sc->second.lawn[1], sc->second.lawn[2], sc->second.lawn[3] } : float4{ 0.f });
     float on[5];
     for (int l = 0; l < 5; ++l) on[l] = (r.layers && r.layerKey[l]) ? 1.f : 0.f;
     Texture* lay = r.layers;

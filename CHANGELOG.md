@@ -32,6 +32,8 @@ The engine is now under the MIT License.
 - Effects have layers you can change, with curves for color, opacity, size, speed and
   brightness. The graphics card moves them: 100,000 particles and more at once.
   Scripts and blueprints can play one anywhere, such as an explosion.
+- Far grass blends into a smooth lawn that reaches the horizon, instead of dark clumps
+  that stop at a hard edge. Grassy scenes run faster, up to about twice as fast.
 - Leaves, needles, far grass and reflections in water are smooth instead of grainy,
   and far trees are no longer drawn upside down.
 - Big outdoor scenes run about a quarter to a third faster in a full-screen editor.

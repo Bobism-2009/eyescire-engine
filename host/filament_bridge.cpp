@@ -18,6 +18,7 @@
 #include <filament/ColorGrading.h>
 #include <filament/Engine.h>
 #include <filament/Fence.h>
+#include <filament/Frustum.h>
 #include <filament/IndexBuffer.h>
 #include <filament/IndirectLight.h>
 #include <filament/LightManager.h>
@@ -274,6 +275,15 @@ struct App {
         Texture* rockData = nullptr;        /* RGBA32F, 4 x rocks */
         int rockStart[6] = {}, rockCount[6] = {};
         int lastFrame = 0;
+        std::vector<unsigned char> most;    /* the most grass in each chunk, 0..255 */
+        int mostRev = -1, mostX = 0, mostZ = 0;
+        std::vector<float> cells;           /* the chunks in view, as last sent to list[listAt] */
+        Texture* list[3] = {};              /* RG32F */
+        int listAt = 0;
+        VertexBuffer* sheetV = nullptr;     /* the lawn */
+        IndexBuffer* sheetI = nullptr;
+        float sheetX = 0, sheetY = 0;
+        float lawn[4] = {};                 /* density, height, flowers, dry: for a terrain's ground */
     };
     std::unordered_map<int, ScatterRec> scatter;
     int frameNo = 0;

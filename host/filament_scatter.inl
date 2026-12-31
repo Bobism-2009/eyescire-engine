@@ -2,13 +2,18 @@
    filament_bridge.cpp inside its anonymous namespace.
 
    Grass: one patch of blades per 2 x 2 unit chunk, drawn with manual
-   instancing. The instances form a square grid around the camera (clamped
-   to the surface) and the vertex shader places each chunk from its instance
-   index, so nothing is uploaded per frame. Three patches of decreasing
-   detail cover rings around the camera; blades are shaped, coloured, blown
-   by the wind and pushed aside entirely on the GPU. Everything is computed
-   in the surface's own frame (x across, y up, z = -local y) and Filament
-   applies the surface transform, so camera-relative world origins work.
+   instancing. The processor picks the chunks in view, nearest first, and
+   writes their places into a small texture; blades are shaped, coloured,
+   blown by the wind and pushed aside entirely on the GPU. The blades of the
+   patch are in a shuffled order, and a place this far away keeps only the
+   first so many of them (gKeep), each a little wider. So the grass thins out
+   blade by blade and no ring shows, and what is not there is not drawn.
+   Under the blades lies the lawn: the same colour painted on the ground,
+   which takes over where blades get smaller than a pixel. Terrains mix it
+   into their own ground, other surfaces get a sheet of it.
+   Everything is computed in the surface's own frame (x across, y up,
+   z = -local y) and Filament applies the surface transform, so
+   camera-relative world origins work.
 
    Rocks: a few generated stone meshes, placed on the CPU when the surface or
    its settings change, then drawn instanced from a float texture of
@@ -26,10 +31,10 @@ int terr_rev_of(const TerrRec& r);
 Texture* g_scatterNoH = nullptr;   /* 1 x 1 R32F zero, for surfaces without a terrain */
 
 constexpr float kChunk = 2.0f;            /* patch size, units; far chunks stretch it */
-constexpr float kGrassR0 = 12.0f;         /* full detail out to here */
-constexpr float kGrassR1 = 30.0f;         /* medium detail */
-constexpr float kGrassR2 = 100.0f;        /* far: few wide blades in 4-unit chunks */
-constexpr float kGrassR3 = 200.0f;        /* horizon: same patch over 8-unit chunks, fades out */
+constexpr float kGrassFull = 9.0f;        /* every blade out to here */
+constexpr float kGrassFar = 130.0f;       /* the last ones; beyond is only the lawn */
+constexpr int kGrassBlades = 768;         /* in a full patch */
+constexpr int kGrassListW = 256;          /* width of the chunk list texture */
 constexpr int kRockVariants = 6;
 constexpr int kRockMax = 6000;
 
@@ -49,13 +54,44 @@ const char* kScatterNoise =
     "  return mix(a, b, f.z);"
     "}";
 
+/* The colour of grass seen from afar, for blades, the sheet and terrains.
+   r: place on the surface from its middle; dry, flowers: 0..1. */
+const char* kLawnShader =
+    "float lHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }"
+    "float lNoise(vec2 p) {"
+    "  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);"
+    "  return mix(mix(lHash(i), lHash(i + vec2(1.0, 0.0)), f.x),"
+    "             mix(lHash(i + vec2(0.0, 1.0)), lHash(i + vec2(1.0, 1.0)), f.x), f.y);"
+    "}"
+    "vec3 lawnColor(vec2 r, float dry, float flowers) {"
+    /* turned against each other, or the noise's squares show from above */
+    "  vec2 a = vec2(0.8 * r.x - 0.6 * r.y, 0.6 * r.x + 0.8 * r.y);"
+    "  vec2 b = vec2(0.35 * r.x + 0.94 * r.y, 0.35 * r.y - 0.94 * r.x);"
+    "  float hueN = lNoise(a * 0.075 + 17.0) * 0.45 + lNoise(b * 0.19 + 4.0) * 0.33 + lNoise(a * 0.47) * 0.22;"
+    "  vec3 c = mix(vec3(0.070, 0.107, 0.030), vec3(0.090, 0.121, 0.034), smoothstep(0.2, 0.8, hueN));"
+    "  c = mix(c, vec3(0.265, 0.20, 0.10), dry * 0.88);"
+    "  c = mix(c, vec3(0.30, 0.30, 0.26), flowers * 0.08);"
+    "  return c * mix(vec3(1.0), vec3(1.08, 1.0, 0.8), lNoise(b * 0.05) * 0.3) * (0.88 + 0.22 * lNoise(a * 0.021 + 3.0));"
+    "}";
+/* Tufts and shade in the lawn: each size of them fades before it is finer
+   than a pixel. For fragment shaders. */
+const char* kLawnDetail =
+    "float lawnTufts(vec2 r) {"
+    "  vec2 w = fwidth(r); float fw = max(w.x, w.y);"
+    "  float d = 0.0;"
+    "  d += (lNoise(r * 0.9 + 11.0) - 0.5) * 0.34 * (1.0 - smoothstep(0.2, 0.6, fw * 0.9));"
+    "  d += (lNoise(vec2(0.6 * r.x + 0.8 * r.y, 0.6 * r.y - 0.8 * r.x) * 2.7 + 5.0) - 0.5) * 0.40 * (1.0 - smoothstep(0.25, 1.0, fw * 2.7));"
+    "  d += (lNoise(r * 8.0) - 0.5) * 0.45 * (1.0 - smoothstep(0.25, 1.0, fw * 8.0));"
+    "  return 0.95 + d;"
+    "}";
+
 /* key: the material's name; its options and code are fixed in this build */
 Material* build_package(filamat::MaterialBuilder& b, const char* key) {
     return build_package_keyed(b, std::string("pkg|") + key);
 }
 
 Material* make_grass_mat() {
-    std::string v = std::string(kScatterNoise) +
+    std::string v = std::string(kScatterNoise) + kLawnShader +
         /* ground height under r (surface frame), bilinear from the terrain's heights */
         "float gH(vec2 r) {"
         "  if (materialParams.hp.y < 0.5) return 0.0;"
@@ -75,9 +111,9 @@ Material* make_grass_mat() {
         "  vec4 c0 = getCustom0();"
         "  vec4 c1 = getCustom1();"
         "  float side = c0.x; float kind = c0.y; float yaw = c0.z; float r0 = c0.w;"
-        "  float N = materialParams.grid.x; float S = materialParams.grid.y;"
-        "  float idx = float(getInstanceIndex());"
-        "  vec2 cell = materialParams.grid.zw + vec2(mod(idx, N), floor(idx / N)) - floor(N * 0.5);"
+        "  float S = materialParams.grid.y;"
+        "  int idx = getInstanceIndex() + int(materialParams.grid.x);"
+        "  vec2 cell = texelFetch(materialParams_list, ivec2(idx & 255, idx >> 8), 0).rg;"
         /* Each chunk turns the patch a quarter turn or more so it does not tile. */
         "  float rot = floor(sHash2(cell * 1.37 + 5.1) * 4.0) * 1.5707963;"
         "  float cr = cos(rot); float sr = sin(rot);"
@@ -91,28 +127,37 @@ Material* make_grass_mat() {
         "                                           : step(abs(q.x), 1.0) * step(abs(q.y), 1.0);"
         "  float m = textureLod(materialParams_mask, vec2(q.x, -q.y) * 0.5 + 0.5, 0.0).r;"
         "  vec3 cam = materialParams.cam.xyz;"
-        "  vec2 cc = cell * S + 0.5 * S;"
         "  float gh = gH(root);"
-        "  float dc = length(vec3(cc.x, gH(cc), cc.y) - cam);"
-        "  float band = step(materialParams.band.x, dc) * (1.0 - step(materialParams.band.y, dc));"
-        "  float isF = c1.w * step(c1.z, materialParams.p.z);"
-        "  float vis = inside * band * step(r0, materialParams.p.x * m);"
         "  float db = length(vec3(root.x, gh, root.y) - cam);"
-        "  float fade = 1.0 - smoothstep(materialParams.band.z * 0.7, materialParams.band.z, db);"
+        /* c1.w: the blade's place in the order, + 2 when it can flower */
+        "  float isH = step(1.5, c1.w); float rank = c1.w - 2.0 * isH;"
+        "  float keep = min(1.0, pow(materialParams.band.x / max(db, 0.01), 1.2));"
+        "  float full = keep * materialParams.p.x * m * inside;"
+        "  if (rank >= full || db >= materialParams.band.y) {"
+        "    material.gcol = vec4(0.0);"
+        "    material.worldPosition = getWorldFromModelMatrix() * vec4(root.x, gh, root.y, 1.0);"
+        "    return;"
+        "  }"
+        /* the next to go is already short: nothing pops */
+        "  float vis = clamp((full - rank) / (0.18 * full + 1e-4), 0.0, 1.0);"
+        "  float isF = isH * step(c1.z, materialParams.p.z);"
+        "  float fade = 1.0 - smoothstep(materialParams.band.y * 0.5, materialParams.band.y, db);"
         "  float patchN = sNoise2(root * 0.06);"
         "  float H = materialParams.p.y * (0.55 + 0.9 * c1.x) * (0.75 + 0.5 * patchN)"
         "          * mix(0.45, 1.0, m) * fade * vis * (1.0 + 0.4 * isF);"
-        "  float W = materialParams.p.y * 0.055 * (0.6 + 0.8 * c1.y) * materialParams.cam.w * (1.0 - 0.55 * isF);"
+        "  float pix = 2.0 * db / max(abs(getClipFromViewMatrix()[1][1]) * frameUniforms.resolution.y, 1.0);"
+        /* fewer blades are wider ones, and none much thinner than a pixel */
+        "  float W0 = materialParams.p.y * 0.055;"
+        "  float wide = clamp(max(min(pow(keep, -0.5), 2.0), 1.1 * pix / W0), 1.0, 6.0);"
+        "  float W = W0 * wide * (0.6 + 0.8 * c1.y) * (1.0 - 0.55 * isF);"
         /* a blade that is not there must be a point: flat but still wide, its
            slivers light up lone pixels far outside the grass. Stubs that are
            fading in or out get thinner too, or they stand there as dots. */
         "  W *= clamp(H / max(materialParams.p.y * 0.3, 1e-3), 0.0, 1.0);"
-        /* How much thinner than a pixel the blade is. Dark roots, pale tips,
-           straw and flowers are detail for the near field: on a blade of less
-           than a pixel they are only flecks, so far grass takes one color,
-           close to the ground's. */
-        "  float pix = 2.0 * db / max(abs(getClipFromViewMatrix()[1][1]) * frameUniforms.resolution.y, 1.0);"
-        "  float farK = smoothstep(0.1, 0.45, pix / max(materialParams.p.y * 0.11 * materialParams.cam.w, 1e-4));"
+        /* Dark roots, pale tips, straw and flowers are detail for the near
+           field: on a blade of a pixel or two they are only flecks, so far
+           grass takes one color, the lawn's. */
+        "  float farK = max(smoothstep(0.1, 0.45, pix / max(materialParams.p.y * 0.11 * wide, 1e-4)), smoothstep(10.0, 48.0, db));"
         "  vec2 f = vec2(cos(yaw), sin(yaw));"
         "  vec2 s = vec2(-f.y, f.x);"
         "  float bend = (0.12 + 0.5 * c1.y) * (1.0 - 0.75 * isF);"
@@ -140,7 +185,7 @@ Material* make_grass_mat() {
         /* on a terrain the ground has open sides: wide far blades stop short of them */
         "  if (materialParams.hp.y > 0.5) {"
         "    float edge = min(materialParams.area.x - abs(root.x), materialParams.area.y - abs(root.y));"
-        "    H *= smoothstep(0.0, 0.35 * materialParams.cam.w + 0.1, edge);"
+        "    H *= smoothstep(0.0, 0.35 * wide + 0.1, edge);"
         "  }"
         "  float lean = max(1.0 - 0.55 * ll * ll * t, 0.2);"
         "  vec3 lpos = vec3(root.x + L.x * H * t * t * 0.85, gh + H * t * sqrt(lean), root.y + L.y * H * t * t * 0.85);"
@@ -156,7 +201,7 @@ Material* make_grass_mat() {
         /* A small cup of petals, tipped toward where its stem leans; flowers
            are tiny, so they shrink away with distance instead of growing. */
         "    float rad = step(0.5, side) * materialParams.p.y * 0.08 * (0.8 + 0.6 * c1.x) * isF * fade * vis"
-        "              * (1.0 - smoothstep(40.0, 90.0, db)) * min(1.0 + 0.15 * (materialParams.cam.w - 1.0), 1.5);"
+        "              * (1.0 - smoothstep(22.0, 38.0, db)) * min(0.85 + 0.15 * wide, 1.3);"
         "    vec2 po = vec2(cos(a), sin(a)) * rad;"
         "    float tip = 0.55 + 0.3 * c1.y;"
         "    lpos += vec3(po.x, (side > 0.5 ? 0.3 * rad : -0.05 * rad) + dot(po, f) * tip + 0.002, po.y);"
@@ -177,9 +222,9 @@ Material* make_grass_mat() {
         "  if (kind > 0.5) col = side > 0.5 ? fc : vec3(0.55, 0.40, 0.06);"
         "  else if (isF > 0.5) col = mix(vec3(0.03, 0.06, 0.02), vec3(0.08, 0.15, 0.04), t);"
         "  float ao = kind > 0.5 ? 1.0 : mix(0.3, 1.0, smoothstep(0.0, 0.7, t));"
-        "  vec3 cFar = mix(vec3(0.07, 0.115, 0.03), vec3(0.11, 0.125, 0.035), hueN);"
-        "  col = mix(col, cFar, farK * (kind > 0.5 ? 0.6 : 0.92)); ao = mix(ao, 0.9, farK);"
-        "  n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.85 * farK));"
+        "  vec3 cFar = lawnColor(root, materialParams.p.w, materialParams.p.z) * (0.86 + 0.28 * r0) * mix(0.8, 1.12, t);"
+        "  col = mix(col, cFar, farK * (kind > 0.5 ? 0.4 : 0.96)); ao = mix(ao, 0.95, farK);"
+        "  n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.92 * farK));"
         "  material.gcol = vec4(col, ao);"
         "  material.worldPosition = getWorldFromModelMatrix() * vec4(lpos, 1.0);"
         "  material.worldNormal = normalize(getWorldFromModelNormalMatrix() * n);"
@@ -220,6 +265,8 @@ Material* make_grass_mat() {
         .parameter("mask", backend::SamplerType::SAMPLER_2D)
         .parameter("hmap", backend::SamplerType::SAMPLER_2D, backend::SamplerFormat::FLOAT,
                    filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("list", backend::SamplerType::SAMPLER_2D, backend::SamplerFormat::FLOAT,
+                   filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("hp", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("grid", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cam", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
@@ -239,6 +286,65 @@ Material* make_grass_mat() {
         .materialVertex(v.c_str())
         .material(f.c_str());
     return build_package(b, "EyescireGrass");
+}
+
+/* The lawn on a flat surface: a see-through sheet, darker and thinner near
+   the camera, where it is the shade between the blades. */
+Material* make_lawn_mat() {
+    const char* v =
+        "void materialVertex(inout MaterialVertexInputs material) {"
+        "  material.lp = vec4(getPosition().xyz, 0.0);"
+        "}";
+    std::string f = std::string(kLawnShader) + kLawnDetail + kCloudShader +
+        "void material(inout MaterialInputs material) {"
+        "  prepareMaterial(material);"
+        "  vec2 r = variable_lp.xz;"
+        "  vec2 q = r / materialParams.area.xy;"
+        "  float m = texture(materialParams_mask, vec2(q.x, -q.y) * 0.5 + 0.5).r;"
+        "  if (materialParams.area.z > 0.5) m *= step(dot(q, q), 1.0);"
+        "  float d = length(vec3(r.x, 0.0, r.y) - materialParams.cam.xyz);"
+        "  float far = smoothstep(6.0, 50.0, d);"
+        "  float cover = clamp(m * materialParams.p.x * mix(2.2, 3.2, far), 0.0, 1.0) * mix(0.6, 1.0, far);"
+        "  if (cover < 0.004) discard;"
+        "  vec3 c = lawnColor(r, materialParams.p.w, materialParams.p.z) * mix(0.45, 1.0, far) * lawnTufts(r);"
+        "  float cs = esCloudShadow();"
+        "  vec3 wt = esWaterFlat(vec3(0.0, 1.0, 0.0));"
+        "  c = esWeatherFlat(c, vec3(0.0, 1.0, 0.0));"
+        "  material.baseColor = vec4(c * (0.5 + 0.5 * cs) * wt * cover, cover);"
+        "  material.roughness = 0.7;"
+        "  material.ambientOcclusion = mix(0.6, 0.95, far);"
+        "  material.thickness = 0.45;"
+        "  material.subsurfacePower = 6.0;"
+        "  material.subsurfaceColor = c * vec3(0.8, 0.95, 0.45) * cs * wt;"
+        "}";
+    filamat::MaterialBuilder b;
+    b.name("EyescireLawn")
+        .shading(Shading::SUBSURFACE)
+        .blending(BlendingMode::FADE)   /* its shine too goes where there is no grass */
+        .culling(backend::CullingMode::NONE)
+        .depthWrite(false)
+        .depthCulling(true)
+        .vertexDomain(VertexDomain::OBJECT)
+        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .shadowFarAttenuation(true)
+        .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
+        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .require(VertexAttribute::TANGENTS)
+        .variable(filamat::MaterialBuilder::Variable::CUSTOM0, "lp")
+        .parameter("mask", backend::SamplerType::SAMPLER_2D)
+        .parameter("cam", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("area", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("p", backend::UniformType::FLOAT4)
+        .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("cloudN", backend::SamplerType::SAMPLER_2D)
+        .parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
+        .materialVertex(v)
+        .material(f.c_str());
+    return build_package(b, "EyescireLawn");
 }
 
 Material* make_rock_mat() {
@@ -321,10 +427,14 @@ struct SRand {
     float f() { return (next() >> 8) * (1.0f / 16777216.0f); }
 };
 
-/* Three blade patches: the first n blades of one shuffled list, so a blade
-   keeps its place and look when its chunk changes detail. */
+/* Indices of the first n blades of each patch. */
+std::vector<uint32_t> g_grassEnd[3];
+
+/* The same patch of blades three times, with fewer bends; the last also
+   without flowers. The blades are in one shuffled order, so a blade keeps its
+   place and look when its chunk changes detail. */
 bool build_grass_lods() {
-    const int kBlades = 768;
+    const int kBlades = kGrassBlades;
     struct Blade { float x, z, yaw, r0, r1, r2, r3; int head; };
     std::vector<Blade> bl;
     SRand rng(1234);
@@ -344,20 +454,20 @@ bool build_grass_lods() {
     for (int i = 0; i < kBlades; ++i) bl[(size_t)i].head = (i % 5 == 0) ? 1 : 0;
 
     quatf q = mat3f::packTangentFrame(mat3f{ float3{ 1, 0, 0 }, float3{ 0, 0, -1 }, float3{ 0, 1, 0 } });
-    const int counts[3] = { kBlades, 256, 120 };
-    const int segs[3] = { 5, 2, 1 };
+    const int segs[3] = { 5, 3, 1 };
     for (int lod = 0; lod < 3; ++lod) {
         struct GV { float p[3]; float q[4]; float c0[4]; float c1[4]; };
         std::vector<GV> vs;
         std::vector<uint32_t> ix;
-        for (int bi = 0; bi < counts[lod]; ++bi) {
+        g_grassEnd[lod].assign(1, 0u);
+        for (int bi = 0; bi < kBlades; ++bi) {
             const Blade& b = bl[(size_t)bi];
             auto put = [&](float t, float side, float kind) {
                 GV g;
                 g.p[0] = b.x; g.p[1] = t; g.p[2] = b.z;
                 g.q[0] = q.x; g.q[1] = q.y; g.q[2] = q.z; g.q[3] = q.w;
                 g.c0[0] = side; g.c0[1] = kind; g.c0[2] = b.yaw; g.c0[3] = b.r0;
-                g.c1[0] = b.r1; g.c1[1] = b.r2; g.c1[2] = b.r3; g.c1[3] = (float)b.head;
+                g.c1[0] = b.r1; g.c1[1] = b.r2; g.c1[2] = b.r3; g.c1[3] = (bi + 0.5f) / kBlades + (b.head ? 2.f : 0.f);
                 vs.push_back(g);
                 return (uint32_t)(vs.size() - 1);
             };
@@ -379,7 +489,7 @@ bool build_grass_lods() {
                     ix.insert(ix.end(), { a, c, tip });
                 }
             }
-            if (b.head) {
+            if (b.head && lod < 2) {
                 uint32_t ctr = put(1.f, 0.f, 1.f);
                 for (int k = 1; k <= 5; ++k) put(1.f, (float)k, 1.f);
                 for (int k = 0; k < 5; ++k) {
@@ -387,6 +497,7 @@ bool build_grass_lods() {
                     ix.insert(ix.end(), { ctr, p0, p1 });
                 }
             }
+            g_grassEnd[lod].push_back((uint32_t)ix.size());
         }
         auto* vheap = new std::vector<unsigned char>((unsigned char*)vs.data(), (unsigned char*)vs.data() + vs.size() * sizeof(GV));
         VertexBuffer* vb = VertexBuffer::Builder()
@@ -500,7 +611,7 @@ bool build_rock_meshes() {
 constexpr int kLayerEye = 0x20;
 
 void add_instanced(const GpuMesh& m, const mat4f& xf, MaterialInstance* mi, int instances,
-                   bool castShadow, int layer, const Box& box) {
+                   bool castShadow, int layer, const Box& box, int priority = 4) {
     auto& em = utils::EntityManager::get();
     utils::Entity e = em.create();
     A->engine->getTransformManager().create(e, {}, xf);
@@ -512,6 +623,7 @@ void add_instanced(const GpuMesh& m, const mat4f& xf, MaterialInstance* mi, int 
         .culling(false)
         .castShadows(castShadow)
         .receiveShadows(true)
+        .priority((uint8_t)priority)
         .layerMask(0xFF, (uint8_t)layer)
         .build(*A->engine, e);
     A->scene->addEntity(e);
@@ -593,9 +705,16 @@ void build_rocks(App::ScatterRec& r, int id, float hx, float hy, bool round,
 void scatter_free(App::ScatterRec& r) {
     if (r.mask) A->engine->destroy(r.mask);
     if (r.rockData) A->engine->destroy(r.rockData);
+    for (auto& t : r.list) { if (t) A->engine->destroy(t); t = nullptr; }
+    if (r.sheetV) A->engine->destroy(r.sheetV);
+    if (r.sheetI) A->engine->destroy(r.sheetI);
+    r.sheetV = nullptr;
+    r.sheetI = nullptr;
     r.mask = nullptr;
     r.rockData = nullptr;
 }
+
+Material* g_lawnMat = nullptr;
 
 /* Drops surfaces that have not been drawn for a while. */
 void scatter_gc() {
@@ -616,6 +735,7 @@ void scatter_shutdown() {
     for (auto& m : A->rockMesh) destroy_mesh(m);
     if (A->grassMat) { A->engine->destroy(A->grassMat); A->grassMat = nullptr; }
     if (A->rockMat) { A->engine->destroy(A->rockMat); A->rockMat = nullptr; }
+    if (g_lawnMat) { A->engine->destroy(g_lawnMat); g_lawnMat = nullptr; }
     if (g_scatterNoH) { A->engine->destroy(g_scatterNoH); g_scatterNoH = nullptr; }
 }
 
@@ -625,6 +745,7 @@ bool scatter_ready() {
     A->scatterTried = true;
     A->grassMat = make_grass_mat();
     A->rockMat = make_rock_mat();
+    g_lawnMat = make_lawn_mat();
     g_scatterNoH = Texture::Builder().width(1).height(1).levels(1)
         .sampler(Texture::Sampler::SAMPLER_2D).format(Texture::InternalFormat::R32F).build(*A->engine);
     if (g_scatterNoH) {
@@ -632,9 +753,46 @@ bool scatter_ready() {
         g_scatterNoH->setImage(*A->engine, 0, Texture::PixelBufferDescriptor(
             z->data(), z->size(), Texture::Format::R, Texture::Type::FLOAT, free_buf, z));
     }
-    A->scatterOk = A->grassMat && A->rockMat && g_scatterNoH && build_grass_lods() && build_rock_meshes();
+    A->scatterOk = A->grassMat && A->rockMat && g_lawnMat && g_scatterNoH && build_grass_lods() && build_rock_meshes();
     if (!A->scatterOk) note("scatter: materials or meshes failed");
     return A->scatterOk;
+}
+
+/* The sheet of lawn over a flat surface. */
+void lawn_draw(App::ScatterRec& r, const mat4f& F, float hx, float hy, const float3& cam, bool round, const float* p) {
+    if (!r.sheetV || r.sheetX != hx || r.sheetY != hy) {
+        if (r.sheetV) A->engine->destroy(r.sheetV);
+        r.sheetX = hx; r.sheetY = hy;
+        quatf q = mat3f::packTangentFrame(mat3f{ float3{ 1, 0, 0 }, float3{ 0, 0, -1 }, float3{ 0, 1, 0 } });
+        auto* v = new std::vector<unsigned char>(4 * 28);
+        float* d = (float*)v->data();
+        for (int i = 0; i < 4; ++i, d += 7) {
+            d[0] = i & 1 ? hx : -hx; d[1] = 0.f; d[2] = i & 2 ? hy : -hy;
+            d[3] = q.x; d[4] = q.y; d[5] = q.z; d[6] = q.w;
+        }
+        r.sheetV = VertexBuffer::Builder().vertexCount(4).bufferCount(1)
+            .attribute(VertexAttribute::POSITION, 0, VertexBuffer::AttributeType::FLOAT3, 0, 28)
+            .attribute(VertexAttribute::TANGENTS, 0, VertexBuffer::AttributeType::FLOAT4, 12, 28)
+            .build(*A->engine);
+        if (!r.sheetV) { delete v; return; }
+        r.sheetV->setBufferAt(*A->engine, 0, VertexBuffer::BufferDescriptor(v->data(), v->size(), free_buf, v));
+    }
+    if (!r.sheetI) {
+        static const uint32_t ix[6] = { 0, 2, 1, 1, 2, 3 };
+        r.sheetI = IndexBuffer::Builder().indexCount(6).bufferType(IndexBuffer::IndexType::UINT).build(*A->engine);
+        if (!r.sheetI) return;
+        r.sheetI->setBuffer(*A->engine, IndexBuffer::BufferDescriptor(ix, sizeof ix));
+    }
+    MaterialInstance* mi = g_lawnMat->createInstance();
+    mi->setParameter("mask", r.mask ? r.mask : A->white, A->sampSprite);
+    mi->setParameter("cam", float4{ cam, 0.f });
+    mi->setParameter("area", float4{ hx, hy, round ? 1.f : 0.f, 0.f });
+    mi->setParameter("p", float4{ p[0], p[1], p[2], p[3] });
+    cloud_bind(mi);
+    GpuMesh m;
+    m.vb = r.sheetV; m.ib = r.sheetI; m.count = 6;
+    /* before all else that is see-through: water and glass go over it */
+    add_instanced(m, F, mi, 1, false, 1, Box().set(float3{ -hx, -0.01f, -hy }, float3{ hx, 0.01f, hy }), 0);
 }
 
 void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw, int mh, int rev, const float* p) {
@@ -682,6 +840,7 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
         r.mw = r.mh = 0;
     }
     r.rev = rev;
+    for (int i = 0; i < 4; ++i) r.lawn[i] = p[i];
     bool round = p[6] > 0.5f;
 
     /* Rocks: re-placed only when something that moves them changed. */
@@ -714,7 +873,8 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
     float ca = std::clamp(cam.x, -hx, hx), cb = std::clamp(-cam.z, -hy, hy);
     float camUp = cam.y - (terr ? terr_rec_h(*terr, ca / hx * 0.5f + 0.5f, cb / hy * 0.5f + 0.5f) : 0.f);
     float gap = std::sqrt((cam.x - ca) * (cam.x - ca) + (-cam.z - cb) * (-cam.z - cb) + camUp * camUp);
-    if (gap > kGrassR3) return;
+    if (!terr) lawn_draw(r, F, hx, hy, cam, round, p);
+    if (gap > kGrassFar) return;
     float3 wd = dirLocal(float3{ A->windDir[0], 0.f, A->windDir[1] });
     float wl = std::sqrt(wd.x * wd.x + wd.z * wd.z);
     float2 wind2 = wl > 1e-4f ? float2{ wd.x / wl, wd.z / wl } : float2{ 1, 0 };
@@ -725,42 +885,145 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
         bend[nb++] = float4{ b.x, b.y, b.z, A->benders[i][3] };
     }
     for (int i = nb; i < 8; ++i) bend[i] = float4{ 0, -1000, 0, 0 };
-    /* Each ring's grid is centred on the camera's chunk, kept on the surface. */
-    const float radii[5] = { 0.f, kGrassR0, kGrassR1, kGrassR2, kGrassR3 };
-    const float sizes[4] = { kChunk, kChunk, 2.f * kChunk, 4.f * kChunk };
-    const float widen[4] = { 1.f, 1.75f, 4.2f, 8.5f };
-    for (int lod = 0; lod < 4; ++lod) {
-        const GpuMesh& mesh = A->grassLod[std::min(lod, 2)];
-        if (!mesh.vb) continue;
-        if (gap > radii[lod + 1] + sizes[lod]) continue;
-        float S = sizes[lod];
-        int mx = (int)std::ceil(hx / S), mz = (int)std::ceil(hy / S);
-        int N = (int)std::ceil(2.f * radii[lod + 1] / S) + 2;
-        N = std::min(N, 2 * std::max(mx, mz) + 2);
-        if (N < 1) continue;
-        /* Slide the grid so it stays over the surface (a camera off to one
-           side would otherwise waste half of it). */
-        auto centre = [&](float c, int m) {
-            float half = std::floor(N * 0.5f);
-            float lo = -m + half, hi = m - N + half;
-            if (lo > hi) return std::floor((lo + hi) * 0.5f);
-            return std::clamp(std::floor(c / S), lo, hi);
-        };
-        float gx = centre(cam.x, mx), gz = centre(cam.z, mz);
-        MaterialInstance* mi = A->grassMat->createInstance();
-        mi->setParameter("mask", r.mask ? r.mask : A->white, A->sampSprite);
-        Texture* hm = terr ? terr_hmap_of(*terr) : nullptr;
-        mi->setParameter("hmap", hm ? hm : g_scatterNoH, A->sampEdge);
-        mi->setParameter("hp", float4{ hm ? (float)terr_n_of(*terr) : 2.f, hm ? 1.f : 0.f, (float)A->windRoll, (float)A->windFlut });
-        mi->setParameter("grid", float4{ (float)N, S, gx, gz });
-        mi->setParameter("cam", float4{ cam.x, cam.y, cam.z, widen[lod] });
-        mi->setParameter("band", float4{ radii[lod], radii[lod + 1], kGrassR3, round ? 1.f : 0.f });
-        mi->setParameter("area", float4{ hx, hy, 0, 0 });
-        mi->setParameter("p", float4{ p[0], p[1], p[2], p[3] });
-        mi->setParameter("wind", float4{ wind2.x, wind2.y, A->windStr, 0.f });
-        mi->setParameter("benders", bend, 8);
-        mi->setParameter("nb", (float)nb);
-        cloud_bind(mi);
-        add_instanced(mesh, F, mi, N * N, false, 8, box);
+    /* The most grass in each chunk by the mask, so bare ground costs nothing. */
+    const float S = kChunk;
+    const int mx = (int)std::ceil(hx / S), mz = (int)std::ceil(hy / S);
+    const bool sparse = !r.maskCopy.empty() && (size_t)mx * mz < 250000;
+    if (sparse && (r.mostRev != rev || r.mostX != mx || r.mostZ != mz)) {
+        r.mostRev = rev; r.mostX = mx; r.mostZ = mz;
+        r.most.assign((size_t)mx * 2 * mz * 2, 0);
+        for (int cz = -mz; cz < mz; ++cz)
+            for (int cx = -mx; cx < mx; ++cx) {
+                /* texels the bilinear lookup can touch */
+                auto lo = [](float a, int n) { return std::clamp((int)std::floor(a * n - 0.5f), 0, n - 1); };
+                auto hi = [](float a, int n) { return std::clamp((int)std::floor(a * n - 0.5f) + 1, 0, n - 1); };
+                int i0 = lo(cx * S / hx * 0.5f + 0.5f, r.mw), i1 = hi((cx + 1) * S / hx * 0.5f + 0.5f, r.mw);
+                int j0 = lo(-(cz + 1) * S / hy * 0.5f + 0.5f, r.mh), j1 = hi(-cz * S / hy * 0.5f + 0.5f, r.mh);
+                unsigned char top = 0;
+                for (int j = j0; j <= j1 && top < 255; ++j)
+                    for (int i = i0; i <= i1; ++i) top = std::max(top, r.maskCopy[((size_t)j * r.mw + i) * 2]);
+                r.most[(size_t)(cz + mz) * mx * 2 + (cx + mx)] = top;
+            }
     }
+
+    /* The view's six planes in the surface's frame. */
+    float4 pl[6];
+    {
+        const Frustum fr = A->camera->getFrustum();
+        for (int i = 0; i < 6; ++i) {
+            float4 w = fr.getNormalizedPlane((Frustum::Plane)i);
+            float3 n = dirLocal(w.xyz);
+            pl[i] = float4{ n, w.w + dot(w.xyz, o) };
+        }
+    }
+    auto seen = [&](const float3& c, const float3& h) {
+        for (const float4& q : pl)
+            if (dot(q.xyz, c) - (std::fabs(q.x) * h.x + std::fabs(q.y) * h.y + std::fabs(q.z) * h.z) + q.w > 0.f) return false;
+        return true;
+    };
+
+    /* Chunks in view, in bins by detail and number of blades. */
+    static const int kSteps[] = { 768, 540, 380, 270, 190, 134, 95, 67, 47, 33, 23, 16, 11, 7, 4 };
+    constexpr int kStepN = (int)(sizeof kSteps / sizeof kSteps[0]);
+    struct Pick { float d; int16_t x, z; float y0, y1; };
+    static std::vector<Pick> bins[3][kStepN];
+    for (auto& a : bins) for (auto& b : a) b.clear();
+    const float up = p[1] * 1.9f + 0.3f;   /* the tallest flower */
+    const float side = p[1] * 1.3f;        /* how far a blade can lean out of its chunk */
+    const float topG = ground;
+    constexpr int B = 8;                   /* chunks are first tried in blocks */
+    const int bx0 = (int)std::floor(std::max(cam.x - kGrassFar, -hx) / (S * B)), bx1 = (int)std::floor(std::min(cam.x + kGrassFar, hx) / (S * B));
+    const int bz0 = (int)std::floor(std::max(cam.z - kGrassFar, -hy) / (S * B)), bz1 = (int)std::floor(std::min(cam.z + kGrassFar, hy) / (S * B));
+    auto near2 = [&](float x0, float y0, float z0, float x1, float y1, float z1) {
+        float dx = std::max({ x0 - cam.x, 0.f, cam.x - x1 }), dy = std::max({ y0 - cam.y, 0.f, cam.y - y1 }), dz = std::max({ z0 - cam.z, 0.f, cam.z - z1 });
+        return dx * dx + dy * dy + dz * dz;
+    };
+    int total = 0;
+    for (int bz = bz0; bz <= bz1; ++bz)
+        for (int bx = bx0; bx <= bx1; ++bx) {
+            const float X0 = bx * S * B, Z0 = bz * S * B, X1 = X0 + S * B, Z1 = Z0 + S * B;
+            if (near2(X0, 0.f, Z0, X1, topG, Z1) > kGrassFar * kGrassFar) continue;
+            if (!seen(float3{ (X0 + X1) * 0.5f, (topG + up) * 0.5f, (Z0 + Z1) * 0.5f }, float3{ S * B * 0.5f + side, (topG + up) * 0.5f, S * B * 0.5f + side })) continue;
+            for (int cz = std::max(bz * B, -mz); cz < std::min(bz * B + B, mz); ++cz)
+                for (int cx = std::max(bx * B, -mx); cx < std::min(bx * B + B, mx); ++cx) {
+                    float thick = p[0];
+                    if (sparse) thick *= r.most[(size_t)(cz + mz) * mx * 2 + (cx + mx)] / 255.f;
+                    if (thick <= 0.f) continue;
+                    const float x0 = cx * S, z0 = cz * S;
+                    float y0 = 0.f, y1 = 0.f;
+                    if (terr) {
+                        y0 = 1e9f; y1 = -1e9f;
+                        for (int k = 0; k < 5; ++k) {
+                            float x = x0 + (k == 4 ? 0.5f : (float)(k & 1)) * S, z = z0 + (k == 4 ? 0.5f : (float)(k >> 1)) * S;
+                            float h = terr_rec_h(*terr, x / hx * 0.5f + 0.5f, -z / hy * 0.5f + 0.5f);
+                            y0 = std::min(y0, h); y1 = std::max(y1, h);
+                        }
+                        y0 -= 0.4f; y1 += 0.4f;
+                    }
+                    const float d2 = near2(x0, y0, z0, x0 + S, y1, z0 + S);
+                    if (d2 >= kGrassFar * kGrassFar) continue;
+                    if (!seen(float3{ x0 + S * 0.5f, (y0 + y1 + up) * 0.5f, z0 + S * 0.5f }, float3{ S * 0.5f + side, (y1 - y0 + up) * 0.5f, S * 0.5f + side })) continue;
+                    const float d = std::sqrt(d2);
+                    const float n = kGrassBlades * std::min(1.f, std::pow(kGrassFull / std::max(d, 0.01f), 1.2f)) * std::min(thick, 1.f);
+                    int k = 0;
+                    while (k + 1 < kStepN && kSteps[k + 1] >= n + 1.f) ++k;
+                    bins[d < 9.f ? 0 : d < 38.f ? 1 : 2][k].push_back({ d, (int16_t)cx, (int16_t)cz, y0, y1 });
+                    ++total;
+                }
+        }
+    if (total == 0) return;
+    const int rows = 64;
+    static std::vector<float> cells;
+    cells.clear();
+    for (auto& a : bins)
+        for (auto& b : a) {
+            std::sort(b.begin(), b.end(), [](const Pick& u, const Pick& w) { return u.d < w.d; });
+            for (const Pick& c : b) { cells.push_back((float)c.x); cells.push_back((float)c.z); }
+        }
+    if (cells.size() > (size_t)kGrassListW * rows * 2) cells.resize((size_t)kGrassListW * rows * 2);
+    if (cells != r.cells || !r.list[r.listAt]) {   /* a camera that stands still sends nothing */
+        r.cells = cells;
+        r.listAt = (r.listAt + 1) % 3;             /* the last ones may still be drawn from */
+        Texture*& t = r.list[r.listAt];
+        if (!t) t = Texture::Builder().width(kGrassListW).height(rows).levels(1)
+                .sampler(Texture::Sampler::SAMPLER_2D).format(Texture::InternalFormat::RG32F).build(*A->engine);
+        if (!t) return;
+        const int used = (int)((cells.size() / 2 + kGrassListW - 1) / kGrassListW);
+        auto* bytes = new std::vector<unsigned char>((size_t)used * kGrassListW * 8, 0);
+        std::memcpy(bytes->data(), cells.data(), cells.size() * 4);
+        t->setImage(*A->engine, 0, 0, 0, kGrassListW, (uint32_t)used, Texture::PixelBufferDescriptor(
+            bytes->data(), bytes->size(), Texture::Format::RG, Texture::Type::FLOAT, free_buf, bytes));
+    }
+    int first = 0;
+    for (int lod = 0; lod < 3; ++lod)
+        for (int k = 0; k < kStepN; ++k) {
+            const auto& b = bins[lod][k];
+            const int n = std::min((int)b.size(), kGrassListW * rows - first);
+            if (n <= 0) continue;
+            GpuMesh mesh = A->grassLod[lod];
+            if (!mesh.vb) return;
+            mesh.count = g_grassEnd[lod][(size_t)kSteps[k]];
+            float3 lo{ 1e9f }, hi{ -1e9f };
+            for (const Pick& c : b) {
+                lo = min(lo, float3{ c.x * S - side, c.y0, c.z * S - side });
+                hi = max(hi, float3{ (c.x + 1) * S + side, c.y1 + up, (c.z + 1) * S + side });
+            }
+            MaterialInstance* mi = A->grassMat->createInstance();
+            mi->setParameter("mask", r.mask ? r.mask : A->white, A->sampSprite);
+            Texture* hm = terr ? terr_hmap_of(*terr) : nullptr;
+            mi->setParameter("hmap", hm ? hm : g_scatterNoH, A->sampEdge);
+            mi->setParameter("list", r.list[r.listAt], A->sampEdge);
+            mi->setParameter("hp", float4{ hm ? (float)terr_n_of(*terr) : 2.f, hm ? 1.f : 0.f, (float)A->windRoll, (float)A->windFlut });
+            mi->setParameter("grid", float4{ (float)first, S, 0.f, 0.f });
+            mi->setParameter("cam", float4{ cam.x, cam.y, cam.z, 0.f });
+            mi->setParameter("band", float4{ kGrassFull, kGrassFar, 0.f, round ? 1.f : 0.f });
+            mi->setParameter("area", float4{ hx, hy, 0, 0 });
+            mi->setParameter("p", float4{ p[0], p[1], p[2], p[3] });
+            mi->setParameter("wind", float4{ wind2.x, wind2.y, A->windStr, 0.f });
+            mi->setParameter("benders", bend, 8);
+            mi->setParameter("nb", (float)nb);
+            cloud_bind(mi);
+            add_instanced(mesh, F, mi, n, false, 8, Box().set(lo, hi));
+            first += n;
+        }
 }
