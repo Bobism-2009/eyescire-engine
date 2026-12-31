@@ -4424,6 +4424,16 @@ extern "C" void fb_overlay(const void* bgra, int w, int h) {
 
 extern "C" void fb_vsync(int on) { g_swapWant = on ? 1 : 0; }
 
+/* The view is about to change size. Wait for the GPU here, and for the frames
+   in which Filament drops its old buffers: freeing them while they are still
+   read crashes some drivers (seen with NVIDIA under WSL, where the whole
+   graphics driver restarts and the view stays black). */
+static int g_settle = 0;
+extern "C" void fb_resizing(void) {
+    g_settle = 12;
+    if (A && A->engine) A->engine->flushAndWait();
+}
+
 extern "C" int fb_draw(int capture) {
     if (!A || !A->renderer || !A->swap) return 0;
     bk_step();
@@ -4474,6 +4484,10 @@ extern "C" int fb_draw(int capture) {
     if (captured) probe_finish();
     A->engine->flush();
     pace_wait();
+    if (g_settle > 0) {
+        --g_settle;
+        A->engine->flushAndWait();
+    }
     if (capture) {
         // readPixels finishes on the GL thread and only then queues the user
         // callback. flushAndWait runs that finish and then drains the callback,

@@ -41,6 +41,7 @@ static int (*p_fb_project)(float, float, float, float*, float*) = nullptr;
 static void (*p_fb_overlay)(const void*, int, int) = nullptr;
 static int (*p_fb_draw)(int) = nullptr;
 static void (*p_fb_vsync)(int) = nullptr;   /* optional: older bridges always wait */
+static void (*p_fb_resizing)() = nullptr;   /* optional */
 static int (*p_fb_take_capture)(unsigned char*, int, int*, int*) = nullptr;
 static void (*p_fb_post)(const float*, int) = nullptr;  /* optional: older bridges lack it */
 static void (*p_fb_emissive)(float, float, float, const unsigned char*, int, int) = nullptr;  /* optional */
@@ -136,6 +137,7 @@ static int fil_bind() {
     p_fb_overlay = (decltype(p_fb_overlay))sym("fb_overlay");
     p_fb_draw = (decltype(p_fb_draw))sym("fb_draw");
     p_fb_vsync = (decltype(p_fb_vsync))sym("fb_vsync");
+    p_fb_resizing = (decltype(p_fb_resizing))sym("fb_resizing");
     p_fb_take_capture = (decltype(p_fb_take_capture))sym("fb_take_capture");
     p_fb_post = (decltype(p_fb_post))sym("fb_post");
     p_fb_emissive = (decltype(p_fb_emissive))sym("fb_emissive");

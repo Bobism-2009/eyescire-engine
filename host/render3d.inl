@@ -2773,6 +2773,10 @@ static bool ready() {
     using eyescire_linux::g_lx;
     if (!g_lx.win || !g_wantFilament) return false;
     if (!fil_bind()) { log_push(std::string("3D: ") + fil_error() + ". Using the simple renderer."); return false; }
+    /* Linux inside Windows (WSL): its OpenGL driver mixes up buffers when it
+       works on a thread of its own. The view then goes black after a resize,
+       or the Windows graphics driver restarts. */
+    if (access("/dev/dxg", F_OK) == 0) setenv("GALLIUM_THREAD", "0", 0);
     /* the same choice Filament makes, so its context fits this window */
     const int want[] = { GLX_RENDER_TYPE, GLX_RGBA_BIT, GLX_DRAWABLE_TYPE, GLX_WINDOW_BIT, GLX_X_RENDERABLE, 1, GLX_DOUBLEBUFFER, 1,
                          GLX_RED_SIZE, 8, GLX_GREEN_SIZE, 8, GLX_BLUE_SIZE, 8, GLX_DEPTH_SIZE, 24, 0 };
@@ -2808,6 +2812,7 @@ static void place_view(int w, int h) {
     static int px = -99999, py = -99999, pw = -1, ph = -1;
     if (!S.wnd || w < 1 || h < 1) return;
     if (S.shown && px == C.sx && py == C.sy && pw == w && ph == h) return;
+    if ((pw != w || ph != h) && p_fb_resizing) p_fb_resizing();
     px = C.sx; py = C.sy; pw = w; ph = h;
     XMoveResizeWindow(eyescire_linux::g_lx.dpy, S.wnd, px, py, (unsigned)w, (unsigned)h);
     if (!S.shown) XMapWindow(eyescire_linux::g_lx.dpy, S.wnd);
