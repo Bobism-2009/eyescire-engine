@@ -90,6 +90,11 @@ struct State {
     bool locked = false;
     int lockX = 0, lockY = 0, lastX = 0, lastY = 0;
     bool warping = false;
+    /* Under WSL the pointer is Windows' own and does not stay where it is
+       put: then it is left alone, and only how far it goes counts. */
+    bool warpFails = false, warpFresh = false;
+    int warpMisses = 0, preX = 0, preY = 0;
+    double edgeMs = 0, edgeX = 0, edgeY = 0;
 
     Cursor cursors[8]{};
     Cursor blank = 0;
@@ -474,6 +479,58 @@ inline void show_cursor() {
     XDefineCursor(g_lx.dpy, g_lx.win, g_lx.locked ? g_lx.blank : g_lx.cursors[std::clamp(want, 0, 6)]);
 }
 
+/* The held mouse goes back to the middle, so it never reaches an edge. */
+inline void center_mouse() {
+    if (g_lx.warpFails) return;
+    g_lx.warping = true;
+    g_lx.warpFresh = false;
+    g_lx.preX = g_lx.lastX;
+    g_lx.preY = g_lx.lastY;
+    XWarpPointer(g_lx.dpy, 0, g_lx.win, 0, 0, 0, 0, g_lx.width / 2, g_lx.height / 2);
+}
+
+/* The mouse moved to x, y while held. */
+inline void held_mouse(int x, int y) {
+    const int cx = g_lx.width / 2, cy = g_lx.height / 2;
+    if (g_lx.warping && std::abs(x - cx) <= 1 && std::abs(y - cy) <= 1) {
+        g_lx.warping = false;   /* our own move back to the middle */
+        g_lx.warpFresh = true;
+        g_lx.lastX = x; g_lx.lastY = y;
+        return;
+    }
+    if (g_lx.warpFresh) {
+        g_lx.warpFresh = false;
+        const int toMid = std::abs(x - cx) + std::abs(y - cy);
+        const int toPre = std::abs(x - g_lx.preX) + std::abs(y - g_lx.preY);
+        if (toMid > 40 && toPre < toMid) {   /* it is still where it was */
+            g_lx.lastX = g_lx.preX; g_lx.lastY = g_lx.preY;
+            if (++g_lx.warpMisses >= 3) g_lx.warpFails = true;
+        } else g_lx.warpMisses = 0;
+    }
+    g_lx.moveDx += x - g_lx.lastX;
+    g_lx.moveDy += y - g_lx.lastY;
+    g_lx.lastX = x; g_lx.lastY = y;
+    if (!g_lx.warping && (std::abs(x - cx) > g_lx.width / 6 || std::abs(y - cy) > g_lx.height / 6)) center_mouse();
+}
+
+/* Once a frame. A pointer that cannot be put back stops at the window's edge:
+   resting there goes on turning that way. */
+inline void held_edges() {
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const double now = ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+    const double dt = std::min(now - g_lx.edgeMs, 50.0);
+    g_lx.edgeMs = now;
+    if (!g_lx.locked || !g_lx.warpFails) { g_lx.edgeX = g_lx.edgeY = 0; return; }
+    auto side = [](int at, int size) { return at <= 8 ? -1 : at >= size - 9 ? 1 : 0; };
+    const int sx = side(g_lx.lastX, g_lx.width), sy = side(g_lx.lastY, g_lx.height);
+    g_lx.edgeX = sx ? g_lx.edgeX + sx * dt * 0.7 : 0;
+    g_lx.edgeY = sy ? g_lx.edgeY + sy * dt * 0.4 : 0;
+    const int ix = (int)g_lx.edgeX, iy = (int)g_lx.edgeY;
+    g_lx.edgeX -= ix; g_lx.edgeY -= iy;
+    g_lx.moveDx += ix; g_lx.moveDy += iy;
+}
+
 inline void lock_mouse(bool on) {
     if (on == g_lx.locked || !g_lx.win) return;
     g_lx.moveDx = g_lx.moveDy = 0;
@@ -486,14 +543,13 @@ inline void lock_mouse(bool on) {
         show_cursor();
         XGrabPointer(g_lx.dpy, g_lx.win, True, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
                      GrabModeAsync, GrabModeAsync, g_lx.win, g_lx.blank, CurrentTime);
-        g_lx.warping = true;
-        XWarpPointer(g_lx.dpy, 0, g_lx.win, 0, 0, 0, 0, g_lx.width / 2, g_lx.height / 2);
+        center_mouse();
     } else {
-        XWarpPointer(g_lx.dpy, 0, g_lx.win, 0, 0, 0, 0, g_lx.lockX, g_lx.lockY);
+        if (!g_lx.warpFails) XWarpPointer(g_lx.dpy, 0, g_lx.win, 0, 0, 0, 0, g_lx.lockX, g_lx.lockY);
         XUngrabPointer(g_lx.dpy, CurrentTime);
         g_lx.locked = false;
-        g_lx.mouseX = g_lx.lockX;
-        g_lx.mouseY = g_lx.lockY;
+        g_lx.mouseX = g_lx.warpFails ? g_lx.lastX : g_lx.lockX;
+        g_lx.mouseY = g_lx.warpFails ? g_lx.lastY : g_lx.lockY;
         show_cursor();
     }
     XFlush(g_lx.dpy);
@@ -774,22 +830,7 @@ inline void handle(XEvent& ev) {
             break;
         case MotionNotify: {
             const int x = ev.xmotion.x, y = ev.xmotion.y;
-            if (g_lx.locked) {
-                const int cx = g_lx.width / 2, cy = g_lx.height / 2;
-                if (g_lx.warping && std::abs(x - cx) <= 1 && std::abs(y - cy) <= 1) {
-                    g_lx.warping = false;   /* our own move back to the middle */
-                    g_lx.lastX = x; g_lx.lastY = y;
-                    break;
-                }
-                g_lx.moveDx += x - g_lx.lastX;
-                g_lx.moveDy += y - g_lx.lastY;
-                g_lx.lastX = x; g_lx.lastY = y;
-                if (!g_lx.warping && (std::abs(x - cx) > g_lx.width / 6 || std::abs(y - cy) > g_lx.height / 6)) {
-                    g_lx.warping = true;
-                    XWarpPointer(g_lx.dpy, 0, g_lx.win, 0, 0, 0, 0, cx, cy);
-                }
-                break;
-            }
+            if (g_lx.locked) { held_mouse(x, y); break; }
             g_lx.mouseX = x;
             g_lx.mouseY = y;
             break;

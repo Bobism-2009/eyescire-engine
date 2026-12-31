@@ -330,6 +330,7 @@ extern "C" void engine_mouse_lock(int on) {
 extern "C" int  engine_mouse_locked() { return g_mouseLocked ? 1 : 0; }
 extern "C" void engine_mouse_lock_poll() {
     using eyescire_linux::g_lx;
+    eyescire_linux::held_edges();
     g_mouseLockDx = g_lx.moveDx;
     g_mouseLockDy = g_lx.moveDy;
     g_lx.moveDx = g_lx.moveDy = 0;
