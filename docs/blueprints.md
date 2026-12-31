@@ -113,6 +113,14 @@ blueprint, then add **Call On Object** and pick that blueprint and function.
 Scripts can join in. See
 [Talking to blueprints](scripting.md#talking-to-blueprints).
 
+**Without any wires.** A [Trigger Zone](saving-zones-controls.md#trigger-zones) can send
+`open` and `close` to an object when the player walks in and out.
+
+## Saving the player's progress
+
+The **Saving** group has nodes that write a save, load it, and remember numbers and
+text. See [Saving, trigger zones and controls](saving-zones-controls.md).
+
 ## Making your own nodes
 
 Select a few nodes and press **Collapse Into One Node** in the side panel. Give it
@@ -136,7 +144,7 @@ copy, with comments, to change as you like.
 | Pickup | Spins. When the player touches it, it sends everyone `picked up` and is gone |
 | Enemy | Goes after the player when they come close, and sends them `hurt` on touch |
 | Moving Platform | Glides between where you put it and a spot further on |
-| Player | Moves with W, A, S and D, keeps a score from pickups and loses health to enemies |
+| Player | Moves with the Left, Right, Forward and Back [controls](saving-zones-controls.md#controls), keeps a score from pickups and loses health to enemies |
 
 Door, Pickup and Enemy look for an object named `Player`. Speeds and distances are in the
 Details.

@@ -47,6 +47,9 @@ host/                       native engine (C++17)
   blueprint_examples.inl    the ready-made example blueprints
   content_crypt.inl         export encryption (see docs/exporting.md)
   raycast.inl               raycasts for scripts
+  save.inl                  saved games and the player's settings
+  zones.inl                 trigger zones
+  actions.inl               input actions and changing controls
   fbx_model.inl             loads .fbx models (with ufbx)
   gltf_model.inl            loads .gltf and .glb models (with cgltf)
   rig.inl                   skeletons, clips, clips from other files

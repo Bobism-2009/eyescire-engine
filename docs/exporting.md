@@ -32,7 +32,8 @@ Export options:
   one game does not generally work on another.
 
 - **Encrypted files:** `project.eye`, scenes, prefabs, `assets/`, script and
-  extension DLLs, and `game.cfg` / `splash.cfg` / `extensions.cfg`. Each file
+  extension DLLs, and `game.cfg` / `splash.cfg` / `input.cfg` /
+  `extensions.cfg`. Each file
   is bound to its own path, so files can't be swapped between paths.
 - **Strict loading:** a protected game refuses plain files in those paths.
   Plain files elsewhere (for example `icons/`) still load.

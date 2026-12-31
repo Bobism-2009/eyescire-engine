@@ -94,6 +94,12 @@ _ENTITY_EXTRA_PROPS: Dict[str, Any] = {
     "cloth_stiffness": {"type": "integer", "description": "Kind cloth: 0 (soft folds) .. 100 (stiff), 25 default"},
     "cloth_wind": {"type": "integer", "description": "Kind cloth: 0..200 percent of the world's wind it feels, 100 default, 0 indoors"},
     "cloth_folds": {"type": "integer", "description": "Kind cloth, not for pin 2: 0..100 percent more cloth than width, gathered in folds like a curtain, 0 default"},
+    "keep_in_save": {"type": "integer", "description": "1 = saved games keep this object: its place, look, movement, blueprint values, and whether it is gone"},
+    "zone_who": {"type": "string", "description": "Kind trigger_zone: whose names it watches for, starts of names with commas between them; empty = anything that moves (dynamic or kinematic bodies, walking agents, Player)"},
+    "zone_to": {"type": "string", "description": "Kind trigger_zone: name of the object that gets the events below"},
+    "zone_enter": {"type": "string", "description": "Kind trigger_zone: event sent when the first one comes in, 'open' default"},
+    "zone_leave": {"type": "string", "description": "Kind trigger_zone: event sent when the last one has left, 'close' default"},
+    "zone_once": {"type": "integer", "description": "Kind trigger_zone: 1 = works a single time"},
     "vx": {"type": "number", "description": "Linear velocity X"},
     "vy": {"type": "number", "description": "Linear velocity Y"},
     "vz": {"type": "number", "description": "Linear velocity Z (3D)"},
@@ -325,7 +331,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "eyescire_create_entity",
-        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty, mirror, reflection_probe, water, light_probe_volume, fog_volume, tree, trail3d, nav_area, waypoint, cloth). A cloth is a sheet w x h (flag, cape, curtain) that hangs and blows in the wind in Play (3D scenes); see the cloth_ fields. A nav_area is a box agents find paths in (see eyescire_navigation; set nav_fit 1 to size it to the scene); a waypoint is a point (w=h=0) agents walk to, named in an agent's nav_route. A terrain is a 3D terrain (Filament): hills over its box (w x depth; h is the tallest hill), made by a generator (terrain_style, terrain_seed, terrain_generate), sculpted and painted with terrain_brush; ground is grass, dirt, rock on slopes, sand low and snow high by rules, with grass, rocks and trees (scatter) growing on it; it is solid for physics and walkable. A trail3d is a Trail 3D (Filament): parent it to a moving object (set parent) and it leaves a ribbon or tube behind as it moves, fading from its r/g/b/a color to trail_end_*; or set trail_beam 1 for a straight laser beam; trail_preset picks a ready-made look. A fog_volume is a box of volumetric fog with soft edges, colored by r/g/b (set fog_density, fog_edge); it shows whether or not scene volumetric fog is on, and is invisible in Play apart from its fog. A tree is a generated tree, bush or fern that fills its box from the ground up (set tree_species); trunks of trees are solid. A light_probe_volume is a box (fit it around a room) that gives what is inside bounce light and blocks sky light; it is invisible in Play. Water is a surface on the top face of its box, colored by r/g/b; you see into it (water_visibility meters), deep water fades to water_deep_r/g/b, and caustics play on what is under it. A mirror reflects from its front (+Z toward the default camera) face; a reflection_probe is the point the scene is captured from for reflections. Coordinates x, y, z are the min-corner (left, top, front) rather than center; +Y is down, +Z is into screen, and depth=0 falls back to w (to center on Z=0, pass z = -depth/2 or -w/2).",
+        "description": "Spawn a new entity in the live scene (e.g. rect, cube, sphere, cylinder, capsule, model, camera, light_point, light_directional, light_spot, light_ambient, emitter, label, panel, button, sprite2d, empty, mirror, reflection_probe, water, light_probe_volume, fog_volume, tree, trail3d, nav_area, waypoint, cloth, trigger_zone). A trigger_zone is an invisible box, 2D or 3D, that tells an object when something comes in or goes out (see the zone_ fields); its own blueprint can use the on_zone node, a script zone_entered(eng_self()). A cloth is a sheet w x h (flag, cape, curtain) that hangs and blows in the wind in Play (3D scenes); see the cloth_ fields. A nav_area is a box agents find paths in (see eyescire_navigation; set nav_fit 1 to size it to the scene); a waypoint is a point (w=h=0) agents walk to, named in an agent's nav_route. A terrain is a 3D terrain (Filament): hills over its box (w x depth; h is the tallest hill), made by a generator (terrain_style, terrain_seed, terrain_generate), sculpted and painted with terrain_brush; ground is grass, dirt, rock on slopes, sand low and snow high by rules, with grass, rocks and trees (scatter) growing on it; it is solid for physics and walkable. A trail3d is a Trail 3D (Filament): parent it to a moving object (set parent) and it leaves a ribbon or tube behind as it moves, fading from its r/g/b/a color to trail_end_*; or set trail_beam 1 for a straight laser beam; trail_preset picks a ready-made look. A fog_volume is a box of volumetric fog with soft edges, colored by r/g/b (set fog_density, fog_edge); it shows whether or not scene volumetric fog is on, and is invisible in Play apart from its fog. A tree is a generated tree, bush or fern that fills its box from the ground up (set tree_species); trunks of trees are solid. A light_probe_volume is a box (fit it around a room) that gives what is inside bounce light and blocks sky light; it is invisible in Play. Water is a surface on the top face of its box, colored by r/g/b; you see into it (water_visibility meters), deep water fades to water_deep_r/g/b, and caustics play on what is under it. A mirror reflects from its front (+Z toward the default camera) face; a reflection_probe is the point the scene is captured from for reflections. Coordinates x, y, z are the min-corner (left, top, front) rather than center; +Y is down, +Z is into screen, and depth=0 falls back to w (to center on Z=0, pass z = -depth/2 or -w/2).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -467,6 +473,19 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "eyescire_bake_reflection_probe",
         "description": "Recapture the scene's reflection probe (kind reflection_probe; the first one in the scene is used) from where it stands now. Scene loads capture it on their own. Filament only.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "eyescire_input_actions",
+        "description": "The project's input actions (Project Settings, Controls): names such as Jump with the keys, mouse buttons, gamepad buttons and sticks that do them. Scripts use action_pressed(\"Jump\"), action_down, action_axis(\"Left\", \"Right\"); blueprints the on_action, action and action_axis nodes. With no name: only lists them. With a name: adds it if it is new, and sets controls if given.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "controls": {"type": "string", "description": "All its controls, commas between: key names (A, Space, Left, Shift, F1...), Left Mouse, Right Mouse, Pad A / B / X / Y, Left Bumper, D-pad Up, Start, Left Stick Left, Right Trigger..."},
+                "rename": {"type": "string", "description": "A new name for it"},
+                "remove": {"type": "integer", "description": "1 = remove it"},
+            },
+        },
     },
     {
         "name": "eyescire_navigation",

@@ -1218,6 +1218,51 @@ extern "C" int         engine_talk_event_is(const char*);
 extern "C" const char* engine_talk_event_name();
 extern "C" double      engine_talk_event_value();
 extern "C" int         engine_talk_event_from();
+extern "C" void engine_save_value(int, const char*, double);
+extern "C" void engine_save_value_text(int, const char*, const char*);
+extern "C" double engine_saved_value(int, const char*, double);
+extern "C" const char* engine_saved_value_text(int, const char*, const char*);
+extern "C" int engine_save_has(const char*);
+extern "C" void engine_save_remove(const char*);
+extern "C" void engine_save_clear();
+extern "C" int engine_save_game(int);
+extern "C" int engine_load_game(int);
+extern "C" int engine_save_exists(int);
+extern "C" void engine_save_delete(int);
+extern "C" const char* engine_save_info(int, int);
+extern "C" const char* engine_save_folder();
+extern "C" int engine_save_delete_all();
+extern "C" int engine_entity_keep_saved(int);
+extern "C" void engine_entity_set_keep_saved(int, int);
+extern "C" int engine_zone_event(int, int);
+extern "C" int engine_zone_count(int);
+extern "C" int engine_zone_object(int, int);
+extern "C" int engine_zone_has(int, int);
+extern "C" const char* engine_entity_zone(int, int);
+extern "C" void engine_entity_set_zone(int, int, const char*);
+extern "C" int engine_entity_zone_once(int);
+extern "C" void engine_entity_set_zone_once(int, int);
+extern "C" int engine_action_down(const char*);
+extern "C" int engine_action_pressed(const char*);
+extern "C" int engine_action_released(const char*);
+extern "C" float engine_action_strength(const char*);
+extern "C" const char* engine_action_text(const char*, int);
+extern "C" int engine_action_rebind(const char*, int);
+extern "C" int engine_action_rebinding();
+extern "C" void engine_action_listen_cancel();
+extern "C" void engine_action_reset_player();
+extern "C" int engine_action_count();
+extern "C" const char* engine_action_name(int);
+extern "C" int engine_action_add(const char*);
+extern "C" int engine_action_rename(int, const char*);
+extern "C" void engine_action_remove(int);
+extern "C" void engine_action_restore();
+extern "C" int engine_action_bind_count(int);
+extern "C" const char* engine_action_bind_name(int, int);
+extern "C" void engine_action_bind_remove(int, int);
+extern "C" void engine_action_listen(int);
+extern "C" int engine_action_listening();
+extern "C" int engine_action_set_binds(int, const char*);
 extern "C" double      engine_talk_call(int, const char*, double, double, double, double);
 extern "C" int         engine_talk_call_is(const char*);
 extern "C" double      engine_talk_call_value(int);
@@ -4229,6 +4274,142 @@ fn event_sender(): int {
     inline_cpp! { r = engine_talk_event_from(); }
     return r;
 }
+
+/* ----- saved games ----------------------------------------------------------
+   Named values belong to the playthrough. save_game writes them to a numbered
+   save (0..999) together with the scene and every object that has Keep In
+   Saved Games on; load_game brings it all back at the end of the frame. */
+fn save_set(name: string, value: float) { inline_cpp! { engine_save_value(0, name.c_str(), value); } }
+fn save_get(name: string, none: float): float { let r: float = 0.0; inline_cpp! { r = engine_saved_value(0, name.c_str(), none); } return r; }
+fn save_set_text(name: string, value: string) { inline_cpp! { engine_save_value_text(0, name.c_str(), value.c_str()); } }
+fn save_get_text(name: string, none: string): string {
+    let s: string = "";
+    inline_cpp! { s = engine_saved_value_text(0, name.c_str(), none.c_str()); }
+    return s;
+}
+fn save_has(name: string): bool { let r: bool = false; inline_cpp! { r = engine_save_has(name.c_str()) != 0; } return r; }
+fn save_remove(name: string) { inline_cpp! { engine_save_remove(name.c_str()); } }
+/* Forgets every named value, for a new game. */
+fn save_clear() { inline_cpp! { engine_save_clear(); } }
+fn save_game(slot: int): bool { let r: bool = false; inline_cpp! { r = engine_save_game(slot) != 0; } return r; }
+/* false: there is no such save. */
+fn load_game(slot: int): bool { let r: bool = false; inline_cpp! { r = engine_load_game(slot) != 0; } return r; }
+fn save_exists(slot: int): bool { let r: bool = false; inline_cpp! { r = engine_save_exists(slot) != 0; } return r; }
+fn save_delete(slot: int) { inline_cpp! { engine_save_delete(slot); } }
+/* When a save was made, like 2026-12-31 18:30, and the scene it is in. */
+fn save_when(slot: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_save_info(slot, 0); }
+    return s;
+}
+fn save_scene(slot: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_save_info(slot, 1); }
+    return s;
+}
+fn ent_keep_in_save(slot: int): bool { let r: bool = false; inline_cpp! { r = engine_entity_keep_saved(slot) != 0; } return r; }
+fn ent_set_keep_in_save(slot: int, on: bool) { inline_cpp! { engine_entity_set_keep_saved(slot, on ? 1 : 0); } }
+/* Settings such as the volume are the same in every save and are written by themselves. */
+fn setting_set(name: string, value: float) { inline_cpp! { engine_save_value(1, name.c_str(), value); } }
+fn setting_get(name: string, none: float): float { let r: float = 0.0; inline_cpp! { r = engine_saved_value(1, name.c_str(), none); } return r; }
+fn setting_set_text(name: string, value: string) { inline_cpp! { engine_save_value_text(1, name.c_str(), value.c_str()); } }
+fn setting_get_text(name: string, none: string): string {
+    let s: string = "";
+    inline_cpp! { s = engine_saved_value_text(1, name.c_str(), none.c_str()); }
+    return s;
+}
+
+/* ----- trigger zones --------------------------------------------------------
+   zone_entered and zone_left give the object that just came in or went out, or
+   -1. Several at once come one a frame. */
+fn zone_entered(zone: int): int { let r: int = -1; inline_cpp! { r = engine_zone_event(zone, 1); } return r; }
+fn zone_left(zone: int): int { let r: int = -1; inline_cpp! { r = engine_zone_event(zone, 2); } return r; }
+fn zone_has(zone: int, object: int): bool { let r: bool = false; inline_cpp! { r = engine_zone_has(zone, object) != 0; } return r; }
+fn zone_count(zone: int): int { let r: int = 0; inline_cpp! { r = engine_zone_count(zone); } return r; }
+fn zone_object(zone: int, i: int): int { let r: int = -1; inline_cpp! { r = engine_zone_object(zone, i); } return r; }
+/* Whose names it watches for (commas between them; empty: anything that moves), and
+   the object that hears its events. */
+fn ent_zone_who(slot: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_entity_zone(slot, 0); }
+    return s;
+}
+fn ent_set_zone_who(slot: int, v: string) { inline_cpp! { engine_entity_set_zone(slot, 0, v.c_str()); } }
+fn ent_zone_to(slot: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_entity_zone(slot, 1); }
+    return s;
+}
+fn ent_set_zone_to(slot: int, v: string) { inline_cpp! { engine_entity_set_zone(slot, 1, v.c_str()); } }
+fn ent_zone_enter(slot: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_entity_zone(slot, 2); }
+    return s;
+}
+fn ent_set_zone_enter(slot: int, v: string) { inline_cpp! { engine_entity_set_zone(slot, 2, v.c_str()); } }
+fn ent_zone_leave(slot: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_entity_zone(slot, 3); }
+    return s;
+}
+fn ent_set_zone_leave(slot: int, v: string) { inline_cpp! { engine_entity_set_zone(slot, 3, v.c_str()); } }
+fn ent_zone_once(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_zone_once(slot); } return r; }
+fn ent_set_zone_once(slot: int, on: int) { inline_cpp! { engine_entity_set_zone_once(slot, on); } }
+
+/* ----- input actions --------------------------------------------------------
+   Names such as "Jump" with the keys and gamepad buttons that do them: Project
+   Settings, Controls. */
+fn action_down(name: string): bool { let r: bool = false; inline_cpp! { r = engine_action_down(name.c_str()) != 0; } return r; }
+fn action_pressed(name: string): bool { let r: bool = false; inline_cpp! { r = engine_action_pressed(name.c_str()) != 0; } return r; }
+fn action_released(name: string): bool { let r: bool = false; inline_cpp! { r = engine_action_released(name.c_str()) != 0; } return r; }
+/* 0..1: how far a stick or trigger is pushed. */
+fn action_strength(name: string): float { let r: float = 0.0; inline_cpp! { r = engine_action_strength(name.c_str()); } return r; }
+/* -1..1 from two actions, such as Left and Right. */
+fn action_axis(neg: string, pos: string): float { let r: float = 0.0; inline_cpp! { r = engine_action_strength(pos.c_str()) - engine_action_strength(neg.c_str()); } return r; }
+/* What to show the player: Space, A. While waiting for a new one: ... */
+fn action_key_text(name: string): string {
+    let s: string = "";
+    inline_cpp! { s = engine_action_text(name.c_str(), 0); }
+    return s;
+}
+fn action_pad_text(name: string): string {
+    let s: string = "";
+    inline_cpp! { s = engine_action_text(name.c_str(), 1); }
+    return s;
+}
+/* The next key or click (device 0) or gamepad press (device 1) becomes the
+   action's control, and is remembered. Escape changes nothing. false: no such
+   action, or no gamepad is connected. */
+fn start_rebind(name: string, device: int): bool { let r: bool = false; inline_cpp! { r = engine_action_rebind(name.c_str(), device) != 0; } return r; }
+fn rebinding(): bool { let r: bool = false; inline_cpp! { r = engine_action_rebinding() != 0; } return r; }
+fn cancel_rebind() { inline_cpp! { engine_action_listen_cancel(); } }
+fn reset_controls() { inline_cpp! { engine_action_reset_player(); } }
+fn action_count(): int { let r: int = 0; inline_cpp! { r = engine_action_count(); } return r; }
+fn action_name(i: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_action_name(i); }
+    return s;
+}
+/* the project's own list, for the editor */
+fn eng_action_add(name: string): int { let r: int = 0; inline_cpp! { r = engine_action_add(name.c_str()); } return r; }
+fn eng_action_rename(i: int, name: string): int { let r: int = 0; inline_cpp! { r = engine_action_rename(i, name.c_str()); } return r; }
+fn eng_action_remove(i: int) { inline_cpp! { engine_action_remove(i); } }
+fn eng_action_restore() { inline_cpp! { engine_action_restore(); } }
+fn eng_action_bind_count(i: int): int { let r: int = 0; inline_cpp! { r = engine_action_bind_count(i); } return r; }
+fn eng_action_bind_name(i: int, k: int): string {
+    let s: string = "";
+    inline_cpp! { s = engine_action_bind_name(i, k); }
+    return s;
+}
+fn eng_action_bind_remove(i: int, k: int) { inline_cpp! { engine_action_bind_remove(i, k); } }
+fn eng_action_listen(i: int) { inline_cpp! { engine_action_listen(i); } }
+fn eng_action_listening(): int { let r: int = 0; inline_cpp! { r = engine_action_listening(); } return r; }
+fn eng_save_folder(): string {
+    let s: string = "";
+    inline_cpp! { s = engine_save_folder(); }
+    return s;
+}
+fn eng_save_delete_all(): int { let r: int = 0; inline_cpp! { r = engine_save_delete_all(); } return r; }
 /* Runs a function of the blueprint on `object` and gives back its answer. */
 fn call_blueprint(object: int, name: string, a: float, b: float, c: float, d: float): float {
     let r: float = 0.0;

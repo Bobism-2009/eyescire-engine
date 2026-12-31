@@ -445,6 +445,16 @@ static std::string entity_to_json(int s, bool full = false) {
                       e.treeSpecies, e.treeLook, e.treeLeaves);
         o += buf;
     }
+    if (e.keepSaved) o += ",\"keep_in_save\":1";
+    if (e.kind == "trigger_zone") {
+        o += ",\"zone_who\":" + jesc(e.zoneWho) + ",\"zone_to\":" + jesc(e.zoneTo) + ",\"zone_enter\":" + jesc(e.zoneIn)
+           + ",\"zone_leave\":" + jesc(e.zoneOut) + ",\"zone_once\":" + std::to_string(e.zoneOnce) + ",\"zone_inside\":[";
+        for (int i = 0; i < engine_zone_count(s); ++i) {
+            const int in = engine_zone_object(s, i);
+            o += std::string(i ? "," : "") + jesc(in >= 0 ? g.entities[in].name : "");
+        }
+        o += "]";
+    }
     if (full || e.kind == "fog_volume") {
         std::snprintf(buf, sizeof(buf), ",\"fog_density\":%d,\"fog_edge\":%d", e.fogDensity, e.fogEdge);
         o += buf;
@@ -677,6 +687,10 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "cloth_wind", iv))     engine_entity_set_cloth_wind(s, iv);
     if (jget_int(req, "cloth_folds", iv))    engine_entity_set_cloth_folds(s, iv);
     if (jget_int(req, "hitbox", iv))         engine_entity_set_hitbox(s, iv);
+    if (jget_int(req, "keep_in_save", iv))   engine_entity_set_keep_saved(s, iv);
+    if (jget_int(req, "zone_once", iv))      engine_entity_set_zone_once(s, iv);
+    static const char* zoneKeys[] = { "zone_who", "zone_to", "zone_enter", "zone_leave" };
+    for (int k = 0; k < 4; ++k) if (jget_str(req, zoneKeys[k], sv)) engine_entity_set_zone(s, k, sv.c_str());
     double vx = 0, vy = 0, vz = 0;
     bool has_vx = jget_num(req, "vx", vx), has_vy = jget_num(req, "vy", vy), has_vz = jget_num(req, "vz", vz);
     if (has_vx || has_vy || has_vz) {
@@ -1232,6 +1246,36 @@ static std::string handle_request(const std::string& req) {
         int ok = engine_scene_load(path.c_str());
         return ok ? ("{\"ok\":true,\"path\":" + jesc(path) + "}")
                   : "{\"ok\":false,\"error\":\"engine_scene_load failed\"}";
+    }
+
+    if (cmd == "input_actions") {
+        if (!g.projLoaded) return "{\"ok\":false,\"error\":\"no project open\"}";
+        std::string name, controls, to;
+        bool drop = false;
+        int iv = 0;
+        jget_str(req, "name", name);
+        if (jget_int(req, "remove", iv)) drop = iv != 0;
+        int at = -1;
+        for (int i = 0; i < engine_action_count(); ++i) if (eq_i(engine_action_name(i), name)) at = i;
+        if (!name.empty()) {
+            if (drop) {
+                if (at < 0) return "{\"ok\":false,\"error\":\"no such action\"}";
+                engine_action_remove(at);
+            } else {
+                if (at < 0) at = engine_action_add(name.c_str());
+                if (at < 0) return "{\"ok\":false,\"error\":\"could not add it\"}";
+                if (jget_str(req, "rename", to) && !engine_action_rename(at, to.c_str())) return "{\"ok\":false,\"error\":\"that name is taken\"}";
+                if (jget_str(req, "controls", controls) && !engine_action_set_binds(at, controls.c_str()))
+                    return "{\"ok\":false,\"error\":\"a control was not understood; write e.g. Space, Left Mouse, Pad A, Left Stick Left, Right Trigger\"}";
+            }
+        }
+        std::string o = "{\"ok\":true,\"actions\":[";
+        for (int i = 0; i < engine_action_count(); ++i) {
+            o += std::string(i ? "," : "") + "{\"name\":" + jesc(engine_action_name(i)) + ",\"controls\":[";
+            for (int k = 0; k < engine_action_bind_count(i); ++k) o += std::string(k ? "," : "") + jesc(engine_action_bind_name(i, k));
+            o += "]}";
+        }
+        return o + "]}";
     }
 
     if (cmd == "list_scenes") {

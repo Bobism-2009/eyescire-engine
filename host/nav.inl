@@ -124,7 +124,7 @@ static void nav_foot(const Entity& e, bool flat, float& u, float& h, float& v) {
 
 static bool nav_solid(const Entity& e) {
     if (!e.active) return false;
-    if (e.kind == "nav_area" || e.kind == "waypoint" || e.kind == "water" || e.kind == "empty") return false;
+    if (e.kind == "nav_area" || e.kind == "trigger_zone" || e.kind == "waypoint" || e.kind == "water" || e.kind == "empty") return false;
     if (e.kind == "fog_volume" || e.kind == "light_probe_volume" || e.kind == "trail3d") return false;
     if (e.navAgent) return false;
     if (e.kind == "terrain") return terr_ok(e);
@@ -1286,7 +1286,7 @@ static void nav_step(float dt) {
         bool agent = e.navAgent != 0;
         bool body = e.hasBody && e.bodyType == 1 && (jolt_has(e) || e.body);
         if (!agent && !body) continue;
-        if (e.kind == "nav_area" || e.kind == "waypoint") continue;
+        if (e.kind == "nav_area" || e.kind == "trigger_zone" || e.kind == "waypoint") continue;
         NavNb n;
         nav_foot(e, flat, n.u, n.r, n.v);
         n.r = std::max(e.w * 0.5f, (flat ? e.h : nav_depth(e)) * 0.5f);
@@ -1840,7 +1840,7 @@ extern "C" int engine_nav_screen_point(int x, int y) {
             if (!active_slot(s)) continue;
             const Entity& e = g.entities[s];
             if (e.kind == "light_probe_volume" || e.kind == "fog_volume" || e.kind == "trail3d"
-                || e.kind == "nav_area" || e.kind == "waypoint" || e.navAgent) continue;
+                || e.kind == "nav_area" || e.kind == "trigger_zone" || e.kind == "waypoint" || e.navAgent) continue;
             float t = ray_entity(e, o, d);
             if (t >= 0 && t < best_t) best_t = t;
         }

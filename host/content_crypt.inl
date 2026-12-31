@@ -85,7 +85,8 @@ static int path_is_payload(const std::string& path) {
     for (char& c : n) if (c == '\\') c = '/';
     auto slash = n.find_last_of('/');
     std::string base = (slash == std::string::npos) ? n : n.substr(slash + 1);
-    if (base == "game.cfg" || base == "splash.cfg" || base == "extensions.cfg") return 1;
+    if (base == "game.cfg" || base == "splash.cfg" || base == "extensions.cfg"
+        || base == "input.cfg" || base == "ui_themes.cfg") return 1;
     std::string ext = lower_ext(n);
     if (ext == ".eye") return 1;
     if (path_has_folder(n, "scenes") || ext == ".scene") return 1;

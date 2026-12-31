@@ -378,6 +378,23 @@ const BpTypeInfo kBpTypes[] = {
     { BP_SENDALL, "send_event_to_all", "messages", "Sends an event to every object in the scene. event: its name." },
     { BP_CALLON, "call_on_object", "messages", "Runs a function of another object's blueprint and gives its result. blueprint: e.g. 'door', function: its name, 'entity': the object. Inputs are the function's arguments." },
     { BP_TOWARD, "move_toward", "entity", "Moves an entity (unwired: this one) in a straight line toward x, y, z at speed pixels a second. Run it every frame. 'there' is true once it has arrived." },
+    { BP_ACTIONEV, "on_action", "events", "Runs 'pressed' once, 'released' once, 'held' every frame for an input action. action: its name (input_actions lists them)." },
+    { BP_ZONEEV, "on_zone", "events", "On a trigger_zone: runs 'entered' for each object that comes in, 'left' for each that goes out. 'object': which one." },
+    { BP_ACTIONHELD, "action", "input", "Bool 'held' while an input action is held; 'strength' 0..1. action: its name." },
+    { BP_ACTIONAXIS, "action_axis", "input", "-1..1 from two input actions. negative_action, action: their names." },
+    { BP_ACTIONKEY, "action_text", "input", "What to press for an action, as text. action: its name." },
+    { BP_REBIND, "change_control", "input", "The next press becomes the control for an action. action: its name, device: keyboard or gamepad." },
+    { BP_RESETCTL, "reset_controls", "input", "Undoes every control the player changed." },
+    { BP_INZONE, "zone_info", "physics", "Count of objects in a trigger_zone ('zone', unwired: this one), whether 'object' is inside, and the first one." },
+    { BP_SAVEGAME, "save_game", "saving", "Writes numbered save 'slot': scene, saved values, and objects with keep_in_save." },
+    { BP_LOADGAME, "load_game", "saving", "Loads numbered save 'slot'. Runs 'no save' when there is none." },
+    { BP_SAVENUM, "save_number", "saving", "Remembers a number under 'name'. kept_in: saved_game or settings." },
+    { BP_SAVEDNUM, "saved_number", "saving", "Reads a remembered number; 'if none' when there is none. kept_in: saved_game or settings." },
+    { BP_SAVETEXT, "save_text", "saving", "Remembers text under 'name'. kept_in: saved_game or settings." },
+    { BP_SAVEDTEXT, "saved_text", "saving", "Reads remembered text. kept_in: saved_game or settings." },
+    { BP_SAVEINFO, "save_info", "saving", "Whether save 'slot' exists and when it was made." },
+    { BP_DELSAVE, "delete_save", "saving", "Removes save 'slot'." },
+    { BP_FORGET, "forget_saved", "saving", "Empties the saved values in memory, for a new game." },
     { BP_USE, "my_node", "nodes", "One of the project's own reusable nodes. node: its name (bp_list lists them). Pins follow its inputs and outputs." },
     { BP_NODEIN, "inputs", "nodes", "Start of an own node's graph (path nodes/<name>). ports: [{name, type, default}] are the pins on the left of the finished node." },
     { BP_NODEOUT, "outputs", "nodes", "End of an own node's graph. ports: [{name, type}] are the pins on the right of the finished node." },
@@ -437,6 +454,8 @@ const char* const kLogicNames[] = { "and", "or", "xor" };
 const char* const kFn1Names[] = { "abs", "sqrt", "round", "floor", "ceil", "sin", "cos", "tan", "negate" };
 const char* const kFn2Names[] = { "min", "max", "power", "modulo", "atan2" };
 const char* const kMouseNames[] = { "left", "right", "middle" };
+const char* const kKeptNames[] = { "saved_game", "settings" };
+const char* const kDeviceNames[] = { "keyboard", "gamepad" };
 const char* const kTypeNames[] = { "exec", "bool", "float", "text", "entity" };
 
 struct OpChoice {
@@ -455,7 +474,10 @@ OpChoice op_choice(int kind) {
     case BP_FUNC2: return { "operation", kFn2Names, 5 };
     case BP_MOUSE: return { "button", kMouseNames, 3 };
     case BP_REROUTE: return { "carries", kTypeNames, 5 };
-    default: return { nullptr, nullptr, 0 };
+    case BP_REBIND: return { "device", kDeviceNames, 2 };
+    default:
+        if (bp_two_ways(kind)) return { "kept_in", kKeptNames, 2 };
+        return { nullptr, nullptr, 0 };
     }
 }
 
@@ -731,6 +753,11 @@ std::string node_json(const BpDoc& d, int i, bool pins) {
     if (n.kind == BP_GETVAR || n.kind == BP_SETVAR) o += ",\"variable\":" + jq(n.name);
     if (n.kind == BP_ONEVENT || n.kind == BP_SEND || n.kind == BP_SENDALL) o += ",\"event\":" + jq(n.name);
     if (n.kind == BP_USE) o += ",\"node\":" + jq(n.name);
+    if (bp_is_action(n.kind)) {
+        const size_t bar = n.name.find('|');
+        o += ",\"action\":" + jq(bar == std::string::npos ? n.name : n.name.substr(bar + 1));
+        if (n.kind == BP_ACTIONAXIS) o += ",\"negative_action\":" + jq(bar == std::string::npos ? "" : n.name.substr(0, bar));
+    }
     if (n.kind == BP_CALLON) {
         size_t bar = n.name.find('|');
         if (bar != std::string::npos) o += ",\"blueprint\":" + jq(n.name.substr(0, bar)) + ",\"function\":" + jq(n.name.substr(bar + 1));
@@ -863,6 +890,14 @@ void node_apply_json(int idx, const JV& j, std::vector<std::string>& warn) {
         }
     }
     if ((m.kind == BP_ONEVENT || m.kind == BP_SEND || m.kind == BP_SENDALL) && jv_str(j.get("event"), s)) g_bp.nodes[idx].name = trim_copy(s);
+    if (bp_is_action(m.kind)) {
+        std::string pos = g_bp.nodes[idx].name, neg;
+        const size_t bar = pos.find('|');
+        if (bar != std::string::npos) { neg = pos.substr(0, bar); pos = pos.substr(bar + 1); }
+        if (jv_str(j.get("action"), s)) pos = trim_copy(s);
+        if (jv_str(j.get("negative_action"), s)) neg = trim_copy(s);
+        g_bp.nodes[idx].name = m.kind == BP_ACTIONAXIS ? neg + "|" + pos : pos;
+    }
     if (m.kind == BP_USE && (jv_str(j.get("node"), s) || jv_str(j.get("name"), s))) {
         std::vector<OwnPin> pins;
         g_bp.nodes[idx].name = s;
@@ -1019,7 +1054,7 @@ struct BpIssue {
     std::string msg;
 };
 
-bool is_event_kind(int k) { return k == BP_KEYEVENT || k == BP_EVERY || k == BP_COLLIDE || k == BP_ARRIVED || k == BP_SENSEEV || k == BP_ONEVENT; }
+bool is_event_kind(int k) { return k == BP_KEYEVENT || k == BP_EVERY || k == BP_COLLIDE || k == BP_ARRIVED || k == BP_SENSEEV || k == BP_ONEVENT || k == BP_ACTIONEV || k == BP_ZONEEV; }
 
 bool has_exec_in(const BpNode& n) {
     PinInfo p = pin_info(n, 0);
@@ -1072,6 +1107,14 @@ void check_graph(const BpDoc& full, const std::vector<BpNode>& nodes, const std:
             add(i, 2, n.name.empty() ? "Pick a value" : "There is no value named '" + n.name + "'");
         if ((n.kind == BP_ONEVENT || n.kind == BP_SEND || n.kind == BP_SENDALL) && trim_copy(n.name).empty())
             add(i, 2, "Give the event a name");
+        if (bp_is_action(n.kind)) {
+            const size_t bar = n.name.find('|');
+            const std::string a[2] = { n.name.substr(0, bar), bar == std::string::npos ? "" : n.name.substr(bar + 1) };
+            for (int k = 0; k < (n.kind == BP_ACTIONAXIS ? 2 : 1); ++k) {
+                if (trim_copy(a[k]).empty()) add(i, 2, "Pick an action");
+                else if (!action_known(a[k])) add(i, 1, "There is no action named '" + a[k] + "' in Project Settings, Controls");
+            }
+        }
         if (n.kind == BP_CALLON) {
             size_t bar = n.name.find('|');
             if (bar == std::string::npos) add(i, 2, "Pick a blueprint and one of its functions");

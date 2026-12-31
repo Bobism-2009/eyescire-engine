@@ -44,6 +44,9 @@ fn script_update() {
   `set_exact_position(slot, x, y, z)`. `ent_set_look(slot, yaw, pitch)` turns
   with fractions of a degree. These count while a 3D scene is playing.
 
+- **Saving, trigger zones and controls** have their own page:
+  [Saving, trigger zones and controls](saving-zones-controls.md).
+
 - Variables a script marks as public appear in the Details panel of the entity
   using it.
 

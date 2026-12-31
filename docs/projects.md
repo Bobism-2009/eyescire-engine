@@ -19,6 +19,7 @@ SCENE scenes/main.scene
 | `extensions/<id>/` | plugin DLLs |
 | `editor.cfg` | editor-only preferences (never shipped) |
 | `game.cfg` | runtime preferences written at export |
+| `input.cfg` | input actions, from Project Settings > Controls. Not there while a project uses the usual ones |
 | `splash.cfg` | splash screen layers |
 
 **New Project** on the start screen shows the templates as cards, with All /
@@ -92,6 +93,8 @@ inside strings). The fields cover:
 - **UI:** button colors and states, font, alignment
 - **Audio and particles:** sound, particle emitter
 - **Scripting:** public script variables
+- **Saved games and Trigger Zones:** Keep in saves, then who a zone watches
+  for, who it tells, its two events, and whether it works only once
 
 `engine_scene_save` in `host/engine.cpp` is the reference for field order.
 Older versions still load.

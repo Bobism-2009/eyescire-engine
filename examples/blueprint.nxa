@@ -2322,6 +2322,7 @@ fn bp_choice_count(kind: int): int {
     if (kind == 59) return 9;
     if (kind == 60) return 5;
     if (kind == 64) return 5;
+    if ((kind >= 95 && kind <= 98) || kind == 110) return 2;
     return 0;
 }
 
@@ -2370,6 +2371,14 @@ fn bp_choice_label(kind: int, k: int): string {
         if (k == 7) return "Tangent";
         return "Flip The Sign";
     }
+    if (kind >= 95 && kind <= 98) {
+        if (k == 0) return "Saved Game";
+        return "Settings";
+    }
+    if (kind == 110) {
+        if (k == 0) return "Keyboard";
+        return "Gamepad";
+    }
     if (kind == 60) {
         if (k == 0) return "Smallest";
         if (k == 1) return "Largest";
@@ -2387,6 +2396,8 @@ fn bp_choice_title(kind: int): string {
     if (kind == 21) return "Button";
     if (kind == 35) return "Plays";
     if (kind == 39) return "When not wired";
+    if (kind >= 95 && kind <= 98) return "Kept in";
+    if (kind == 110) return "Control on the";
     return "What it does";
 }
 
@@ -2486,6 +2497,33 @@ fn bp_draw_event_name(fx: int, y: int, fw: int, step: int): int {
         y = y + 38;
     }
     return bp_note(fx, y, fw, "The name has to be the same where it is sent and where it is heard.");
+}
+
+/* The action a node is about, from the project's list. part: 0 all of the
+   name, 1 what stands before the bar, 2 what stands after it. */
+fn bp_draw_action_pick(what: string, part: int, fx: int, y: int, fw: int, step: int): int {
+    let full: string = bp_node_name(bp_sel);
+    let was: string = full;
+    if (part == 1) was = bp_before_bar(full);
+    if (part == 2) was = bp_after_bar(full);
+    let list: string = "";
+    let n: int = action_count();
+    let i: int = 0;
+    while (i < n) {
+        if (i > 0) list = list + "\n";
+        list = list + action_name(i);
+        i = i + 1;
+    }
+    draw_text(fx, y, what, col_text_dim());
+    y = y + step;
+    let pick: string = dd_button("bpact" + part + "_" + bp_sel, rect(fx, y, fw, 28), was, list);
+    if (pick != was) {
+        bp_clear_edit();
+        if (part == 1) bp_node_set_name(bp_sel, pick + "|" + bp_after_bar(full));
+        else if (part == 2) bp_node_set_name(bp_sel, bp_before_bar(full) + "|" + pick);
+        else bp_node_set_name(bp_sel, pick);
+    }
+    return y + 38;
 }
 
 /* Call On Object: which blueprint, and which of its functions. */
@@ -2744,6 +2782,13 @@ fn bp_draw_kind_fields(kind: int, fx: int, y: int, fw: int, step: int): int {
         y = y + fh;
     } else if (kind >= 87 && kind <= 89) {
         y = bp_draw_event_name(fx, y, fw, step);
+    } else if (kind == 108) {
+        y = bp_draw_action_pick("Action for -1", 1, fx, y, fw, step);
+        y = bp_draw_action_pick("Action for 1", 2, fx, y, fw, step);
+        y = bp_note(fx, y, fw, "Project Settings, Controls says which keys do what.");
+    } else if (kind >= 106 && kind <= 110) {
+        y = bp_draw_action_pick("Action", 0, fx, y, fw, step);
+        y = bp_note(fx, y, fw, "Project Settings, Controls says which keys do what.");
     } else if (kind == 90) {
         y = bp_draw_callon(fx, y, fw, step);
     } else if (kind == 91 || kind == 92) {

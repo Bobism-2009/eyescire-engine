@@ -279,7 +279,7 @@ let move_from_x: int = 0; /* position of the drag root when the drag started */
 let move_from_y: int = 0;
 let move_axis: int = 0;   /* 0=free, 1=x only, 2=y only */
 
-let insp_mods: string = ",xf,uilay,d3,light,terrain,water,tree,trail,cloth,fogv,navarea,cam,look,mat,btn,ctrl,part,scr,body,w_render,w_bounce,w_phys,w_day,w_sky,"; /* inspector modules that are open */
+let insp_mods: string = ",xf,uilay,d3,light,terrain,water,tree,trail,cloth,fogv,navarea,zone,cam,look,mat,btn,ctrl,part,scr,body,w_render,w_bounce,w_phys,w_day,w_sky,"; /* inspector modules that are open */
 let insp_mod_open: int = 1;
 
 let resize_active: int = 0;
@@ -7275,7 +7275,7 @@ fn insp_waypoint(s: int, x: int, yy: int, w: int): int {
 /* Things that can be agents: objects in the world, not helpers. */
 fn nav_can_walk(s: int): int {
     let k: string = ent_kind(s);
-    if (k == "nav_area" || k == "waypoint" || k == "terrain" || k == "water") return 0;
+    if (k == "nav_area" || k == "trigger_zone" || k == "waypoint" || k == "terrain" || k == "water") return 0;
     if (k == "light_probe_volume" || k == "fog_volume" || k == "trail3d" || k == "emitter") return 0;
     if (k == "mirror" || k == "reflection_probe" || k == "empty") return 0;
     if (ent_is_ui(s) == 1 || ent_is_light(s) == 1 || ent_is_camera_ent(s) == 1) return 0;
@@ -7552,6 +7552,101 @@ fn waypoint_marker(px: int, py: int, c: Color, name: string) {
     th_font(11);
     draw_text(px + 13, py - 19, name, rgb(16, 30, 20));
     draw_text(px + 12, py - 20, name, c);
+    th_font(14);
+}
+
+/* One text setting of a trigger zone. */
+fn insp_zone_row(s: int, id: string, label: string, which: int, x: int, yy: int, w: int): int {
+    insp_label(x, yy, 24, label);
+    let cur: string = ent_zone_who(s);
+    if (which == 1) cur = ent_zone_to(s);
+    if (which == 2) cur = ent_zone_enter(s);
+    if (which == 3) cur = ent_zone_leave(s);
+    let got: string = ui_field(id, rect(x + INSP_LW, yy, w - INSP_LW, 24), cur);
+    if (got != cur) {
+        undo_save_modify(s);
+        if (which == 0) ent_set_zone_who(s, got);
+        if (which == 1) ent_set_zone_to(s, got);
+        if (which == 2) ent_set_zone_enter(s, got);
+        if (which == 3) ent_set_zone_leave(s, got);
+    }
+    return yy + 28;
+}
+
+fn insp_zone(s: int, x: int, yy: int, w: int): int {
+    if (viewport_mode == "play") {
+        let n: int = zone_count(s);
+        th_font(12);
+        if (n == 0) draw_text(x, yy, "Empty", col_text_dim());
+        else {
+            let line: string = "Inside: " + ent_name(zone_object(s, 0));
+            if (n > 1) line = line + " and " + (n - 1) + " more";
+            draw_text(x, yy, line, rgb(120, 220, 140));
+        }
+        th_font(14);
+        yy = yy + 22;
+    }
+    yy = insp_zone_row(s, "zone_who", "Who", 0, x, yy, w);
+    yy = nav_hint(x, yy, "Start of their names, commas between.");
+    yy = nav_hint(x, yy, "Empty: anything that moves.") + 4;
+    yy = insp_zone_row(s, "zone_to", "Tells", 1, x, yy, w);
+    yy = insp_zone_row(s, "zone_in", "On enter", 2, x, yy, w);
+    yy = insp_zone_row(s, "zone_out", "On leave", 3, x, yy, w);
+    let to: string = ent_zone_to(s);
+    if (to.len() == 0) {
+        yy = nav_hint(x, yy, "Tells: the name of an object, such as");
+        yy = nav_hint(x, yy, "Door. It gets the event On enter when the");
+        yy = nav_hint(x, yy, "first comes in, On leave when all are out.");
+    } else if (ent_find_by_name(to) < 0) {
+        th_font(12);
+        draw_text(x, yy, "No object in this scene has that name.", rgb(230, 170, 90));
+        th_font(14);
+        yy = yy + 20;
+    } else {
+        yy = nav_hint(x, yy, "Its blueprint hears them with On Event.");
+    }
+    yy = yy + 4;
+    let once: int = ent_zone_once(s);
+    if (insp_tick_row(x, yy, "Only works once", once) == 1) {
+        undo_save_modify(s);
+        ent_set_zone_once(s, 1 - once);
+    }
+    yy = yy + 28;
+    yy = nav_hint(x, yy, "A blueprint on the zone can use On Zone.");
+    return yy + 4;
+}
+
+/* 2D: a trigger zone's box. */
+fn zone_draw2d(slot: int, sx: int, sy: int, sw: int, sh: int) {
+    let c: Color = rgb(ent_r(slot), ent_g(slot), ent_b(slot));
+    if (ent_selected(slot) == 1) c = col_accent();
+    if (ent_rot(slot) == 0) {
+        eng_fill_rect_a(sx, sy, sw, sh, c.r, c.g, c.b, 26);
+        draw_outline_rect(rect(sx, sy, sw, sh), 1, c);
+    } else {
+        let px: float = sx + sw / 2;
+        let py: float = sy + sh / 2;
+        let cs: float = 1.0;
+        let sn: float = 0.0;
+        let deg: float = ent_rot(slot);
+        inline_cpp! { cs = (float)cos(deg * 0.01745329252); sn = (float)sin(deg * 0.01745329252); }
+        let hw: float = sw / 2;
+        let hh: float = sh / 2;
+        let xs = [0.0 - hw, hw, hw, 0.0 - hw];
+        let ys = [0.0 - hh, 0.0 - hh, hh, hh];
+        let k: int = 0;
+        while (k < 4) {
+            let j: int = (k + 1) % 4;
+            let x0: int = px + xs[k] * cs - ys[k] * sn;
+            let y0: int = py + xs[k] * sn + ys[k] * cs;
+            let x1: int = px + xs[j] * cs - ys[j] * sn;
+            let y1: int = py + xs[j] * sn + ys[j] * cs;
+            eng_line(x0, y0, x1, y1, c.r, c.g, c.b);
+            k = k + 1;
+        }
+    }
+    th_font(11);
+    draw_text(sx + 4, sy - 16, ent_name(slot), c);
     th_font(14);
 }
 
@@ -10578,6 +10673,14 @@ fn inspector_draw_one(s: int) {
         }
     }
 
+    if (ent_kind(s) == "trigger_zone") {
+        yy = insp_module(x, yy, w, "zone", "Trigger Zone");
+        if (insp_mod_open == 1) {
+            yy = insp_zone(s, x, yy, w);
+            yy = yy + 8;
+        }
+    }
+
     if (ent_kind(s) == "waypoint") {
         yy = insp_module(x, yy, w, "navwp", "Waypoint");
         if (insp_mod_open == 1) {
@@ -10985,7 +11088,7 @@ fn inspector_draw_one(s: int) {
     yy = yy + 8;
     }
 
-    if (ent_kind(s) == "cloth") insp_mod_open = 0;   /* its own section has all it needs */
+    if (ent_kind(s) == "cloth" || ent_kind(s) == "trigger_zone") insp_mod_open = 0;   /* its own section has all it needs */
     else yy = insp_module(x, yy, w, "body", "Physics");
     if (insp_mod_open == 1) {
     let can_soft: int = ent_can_soften(s);
@@ -11166,6 +11269,22 @@ fn inspector_draw_one(s: int) {
         }
     }
     yy = yy + 8;
+    }
+
+    if (ent_is_ui(s) == 0) {
+        yy = insp_module(x, yy, w, "save", "Saved Games");
+        if (insp_mod_open == 1) {
+            let keep: int = 0;
+            if (ent_keep_in_save(s)) keep = 1;
+            if (insp_tick_row(x, yy, "Keep in saves", keep) == 1) {
+                undo_save_modify(s);
+                ent_set_keep_in_save(s, keep == 0);
+            }
+            yy = yy + 28;
+            yy = nav_hint(x, yy, "Save Game keeps where it is, how it looks,");
+            yy = nav_hint(x, yy, "its blueprint's values, and if it is gone.");
+            yy = yy + 8;
+        }
     }
 
     yy = insp_module(x, yy, w, "act", "Actions");
@@ -12211,7 +12330,7 @@ fn viewport_hit_at(mx: int, my: int): int {
             if (ent_is_empty(s) == 1) {
                 let gr: Rect = empty_gizmo_screen(s);
                 if (point_in_rect(mx, my, gr)) hit = 1;
-            } else if (ent_kind(s) == "nav_area") {
+            } else if (ent_kind(s) == "nav_area" || ent_kind(s) == "trigger_zone") {
                 let ar: Rect = rect(world_to_screen_x(ent_x(s)), world_to_screen_y(ent_y(s)), world_len(ent_w(s)), world_len(ent_h(s)));
                 let outer: Rect = rect(ar.x - 6, ar.y - 6, ar.w + 12, ar.h + 12);
                 let inner: Rect = rect(ar.x + 6, ar.y + 6, ar.w - 12, ar.h - 12);
@@ -12705,6 +12824,10 @@ fn camera_icon_draw(slot: int, cx: int, cy: int) {
 fn draw_entity_body(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let kind: string = ent_kind(slot);
     let rot: int = ent_rot(slot);
+    if (kind == "trigger_zone") {
+        if (viewport_mode != "play") zone_draw2d(slot, sx, sy, sw, sh);
+        return;
+    }
     if (kind == "nav_area") {
         if (viewport_mode != "play") nav_area_draw2d(slot, sx, sy, sw, sh);
         return;
@@ -13994,7 +14117,7 @@ fn ent_is_mesh3d(slot: int): int {
     if (ent_kind(slot) == "light_probe_volume") return 0;
     if (ent_kind(slot) == "fog_volume") return 0;
     if (ent_kind(slot) == "trail3d") return 0;
-    if (ent_kind(slot) == "nav_area") return 0;
+    if (ent_kind(slot) == "nav_area" || ent_kind(slot) == "trigger_zone") return 0;
     if (ent_is_ui(slot) == 1) return 0;
     if (ent_is_camera_ent(slot) == 1) return 0;
     if (ent_is_light(slot) == 1) return 0;
@@ -14178,7 +14301,7 @@ fn view3d_draw_meshes(show_cameras: int) {
         /* the probe's chrome ball is an editor marker, gone in Play */
         if (ent_kind(i) == "reflection_probe" && ent_shown(i) == 1 && viewport_mode != "play") r3d_entity(i);
         /* a light probe volume's box and probes, also only while editing */
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area") && ent_shown(i) == 1 && viewport_mode != "play") r3d_gi_marker(i);
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area" || ent_kind(i) == "trigger_zone") && ent_shown(i) == 1 && viewport_mode != "play") r3d_gi_marker(i);
         i = ent_iter_next(i + 1);
     }
     /* navigation: the green walkable area while editing, agents' paths in Play */
@@ -14385,7 +14508,7 @@ fn view3d_gi_at(mx: int, my: int): int {
     if (viewport_mode == "play") return -1;
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area") && ent_shown(i) == 1) {
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area" || ent_kind(i) == "trigger_zone") && ent_shown(i) == 1) {
             if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
                 let gpx: int = r3d_px();
                 let gpy: int = r3d_py();
@@ -14403,7 +14526,7 @@ fn view3d_draw_gi_icons() {
     eng_set_clip(v.x, v.y, v.w, v.h);
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area") && ent_shown(i) == 1) {
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area" || ent_kind(i) == "trigger_zone") && ent_shown(i) == 1) {
             if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
                 let px: int = r3d_px();
                 let py: int = r3d_py();
@@ -14411,6 +14534,7 @@ fn view3d_draw_gi_icons() {
                 if (ent_kind(i) == "fog_volume") c = rgb(190, 205, 225);
                 if (ent_kind(i) == "trail3d") c = rgb(150, 210, 255);
                 if (ent_kind(i) == "nav_area") c = rgb(96, 220, 128);
+                if (ent_kind(i) == "trigger_zone") c = rgb(ent_r(i), ent_g(i), ent_b(i));
                 if (ent_selected(i) == 1) c = col_accent();
                 eng_line(px - 7, py, px, py - 7, c.r, c.g, c.b);
                 eng_line(px, py - 7, px + 7, py, c.r, c.g, c.b);
@@ -15350,7 +15474,7 @@ fn m3_hypot(x: float, y: float): float {
    lights, the fog, the walkable area. */
 fn ent_is_volume3d(slot: int): int {
     let k: string = ent_kind(slot);
-    if (k == "light_probe_volume" || k == "fog_volume" || k == "nav_area") return 1;
+    if (k == "light_probe_volume" || k == "fog_volume" || k == "nav_area" || k == "trigger_zone") return 1;
     return 0;
 }
 
@@ -16797,7 +16921,7 @@ fn cm_group_label(i: int): string {
     if (i == 1) return "3D Object";
     if (i == 2) return "Light";
     if (i == 3) return "World";
-    if (i == 4) return "Navigation";
+    if (i == 4) return "Zones & Navigation";
     return "UI";
 }
 
@@ -16833,8 +16957,9 @@ fn cm_group_item(group: string, i: int): string {
         if (i == 4) return "Bush";
         if (i == 5) return "Fern";
     } else if (group == "create_nav") {
-        if (i == 0) return "Nav Area";
-        if (i == 1) return "Waypoint";
+        if (i == 0) return "Trigger Zone";
+        if (i == 1) return "Nav Area";
+        if (i == 2) return "Waypoint";
     }
     return "";
 }
@@ -16872,6 +16997,7 @@ fn cm_group_spawn(what: string, cx: int, cy: int): int {
     if (what == "Tree") return spawn_tree_at(cx, cy, 0);
     if (what == "Bush") return spawn_tree_at(cx, cy, 3);
     if (what == "Fern") return spawn_tree_at(cx, cy, 4);
+    if (what == "Trigger Zone") return spawn_zone_at(cx, cy);
     if (what == "Nav Area") return spawn_nav_area_at(cx, cy);
     if (what == "Waypoint") return spawn_waypoint_at(cx, cy);
     return -1;
@@ -18475,6 +18601,30 @@ fn spawn_fog_volume_at(x_screen: int, y_screen: int): int {
     let sz: int = spawn_wz - ew / 2;
     if (view3d_active() == 1) ent_set_z(s, sz);
     if (scene_render3d() == 0) eng_log("[3d] tip: fog volumes only show in 3D scenes (World Settings > Rendering)");
+    return s;
+}
+
+/* A Trigger Zone: 3 m wide and tall, standing on what is under the cursor. */
+fn spawn_zone_at(x_screen: int, y_screen: int): int {
+    spawn_locate(x_screen, y_screen);
+    let m: float = phys_ppm();
+    let size: int = m * 3.0;
+    let wx: int = spawn_wx - size / 2;
+    let wy: int = spawn_wy - size / 2;
+    if (scene_render3d() == 1) wy = spawn_wy - size;
+    let zname: string = "Trigger Zone";
+    let zn: int = 2;
+    while (ent_find_by_name(zname) >= 0 && zn < 10000) {
+        zname = "Trigger Zone " + zn;
+        zn = zn + 1;
+    }
+    let s: int = ent_create("trigger_zone", zname, wx, wy, size, size, 255, 150, 70);
+    if (s < 0) return s;
+    if (scene_render3d() == 1) {
+        ent_set_depth(s, size);
+        let zz: int = spawn_wz - size / 2;
+        ent_set_z(s, zz);
+    }
     return s;
 }
 
@@ -21235,6 +21385,12 @@ fn build_linux_begin() {
     }
 }
 
+/* A settings file beside project.eye goes along with the game. */
+fn export_ship_cfg(root: string, dist_dir: string, file: string, enc: int) {
+    let src: string = proj_path_join(root, file);
+    if (eng_fs_exists(src) == 1) eng_content_ship_file(src, proj_path_join(dist_dir, file), enc);
+}
+
 fn do_export_linux() {
     if (proj_loaded() == 0) return;
 
@@ -21351,6 +21507,8 @@ fn do_export_linux() {
 
         let splash_src: string = proj_path_join(root, "splash.cfg");
         if (eng_fs_exists(splash_src) == 1) eng_content_ship_file(splash_src, proj_path_join(dist_dir, "splash.cfg"), 0);
+        export_ship_cfg(root, dist_dir, "ui_themes.cfg", 0);
+        export_ship_cfg(root, dist_dir, "input.cfg", 0);
 
         /* Ship any compiled Linux script modules (bin/*.so) without copying Windows .dll/.lib */
         let bin_src: string = proj_path_join(root, "bin");
@@ -21534,6 +21692,8 @@ fn do_export() {
 
         let splash_src: string = proj_path_join(root, "splash.cfg");
         if (eng_fs_exists(splash_src) == 1) eng_content_ship_file(splash_src, proj_path_join(dist_dir, "splash.cfg"), enc);
+        export_ship_cfg(root, dist_dir, "ui_themes.cfg", enc);
+        export_ship_cfg(root, dist_dir, "input.cfg", enc);
     }
     /* Runtime prefs only — never ship editor.cfg (grid/export options/etc.). */
     if (eng_content_ship_game_cfg(proj_path_join(dist_dir, "game.cfg"), enc) == 0)
@@ -22069,7 +22229,7 @@ fn settings_nav_row(x: int, y: int, w: int, id: int, label: string) {
     if (mouse_hover_held(r) >= 1) hover = 1;
     th_row(r, on, hover);
     th_font_semi(13);
-    let icons = ["world", "scene", "select", "settings", "view3d", "sound", "build", "blueprint"];
+    let icons = ["world", "scene", "select", "settings", "view3d", "sound", "build", "blueprint", "game"];
     let ic: Color = col_text_dim();
     if (on == 1) ic = th_white();
     icon_draw(icons[id], r.x + 11, r.y + 9, 14, 14, ic);
@@ -22194,6 +22354,110 @@ fn settings_splash_section(x: int, y: int, w: int): int {
     return y;
 }
 
+let settings_saves_ask: float = 0.0;   /* seconds left to confirm deleting the saves */
+let settings_act_ask: float = 0.0;     /* the same for putting the default actions back */
+let settings_act_name: string = "";    /* an action's name while it is typed */
+
+/* The input actions: a name, and the keys and gamepad buttons that do it. */
+fn settings_page_controls(x: int, y: int, w: int) {
+    y = settings_page_header(x, y, "Controls", "Actions such as Jump, and the keys and gamepad buttons that do them");
+    y = settings_hint(x, y, w, "Blueprints use On Action and Action Axis; scripts use action_pressed(\"Jump\").");
+    y = settings_hint(x, y, w, "Players can change them in the game: Change Control, or start_rebind.");
+    y = y + 8;
+    let listen: int = eng_action_listening();
+    let n: int = action_count();
+    let i: int = 0;
+    let name_w: int = 150;
+    while (i < n) {
+        /* how many rows the controls take */
+        let cx: int = x + name_w + 12;
+        let right: int = x + w - 38;
+        let top: int = y;
+        let bc: int = eng_action_bind_count(i);
+        let id: string = "set_act" + i;
+        let shown: string = action_name(i);
+        if (edit_target == id) shown = settings_act_name;
+        let got: string = ui_field(id, rect(x, y, name_w, 28), shown);
+        if (edit_target == id) {
+            settings_act_name = got;
+            if (got != shown) eng_action_rename(i, got);
+        }
+        th_font(13);
+        let k: int = 0;
+        while (k <= bc) {
+            let label: string = "+ Add";
+            if (k < bc) label = eng_action_bind_name(i, k);
+            else if (listen == i) label = "Press a key or button (Esc: cancel)";
+            let cw: int = eng_text_width(label) + 24;
+            if (k < bc) cw = cw + 18;
+            if (cx + cw > right && cx > x + name_w + 12) {
+                cx = x + name_w + 12;
+                y = y + 32;
+            }
+            let chip: Rect = rect(cx, y, cw, 28);
+            if (k < bc) {
+                th_fill(chip, TH_RADIUS, col_ui_panel_hi());
+                th_edge(chip, TH_RADIUS, col_ui_border());
+                draw_text(cx + 10, th_text_y(y, 28), label, col_text_main());
+                let xr: Rect = rect(cx + cw - 22, y + 4, 20, 20);
+                let hot: int = mouse_hover_held(xr);
+                let xc: Color = col_text_dim();
+                if (hot >= 1) xc = col_text_main();
+                let mx: int = xr.x + 10;
+                let my: int = xr.y + 10;
+                eng_line(mx - 3, my - 3, mx + 3, my + 3, xc.r, xc.g, xc.b);
+                eng_line(mx - 3, my + 3, mx + 3, my - 3, xc.r, xc.g, xc.b);
+                if (hot >= 1 && mouse_pressed(MOUSE_LEFT) && listen < 0) {
+                    eng_action_bind_remove(i, k);
+                    settings_bottom = y + 40;
+                    return;
+                }
+            } else if (listen == i) {
+                let ac: Color = col_accent();
+                th_edge(chip, TH_RADIUS, ac);
+                draw_text(cx + 12, th_text_y(y, 28), label, col_text_main());
+            } else if (bc < 8 && ui_button(chip, label) == 1) {
+                edit_target = "";
+                eng_action_listen(i);
+            }
+            cx = cx + cw + 6;
+            k = k + 1;
+        }
+        th_font(14);
+        if (ui_chrome_icon(rect(x + w - 28, top, 28, 28), "trash", "Remove this action", "ghost") == 1) {
+            edit_target = "";
+            eng_action_remove(i);
+            settings_bottom = y + 40;
+            return;
+        }
+        y = y + 38;
+        i = i + 1;
+    }
+    y = y + 6;
+    if (ui_button(rect(x, y, 160, 28), "Add action") == 1) {
+        let at: int = eng_action_add("");
+        if (at >= 0) {
+            edit_target = "set_act" + at;
+            settings_act_name = action_name(at);
+        }
+    }
+    let back: string = "Reset to defaults";
+    if (settings_act_ask > 0.0) {
+        back = "Really reset?";
+        settings_act_ask = settings_act_ask - eng_dt_seconds();
+    }
+    if (ui_button(rect(x + 172, y, 160, 28), back) == 1) {
+        edit_target = "";
+        if (settings_act_ask > 0.0) {
+            settings_act_ask = 0.0;
+            eng_action_restore();
+        } else {
+            settings_act_ask = 4.0;
+        }
+    }
+    settings_bottom = y + 48;
+}
+
 fn settings_page_project(x: int, y: int, w: int) {
     y = settings_page_header(x, y, "Project", "Name, startup scene, and splash screens");
     y = chrome_section(x, y, w, "PROJECT");
@@ -22250,6 +22514,23 @@ fn settings_page_project(x: int, y: int, w: int) {
         proj_rescan_prefabs();
         proj_rescan_assets();
         eng_log("[project] rescanned");
+    }
+    y = y + 48;
+    y = chrome_section(x, y, w, "SAVED GAMES");
+    y = settings_hint(x, y, w, "What you saved while playing is kept outside the project, for each player.");
+    if (ui_button(rect(x, y, 160, 28), "Open folder") == 1) open_folder(eng_save_folder());
+    let del: string = "Delete all saves";
+    if (settings_saves_ask > 0.0) {
+        del = "Really delete?";
+        settings_saves_ask = settings_saves_ask - eng_dt_seconds();
+    }
+    if (ui_button_danger(rect(x + 172, y, 160, 28), del) == 1) {
+        if (settings_saves_ask > 0.0) {
+            settings_saves_ask = 0.0;
+            eng_log("[save] deleted " + eng_save_delete_all() + " saves, the settings and changed controls");
+        } else {
+            settings_saves_ask = 4.0;
+        }
     }
     y = y + 48;
     y = settings_splash_section(x, y, w);
@@ -23119,7 +23400,7 @@ fn settings_draw() {
     let nav_top: int = nav.y + 72;
     let nav_vis_h: int = nav.h - 72;
     let nav_step: int = 34;
-    let nav_total: int = 8 * nav_step;
+    let nav_total: int = 9 * nav_step;
     let max_nav_scroll: int = nav_total - nav_vis_h;
     if (max_nav_scroll < 0) max_nav_scroll = 0;
     eng_set_clip(nav.x, nav_top, nav.w, nav_vis_h);
@@ -23135,6 +23416,8 @@ fn settings_draw() {
     settings_nav_row(nav_ix, ny, nav_iw, 4, "Graphics");
     ny = ny + nav_step;
     settings_nav_row(nav_ix, ny, nav_iw, 5, "Audio");
+    ny = ny + nav_step;
+    settings_nav_row(nav_ix, ny, nav_iw, 8, "Controls");
     ny = ny + nav_step;
     settings_nav_row(nav_ix, ny, nav_iw, 6, "Build");
     ny = ny + nav_step;
@@ -23162,6 +23445,7 @@ fn settings_draw() {
     else if (settings_page == 4) settings_page_graphics(x, y, w);
     else if (settings_page == 5) settings_page_audio(x, y, w);
     else if (settings_page == 6) settings_page_build(x, y, w);
+    else if (settings_page == 8) settings_page_controls(x, y, w);
     else settings_page_extensions(x, y, w);
     eng_clear_clip();
 

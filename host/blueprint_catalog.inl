@@ -29,6 +29,7 @@ const BpCatInfo kBpCats[] = {
     { "Logic", 118, 104, 224 },
     { "Text", 214, 176, 80 },
     { "Values", 48, 168, 150 },
+    { "Saving", 72, 158, 214 },
     { "Functions", 134, 112, 206 },
     { "My Nodes", 90, 198, 206 },
     { "Notes & Wires", 130, 146, 176 },
@@ -37,7 +38,7 @@ const int kBpCatCount = (int)(sizeof(kBpCats) / sizeof(kBpCats[0]));
 
 enum BpCat {
     BC_EVENTS, BC_FLOW, BC_INPUT, BC_MOVE, BC_PHYSICS, BC_LOOK, BC_OBJECTS, BC_SOUND, BC_MESSAGES,
-    BC_WALKING, BC_ANIM, BC_MATH, BC_LOGIC, BC_TEXT, BC_VALUES, BC_FUNCTIONS, BC_MYNODES, BC_NOTES
+    BC_WALKING, BC_ANIM, BC_MATH, BC_LOGIC, BC_TEXT, BC_VALUES, BC_SAVING, BC_FUNCTIONS, BC_MYNODES, BC_NOTES
 };
 
 struct BpKindInfo {
@@ -52,6 +53,8 @@ const BpKindInfo kBpKinds[] = {
     { BP_INIT, "On Start", BC_EVENTS, "Runs once, when the object starts. Put your set-up here.", "init begin play ready first load" },
     { BP_UPDATE, "Every Frame", BC_EVENTS, "Runs again and again, on every frame of the game (about 60 times a second). Use it for things that never stop, such as moving.", "update tick loop always step process" },
     { BP_KEYEVENT, "On Key", BC_EVENTS, "Runs when a key is used: Pressed once as it goes down, Released once as it comes up, Held on every frame in between.", "keyboard press button input key event" },
+    { BP_ACTIONEV, "On Action", BC_EVENTS, "Runs when the player uses an action such as Jump, with whatever key or gamepad button it has. Actions are set in Project Settings, under Controls.", "input button key gamepad pressed controls jump" },
+    { BP_ZONEEV, "On Zone", BC_EVENTS, "For a blueprint on a Trigger Zone. Runs Entered for each object that comes into it and Left for each that goes out. Object is the one it was.", "trigger area enter leave exit checkpoint volume" },
     { BP_COLLIDE, "On Touch", BC_EVENTS, "Runs Start when this object begins to touch another one, and End when they part. Other is the object it touched.", "collision collide overlap hit trigger enter exit" },
     { BP_EVERY, "Every Few Seconds", BC_EVENTS, "Runs Tick over and over, with this many seconds in between.", "timer interval repeat clock" },
     { BP_ONEVENT, "On Event", BC_EVENTS, "Runs when an event with this name is sent to this object, by another blueprint or a script. You make up the name.", "custom message receive signal listen event" },
@@ -67,6 +70,11 @@ const BpKindInfo kBpKinds[] = {
     { BP_FOR, "Repeat", BC_FLOW, "Runs Body once for each whole number from First to Last, all in the same frame. Index is the number it is on. Done runs at the end.", "for loop count times while" },
     { BP_LOG, "Log Message", BC_FLOW, "Writes a line in the Log at the bottom of the editor. The quickest way to see if something ran.", "print debug console write show" },
 
+    { BP_ACTIONHELD, "Action Is Held", BC_INPUT, "True while the player holds an action such as Run. Strength is how far a stick or trigger is pushed, from 0 to 1.", "input button key gamepad controls down" },
+    { BP_ACTIONAXIS, "Action Axis", BC_INPUT, "Turns two actions into one number from -1 to 1, such as Left and Right. Works with keys and with a gamepad stick.", "axis move direction stick horizontal vertical input controls" },
+    { BP_ACTIONKEY, "Control For Action", BC_INPUT, "The key and the gamepad button an action has now, as text. For telling the player what to press. It shows ... while Change Control waits.", "key name binding button text hint controls" },
+    { BP_REBIND, "Change Control", BC_INPUT, "The next key or gamepad button the player presses becomes the control for this action, and is remembered. Escape leaves it as it was.", "rebind remap key binding settings controls options" },
+    { BP_RESETCTL, "Reset Controls", BC_INPUT, "Puts every control the player changed back to how the game came.", "rebind remap default controls" },
     { BP_KEY, "Key Is Held", BC_INPUT, "True while this key is down.", "keyboard pressed button down" },
     { BP_AXIS, "Two-Key Axis", BC_INPUT, "Turns two keys into one number: 1 while the first is held, -1 while the second is held, 0 for neither or both. Good for left and right.", "axis wasd arrows direction horizontal vertical" },
     { BP_MOUSE, "Mouse Button Is Held", BC_INPUT, "True while this mouse button is down.", "click left right middle pressed" },
@@ -94,6 +102,8 @@ const BpKindInfo kBpKinds[] = {
     { BP_GETVEL, "Get Velocity", BC_PHYSICS, "How fast this object's physics body is moving.", "speed fall body" },
     { BP_FORCE, "Push (Force)", BC_PHYSICS, "Pushes this object's physics body for as long as it keeps running. Run it every frame.", "apply thrust wind body" },
     { BP_IMPULSE, "Kick (Impulse)", BC_PHYSICS, "Gives this object's physics body one sudden kick. Run it once, for a jump or a knock back.", "apply jump hit launch body" },
+
+    { BP_INZONE, "What Is In Zone", BC_PHYSICS, "How many objects are in a Trigger Zone, whether one of them is Object, and the first of them. Unwired, both are this object.", "trigger area inside count overlap" },
 
     { BP_VISIBLE, "Show / Hide", BC_LOOK, "Shows or hides this object.", "visible invisible appear disappear" },
     { BP_COLOR, "Set Color", BC_LOOK, "Paints this object: red, green and blue, each from 0 to 255.", "colour tint paint rgb" },
@@ -149,6 +159,16 @@ const BpKindInfo kBpKinds[] = {
 
     { BP_GETVAR, "Get Value", BC_VALUES, "Reads one of this blueprint's values. Until something sets it, you get what it starts at.", "variable read" },
     { BP_SETVAR, "Set Value", BC_VALUES, "Changes one of this blueprint's values. Each object has its own copy.", "variable write store save remember" },
+
+    { BP_SAVEGAME, "Save Game", BC_SAVING, "Writes a numbered save: the scene, every saved value, and all objects with Keep in saves ticked.", "store write progress checkpoint slot file" },
+    { BP_LOADGAME, "Load Game", BC_SAVING, "Goes back to a numbered save: opens its scene and puts everything as it was. No Save runs when there is none.", "restore continue read slot file" },
+    { BP_SAVENUM, "Save Number", BC_SAVING, "Remembers a number under a name, such as coins. In the saved game it is written by Save Game. A setting is kept for every save, by itself.", "store keep remember write value setting score" },
+    { BP_SAVEDNUM, "Saved Number", BC_SAVING, "Reads a number that Save Number remembered. If None is what you get when there is none yet.", "load read value setting score" },
+    { BP_SAVETEXT, "Save Text", BC_SAVING, "Remembers text under a name. In the saved game it is written by Save Game. A setting is kept for every save, by itself.", "store keep remember write value setting string" },
+    { BP_SAVEDTEXT, "Saved Text", BC_SAVING, "Reads text that Save Text remembered. If None is what you get when there is none yet.", "load read value setting string" },
+    { BP_SAVEINFO, "Is There A Save?", BC_SAVING, "Whether a numbered save exists, and when it was made. For a Continue button.", "exists slot continue date time" },
+    { BP_DELSAVE, "Delete Save", BC_SAVING, "Removes a numbered save.", "erase remove slot" },
+    { BP_FORGET, "Forget Saved Values", BC_SAVING, "Empties the saved values in memory, for a new game. Saves on the disk and settings stay.", "clear reset new game" },
 
     { BP_CALL, "Call Function", BC_FUNCTIONS, "Runs one of this blueprint's functions. Result is what it returns.", "run" },
     { BP_RETURN, "Return", BC_FUNCTIONS, "Ends the function and sends this number back.", "result answer end" },

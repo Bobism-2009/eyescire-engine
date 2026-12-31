@@ -91,6 +91,14 @@ The engine is now under the MIT License.
 - Navigation: walkable areas, pathfinding, waypoints and routes.
 - AI senses: sight and hearing.
 - Gamepad input.
+- Saved games: tick Keep in saves on the objects that matter, and Save Game and
+  Load Game bring back the scene, their places and values, and what is gone.
+  Settings such as volume are kept apart from saves.
+- Trigger Zones: invisible areas that tell another object when something comes
+  in or leaves, such as a door that opens, with no script or blueprint needed.
+- Input actions: name an action such as Jump and give it keys, mouse and gamepad
+  buttons in Project Settings > Controls. Games can let players change them.
+- Blueprint nodes and script functions for all three.
 
 ### Game UI
 
@@ -146,6 +154,7 @@ The engine is now under the MIT License.
 - More control for AI agents over MCP.
 - Fixed the scale tool doing nothing on light probe volumes, fog volumes and nav
   areas.
+- Fixed games exported with "Export used files only" off losing their UI theme.
 - Duplicate copies every setting of an object. It used to lose some, such as
   materials and physics.
 

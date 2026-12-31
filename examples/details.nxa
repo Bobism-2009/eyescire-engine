@@ -230,6 +230,8 @@ fn insp_words(id: string): string {
     if (id == "trail") return "presets beam ribbon width life glow end color opacity target";
     if (id == "fogv") return "density edge softness";
     if (id == "navarea") return "cell radius height step slope bake walkable";
+    if (id == "zone") return "trigger area enter leave exit who tells event once checkpoint door";
+    if (id == "save") return "keep saved games load progress checkpoint";
     if (id == "navagent") return "walk speed turn stop avoid route follow agent waypoint";
     if (id == "senses") return "sight view hearing notice search watch";
     if (id == "gi") return "strength baked live detail probes bake";
@@ -299,7 +301,7 @@ fn insp_module(x: int, y: int, w: int, id: string, title: string): int {
 /* Every category closed (0) or open (1). */
 fn insp_mods_all(open: int) {
     insp_mods = ",";
-    if (open == 1) insp_mods = ",xf,uilay,uilook,uibeh,d3,light,terrain,scatter,tree,water,trail,cloth,fogv,navarea,navwp,navagent,senses,gi,refl,cam,look,anim,btn,ctrl,mat,glow,glass,snd,part,scr,body,act,w_render,w_bounce,w_phys,w_day,w_weather,w_wind,w_season,w_sky,w_fog,w_shadow,";
+    if (open == 1) insp_mods = ",xf,uilay,uilook,uibeh,d3,light,terrain,scatter,tree,water,trail,cloth,fogv,navarea,zone,navwp,navagent,senses,gi,refl,cam,look,anim,btn,ctrl,mat,glow,glass,snd,part,scr,body,save,act,w_render,w_bounce,w_phys,w_day,w_weather,w_wind,w_season,w_sky,w_fog,w_shadow,";
 }
 
 // ----- the panel ---------------------------------------------------------------------

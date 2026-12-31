@@ -176,6 +176,7 @@ static void lx_images_clear();
 static void lx_fonts_clear();
 
 extern "C" void engine_shutdown() {
+    save_quit_hook();
     mcp_shutdown();
     engine_music_stop();
     sfx_shutdown();
@@ -202,6 +203,7 @@ extern "C" int engine_pump() {
     using namespace eyescire_linux;
     if (!g_lx.dpy) {
         mcp_tick();
+        action_tick();
         return g.quit ? 0 : 1;
     }
     if (!eyescire_linux::poll()) g.quit = true;
@@ -231,6 +233,7 @@ extern "C" int engine_pump() {
     }
     pad_poll();
     if (!g.quit) mcp_tick();
+    action_tick();
     return g.quit ? 0 : 1;
 }
 

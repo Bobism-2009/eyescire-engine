@@ -817,6 +817,7 @@ fn ol_kind(s: int): string {
     if (k == "trail3d") return "Trail";
     if (k == "fog_volume") return "Fog";
     if (k == "nav_area") return "Nav Area";
+    if (k == "trigger_zone") return "Trigger Zone";
     if (k == "reflection_probe") return "Reflection Probe";
     if (k == "light_probe_volume") return "Bounce Light";
     let out: string = k;

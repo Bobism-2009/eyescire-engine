@@ -769,6 +769,15 @@ struct Entity {
     int         clothStiff    = 25;
     int         clothWind     = 100;
     int         clothFolds    = 0;
+    /* Its place, look and blueprint go into saved games (save.inl). Scene
+       field 287. */
+    int         keepSaved     = 0;
+    /* Trigger zone (kind "trigger_zone", zones.inl): whose names it watches
+       for (empty: anything that moves), the object that hears about it, the
+       events it sends when the first comes in and the last is gone, and
+       whether it works a single time. Scene fields 288..292. */
+    std::string zoneWho, zoneTo, zoneIn = "open", zoneOut = "close";
+    int         zoneOnce      = 0;
     /* Play only, not saved: how far the centre was below the water last
        step (scene px, -1e9 = no water under it), and time since its last
        wake ring. */
@@ -2000,6 +2009,19 @@ extern "C" int engine_init_headless(int w, int h) {
 
 #endif /* _WIN32 block A */
 
+/* host/save.inl, host/zones.inl, host/actions.inl */
+static void save_play_hook(bool on);
+static void save_scene_hook();
+static void save_quit_hook();
+static void save_step_hook();
+static void zone_begin_hook();
+static void zone_step_hook();
+static void action_tick();
+static void action_load();
+static void action_reset();
+static void action_play_hook(bool on);
+static bool action_known(const std::string& name);
+
 /* Start of a frame: clear the one-frame edges, as engine_pump does. */
 extern "C" void engine_input_begin_frame() {
     for (int i = 0; i < 3; ++i) { g.mousePressed[i] = false; g.mouseReleased[i] = false; }
@@ -2269,6 +2291,7 @@ static void mcp_tick();
 static void mcp_shutdown();
 
 extern "C" void engine_shutdown() {
+    save_quit_hook();
     mcp_shutdown();
     engine_music_stop();
     sfx_shutdown();
@@ -2332,6 +2355,7 @@ extern "C" int engine_pump() {
     content_guard_tick();
     pad_poll();
     if (!g.quit) mcp_tick();
+    action_tick();
     return g.quit ? 0 : 1;
 }
 
@@ -6544,7 +6568,7 @@ extern "C" int engine_first_overlap(int slot, const char* prefix) {
     for (int s = 0; s < (int)g.entities.size(); ++s) {
         if (s == slot) continue;
         if (!g.entities[s].active) continue;
-        if (!p.empty() && g.entities[s].name.compare(0, p.size(), p) != 0) continue;
+        if (p.empty() ? g.entities[s].kind == "trigger_zone" : g.entities[s].name.compare(0, p.size(), p) != 0) continue;
         if (engine_aabb_overlap(slot, s)) return s;
     }
     return -1;
@@ -7589,6 +7613,7 @@ extern "C" void engine_physics_begin() {
     g_physAlpha = 1.f;
     nav_begin_hook();
     sense_begin_hook();
+    zone_begin_hook();
     if (g.render3d) {
         /* A fixed body that keyframes move has to push and carry things. */
         for (Entity& e : g.entities)
@@ -7920,6 +7945,7 @@ static void phys2d_advance(float dt) {
 }
 
 extern "C" void engine_physics_step(double dt) {
+    save_step_hook();
     if (g_gamePaused) {
         phys_drop_forces();
         return;
@@ -7935,6 +7961,7 @@ extern "C" void engine_physics_step(double dt) {
     tween_step(step);
     nav_step_hook(joltDt);
     sense_step_hook(joltDt);
+    zone_step_hook();
 
     if (jolt_active()) {
         jolt_step(joltDt);
@@ -8820,7 +8847,8 @@ extern "C" int engine_scene_save(const char* path) {
           << pipe_esc(e.uiItem) << "|" << pipe_esc(e.uiItemImg) << "|" << pipe_esc(e.uiItemName) << "|"
           << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << pipe_esc(e.animBone) << "|" << e.motionWait << "|"
           << e.softOn << "|" << e.softness << "|" << e.softWobble << "|"
-          << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "\n";
+          << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "|"
+          << e.keepSaved << "|" << pipe_esc(e.zoneWho) << "|" << pipe_esc(e.zoneTo) << "|" << pipe_esc(e.zoneIn) << "|" << pipe_esc(e.zoneOut) << "|" << e.zoneOnce << "\n";
     }
     if (!write_file_safe(path, f.str())) return 0;
     gi_save_sidecar(path);
@@ -9235,6 +9263,11 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(284, e.clothStiff, 0, 100);
                     ival(285, e.clothWind, 0, 200);
                     ival(286, e.clothFolds, 0, 100);
+                    ival(287, e.keepSaved, 0, 1);
+                    if (parts.size() > 292) {
+                        e.zoneWho = parts[288]; e.zoneTo = parts[289]; e.zoneIn = parts[290]; e.zoneOut = parts[291];
+                    }
+                    ival(292, e.zoneOnce, 0, 1);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -9298,6 +9331,7 @@ extern "C" int engine_scene_load(const char* path) {
     }
     if (physWasRunning && header_ok) engine_physics_begin();
     ui_behave_scene_loaded();
+    save_scene_hook();
     return header_ok;
 }
 
@@ -11386,6 +11420,7 @@ extern "C" int engine_project_open(const char* path) {
     pref_load();
     splash_load();
     ui_theme_load();
+    action_load();
     engine_ext_rescan();
     engine_project_recent_push(g.projRoot.c_str());
     return 1;
@@ -11419,6 +11454,7 @@ extern "C" void engine_project_close() {
     pp_reset();
     splash_reset();
     ui_theme_reset();
+    action_reset();
 }
 
 /* Splash screens. splash.cfg sits next to project.eye and is copied on export.
@@ -12212,7 +12248,8 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
       << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "|"
       << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << e.motionWait << "|"
       << e.softOn << "|" << e.softness << "|" << e.softWobble << "|"
-      << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "\n";
+      << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "|"
+      << e.keepSaved << "|" << pipe_esc(e.zoneWho) << "|" << pipe_esc(e.zoneTo) << "|" << pipe_esc(e.zoneIn) << "|" << pipe_esc(e.zoneOut) << "|" << e.zoneOnce << "\n";
     if (!write_file_safe(full, f.str())) return 0;
 
     auto it = std::find(g.projPrefabs.begin(), g.projPrefabs.end(), fname);
@@ -12331,6 +12368,12 @@ extern "C" int engine_project_spawn_prefab(int i, int x, int y) {
                         try { engine_entity_set_cloth_weight(slot, std::stoi(parts[44])); } catch (...) {}
                         try { engine_entity_set_cloth_stiffness(slot, std::stoi(parts[45])); } catch (...) {}
                         try { engine_entity_set_cloth_wind(slot, std::stoi(parts[46])); } catch (...) {}
+                    }
+                    if (parts.size() > 53) {
+                        Entity& ze = g.entities[slot];
+                        ze.keepSaved = parts[48] == "1";
+                        ze.zoneWho = parts[49]; ze.zoneTo = parts[50]; ze.zoneIn = parts[51]; ze.zoneOut = parts[52];
+                        ze.zoneOnce = parts[53] == "1";
                     }
                 }
             }
@@ -12787,6 +12830,7 @@ extern "C" int engine_export_used_count() {
     export_add_tree(root / "bin", "bin/");
     export_add_abs(root / "splash.cfg", "splash.cfg");
     export_add_abs(root / "ui_themes.cfg", "ui_themes.cfg");
+    export_add_abs(root / "input.cfg", "input.cfg");
 
     std::unordered_set<std::string> seenNeedle;
     for (int i = 0; i < (int)g_xcat.size(); ++i) {
@@ -12816,6 +12860,7 @@ extern "C" int engine_export_used_count() {
     }
     export_enqueue_rel("splash.cfg");
     export_enqueue_rel("ui_themes.cfg");
+    export_enqueue_rel("input.cfg");
     for (const SplashItem& s : g_splash) export_enqueue_rel(s.image);
 
     bool pulledScenes = false;
@@ -15602,6 +15647,9 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "model_view.inl"
 #include "nav.inl"
 #include "blueprint_talk.inl"
+#include "zones.inl"
+#include "save.inl"
+#include "actions.inl"
 #include "senses.inl"
 #include "ui_layout.inl"
 #include "ui_style.inl"

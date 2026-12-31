@@ -146,12 +146,35 @@ enum BpKind {
     BP_NODEOUT = 92,
     BP_USE = 93,
     BP_TOWARD = 94,
-    BP_LAST = 94
+    BP_SAVENUM = 95,
+    BP_SAVEDNUM = 96,
+    BP_SAVETEXT = 97,
+    BP_SAVEDTEXT = 98,
+    BP_SAVEGAME = 99,
+    BP_LOADGAME = 100,
+    BP_SAVEINFO = 101,
+    BP_DELSAVE = 102,
+    BP_FORGET = 103,
+    BP_ZONEEV = 104,
+    BP_INZONE = 105,
+    BP_ACTIONEV = 106,
+    BP_ACTIONHELD = 107,
+    BP_ACTIONAXIS = 108,
+    BP_ACTIONKEY = 109,
+    BP_REBIND = 110,
+    BP_RESETCTL = 111,
+    BP_LAST = 111
 };
 
 /* Kinds that keep their unwired input defaults as lines of text. */
 inline bool bp_own_pins(int kind) { return kind == BP_NODEIN || kind == BP_NODEOUT || kind == BP_USE; }
 inline bool bp_line_defaults(int kind) { return kind >= BP_KEYEVENT && kind <= BP_LAST && !bp_own_pins(kind); }
+
+/* Nodes for the player's input actions keep the action in their name (the
+   axis: "the negative one|the positive one"). */
+inline bool bp_is_action(int kind) { return kind >= BP_ACTIONEV && kind <= BP_REBIND; }
+/* op is one of two: saved game or settings, keyboard or gamepad. */
+inline bool bp_two_ways(int kind) { return (kind >= BP_SAVENUM && kind <= BP_SAVEDTEXT) || kind == BP_REBIND; }
 
 #include "blueprint_catalog.inl"
 
@@ -679,7 +702,95 @@ PinSet pins_for(int kind) {
         { 1, BP_EXEC, "then" },
         { 1, BP_BOOL, "there" }
     };
+    static const PinDef savenum[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_STRING, "name" },
+        { 0, BP_FLOAT, "value" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef savednum[] = {
+        { 0, BP_STRING, "name" },
+        { 0, BP_FLOAT, "if none" },
+        { 1, BP_FLOAT, "value" }
+    };
+    static const PinDef savetext[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_STRING, "name" },
+        { 0, BP_STRING, "text" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef savedtext[] = {
+        { 0, BP_STRING, "name" },
+        { 0, BP_STRING, "if none" },
+        { 1, BP_STRING, "text" }
+    };
+    static const PinDef savegame[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_FLOAT, "slot" },
+        { 1, BP_EXEC, "saved" },
+        { 1, BP_EXEC, "failed" }
+    };
+    static const PinDef loadgame[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_FLOAT, "slot" },
+        { 1, BP_EXEC, "loaded" },
+        { 1, BP_EXEC, "no save" }
+    };
+    static const PinDef saveinfo[] = {
+        { 0, BP_FLOAT, "slot" },
+        { 1, BP_BOOL, "exists" },
+        { 1, BP_STRING, "when" }
+    };
+    static const PinDef delsave[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_FLOAT, "slot" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef justrun[] = {
+        { 0, BP_EXEC, "" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef zoneev[] = {
+        { 1, BP_EXEC, "entered" },
+        { 1, BP_EXEC, "left" },
+        { 1, BP_ENTITY, "object" }
+    };
+    static const PinDef inzone[] = {
+        { 0, BP_ENTITY, "zone" },
+        { 0, BP_ENTITY, "object" },
+        { 1, BP_FLOAT, "count" },
+        { 1, BP_BOOL, "object inside" },
+        { 1, BP_ENTITY, "first" }
+    };
+    static const PinDef actionheld[] = {
+        { 1, BP_BOOL, "held" },
+        { 1, BP_FLOAT, "strength" }
+    };
+    static const PinDef actionaxis[] = {
+        { 1, BP_FLOAT, "axis" }
+    };
+    static const PinDef actionkey[] = {
+        { 1, BP_STRING, "keyboard" },
+        { 1, BP_STRING, "gamepad" }
+    };
     switch (kind) {
+    case BP_SAVENUM: return { savenum, 4 };
+    case BP_SAVEDNUM: return { savednum, 3 };
+    case BP_SAVETEXT: return { savetext, 4 };
+    case BP_SAVEDTEXT: return { savedtext, 3 };
+    case BP_SAVEGAME: return { savegame, 4 };
+    case BP_LOADGAME: return { loadgame, 4 };
+    case BP_SAVEINFO: return { saveinfo, 3 };
+    case BP_DELSAVE: return { delsave, 3 };
+    case BP_FORGET: return { justrun, 2 };
+    case BP_ZONEEV: return { zoneev, 3 };
+    case BP_INZONE: return { inzone, 5 };
+    case BP_ACTIONEV: return { keyev, 3 };
+    case BP_ACTIONHELD: return { actionheld, 2 };
+    case BP_ACTIONAXIS: return { actionaxis, 1 };
+    case BP_ACTIONKEY: return { actionkey, 2 };
+    case BP_REBIND: return { justrun, 2 };
+    case BP_RESETCTL: return { justrun, 2 };
     case BP_ONEVENT:    return { onevent, 3 };
     case BP_SEND:       return { sendev, 4 };
     case BP_SENDALL:    return { sendall, 3 };
@@ -1557,6 +1668,7 @@ bool read_node(Rdr& r, BpNode& n) {
     if (n.kind == BP_REROUTE && (n.op < BP_EXEC || n.op > BP_ENTITY)) n.op = BP_FLOAT;
     if ((n.kind == BP_KEYEVENT) && (n.op < 1 || n.op > 254)) n.op = 32;
     if (n.kind == BP_COMPARE && (n.op < 0 || n.op > 5)) n.op = 0;
+    if (bp_two_ways(n.kind) && (n.op < 0 || n.op > 1)) n.op = 0;
     if (n.kind == BP_LOGIC && (n.op < 0 || n.op > 2)) n.op = 0;
     if (n.kind == BP_FUNC1 && (n.op < 0 || n.op > 8)) n.op = 0;
     if (n.kind == BP_FUNC2 && (n.op < 0 || n.op > 4)) n.op = 0;
@@ -1828,6 +1940,14 @@ std::string node_title_s(const BpNode& n) {
     }
     if (n.kind == BP_COLLIDE && !n.text.empty()) return "On Touch: " + n.text;
     if (n.kind == BP_ONEVENT) return n.name.empty() ? "On Event" : "On Event: " + n.name;
+    if (n.kind == BP_ACTIONEV && !n.name.empty()) return "On Action: " + n.name;
+    if (n.kind == BP_ACTIONHELD && !n.name.empty()) return n.name + " Is Held";
+    if (n.kind == BP_ACTIONAXIS && !n.name.empty()) {
+        const size_t bar = n.name.find('|');
+        return "Axis: " + (bar == std::string::npos ? n.name : n.name.substr(0, bar) + " / " + n.name.substr(bar + 1));
+    }
+    if (n.kind == BP_ACTIONKEY && !n.name.empty()) return "Control For " + n.name;
+    if (n.kind == BP_REBIND && !n.name.empty()) return "Change Control: " + n.name;
     if (n.kind == BP_SEND) return n.name.empty() ? "Send Event" : "Send: " + n.name;
     if (n.kind == BP_SENDALL) return n.name.empty() ? "Send Event To Everyone" : "Send to all: " + n.name;
     if (n.kind == BP_CALLON) {
@@ -2087,6 +2207,20 @@ std::string expr_new_kind(const BpDoc& d, int node, int pin, int depth) {
         return "bp_sget(" + K + ")";
     case BP_CALLON: return "bp_c" + std::to_string(node);
     case BP_TOWARD: return "(bp_w" + std::to_string(node) + " != 0)";
+    case BP_SAVEDNUM: return std::string(n.op ? "setting_get(" : "save_get(") + in(0) + ", " + in(1) + ")";
+    case BP_SAVEDTEXT: return std::string(n.op ? "setting_get_text(" : "save_get_text(") + in(0) + ", " + in(1) + ")";
+    case BP_SAVEINFO: return std::string(pin == 1 ? "save_exists((int)(" : "save_when((int)(") + in(0) + "))";
+    case BP_ZONEEV: return "bp_zo" + std::to_string(node);
+    case BP_INZONE:
+        if (pin == 2) return "bp_zcount(" + in(0) + ")";
+        if (pin == 3) return "zone_has(" + in(0) + ", " + in(1) + ")";
+        return "zone_object(" + in(0) + ", 0)";
+    case BP_ACTIONHELD: return std::string(pin == 0 ? "action_down(" : "action_strength(") + nxa_str(n.name) + ")";
+    case BP_ACTIONAXIS: {
+        const size_t bar = n.name.find('|');
+        return "action_axis(" + nxa_str(n.name.substr(0, bar)) + ", " + nxa_str(bar == std::string::npos ? "" : n.name.substr(bar + 1)) + ")";
+    }
+    case BP_ACTIONKEY: return std::string(pin == 0 ? "action_key_text(" : "action_pad_text(") + nxa_str(n.name) + ")";
     case BP_SENSES:
         if (pin == 1) return "(sense_can_see(" + in(0) + ") == 1)";
         if (pin == 2) return "bp_sstate(" + in(0) + ")";
@@ -2375,6 +2509,28 @@ void emit_node(Emit& e, int node, int ind, int in_pin = 0) {
             o << ");\n";
         }
         emit_from(e, node, argc + 2, ind);
+    } else if (n.kind == BP_SAVENUM || n.kind == BP_SAVETEXT) {
+        indent_nxa(o, ind);
+        o << (n.op ? "setting_set" : "save_set") << (n.kind == BP_SAVETEXT ? "_text(" : "(") << expr_in_raw(*e.d, node, 1, 0) << ", " << expr_in_raw(*e.d, node, 2, 0) << ");\n";
+        emit_from(e, node, 3, ind);
+    } else if (n.kind == BP_SAVEGAME || n.kind == BP_LOADGAME) {
+        indent_nxa(o, ind);
+        o << "if (" << (n.kind == BP_SAVEGAME ? "save_game" : "load_game") << "((int)(" << expr_in_raw(*e.d, node, 1, 0) << "))) {\n";
+        emit_from(e, node, 2, ind + 1);
+        indent_nxa(o, ind);
+        o << "} else {\n";
+        emit_from(e, node, 3, ind + 1);
+        indent_nxa(o, ind);
+        o << "}\n";
+    } else if (n.kind == BP_DELSAVE) {
+        indent_nxa(o, ind);
+        o << "save_delete((int)(" << expr_in_raw(*e.d, node, 1, 0) << "));\n";
+        emit_from(e, node, 2, ind);
+    } else if (n.kind == BP_FORGET || n.kind == BP_RESETCTL || n.kind == BP_REBIND) {
+        indent_nxa(o, ind);
+        if (n.kind == BP_REBIND) o << "start_rebind(" << nxa_str(n.name) << ", " << (n.op ? 1 : 0) << ");\n";
+        else o << (n.kind == BP_FORGET ? "save_clear();\n" : "reset_controls();\n");
+        emit_from(e, node, 1, ind);
     } else if (n.kind == BP_TOWARD) {
         indent_nxa(o, ind);
         o << "bp_w" << N << " = bp_toward(";
@@ -2812,6 +2968,31 @@ void emit_events(Emit& e, int ind) {
             indent_nxa(o, ind);
             o << "}\n";
             e.seen[i] = 1;
+        } else if (n.kind == BP_ACTIONEV) {
+            static const char* fns[] = { "action_pressed", "action_released", "action_down" };
+            for (int p = 0; p < 3; ++p) {
+                if (!out_linked(d, i, p)) continue;
+                indent_nxa(o, ind);
+                o << "if (" << fns[p] << "(" << nxa_str(n.name) << ")) {\n";
+                emit_trace(o, i, ind + 1);
+                emit_from(e, i, p, ind + 1);
+                indent_nxa(o, ind);
+                o << "}\n";
+            }
+            e.seen[i] = 1;
+        } else if (n.kind == BP_ZONEEV) {
+            for (int p = 0; p < 2; ++p) {
+                if (!out_linked(d, i, p)) continue;
+                indent_nxa(o, ind);
+                o << "bp_zo" << N << " = " << (p == 0 ? "zone_entered(me);\n" : "zone_left(me);\n");
+                indent_nxa(o, ind);
+                o << "if (bp_zo" << N << " >= 0) {\n";
+                emit_trace(o, i, ind + 1);
+                emit_from(e, i, p, ind + 1);
+                indent_nxa(o, ind);
+                o << "}\n";
+            }
+            e.seen[i] = 1;
         } else if (n.kind == BP_ARRIVED) {
             if (!out_linked(d, i, 0) && !out_linked(d, i, 1)) continue;
             indent_nxa(o, ind);
@@ -2889,6 +3070,8 @@ void emit_locals(const BpDoc& d, std::ostringstream& o) {
         }
         if (d.nodes[i].kind == BP_ARRIVED)
             o << "    let bp_ar" << i << ": int = 0;\n";
+        if (d.nodes[i].kind == BP_ZONEEV)
+            o << "    let bp_zo" << i << ": int = -1;\n";
         if (d.nodes[i].kind == BP_SENSEEV)
             o << "    let bp_se" << i << ": int = 0;\n";
         if (d.nodes[i].kind == BP_SETENTPOS || d.nodes[i].kind == BP_SETROT)
@@ -2926,9 +3109,24 @@ void emit_start_each(const BpDoc& d, std::ostringstream& o) {
         emit_from(e, ev, 0, 1);
     }
     o << "}\n\n";
+    /* What a saved game keeps goes by a node's number and a value's place, so
+       it only fits a blueprint with the same ones. A save from before a change
+       (-8: just loaded) is dropped and On Start runs again. */
+    unsigned sign = 2166136261u;
+    auto mix = [&](const std::string& s) { for (unsigned char c : s) sign = (sign ^ c) * 16777619u; sign *= 16777619u; };
+    for (const BpVar& v : d.vars) mix(v.name + "|" + std::to_string(v.type));
+    for (const BpNode& n : d.nodes) mix(std::to_string(n.kind));
+    for (const BpFn& f : d.fns) { mix("f"); for (const BpNode& n : f.g.nodes) mix(std::to_string(n.kind)); }
+    const std::string mark = std::to_string(std::max(1u, sign & 0xFFFFFFu)) + ".0";
     o << "fn bp_begin() {\n";
-    o << "    if (bp_sget(-7) != 0.0) return;\n";
-    o << "    bp_sset(-7, 1.0);\n";
+    o << "    let had: float = bp_sget(-7);\n";
+    o << "    if (had == " << mark << ") return;\n";
+    o << "    if (had != 0.0) {\n";
+    o << "        if (bp_sget(-8) == 0.0) return;\n";
+    o << "        let me: int = eng_self();\n";
+    o << "        inline_cpp! { engine_bp_values_forget_slot(me); }\n";
+    o << "    }\n";
+    o << "    bp_sset(-7, " << mark << ");\n";
     o << "    bp_start();\n";
     o << "}\n\n";
     o << "fn script_init() {\n";
@@ -3120,6 +3318,7 @@ void emit_flow_api(std::ostringstream& o) {
     o << "inline_cpp! {\n";
     o << "extern \"C\" float engine_bp_state_get(int, int);\n";
     o << "extern \"C\" void engine_bp_state_set(int, int, float);\n";
+    o << "extern \"C\" void engine_bp_values_forget_slot(int);\n";
     o << "extern \"C\" float engine_bp_clock_ms();\n";
     o << "extern \"C\" float engine_bp_rand(float, float);\n";
     o << "extern \"C\" float engine_bp_fn1(int, float);\n";
@@ -3217,6 +3416,10 @@ void emit_flow_api(std::ostringstream& o) {
     o << "fn bp_saware(e: int): float {\n";
     o << "    let r: float = sense_awareness(e);\n";
     o << "    return r / 100.0;\n";
+    o << "}\n";
+    o << "fn bp_zcount(e: int): float {\n";
+    o << "    let r: float = zone_count(e);\n";
+    o << "    return r;\n";
     o << "}\n";
     o << "fn bp_ew(e: int): float {\n";
     o << "    if (e < 0) { return 0.0; }\n";
@@ -3697,7 +3900,7 @@ extern "C" void engine_bp_node_set_op(int i, int op) {
         if (op > 5) op = 5;
     }
     int top = n->kind == BP_LOGIC ? 2 : n->kind == BP_FUNC1 ? 8 : n->kind == BP_FUNC2 ? 4
-            : n->kind == BP_TOTEXT ? 4 : n->kind == BP_REROUTE ? BP_ENTITY : -1;
+            : n->kind == BP_TOTEXT ? 4 : bp_two_ways(n->kind) ? 1 : n->kind == BP_REROUTE ? BP_ENTITY : -1;
     if (top >= 0) {
         if (op < 0) op = 0;
         if (op > top) op = top;
@@ -3852,6 +4055,10 @@ extern "C" int engine_bp_add_node(int kind, int x, int y) {
     if (kind == BP_SENDALL) n.text = "0";
     if (kind == BP_CALLON) n.text = "0\n0\n0\n0\n0";
     if (kind == BP_TOWARD) n.text = "0\n0\n0\n0\n200";
+    if (kind == BP_SAVENUM || kind == BP_SAVEDNUM) n.text = "coins\n0";
+    if (kind == BP_SAVETEXT || kind == BP_SAVEDTEXT) n.text = "player name\n";
+    if (kind == BP_SAVEGAME || kind == BP_LOADGAME || kind == BP_SAVEINFO || kind == BP_DELSAVE) n.text = "1";
+    if (bp_is_action(kind)) n.name = kind == BP_ACTIONAXIS ? "Left|Right" : "Jump";
     if (kind == BP_AXIS) { n.op = 68; n.a = 65.f; }
     g_bp.nodes.push_back(n);
     touch();
@@ -4167,6 +4374,8 @@ extern "C" void engine_bp_values_forget(int id) {
         g_bpState.erase(id);
     }
 }
+
+extern "C" void engine_bp_values_forget_slot(int slot) { if (active_slot(slot)) engine_bp_values_forget(g.entities[slot].id); }
 
 extern "C" void engine_bp_values_clear() {
     g_bpHeld.clear();
