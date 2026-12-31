@@ -149,7 +149,7 @@ struct GiState {
     int rowsFrame = -1;                      /* frame the uniform rows were built for */
     int rowsCount = 0;
     float4 rows[kGiMaxVol * 5];
-    TextureSampler samp{ TextureSampler::MinFilter::NEAREST, TextureSampler::MagFilter::NEAREST,
+    TextureSampler samp{ TextureSampler::MinFilter::LINEAR, TextureSampler::MagFilter::LINEAR,
                          TextureSampler::WrapMode::CLAMP_TO_EDGE };
 };
 GiState g_gi;
@@ -886,22 +886,22 @@ const char* kGiShader =
     "    ivec3 g0 = min(ivec3(floor(g)), gmax);"
     "    vec3 f = g - vec3(g0);"
     "    int zo = int(dims.w + 0.5);"
-    "    vec4 aR = vec4(0.0); vec4 aG = vec4(0.0); vec4 aB = vec4(0.0); vec4 aS = vec4(0.0);"
-    "    vec4 pR = vec4(0.0); vec4 pG = vec4(0.0); vec4 pB = vec4(0.0); vec4 pS = vec4(0.0);"
-    "    vec4 fR = vec4(0.0); vec4 fG = vec4(0.0); vec4 fB = vec4(0.0); vec4 fS = vec4(0.0);"
+    "    float wa[8]; float wf[8]; float wp0[8];"
     "    float ws = 0.0;"
     "    float wsf = 0.0;"
     /* Around the camera: how well each probe sees along each axis toward the
        pixel. A probe diagonally past a corner sees along both walls and so
        seems to see in; it counts only if its neighbor on one way round the
        corner sees the rest of the way. */
-    "    vec3 sees[8];"
-    "    if (fol) for (int c = 0; c < 8; ++c) {"
+    "    vec3 sees[8]; vec4 d0[8]; vec4 d1[8];"
+    "    for (int c = 0; c < 8; ++c) {"
     "      ivec3 o = ivec3(c & 1, (c >> 1) & 1, (c >> 2) & 1);"
     "      ivec3 gc = min(g0 + o, gmax);"
     "      ivec3 tc = ivec3(gc.x, gc.y, gc.z + zo);"
     "      vec4 D0 = texelFetch(materialParams_gi, tc + ivec3(" GI_STR(128) ", 0, 0), 0);"
     "      vec4 D1 = texelFetch(materialParams_gi, tc + ivec3(" GI_STR(160) ", 0, 0), 0);"
+    "      d0[c] = D0; d1[c] = D1;"
+    "      if (!fol) continue;"
     "      vec3 dg = vec3(gc) - g;"
     "      vec3 have = vec3(dg.x > 0.0 ? D0.y : D0.x, dg.y > 0.0 ? D0.w : D0.z, dg.z > 0.0 ? D1.y : D1.x);"
     "      sees[c] = D1.z > 0.5 ? clamp((have + 0.2 - abs(dg)) / 0.4, 0.0, 1.0) : vec3(0.5);"
@@ -911,42 +911,51 @@ const char* kGiShader =
     "      ivec3 gc = min(g0 + o, gmax);"
     "      vec3 t = mix(1.0 - f, f, vec3(o));"
     "      float w = t.x * t.y * t.z;"
-    "      ivec3 tc = ivec3(gc.x, gc.y, gc.z + zo);"
-    "      vec4 R = texelFetch(materialParams_gi, tc, 0);"
-    "      vec4 G = texelFetch(materialParams_gi, tc + ivec3(" GI_STR(32) ", 0, 0), 0);"
-    "      vec4 B = texelFetch(materialParams_gi, tc + ivec3(" GI_STR(64) ", 0, 0), 0);"
-    "      vec4 S = texelFetch(materialParams_gi, tc + ivec3(" GI_STR(96) ", 0, 0), 0);"
-    "      vec4 D0 = texelFetch(materialParams_gi, tc + ivec3(" GI_STR(128) ", 0, 0), 0);"
-    "      vec4 D1 = texelFetch(materialParams_gi, tc + ivec3(" GI_STR(160) ", 0, 0), 0);"
-    "      pR += R * w; pG += G * w; pB += B * w; pS += S * w;"
+    "      vec4 D0 = d0[c]; vec4 D1 = d1[c];"
     "      vec3 dg = vec3(gc) - g;"
     "      vec3 dw = dg * cell;"
-    "      float len = length(dw);"
     /* around the camera: measured from the surface itself, or a probe near a
        wall counts in between the probes and not in front of them */
-    "      if (fol) { dw += nb * off; len = length(dw); }"
+    "      if (fol) dw += nb * off;"
+    "      float len = length(dw);"
     "      float cosv = len > 1e-4 ? dot(nb, dw) / len : 1.0;"
     "      float side = (cosv + 1.0) * 0.5;"
     "      side = side * side + 0.02;"
-    "      vec3 need = abs(dg);"
-    "      vec3 have = vec3(dg.x > 0.0 ? D0.y : D0.x, dg.y > 0.0 ? D0.w : D0.z, dg.z > 0.0 ? D1.y : D1.x);"
-    "      float vis = (need.x <= have.x + 0.15 && need.y <= have.y + 0.15 && need.z <= have.z + 0.15) ? 1.0 : 0.0;"
+    "      float vis;"
+    "      wf[c] = 0.0;"
     "      if (fol) {"
     "        vec3 see = sees[c]; vec3 sx = sees[c ^ 1]; vec3 sy = sees[c ^ 2]; vec3 sz = sees[c ^ 4];"
     "        vis = see.x * see.y * see.z * max(sx.y, sy.x) * max(sx.z, sz.x) * max(sy.z, sz.y);"
-    "        float wf = w * side * D1.z;"      /* for spots no probe sees: at least none from inside a wall */
-    "        fR += R * wf; fG += G * wf; fB += B * wf; fS += S * wf; wsf += wf;"
+    "        wf[c] = w * side * D1.z;"         /* for spots no probe sees: at least none from inside a wall */
+    "        wsf += wf[c];"
+    "      } else {"
+    "        vec3 need = abs(dg);"
+    "        vec3 have = vec3(dg.x > 0.0 ? D0.y : D0.x, dg.y > 0.0 ? D0.w : D0.z, dg.z > 0.0 ? D1.y : D1.x);"
+    "        vis = (need.x <= have.x + 0.15 && need.y <= have.y + 0.15 && need.z <= have.z + 0.15) ? 1.0 : 0.0;"
     "      }"
-    "      float ww = w * side * vis * D1.z;"
-    "      aR += R * ww; aG += G * ww; aB += B * ww; aS += S * ww;"
-    "      ws += ww;"
+    "      wp0[c] = w;"
+    "      wa[c] = w * side * vis * D1.z;"
+    "      ws += wa[c];"
     "    }"
-    "    if (ws > 1e-4) { aR /= ws; aG /= ws; aB /= ws; aS /= ws; }"
-    "    else { aR = pR; aG = pG; aB = pB; aS = pS; }"
-    "    if (fol && wsf > 1e-4) {"
-    "      float sure = clamp(ws / (0.08 * wsf), 0.0, 1.0);"
-    "      aR = mix(fR / wsf, aR, sure); aG = mix(fG / wsf, aG, sure);"
-    "      aB = mix(fB / wsf, aB, sure); aS = mix(fS / wsf, aS, sure);"
+    /* one weight a probe, then the light itself: two neighbors along x come
+       in one filtered read, placed between them by their weights */
+    "    float sure = fol && wsf > 1e-4 ? clamp(ws / (0.08 * wsf), 0.0, 1.0) : 1.0;"
+    "    vec4 aR = vec4(0.0); vec4 aG = vec4(0.0); vec4 aB = vec4(0.0); vec4 aS = vec4(0.0);"
+    "    vec3 inv = 1.0 / vec3(textureSize(materialParams_gi, 0));"
+    "    for (int c = 0; c < 8; c += 2) {"
+    "      vec2 w2 = ws > 1e-4 ? vec2(wa[c], wa[c + 1]) / ws : vec2(wp0[c], wp0[c + 1]);"
+    "      if (sure < 1.0) w2 = mix(vec2(wf[c], wf[c + 1]) / wsf, w2, sure);"
+    "      float w = w2.x + w2.y;"
+    "      if (w < 1e-5) continue;"
+    "      ivec3 gc = min(g0 + ivec3(0, (c >> 1) & 1, (c >> 2) & 1), gmax);"
+    "      vec3 tc = vec3(gc.x, gc.y, gc.z + zo) + 0.5;"
+    "      if (g0.x < gmax.x) tc.x += w2.y / w;"
+    "      tc *= inv;"
+    "      float s = 32.0 * inv.x;"
+    "      aR += textureLod(materialParams_gi, tc, 0.0) * w;"
+    "      aG += textureLod(materialParams_gi, tc + vec3(s, 0.0, 0.0), 0.0) * w;"
+    "      aB += textureLod(materialParams_gi, tc + vec3(2.0 * s, 0.0, 0.0), 0.0) * w;"
+    "      aS += textureLod(materialParams_gi, tc + vec3(3.0 * s, 0.0, 0.0), 0.0) * w;"
     "    }"
     "    vec4 basis = vec4(1.0, n.y, n.z, n.x);"
     "    vec3 E = max(vec3(dot(aR, basis), dot(aG, basis), dot(aB, basis)), vec3(0.0));"
@@ -1192,10 +1201,17 @@ void gi_collect() {
         delete r;
         g_gi.reads.erase(g_gi.reads.begin() + (long)i);
     }
-    int turn = g_gi.frame;
+    /* follow volumes ease and go up sixty times a second at most, whatever
+       the frame rate: light settles in the same time on every computer */
+    static std::chrono::steady_clock::time_point last;
+    static int ticks = 0;
+    const auto now = std::chrono::steady_clock::now();
+    const bool tick = now - last >= std::chrono::milliseconds(15);
+    if (tick) { last = now; ++ticks; }
+    int turn = ticks;
     for (GiVol& v : g_gi.vols) {
         if (!v.dirty && !v.easing) continue;
-        if (v.follow && !v.moved && ++turn % 3 != 0) continue;   /* they take turns: it is a lot to send */
+        if (v.follow && !v.moved && (++turn % 3 != 0 || !tick)) continue;   /* they take turns: it is a lot to send */
         v.moved = false;
         gi_upload(v);
     }

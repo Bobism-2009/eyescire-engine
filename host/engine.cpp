@@ -87,6 +87,8 @@
 #include <mutex>
 #include <condition_variable>
 
+static void text_cache_clear();   /* labels kept as pixels, below */
+
 namespace fs = std::filesystem;
 
 static int  g_rawDx = 0, g_rawDy = 0;
@@ -1024,6 +1026,7 @@ struct EngineState {
     HBITMAP   backBmp  = nullptr;
     HBITMAP   oldBackBmp = nullptr;
     uint32_t* backBits = nullptr;   /* the back buffer's pixels (0x00RRGGBB, top-down) */
+    HDC       bitsDC   = nullptr;   /* the DC they belong to: backDC is swapped to draw elsewhere for a moment */
     int       backW = 0, backH = 0;
     HDC       frontDC  = nullptr;
     HBITMAP   frontBmp = nullptr;
@@ -1449,6 +1452,7 @@ static void release_fonts() {
     g_fontMetrics.clear();
     for (RecentFont& r : recent) r = RecentFont{};
     for (auto& kv : g_fontCache) DeleteObject(kv.second);
+    text_cache_clear();
     g_fontCache.clear();
     g.font = nullptr;
 }
@@ -1583,6 +1587,7 @@ static HBITMAP make_back_bitmap(HDC ref, int w, int h) {
         return CreateCompatibleBitmap(ref, w, h);
     }
     g.backBits = (uint32_t*)bits;
+    g.bitsDC = g.backDC;
     g.backW = w;
     g.backH = h;
     return bmp;
@@ -2297,6 +2302,46 @@ static void anim_tick() {
     }
 }
 
+/* Two helper threads for work over whole-window pictures (fills, compares):
+   par_rows(n, f) runs f(from, to) over the rows 0..n in three parts, one of
+   them here, and returns when all are done. */
+struct RowPool {
+    std::mutex m;
+    std::condition_variable cv;
+    const std::function<void(int, int)>* f = nullptr;
+    int n = 0;
+    unsigned turn = 0;
+    std::atomic<int> left{ 0 };
+};
+static void par_rows(int n, const std::function<void(int, int)>& f) {
+    static const bool many = std::thread::hardware_concurrency() >= 4;
+    if (n < 3 || !many) { if (n > 0) f(0, n); return; }
+    static RowPool* p = nullptr;   /* never freed: its threads outlive static cleanup */
+    if (!p) {
+        p = new RowPool;
+        for (int k = 1; k < 3; ++k) std::thread([k] {
+            for (unsigned seen = 0;;) {
+                const std::function<void(int, int)>* f;
+                int n;
+                {
+                    std::unique_lock<std::mutex> l(p->m);
+                    p->cv.wait(l, [&] { return p->turn != seen; });
+                    seen = p->turn;
+                    f = p->f;
+                    n = p->n;
+                }
+                (*f)(n * k / 3, n * (k + 1) / 3);
+                p->left.fetch_sub(1, std::memory_order_release);
+            }
+        }).detach();
+    }
+    p->left.store(2, std::memory_order_relaxed);
+    { std::lock_guard<std::mutex> l(p->m); p->f = &f; p->n = n; ++p->turn; }
+    p->cv.notify_all();
+    f(0, n / 3);
+    while (p->left.load(std::memory_order_acquire) != 0) std::this_thread::yield();
+}
+
 /* When the window shows the back buffer 1:1, only the pixels that differ from
    the last frame go to it: a 1080p window is 8 MB, and copying all of it (into
    the front buffer, then to the window) took longer than drawing the scene.
@@ -2324,17 +2369,31 @@ static bool present_changes() {
     if (!dc) return true;
     const int band = 16, cell = 64;
     /* one strip of the window, sent as runs of changed cells */
+    struct Strip { int x0, x1, y0, y1; std::vector<uint8_t> diff; };
+    static std::vector<Strip> strips;
+    size_t used = 0;
     auto strip = [&](int sx0, int sx1, int sy0, int sy1) {
-        for (int x = sx0, run = -1; x <= sx1; x += cell) {
-            const int xe = std::min(x + cell, sx1);
-            bool diff = false;
-            for (int y = sy0; y < sy1 && x < sx1; ++y) {
+        if (sx0 >= sx1 || sy0 >= sy1) return;
+        if (used == strips.size()) strips.emplace_back();
+        Strip& s = strips[used++];
+        s.x0 = sx0; s.x1 = sx1; s.y0 = sy0; s.y1 = sy1;
+        s.diff.assign((size_t)(sx1 - sx0 + cell - 1) / cell, 0);
+    };
+    auto compare = [&](Strip& s) {
+        for (int x = s.x0, c = 0; x < s.x1; x += cell, ++c) {
+            const size_t n = (size_t)(std::min(x + cell, s.x1) - x) * 4;
+            for (int y = s.y0; y < s.y1; ++y) {
                 const uint32_t* a = g.backBits + (size_t)y * W + x;
                 uint32_t* b = g_shown.data() + (size_t)y * W + x;
-                const size_t n = (size_t)(xe - x) * 4;
-                if (std::memcmp(a, b, n) != 0) { diff = true; std::memcpy(b, a, n); }
+                if (std::memcmp(a, b, n) != 0) { s.diff[(size_t)c] = 1; std::memcpy(b, a, n); }
             }
-            diff = (diff || all) && x < sx1;
+        }
+    };
+    auto send = [&](const Strip& s) {
+        const int sx0 = s.x0, sx1 = s.x1, sy0 = s.y0, sy1 = s.y1;
+        for (int x = sx0, run = -1, c = 0; x <= sx1; x += cell, ++c) {
+            const int xe = std::min(x + cell, sx1);
+            const bool diff = x < sx1 && (all || s.diff[(size_t)c]);
             if (diff && run < 0) run = x;
             if (run >= 0 && (!diff || xe >= sx1)) {
                 const int end = diff ? xe : x;
@@ -2352,6 +2411,9 @@ static bool present_changes() {
         else strip(0, W, y, ye);
         y = ye;
     }
+    /* comparing is most of the work; the helper threads share it */
+    par_rows((int)used, [&](int a, int e) { for (int i = a; i < e; ++i) compare(strips[(size_t)i]); });
+    for (size_t i = 0; i < used; ++i) send(strips[i]);
     ReleaseDC(g.hwnd, dc);
     g_shownOk = true;
     return true;
@@ -2613,8 +2675,12 @@ static bool soft_rect(int x, int y, int w, int h, int r, int g_, int b) {
     gdip_flush();
     GdiFlush();
     const uint32_t col = ((uint32_t)(r & 255) << 16) | ((uint32_t)(g_ & 255) << 8) | (uint32_t)(b & 255);
-    for (int yy = y0; yy < y1; ++yy)
-        std::fill_n(g.backBits + (size_t)yy * g.backW + x0, x1 - x0, col);
+    auto rows = [&](int a, int e) {
+        for (int yy = y0 + a; yy < y0 + e; ++yy)
+            std::fill_n(g.backBits + (size_t)yy * g.backW + x0, x1 - x0, col);
+    };
+    if ((size_t)(x1 - x0) * (y1 - y0) > 200000) par_rows(y1 - y0, rows);
+    else rows(0, y1 - y0);
     return true;
 }
 
@@ -2734,6 +2800,91 @@ static std::wstring utf8_to_wide(const char* s) {
     return ws;
 }
 
+/* Labels the way GDI drew them. An editor frame writes hundreds of words, the
+   same ones in the same places nearly every time, and each is a trip through
+   the kernel. Letters over one flat color always come out as the same pixels,
+   so those are kept (font, both colors and words in the key) and copied. Over
+   anything else (a picture, a gradient) GDI draws them as before. */
+struct TextPix { int dx = 0, dy = 0, w = 0, h = 0; std::vector<uint32_t> px; };
+static std::unordered_map<std::string, TextPix> g_textPix;
+static std::unordered_map<std::string, int> g_textWide;
+static size_t g_textPixBytes = 0;
+static void text_cache_clear() { g_textPix.clear(); g_textWide.clear(); g_textPixBytes = 0; }
+
+static void text_key(std::string& k, const int* v, int n, const char* s) {
+    k.assign((const char*)v, sizeof(int) * (size_t)n);
+    const HFONT f = g.font;
+    const int mix[4] = { g.fontSize, g.fontBold, g.fontItalic, g.fontClear };
+    k.append((const char*)&f, sizeof f);
+    k.append((const char*)mix, sizeof mix);
+    k.append(g.fontFace);
+    k.push_back('|');
+    k.append(s);
+}
+
+/* width of a line in the current font */
+static int text_wide(const char* s) {
+    static std::string k;
+    const int kind = 0;
+    text_key(k, &kind, 1, s);
+    auto it = g_textWide.find(k);
+    if (it != g_textWide.end()) return it->second;
+    SIZE sz{};
+    GetTextExtentPoint32A(g.backDC, s, (int)strlen(s), &sz);
+    if (g_textWide.size() > 8000) g_textWide.clear();
+    g_textWide[k] = sz.cx;
+    return sz.cx;
+}
+
+/* kind 0: a line at x, y. 1: wrapped in the box. 2: aligned in the box.
+   draw: the plain GDI way. */
+template <class Draw>
+static void text_pix(int kind, int x, int y, int w, int h, const char* s, int r, int g_, int b, int ha, int va, Draw draw) {
+    if (!g.backBits || g.backDC != g.bitsDC || !*s || (kind && (size_t)w * h > 60000)) { draw(); return; }
+    int rx = x, ry = y, rw = w, rh = h;
+    if (kind == 0) {
+        /* room for letters that lean out of their cell */
+        const int pad = 2 + g.fontSize / 6;
+        rx = x - pad; rw = text_wide(s) + 2 * pad; rh = engine_text_height();
+    }
+    int x0 = std::max(rx, 0), y0 = std::max(ry, 0), x1 = std::min(rx + rw, g.backW), y1 = std::min(ry + rh, g.backH);
+    if (g_clipBox.on) {
+        x0 = std::max(x0, g_clipBox.x0); y0 = std::max(y0, g_clipBox.y0);
+        x1 = std::min(x1, g_clipBox.x1); y1 = std::min(y1, g_clipBox.y1);
+    }
+    if (x0 >= x1 || y0 >= y1) return;
+    gdip_flush();
+    GdiFlush();
+    const uint32_t under = g.backBits[(size_t)y0 * g.backW + x0];
+    for (int yy = y0; yy < y1; ++yy) {
+        const uint32_t* row = g.backBits + (size_t)yy * g.backW;
+        uint32_t off = 0;
+        for (int xx = x0; xx < x1; ++xx) off |= row[xx] ^ under;
+        if (off) { draw(); return; }
+    }
+    static std::string k;
+    const int v[9] = { kind, kind ? w : 0, kind ? h : 0, ha, va, r, g_, b, (int)under };
+    text_key(k, v, 9, s);
+    auto it = g_textPix.find(k);
+    if (it == g_textPix.end()) {
+        draw();
+        if (x0 != rx || y0 != ry || x1 != rx + rw || y1 != ry + rh) return;   /* cut off: not the whole label */
+        GdiFlush();
+        TextPix t;
+        t.w = rw; t.h = rh;
+        t.px.resize((size_t)rw * rh);
+        for (int yy = 0; yy < rh; ++yy)
+            std::memcpy(&t.px[(size_t)yy * rw], g.backBits + (size_t)(ry + yy) * g.backW + rx, (size_t)rw * 4);
+        if (g_textPixBytes > (size_t)24 << 20) { g_textPix.clear(); g_textPixBytes = 0; }
+        g_textPixBytes += t.px.size() * 4;
+        g_textPix.emplace(k, std::move(t));
+        return;
+    }
+    const TextPix& t = it->second;
+    for (int yy = y0; yy < y1; ++yy)
+        std::memcpy(g.backBits + (size_t)yy * g.backW + x0, &t.px[(size_t)(yy - ry) * rw + (x0 - rx)], (size_t)(x1 - x0) * 4);
+}
+
 extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
     if (!g.backDC || !s) return;
     if (g_richOn && strchr(s, '[') && rich_box(x, y, 1 << 20, 1 << 20, s, r, g_, b, 0, 0, 0)) return;
@@ -2743,12 +2894,14 @@ extern "C" void engine_text(int x, int y, const char* s, int r, int g_, int b) {
         return;
     }
     if (text_over_3d(0, x, y, 0, 0, s, (r << 16) | (g_ << 8) | b, 0, 0)) return;
-    clip_hold();
-    SetBkMode(g.backDC, TRANSPARENT);
-    SetTextAlign(g.backDC, TA_LEFT | TA_TOP);
-    SetTextColor(g.backDC, RGB(r, g_, b));
-    std::wstring ws = utf8_to_wide(s);
-    TextOutW(g.backDC, x, y, ws.c_str(), (int)ws.size());
+    text_pix(0, x, y, 0, 0, s, r, g_, b, 0, 0, [&] {
+        clip_hold();
+        SetBkMode(g.backDC, TRANSPARENT);
+        SetTextAlign(g.backDC, TA_LEFT | TA_TOP);
+        SetTextColor(g.backDC, RGB(r, g_, b));
+        std::wstring ws = utf8_to_wide(s);
+        TextOutW(g.backDC, x, y, ws.c_str(), (int)ws.size());
+    });
 }
 
 extern "C" void engine_text_box(int x, int y, int w, int h, const char* s, int r, int g_, int b) {
@@ -2760,13 +2913,15 @@ extern "C" void engine_text_box(int x, int y, int w, int h, const char* s, int r
         return;
     }
     if (text_over_3d(1, x, y, w, h, s, (r << 16) | (g_ << 8) | b, 0, 0)) return;
-    clip_hold();
-    SetBkMode(g.backDC, TRANSPARENT);
-    SetTextAlign(g.backDC, TA_LEFT | TA_TOP | TA_NOUPDATECP);
-    SetTextColor(g.backDC, RGB(r, g_, b));
-    RECT box{ x, y, x + w, y + h };
-    std::wstring ws = utf8_to_wide(s);
-    DrawTextW(g.backDC, ws.c_str(), (int)ws.size(), &box, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+    text_pix(1, x, y, w, h, s, r, g_, b, 0, 0, [&] {
+        clip_hold();
+        SetBkMode(g.backDC, TRANSPARENT);
+        SetTextAlign(g.backDC, TA_LEFT | TA_TOP | TA_NOUPDATECP);
+        SetTextColor(g.backDC, RGB(r, g_, b));
+        RECT box{ x, y, x + w, y + h };
+        std::wstring ws = utf8_to_wide(s);
+        DrawTextW(g.backDC, ws.c_str(), (int)ws.size(), &box, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+    });
 }
 
 extern "C" void engine_text_box_align(int x, int y, int w, int h, const char* s,
@@ -2933,9 +3088,7 @@ extern "C" void engine_text_px(int x, int y, const char* s, int r, int g_, int b
 extern "C" int engine_text_width(const char* s) {
     if (!g.backDC || !s) return 0;
     if (g_richOn && strchr(s, '[')) { int rw = 0; if (rich_width(s, &rw)) return rw; }
-    SIZE sz{};
-    GetTextExtentPoint32A(g.backDC, s, (int)strlen(s), &sz);
-    return sz.cx;
+    return text_wide(s);
 }
 
 extern "C" int engine_text_height() {
@@ -5478,6 +5631,15 @@ static std::string proj_relativise(const std::string& s) {
  * absolute path we can hand to the image loader. */
 static std::string asset_resolve(const std::string& s) {
     if (s.empty()) return s;
+#ifdef _WIN32
+    /* the usual "assets/x.png": joined by hand, since this runs for every
+       picture drawn and a path object converts to wide letters and back */
+    if (s[0] != '/' && s[0] != '\\' && s.find(':') == std::string::npos) {
+        if (!g.projLoaded || g.projRoot.empty()) return s;
+        const char last = g.projRoot.back();
+        return last == '/' || last == '\\' ? g.projRoot + s : g.projRoot + "\\" + s;
+    }
+#endif
     fs::path p(s);
     if (p.is_absolute()) return s;
     if (g.projLoaded && !g.projRoot.empty()) {
@@ -9416,8 +9578,12 @@ extern "C" int engine_fs_make_dir(const char* path) {
     return ec ? 0 : 1;
 }
 
+static bool dll_running(const char* path);
+
 extern "C" int engine_fs_exists(const char* path) {
     if (!path) return 0;
+    /* asked for every script of every object, each frame: one that is running is there */
+    if (dll_running(path)) return 1;
     std::error_code ec;
     return fs::exists(path, ec) ? 1 : 0;
 }
@@ -10272,6 +10438,11 @@ std::string normalize_path(const std::string& p) {
    the file system each time, so a path already seen is answered from here.
    Cleared whenever a DLL is unloaded. */
 static std::unordered_map<std::string, int> g_dllByRaw;
+
+static bool dll_running(const char* path) {
+    auto raw = g_dllByRaw.find(path);
+    return raw != g_dllByRaw.end() && g.dlls.count(raw->second) != 0;
+}
 
 extern "C" int engine_dll_load(const char* path) {
     if (ext_block("engine_dll_load")) return 0;

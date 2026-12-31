@@ -695,6 +695,13 @@ void bk_step() {
     std::sort(vols.begin(), vols.end(), [](GiVol* a, GiVol* b) { return a->cell < b->cell; });
     /* Nothing to do: a few probes now and then, for changes nobody reports. */
     if (vols.empty() || (!busy && (g_gi.frame & 7) != 0)) return;
+    /* In a running game something always moves. Paced by the clock, not by
+       frames: a faster game would only make itself more of this work, and the
+       threads that trace would hold up the ones that draw. */
+    static std::chrono::steady_clock::time_point sent;
+    const auto now = std::chrono::steady_clock::now();
+    if (playing && !first && now - sent < std::chrono::milliseconds(33)) return;
+    sent = now;
 
     auto b = std::make_shared<BkBatch>();
     size_t most = !busy ? 24 : (first || !playing ? 512 : 160);

@@ -7,6 +7,7 @@
 #include <map>
 #include <windows.h>
 
+#include <backend/platforms/PlatformWGL.h>
 #include "filament_bridge.h"
 
 #include <filament/Camera.h>
@@ -287,6 +288,63 @@ struct App {
 
 App* A = nullptr;
 std::string g_err;
+
+/* How frames reach the screen. Filament's own window code always waits for
+   the monitor and offers no way out, and its answer to a busy GPU is to drop
+   the frame the engine has just built. Here the wait follows the VSync
+   setting, and pace_wait() holds the engine until the GPU has room, so every
+   frame that is built is also shown and the fps counter tells the truth. */
+std::atomic<int> g_swapWant{ 1 };
+std::mutex g_paceLock;
+std::condition_variable g_paceCv;
+uint64_t g_paceSent = 0, g_paceDone = 0;   /* frames handed over / through the GPU */
+
+class EsPlatform final : public backend::PlatformWGL {
+    using GlSync = struct EsSync_*;
+    using SwapFn = BOOL (WINAPI*)(int);
+    using FenceFn = GlSync (WINAPI*)(unsigned, unsigned);
+    using WaitFn = unsigned (WINAPI*)(GlSync, unsigned, uint64_t);
+    using DelFn = void (WINAPI*)(GlSync);
+    SwapFn swap_ = nullptr;
+    FenceFn fence_ = nullptr;
+    WaitFn wait_ = nullptr;
+    DelFn del_ = nullptr;
+    bool loaded_ = false;
+    int applied_ = -1;
+    SwapChain* on_ = nullptr;
+    GlSync last_ = nullptr;
+
+    /* Filament's GL thread */
+    void commit(SwapChain* sc) noexcept override {
+        if (!loaded_) {
+            loaded_ = true;
+            swap_ = (SwapFn)wglGetProcAddress("wglSwapIntervalEXT");
+            fence_ = (FenceFn)wglGetProcAddress("glFenceSync");
+            wait_ = (WaitFn)wglGetProcAddress("glClientWaitSync");
+            del_ = (DelFn)wglGetProcAddress("glDeleteSync");
+        }
+        const int want = g_swapWant.load();
+        if (swap_ && (want != applied_ || sc != on_)) { swap_(want); applied_ = want; on_ = sc; }
+        PlatformWGL::commit(sc);
+        /* at most one frame waits behind the one the GPU is drawing */
+        if (fence_ && wait_ && del_) {
+            GlSync now = fence_(0x9117 /* GL_SYNC_GPU_COMMANDS_COMPLETE */, 0);
+            if (last_) { wait_(last_, 1 /* flush */, 250000000ull); del_(last_); }
+            last_ = now;
+        }
+        { std::lock_guard<std::mutex> l(g_paceLock); ++g_paceDone; }
+        g_paceCv.notify_all();
+    }
+};
+EsPlatform* g_platform = nullptr;
+
+/* after endFrame: until the frame before this one is on its way */
+void pace_wait() {
+    std::unique_lock<std::mutex> l(g_paceLock);
+    ++g_paceSent;
+    if (!g_paceCv.wait_for(l, std::chrono::milliseconds(300), [] { return g_paceSent - g_paceDone <= 1; }))
+        g_paceDone = g_paceSent - 1;   /* a hidden window or a lost driver: do not stall */
+}
 
 void set_err(const char* s) { g_err = s ? s : ""; }
 
@@ -2707,7 +2765,9 @@ extern "C" int fb_init(void* hwnd) {
            Filament falls back to the slow system heap for each one */
         Engine::Config cfg;
         cfg.driverHandleArenaSizeMB = 32;
-        A->engine = Engine::Builder().config(&cfg).build();
+        if (!g_platform) g_platform = new EsPlatform();   /* outlives every engine */
+        { std::lock_guard<std::mutex> l(g_paceLock); g_paceDone = g_paceSent; }
+        A->engine = Engine::Builder().backend(Engine::Backend::OPENGL).platform(g_platform).config(&cfg).build();
         if (!A->engine) { set_err("Engine::create failed"); fb_shutdown(); return 0; }
         A->engine->setActiveFeatureLevel(A->engine->getSupportedFeatureLevel());
         A->swap = A->engine->createSwapChain(hwnd, SwapChain::CONFIG_READABLE);
@@ -4311,6 +4371,8 @@ extern "C" void fb_overlay(const void* bgra, int w, int h) {
     A->haveOverlay = 1;
 }
 
+extern "C" void fb_vsync(int on) { g_swapWant = on ? 1 : 0; }
+
 extern "C" int fb_draw(int capture) {
     if (!A || !A->renderer || !A->swap) return 0;
     bk_step();
@@ -4323,7 +4385,8 @@ extern "C" int fb_draw(int capture) {
     draw_overlay();
     mirror_prepare();
     if (A->probeOn && A->probeWait > 0 && --A->probeWait == 0) A->probeDue = true;
-    if (!A->renderer->beginFrame(A->swap)) return 0;
+    /* false only means the GPU is still busy; pace_wait keeps the queue short */
+    A->renderer->beginFrame(A->swap);
     bool captured = false;
     if (A->probeOn && A->probeDue && !A->probeNext) {
         probe_capture();
@@ -4358,6 +4421,8 @@ extern "C" int fb_draw(int capture) {
     }
     A->renderer->endFrame();
     if (captured) probe_finish();
+    A->engine->flush();
+    pace_wait();
     if (capture) {
         // readPixels finishes on the GL thread and only then queues the user
         // callback. flushAndWait runs that finish and then drains the callback,

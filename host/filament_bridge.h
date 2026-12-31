@@ -121,6 +121,8 @@ FB_API void fb_overlay(const void* bgra, int w, int h);
 
 /* Presents the frame. capture=1 also reads it back. Returns 1 if a frame was shown. */
 FB_API int fb_draw(int capture);
+/* 1: wait for the monitor before each frame is shown (the default). */
+FB_API void fb_vsync(int on);
 /* Copies the last capture as top-down RGBA. Returns 1 on success. */
 FB_API int fb_take_capture(unsigned char* dst, int bytes, int* w, int* h);
 

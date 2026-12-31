@@ -955,6 +955,30 @@ static void sky_live_paint(float x, float y, float z, int& r, int& g, int& b) {
     env_sky_paint(g_skyLiveNow, x, y, z, r, g, b);
 }
 
+/* the six faces of the sky as it is now, painted on another thread */
+static std::future<SkyCpu> sky_live_bake(const std::string& stamp) {
+    return std::async(std::launch::async, [L = g_skyLiveNow, stamp] {
+        SkyCpu out;
+        out.stamp = stamp;
+        const int n = 128;
+        for (int f = 0; f < 6; ++f) {
+            SkyImg& im = out.face[f];
+            im.w = im.h = n;
+            im.rgb.assign((size_t)n * n * 3, 0);
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    float x, y, z;
+                    sky_dir(f, ((i + 0.5f) / n) * 2.f - 1.f, ((j + 0.5f) / n) * 2.f - 1.f, x, y, z);
+                    int r, g, b;
+                    env_sky_paint(L, x, y, z, r, g, b);
+                    unsigned char* p = &im.rgb[((size_t)j * n + i) * 3];
+                    p[0] = (unsigned char)r; p[1] = (unsigned char)g; p[2] = (unsigned char)b;
+                }
+        }
+        return out;
+    });
+}
+
 /* ---- C API ---- */
 
 extern "C" int engine_day_cycle() { return g_env.dayCycle ? 1 : 0; }

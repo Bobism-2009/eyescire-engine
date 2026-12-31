@@ -27,6 +27,9 @@ The engine is now under the MIT License.
 - Leaves, needles, far grass and reflections in water are smooth instead of grainy,
   and far trees are no longer drawn upside down.
 - Big outdoor scenes run about a quarter to a third faster in a full-screen editor.
+- 3D runs several times faster: fog, bounce light and the interface over the view
+  take far less work for the same picture. The fps counter now counts only frames
+  that reach the screen, and turning VSync off works in 3D.
 - Large floors and other shapes no longer vanish, or lose their shadow, at some
   camera angles.
 - Models can be `.fbx`, `.glb`, `.gltf` or `.obj`, with their materials and pictures.

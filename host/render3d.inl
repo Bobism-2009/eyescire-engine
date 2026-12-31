@@ -2659,6 +2659,7 @@ static void store_capture(const unsigned char* topDown, int w, int h) {
 static void show_window(const void* bits, int w, int h) {
     if (S.filament) {
         if (p_fb_overlay) p_fb_overlay(bits, w, h);
+        if (p_fb_vsync) p_fb_vsync(g_vsync ? 1 : 0);
         int presented = p_fb_draw ? p_fb_draw(g_armCapture) : 0;
         g_glPresented = (presented && g_vsync) ? 1 : 0;
         if (g_armCapture) {
@@ -3511,10 +3512,12 @@ extern "C" void engine_r3d_end(int or_, int og, int ob) {
            popup fill stop at that panel while its labels paint across the view. */
         engine_clear_clip();
 #ifdef _WIN32
-        HBRUSH br = CreateSolidBrush(RGB(g_frameClearR, g_frameClearG, g_frameClearB));
-        RECT rc{ C.sx, C.sy, C.sx + T.w, C.sy + T.h };
-        FillRect(g.backDC, &rc, br);
-        DeleteObject(br);
+        if (!soft_rect(C.sx, C.sy, T.w, T.h, g_frameClearR, g_frameClearG, g_frameClearB)) {
+            HBRUSH br = CreateSolidBrush(RGB(g_frameClearR, g_frameClearG, g_frameClearB));
+            RECT rc{ C.sx, C.sy, C.sx + T.w, C.sy + T.h };
+            FillRect(g.backDC, &rc, br);
+            DeleteObject(br);
+        }
 #endif
         g_glFrame = true;
         g_viewSlot = -1;
@@ -4048,7 +4051,9 @@ void r3d::overlay_present() {
        holds what the layered window shows. Only the rows that differ are
        sent (UpdateLayeredWindow is the costly part), often none. */
     static int lastX = -1, lastY = -1, lastW = -1, lastH = -1;
-    static std::vector<uint32_t> work;
+    static std::vector<uint32_t> work, seen;   /* seen: the back buffer's rows it was made from */
+    static std::vector<uint8_t> rowAny, rowMix, mixNow, redone;
+    static uint32_t seenKey = 0;
     const bool placed = !resized && C.sx == lastX && C.sy == lastY && T.w == lastW && T.h == lastH;
     int dirty0 = placed ? T.h : 0, dirty1 = placed ? 0 : T.h;
     if (g_ovBits) {
@@ -4059,21 +4064,48 @@ void r3d::overlay_present() {
         if (direct) {
             /* key straight from the back buffer's pixels, row by row */
             GdiFlush();
-            work.resize((size_t)T.w * T.h);
-            px = work.data();
-            uint32_t seen = 0;
             const int w = T.w, h = T.h;   /* locals, so the loop vectorizes */
-            for (int y = 0; y < h; ++y) {
-                const uint32_t* __restrict src = g.backBits + (size_t)(y + C.sy) * g.backW + C.sx;
-                uint32_t* __restrict dst = px + (size_t)y * w;
-                for (int x = 0; x < w; ++x) {
-                    uint32_t p = src[x] & 0x00FFFFFFu;
-                    uint32_t v = p == key ? 0u : (p | 0xFF000000u);
-                    seen |= v;
-                    dst[x] = v;
-                }
+            const bool anew = !placed || key != seenKey || seen.size() != (size_t)w * h;
+            if (anew) {
+                work.resize((size_t)w * h);
+                seen.resize((size_t)w * h);
+                rowAny.assign((size_t)h, 0);
+                rowMix.assign((size_t)h, 0);
+                seenKey = key;
             }
-            any = seen != 0;
+            px = work.data();
+            /* rows with see-through or soft pixels are put together again
+               every time, and once more after those are gone */
+            mixNow.assign((size_t)h, 0);
+            auto mix = [&](int y0, int y1) {
+                y0 = std::max(y0 - C.sy, 0); y1 = std::min(y1 - C.sy, h);
+                if (y0 < y1) std::fill(mixNow.begin() + y0, mixNow.begin() + y1, (uint8_t)1);
+            };
+            if (g_ovAlphaBox.right > g_ovAlphaBox.left) mix(g_ovAlphaBox.top, g_ovAlphaBox.bottom);
+            if (g_ovSoftBox.right > g_ovSoftBox.left) mix(g_ovSoftBox.top, g_ovSoftBox.bottom);
+            for (const OvFade& f : g_ovFades) mix(f.y, f.y + f.h);
+            redone.assign((size_t)h, 0);
+            par_rows(h, [&](int from, int to) {
+                for (int y = from; y < to; ++y) {
+                    const uint32_t* __restrict src = g.backBits + (size_t)(y + C.sy) * g.backW + C.sx;
+                    uint32_t* was = seen.data() + (size_t)y * w;
+                    /* most rows are the same as last time: nothing to do */
+                    if (!anew && !mixNow[(size_t)y] && !rowMix[(size_t)y] && std::memcmp(src, was, (size_t)w * 4) == 0) continue;
+                    std::memcpy(was, src, (size_t)w * 4);
+                    uint32_t* __restrict dst = px + (size_t)y * w;
+                    uint32_t some = 0;
+                    for (int x = 0; x < w; ++x) {
+                        uint32_t p = src[x] & 0x00FFFFFFu;
+                        uint32_t v = p == key ? 0u : (p | 0xFF000000u);
+                        some |= v;
+                        dst[x] = v;
+                    }
+                    rowAny[(size_t)y] = some != 0;
+                    redone[(size_t)y] = 1;
+                }
+            });
+            rowMix.swap(mixNow);
+            for (uint8_t a : rowAny) any = any || a;
         } else {
             /* A panel clip still selected here would copy only that panel, so a
                menu drawn across the view would lose its fill inside the picture. */
@@ -4081,6 +4113,7 @@ void r3d::overlay_present() {
             SelectClipRgn(g.backDC, nullptr);
             BitBlt(g_ovDC, 0, 0, T.w, T.h, g.backDC, C.sx, C.sy, SRCCOPY);
             RestoreDC(g.backDC, saved);
+            seen.clear();
             int n = T.w * T.h;
             for (int i = 0; i < n; ++i) {
                 uint32_t p = px[i] & 0x00FFFFFFu;
@@ -4140,6 +4173,7 @@ void r3d::overlay_present() {
             auto* dib = (uint32_t*)g_ovBits;
             const size_t row = (size_t)T.w * 4;
             for (int y = 0; y < T.h; ++y) {
+                if (!redone[(size_t)y]) continue;
                 const uint32_t* a = px + (size_t)y * T.w;
                 uint32_t* b = dib + (size_t)y * T.w;
                 if (std::memcmp(a, b, row) == 0) continue;

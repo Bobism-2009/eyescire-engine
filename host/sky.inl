@@ -79,6 +79,8 @@ static void sky_mix(float& r, float& g, float& b, float tr, float tg, float tb, 
     b = b + (tb - b) * t;
 }
 
+struct SkyCpu;
+static std::future<SkyCpu> sky_live_bake(const std::string& stamp);    /* environ.inl */
 static std::string sky_live_stamp();                                   /* environ.inl */
 static void sky_live_paint(float x, float y, float z, int& r, int& g, int& b);
 
@@ -346,7 +348,18 @@ static void sky_rebuild(const std::string& stamp) {
 
 static const SkyCpu* sky_cpu() {
     std::string stamp = sky_stamp();
-    if (g_skyCpu.stamp != stamp) sky_rebuild(stamp);
+    if (g_skyCpu.stamp == stamp) return &g_skyCpu;
+    /* With the day running the live sky changes a few times a second, and a
+       bake is several milliseconds: a hitch each time. So a new one is baked
+       on the side, and the last one stands in until it is done. */
+    static std::future<SkyCpu> next;
+    const bool live = g.skyMode == 5 && g_skyCpu.stamp.compare(0, 5, "live ") == 0;
+    if (next.valid() && next.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        SkyCpu done = next.get();
+        if (live) g_skyCpu = std::move(done);
+    }
+    if (!live) sky_rebuild(stamp);
+    else if (g_skyCpu.stamp != stamp && !next.valid()) next = sky_live_bake(stamp);
     return &g_skyCpu;
 }
 
