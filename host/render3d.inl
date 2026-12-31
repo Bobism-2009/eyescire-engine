@@ -1927,6 +1927,8 @@ static void register_gl_class() {
     RegisterClassExA(&wc);
 }
 
+static bool g_keepHidden = false;   /* "Preparing shaders" is in the view's place */
+
 static void hide_view() {
     if (S.wnd && IsWindowVisible(S.wnd)) ShowWindow(S.wnd, SW_HIDE);
 }
@@ -1940,9 +1942,9 @@ static void place(int x, int y, int w, int h) {
     RECT cr{};
     GetClientRect(S.wnd, &cr);
     int cw = cr.right, ch = cr.bottom;
-    if (x == px && y == py && w == pw && h == ph && cw == w && ch == h && IsWindowVisible(S.wnd)) return;
+    if (x == px && y == py && w == pw && h == ph && cw == w && ch == h && (g_keepHidden || IsWindowVisible(S.wnd))) return;
     px = x; py = y; pw = w; ph = h;
-    SetWindowPos(S.wnd, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(S.wnd, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | (g_keepHidden ? 0 : SWP_SHOWWINDOW));
 }
 
 static void place_view(int w, int h) { place(C.sx, C.sy, w, h); }
@@ -2802,6 +2804,8 @@ static bool ready() {
     return false;
 }
 
+static bool g_keepHidden = false;   /* "Preparing shaders" is in the view's place */
+
 static void hide_view() {
     if (!S.wnd || !S.shown) return;
     XUnmapWindow(eyescire_linux::g_lx.dpy, S.wnd);
@@ -2811,12 +2815,11 @@ static void hide_view() {
 static void place_view(int w, int h) {
     static int px = -99999, py = -99999, pw = -1, ph = -1;
     if (!S.wnd || w < 1 || h < 1) return;
-    if (S.shown && px == C.sx && py == C.sy && pw == w && ph == h) return;
+    if ((S.shown || g_keepHidden) && px == C.sx && py == C.sy && pw == w && ph == h) return;
     if ((pw != w || ph != h) && p_fb_resizing) p_fb_resizing();
     px = C.sx; py = C.sy; pw = w; ph = h;
     XMoveResizeWindow(eyescire_linux::g_lx.dpy, S.wnd, px, py, (unsigned)w, (unsigned)h);
-    if (!S.shown) XMapWindow(eyescire_linux::g_lx.dpy, S.wnd);
-    S.shown = true;
+    if (!S.shown && !g_keepHidden) { XMapWindow(eyescire_linux::g_lx.dpy, S.wnd); S.shown = true; }
     XSync(eyescire_linux::g_lx.dpy, 0);   /* Filament has a connection of its own */
 }
 
@@ -3086,6 +3089,10 @@ static void stage_lights() {
     g_light = g_lights[0].dir * -1.f;
 }
 
+namespace r3d {
+#include "prepare.inl"
+}
+
 static int g_lookCam = -1; /* -1 unknown this frame, 0 none, 1 a look camera */
 
 extern "C" void engine_r3d_begin(int x, int y, int w, int h,
@@ -3123,7 +3130,16 @@ extern "C" void engine_r3d_begin(int x, int y, int w, int h,
     g_useVk = false;
     g_useGL = false;
     g_useFilament = false;
+    g_prepHeld = g_prepDraw = false;
+    if (prep_first()) {   /* starting the renderer takes a while: show the window as it is now first */
+        g_prepHeld = true;
+        C.valid = false;
+        return;
+    }
     if (glb::ready() && glb::is_filament()) {
+        g_prepHeld = prep_hold();
+        glb::g_keepHidden = g_prep.on;
+        if (g_prepHeld) { C.valid = false; return; }   /* not resized either: that waits for the renderer */
         glb::place_view(w, h);
         g_useFilament = fil_frame(w, h, fov_deg, br, bg, bb) != 0;
         if (!g_useFilament) C.valid = false;
@@ -3576,11 +3592,20 @@ static bool g_ovAny = false;
 /* Drop the 3D child for this present. A later full-window draw (the compile
    card) would otherwise leave the view hole, which stays black until the
    next frame — after the first script has already finished. */
-extern "C" void engine_r3d_dismiss() { g_glFrame = false; }
+extern "C" void engine_r3d_dismiss() { g_glFrame = false; r3d::g_prepMine = false; }
 
 /* Outline every selected entity's silhouette (outline_rgb >= 0), then show. */
 extern "C" void engine_r3d_end(int or_, int og, int ob) {
     using namespace r3d;
+    if (g_prepHeld && g.backDC) {   /* before the gizmos and menus, so they stay on top */
+        g_prepHeld = false;
+        g_prepMine = true;
+        g_stage = false;
+        g_viewSlot = -1;
+        engine_clear_clip();
+        prep_paint();
+        return;
+    }
     if (!C.valid || !g.backDC) { g_viewSlot = -1; return; }
     if (g_useFilament) {
         if (!g_stage) {
@@ -3592,6 +3617,13 @@ extern "C" void engine_r3d_end(int or_, int og, int ob) {
         /* Drop the panel clip too. Leaving the region selected makes the next
            popup fill stop at that panel while its labels paint across the view. */
         engine_clear_clip();
+        if (g_prep.on) {
+            g_prepDraw = g_prepMine = true;
+            C.valid = false;   /* no gizmos over it */
+            g_viewSlot = -1;
+            prep_paint();
+            return;
+        }
         if (!soft_rect(C.sx, C.sy, T.w, T.h, g_frameClearR, g_frameClearG, g_frameClearB)) {
 #ifdef _WIN32
             HBRUSH br = CreateSolidBrush(RGB(g_frameClearR, g_frameClearG, g_frameClearB));
@@ -4130,9 +4162,21 @@ void r3d::overlay_present() {
         glb::hide_view();
         ov_window_hide();
         view_hole(0, 0, 0, 0, 0);
+        const bool mine = g_prepUp = g_prepMine;
+        g_prepMine = false;
+        if (g_prepDraw) {
+            g_prepDraw = false;
+#ifdef _WIN32
+            glb::show_window(nullptr, T.w, T.h);
+#else
+            glb::show_window(nullptr, T.w, T.h, false);
+#endif
+        }
+        if (mine && engine_ui_playing()) prep_wait();
         return;
     }
     g_glFrame = false;
+    g_prepUp = false;
     if (!g.hwnd || T.w < 2 || T.h < 2) {
         ov_window_hide();
         view_hole(0, 0, 0, 0, 0);
@@ -4326,6 +4370,12 @@ void r3d::overlay_present() {
         }
     } else ov_window_hide();
 #endif
+    if (prep_game_behind()) {
+        glb::hide_view();
+        ov_window_hide();
+        view_hole(0, 0, 0, 0, 0);
+        prep_wait();
+    }
 }
 
 /* What the last frame actually drew with. Empty before the first frame. */

@@ -1567,7 +1567,7 @@ static std::string handle_request(const std::string& req) {
             path = p.string();
         }
         int sx = 0, sy = 0, vw = 0, vh = 0;
-        if (!g_shot.pending && r3d_view_visible(sx, sy, vw, vh)) {
+        if (!g_shot.pending && (r3d_view_visible(sx, sy, vw, vh) || r3d::g_prepUp)) {   /* not a picture of "Preparing shaders" */
             engine_r3d_capture_arm();
             g_shot.pending = true;
             g_shot.path = path;
@@ -1977,7 +1977,7 @@ static void tick() {
     /* Complete a deferred 3D screenshot once r3d readback has filled g_capRGBA
        (or after framesLeft expires, falling back to 2D backbuffer). */
     if (g_shot.pending) {
-        --g_shot.framesLeft;
+        if (!r3d::g_prepWaiting) --g_shot.framesLeft;
         if (r3d::glb::g_armCapture == 0 || g_shot.framesLeft <= 0) {
             bool ok = save_backbuffer_png(g_shot.path, true);
             std::string json = ok

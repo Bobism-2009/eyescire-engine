@@ -66,3 +66,9 @@
   Compiled Filament materials are kept in
   `%LOCALAPPDATA%\Eyescire\shader-cache`, so only the first 3D scene after
   a new `filament_bridge.dll` compiles them. Deleting that folder is safe.
+- **Preparing shaders:** the first time a scene is drawn, the graphics driver
+  also has to build its shaders, which can take several seconds. The 3D view
+  then shows "Preparing shaders" with a progress bar, and the rest of the
+  editor keeps working. A running game, also an exported one, stands still
+  behind the same screen, so nothing happens before the player can see it.
+  The driver keeps the result, so later starts are quick and skip the screen.

@@ -4047,7 +4047,11 @@ extern "C" void engine_sleep_ms(int ms) { if (ms > 0) std::this_thread::sleep_fo
 #endif /* _WIN32 block D */
 
 extern "C" double engine_dt_seconds() { return g.dtSeconds; }
-extern "C" void   engine_set_dt_seconds(double dt) { g.dtSeconds = dt; }
+static bool g_prepWaited = false;   /* the game stood still while shaders were built (prepare.inl) */
+extern "C" void   engine_set_dt_seconds(double dt) {
+    if (g_prepWaited) { dt = std::min(dt, 1.0 / 60.0); g_prepWaited = false; }
+    g.dtSeconds = dt;
+}
 
 /* ============================================================ */
 /*  Entity store                                                */

@@ -319,6 +319,14 @@ std::mutex g_paceLock;
 std::condition_variable g_paceCv;
 uint64_t g_paceSent = 0, g_paceDone = 0;   /* frames handed over / through the GPU */
 
+/* For the "Preparing shaders" screen: the frames the GL thread still has to
+   finish, since when it is on this one, and the programs it has started. */
+uint64_t g_framesSent = 0, g_framesDone = 0;
+std::chrono::steady_clock::time_point g_frameSince;
+std::atomic<int> g_programs{ 0 };
+int g_programsCalm = 0;                    /* started when no frame was late */
+void (*g_buildNote)(void) = nullptr;
+
 #ifdef _WIN32
 #define ES_GLAPI WINAPI
 using GlPlatform = backend::PlatformWGL;
@@ -398,7 +406,12 @@ class EsPlatform final : public GlPlatform {
             if (last_) { wait_(last_, 1 /* flush */, 250000000ull); del_(last_); }
             last_ = now;
         }
-        { std::lock_guard<std::mutex> l(g_paceLock); ++g_paceDone; }
+        {
+            std::lock_guard<std::mutex> l(g_paceLock);
+            ++g_paceDone;
+            if (g_framesDone < g_framesSent) ++g_framesDone;
+            g_frameSince = std::chrono::steady_clock::now();
+        }
         g_paceCv.notify_all();
     }
 };
@@ -408,8 +421,13 @@ EsPlatform* g_platform = nullptr;
 void pace_wait() {
     std::unique_lock<std::mutex> l(g_paceLock);
     ++g_paceSent;
-    if (!g_paceCv.wait_for(l, std::chrono::milliseconds(300), [] { return g_paceSent - g_paceDone <= 1; }))
+    if (g_framesSent == g_framesDone) g_frameSince = std::chrono::steady_clock::now();
+    ++g_framesSent;
+    /* a late frame that is building shaders gives the engine time to say so */
+    const int limit = g_programs != g_programsCalm ? 120 : 300;
+    if (!g_paceCv.wait_for(l, std::chrono::milliseconds(limit), [] { return g_paceSent - g_paceDone <= 1; }))
         g_paceDone = g_paceSent - 1;   /* a hidden window or a lost driver: do not stall */
+    else g_programsCalm = g_programs;
 }
 
 void set_err(const char* s) { g_err = s ? s : ""; }
@@ -981,6 +999,7 @@ Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& wa
             }
         }
     }
+    if (g_buildNote) g_buildNote();
     filamat::Package pkg = b.build(A->engine->getJobSystem());
     if (!pkg.isValid() || pkg.getSize() == 0) return nullptr;
     pkg_unnumber_blocks((char*)pkg.getData(), pkg.getSize());
@@ -2854,8 +2873,13 @@ extern "C" int fb_init(void* hwnd) {
            Filament falls back to the slow system heap for each one */
         Engine::Config cfg;
         cfg.driverHandleArenaSizeMB = 32;
-        if (!g_platform) g_platform = new EsPlatform();   /* outlives every engine */
-        { std::lock_guard<std::mutex> l(g_paceLock); g_paceDone = g_paceSent; }
+        if (!g_platform) {   /* outlives every engine */
+            g_platform = new EsPlatform();
+            /* Filament asks for a stored copy of each program just before it
+               makes one: there is none, but that is how they are counted */
+            g_platform->setBlobFunc({}, [](const void*, size_t, void*, size_t) -> size_t { ++g_programs; return 0; });
+        }
+        { std::lock_guard<std::mutex> l(g_paceLock); g_paceDone = g_paceSent; g_framesDone = g_framesSent; }
         A->engine = Engine::Builder().backend(Engine::Backend::OPENGL).platform(g_platform).config(&cfg).build();
         if (!A->engine) { set_err("Engine::create failed"); fb_shutdown(); return 0; }
         if (g_glVersion < ES_MIN_GL) {
@@ -4478,18 +4502,31 @@ extern "C" void fb_overlay(const void* bgra, int w, int h) {
 
 extern "C" void fb_vsync(int on) { g_swapWant = on ? 1 : 0; }
 
+extern "C" int fb_prepare(int* programs, int* ms) {
+    std::lock_guard<std::mutex> l(g_paceLock);
+    const int left = (int)(g_framesSent - g_framesDone);
+    if (programs) *programs = g_programs;
+    if (ms) *ms = left > 0 ? (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - g_frameSince).count() : 0;
+    return left;
+}
+extern "C" void fb_build_note(void (*fn)(void)) { g_buildNote = fn; }
+
 /* The view is about to change size. Wait for the GPU here, and for the frames
    in which Filament drops its old buffers: freeing them while they are still
    read crashes some drivers (seen with NVIDIA under WSL, where the whole
    graphics driver restarts and the view stays black). */
 static int g_settle = 0;
+static bool g_settleLate = false;   /* a frame that is building shaders: waited for before the next one */
 extern "C" void fb_resizing(void) {
+    if (g_framesSent == 0) return;   /* nothing was drawn yet */
     g_settle = 12;
     if (A && A->engine) A->engine->flushAndWait();
 }
 
 extern "C" int fb_draw(int capture) {
     if (!A || !A->renderer || !A->swap) return 0;
+    if (g_settleLate) { g_settleLate = false; A->engine->flushAndWait(); }
     bk_step();
     gi_collect();
     gi_draw_probes();
@@ -4540,7 +4577,10 @@ extern "C" int fb_draw(int capture) {
     pace_wait();
     if (g_settle > 0) {
         --g_settle;
-        A->engine->flushAndWait();
+        std::unique_lock<std::mutex> l(g_paceLock);
+        g_settleLate = !g_paceCv.wait_for(l, std::chrono::milliseconds(250), [] { return g_framesDone == g_framesSent; });
+        l.unlock();
+        if (!g_settleLate) A->engine->flushAndWait();
     }
     if (capture) {
         // readPixels finishes on the GL thread and only then queues the user
