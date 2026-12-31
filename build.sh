@@ -28,6 +28,49 @@ BOX2D_INC="-Ithird_party/box2d/include"
 JOLT_INC="-Ithird_party/jolt"
 JOLT_DEFS="-DNDEBUG -DJPH_DISABLE_CUSTOM_ALLOCATOR"
 
+# What this computer still needs, all of it at once and before anything is built.
+missing=()
+command -v "$CXX" >/dev/null 2>&1 || missing+=("clang (the compiler)")
+command -v pkg-config >/dev/null 2>&1 || missing+=("pkg-config")
+if command -v pkg-config >/dev/null 2>&1; then
+  for lib in x11 xext cairo fontconfig freetype2 gl; do
+    pkg-config --exists "$lib" 2>/dev/null || missing+=("$lib (development files)")
+  done
+fi
+if [ -z "${EYESCIRE_NO_FILAMENT:-}" ]; then
+  command -v curl >/dev/null 2>&1 || missing+=("curl")
+  if command -v "$CXX" >/dev/null 2>&1 && ! printf '#include <map>\n#include <string>\nint main() { std::map<std::string, int> m; m["a"] = 1; return (int)m.size() - 1; }\n' |
+      "$CXX" -std=c++20 -stdlib=libc++ ${FILAMENT_CXXFLAGS:-} -x c++ - -x none \
+        -static-libstdc++ -Wl,-Bstatic -lc++abi -Wl,-Bdynamic -o bin/check_libcxx >/dev/null 2>&1; then
+    missing+=("libc++ and libc++abi (the C++ library the 3D renderer uses)")
+  fi
+  rm -f bin/check_libcxx
+fi
+if [ ${#missing[@]} -gt 0 ]; then
+  {
+    echo "Some things have to be installed first:"
+    printf '  - %s\n' "${missing[@]}"
+    echo
+    if command -v apt-get >/dev/null 2>&1; then
+      echo "Run this, then build again:"
+      echo "  sudo apt install clang libc++-dev libc++abi-dev pkg-config python3 curl libx11-dev libxext-dev libcairo2-dev libfontconfig-dev libfreetype-dev libgl-dev zenity"
+    elif command -v pacman >/dev/null 2>&1; then
+      echo "Run this, then build again:"
+      echo "  sudo pacman -S --needed clang libc++ libc++abi pkgconf python curl libx11 libxext cairo fontconfig freetype2 libglvnd zenity"
+    elif command -v dnf >/dev/null 2>&1; then
+      echo "Run this, then build again:"
+      echo "  sudo dnf install clang libcxx-devel libcxxabi-devel libcxx-static libcxxabi-static pkgconf-pkg-config python3 curl libX11-devel libXext-devel cairo-devel fontconfig-devel freetype-devel mesa-libGL-devel zenity"
+    else
+      echo "Install them with your system's package manager, then build again."
+    fi
+  } >&2
+  exit 1
+fi
+if ! command -v NexaC >/dev/null 2>&1; then
+  echo "Note: NexaC is not in PATH. The engine will be built, but not the editor and players." >&2
+  echo "      Get it from https://github.com/Bobism-2009/Nexa-Lang" >&2
+fi
+
 # compile_lib <archive> <source folder> <flags...>: every .cpp under the folder
 compile_lib() {
   local lib="$1" src="$2"; shift 2

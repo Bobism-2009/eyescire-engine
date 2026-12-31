@@ -22,7 +22,8 @@ sudo apt install clang libc++-dev libc++abi-dev pkg-config python3 curl \
                  libfontconfig-dev libfreetype-dev libgl-dev zenity
 ```
 
-and [NexaC](https://github.com/Bobism-2009/Nexa-Lang) on PATH. `build.sh`
+and [NexaC](https://github.com/Bobism-2009/Nexa-Lang) on PATH. The script checks for these
+first and, on Debian/Ubuntu, Arch and Fedora, prints the command that installs them. `build.sh`
 downloads Google's Filament package (the 3D renderer) by itself. `zenity` (or
 `kdialog`) shows the file dialogs. Sound goes through PulseAudio, PipeWire or
 ALSA, whichever is there. The window is an X11 one; on a Wayland desktop it
