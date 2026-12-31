@@ -26,6 +26,8 @@ copy /y "release\EyescirePlayer.dll"   "installer\payload\" >nul
 if exist "release\EyescirePlayer"       copy /y "release\EyescirePlayer"       "installer\payload\" >nul
 if exist "release\libEyescirePlayer.so" copy /y "release\libEyescirePlayer.so" "installer\payload\" >nul
 if exist "release\libengine.so"         copy /y "release\libengine.so"         "installer\payload\" >nul
+if exist "release\EyescirePlayer3D"     copy /y "release\EyescirePlayer3D"     "installer\payload\" >nul
+if exist "release\libfilament_bridge.so" copy /y "release\libfilament_bridge.so" "installer\payload\" >nul
 copy /y "release\libc++.dll"           "installer\payload\" >nul
 if errorlevel 1 (echo failed to copy libc++.dll & exit /b 1)
 copy /y "release\libunwind.dll"        "installer\payload\" >nul
@@ -43,7 +45,7 @@ if not exist "installer\payload\package\engine.nxa" (echo payload missing packag
 if not exist "installer\payload\export\web\boot.js" (echo payload missing export\web - run release.cmd & exit /b 1)
 if not exist "installer\payload\THIRD_PARTY_LICENSES.txt" (echo payload missing the license texts - run release.cmd & exit /b 1)
 
-if not exist "installer\payload\templates\topple\project.eye" (echo payload missing templates - run release.cmd & exit /b 1)
+if not exist "installer\payload\templates\third-person\project.eye" (echo payload missing templates - run release.cmd & exit /b 1)
 
 if not exist installer\out mkdir installer\out
 
