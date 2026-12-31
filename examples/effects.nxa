@@ -1,0 +1,636 @@
+// =============================================================================
+// Details > Particles, in 3D scenes: ready-made effects, the layers an effect is
+// made of, and each layer's settings and curves. host/fx.inl keeps the values.
+// =============================================================================
+
+let fxe_slot: int = -1;        /* the object shown */
+let fxe_layer: int = 0;        /* the layer shown */
+let fxe_tab: int = 0;          /* 0 look, 1 amount, 2 motion, 3 curves */
+let fxe_curve: int = 0;        /* 0 color, 1 opacity, 2 size, 3 speed, 4 brightness */
+let fxe_list: int = 0;         /* the ready-made ones are open */
+let fxe_point: int = 0;        /* the point picked on the curve */
+let fxe_drag: int = 0;         /* 1 a point, 2 saturation/value, 3 hue */
+let fxe_top: int = 100;        /* the top of the graph, held while dragging */
+let fxe_undo: int = 0;
+let fxe_h: int = 0;
+let fxe_s: int = 0;
+let fxe_v: int = 0;
+
+/* one of the object's own numbers, as a slider */
+fn fxe_row(s: int, key: string, label: string, x: int, yy: int, w: int, lo: int, hi: int, unit: string): int {
+    let id: string = "fxe_" + key;
+    let held: int = ui_hslider_held(id);
+    let v: int = fx_get(s, fxe_layer, key);
+    let nv: int = insp_plain_row(id, label, x, yy, w, v, lo, hi, fx_limit(key, 2), unit);
+    if (nv != v) {
+        if (held == 0) undo_save_modify(s);
+        fx_set(s, fxe_layer, key, nv);
+    }
+    return yy + 28;
+}
+
+/* the same, typed: for numbers too wide for a slider */
+fn fxe_field(s: int, key: string, r: Rect) {
+    let v: int = fx_get(s, fxe_layer, key);
+    let t: string = ui_field("fxe_" + key, r, "" + v);
+    if (t == "" + v) return;
+    let nv: int = parse_int_or(t, v);
+    if (nv == v) return;
+    undo_save_modify(s);
+    fx_set(s, fxe_layer, key, nv);
+}
+fn fxe_num(s: int, key: string, label: string, x: int, yy: int, w: int): int {
+    insp_label(x, yy, 24, label);
+    fxe_field(s, key, rect(x + INSP_LW, yy, w - INSP_LW, 24));
+    return yy + 28;
+}
+fn fxe_vec(s: int, a: string, b: string, c: string, label: string, x: int, yy: int, w: int): int {
+    insp_label(x, yy, 24, label);
+    let fw: int = (w - INSP_LW - 8) / 3;
+    fxe_field(s, a, rect(x + INSP_LW, yy, fw, 24));
+    fxe_field(s, b, rect(x + INSP_LW + fw + 4, yy, fw, 24));
+    fxe_field(s, c, rect(x + INSP_LW + (fw + 4) * 2, yy, fw, 24));
+    return yy + 28;
+}
+fn fxe_tick(s: int, key: string, label: string, x: int, yy: int): int {
+    let on: int = fx_get(s, fxe_layer, key);
+    if (insp_tick_row(x, yy, label, on) == 1) {
+        undo_save_modify(s);
+        fx_set(s, fxe_layer, key, 1 - on);
+    }
+    return yy + 28;
+}
+fn fxe_pick(s: int, key: string, v: int) {
+    if (fx_get(s, fxe_layer, key) == v) return;
+    undo_save_modify(s);
+    fx_set(s, fxe_layer, key, v);
+}
+
+fn fxe_shape_name(i: int): string {
+    let n = ["Glow", "Dot", "Smoke", "Flame", "Spark", "Star", "Ring", "Leaf", "Bubble", "Paper", "Heart", "Picture", "Light"];
+    return n[i];
+}
+
+fn fxe_restart(s: int) {
+    fxe_slot = s;
+    fxe_layer = 0;
+    fxe_point = 0;
+    fxe_drag = 0;
+}
+
+/* ----- ready-made ----- */
+fn fxe_presets(s: int, x: int, yy: int, w: int): int {
+    let icon: string = "chevron_right";
+    if (fxe_list == 1) icon = "chevron_down";
+    if (ui_button_kind(rect(x, yy, w - 96, 24), "Ready-made effects", "secondary") == 1) fxe_list = 1 - fxe_list;
+    icon_draw(icon, x + 8, yy + 7, 10, 10, col_text_main());
+    if (ui_button_kind(rect(x + w - 90, yy, 90, 24), "Play again", "secondary") == 1) start_particles(s);
+    yy = yy + 30;
+    if (fxe_list == 0) return yy;
+    let bw: int = (w - 8) / 3;
+    let n: int = fx_preset_count();
+    let i: int = 0;
+    let col: int = 0;
+    while (i < n) {
+        if (i > 0 && fx_preset_group(i) != fx_preset_group(i - 1)) {
+            if (col > 0) yy = yy + 26;
+            yy = yy + 6;
+            col = 0;
+        }
+        if (col == 3) { yy = yy + 26; col = 0; }
+        if (ui_button_kind(rect(x + col * (bw + 4), yy, bw, 22), fx_preset_name(i), "secondary") == 1) {
+            undo_save_modify(s);
+            ent_fx_use(s, fx_preset_name(i));
+            fxe_restart(s);
+            fxe_list = 0;
+        }
+        col = col + 1;
+        i = i + 1;
+    }
+    return yy + 32;
+}
+
+/* ----- the list of layers ----- */
+fn fxe_layers(s: int, x: int, yy: int, w: int): int {
+    chrome_field_label(x, yy, "Layers");
+    let bx: int = x + w - 24;
+    if (ui_chrome_icon(rect(bx, yy - 6, 24, 22), "trash", "Delete this layer", "secondary") == 1 && fx_layers(s) > 1) {
+        undo_save_modify(s);
+        fxe_layer = fx_layer_do(s, fxe_layer, 2);
+        fxe_point = 0;
+    }
+    bx = bx - 28;
+    if (ui_chrome_icon(rect(bx, yy - 6, 24, 22), "duplicate", "Copy this layer", "secondary") == 1) {
+        undo_save_modify(s);
+        fxe_layer = fx_layer_do(s, fxe_layer, 1);
+        fxe_point = 0;
+    }
+    bx = bx - 28;
+    if (ui_chrome_icon(rect(bx, yy - 6, 24, 22), "plus", "Add a layer", "secondary") == 1) {
+        undo_save_modify(s);
+        fxe_layer = fx_layer_do(s, 0, 0);
+        fxe_point = 0;
+    }
+    bx = bx - 28;
+    let up: Rect = rect(bx, yy - 6, 24, 22);
+    if (ui_button_kind(up, "", "secondary") == 1) {
+        undo_save_modify(s);
+        fxe_layer = fx_layer_do(s, fxe_layer, 3);
+    }
+    ui_chevron(up.x + 12, up.y + 11, 9, 1, 200, 200, 200);
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), up)) tooltip_request("Move up: drawn earlier, behind the others", up);
+    yy = yy + 20;
+    let n: int = fx_layers(s);
+    draw_fill_rect(rect(x, yy, w, n * 24), col_ui_input());
+    let i: int = 0;
+    while (i < n) {
+        let r: Rect = rect(x, yy, w, 24);
+        let over: int = 0;
+        if (point_in_rect(eng_mouse_x(), eng_mouse_y(), r) && eng_mouse_y() >= details_top) over = 1;
+        if (i == fxe_layer) draw_fill_rect(r, col_ui_select());
+        else if (over == 1) draw_fill_rect(r, col_ui_panel_hi());
+        let on: int = fx_get(s, i, "on");
+        let eye: Rect = rect(x + 4, yy, 24, 24);
+        let c: Color = col_text_main();
+        if (on == 0) c = col_text_dim();
+        if (on == 1) icon_draw("eye", x + 8, yy + 6, 13, 13, c);
+        else icon_draw("eye_off", x + 8, yy + 6, 13, 13, c);
+        th_font(12);
+        draw_text(x + 32, th_text_y(yy, 24), ui_field_fit_text(fx_word(s, i, 0), w - 110), c);
+        let sn: string = fxe_shape_name(fx_get(s, i, "shape"));
+        draw_text(x + w - 8 - eng_text_width(sn), th_text_y(yy, 24), sn, col_text_dim());
+        th_font(14);
+        if (over == 1 && mouse_pressed(MOUSE_LEFT) && settings_block_ui == 0) {
+            if (point_in_rect(eng_mouse_x(), eng_mouse_y(), eye)) {
+                undo_save_modify(s);
+                fx_set(s, i, "on", 1 - on);
+            } else {
+                fxe_layer = i;
+                fxe_point = 0;
+                edit_target = "";
+            }
+        }
+        yy = yy + 24;
+        i = i + 1;
+    }
+    return yy + 8;
+}
+
+/* ----- tabs ----- */
+fn fxe_look(s: int, x: int, yy: int, w: int): int {
+    chrome_field_label(x, yy, "Shape");
+    yy = yy + 16;
+    let shape: int = fx_get(s, fxe_layer, "shape");
+    let bw: int = (w - 12) / 4;
+    let i: int = 0;
+    while (i < 13) {
+        let kind: string = "secondary";
+        if (i == shape) kind = "primary";
+        if (ui_button_kind(rect(x + (i % 4) * (bw + 4), yy + (i / 4) * 26, bw, 22), fxe_shape_name(i), kind) == 1) fxe_pick(s, "shape", i);
+        i = i + 1;
+    }
+    yy = yy + 110;
+    if (shape == 11) {
+        insp_label(x, yy, 24, "Picture");
+        let cur: string = fx_word(s, fxe_layer, 1);
+        let t: string = ui_field("fxe_image", rect(x + INSP_LW, yy, w - INSP_LW - 30, 24), cur);
+        if (t != cur) {
+            undo_save_modify(s);
+            fx_set_word(s, fxe_layer, 1, t);
+        }
+        if (ui_chrome_icon(rect(x + w - 26, yy, 26, 24), "folder_open", "Choose a picture", "secondary") == 1) {
+            let initial: string = "";
+            if (proj_loaded() == 1) initial = proj_path_join(proj_root(), "assets");
+            let chosen: string = eng_open_file_dialog("Choose a picture", "Images|*.png;*.jpg;*.jpeg;*.bmp;*.tga|All files|*.*", initial);
+            if (chosen.len() > 0) {
+                undo_save_modify(s);
+                fx_set_word(s, fxe_layer, 1, chosen);
+                edit_target = "";
+            }
+        }
+        yy = yy + 28;
+    }
+    yy = fxe_row(s, "bright", "Brightness", x, yy, w, 0, 1000, "%");
+    yy = fxe_row(s, "flicker", "Flicker", x, yy, w, 0, 100, "%");
+    if (shape == 12) {
+        yy = fxe_row(s, "range", "Reach", x, yy, w, 10, 2000, " px");
+        yy = nav_hint(x, yy, "Lights up what is around it. Its color is in");
+        yy = nav_hint(x, yy, "Curves. The eight nearest in a scene shine.");
+        return yy + 4;
+    }
+    yy = fxe_row(s, "size", "Size", x, yy, w, 1, 300, " px");
+    yy = fxe_row(s, "sizevar", "Size variety", x, yy, w, 0, 95, "%");
+    yy = fxe_row(s, "add", "See-through glow", x, yy, w, 0, 100, "%");
+    yy = fxe_row(s, "lit", "Lit by the scene", x, yy, w, 0, 100, "%");
+    yy = fxe_row(s, "hue", "Color variety", x, yy, w, 0, 100, "%");
+    if (fx_get(s, fxe_layer, "burst") == 1) yy = fxe_row(s, "hueall", "Color per burst", x, yy, w, 0, 100, "%");
+    yy = fxe_row(s, "stretch", "Stretch", x, yy, w, 0, 200, " ms");
+    if (fx_get(s, fxe_layer, "stretch") == 0) {
+        let f: int = insp_choice_row("Faces", x, yy, w, "Camera", "Up", "Object", fx_get(s, fxe_layer, "face"));
+        fxe_pick(s, "face", f);
+        yy = yy + 28;
+        yy = fxe_tick(s, "turn", "Any angle", x, yy);
+        yy = fxe_row(s, "spin", "Spin", x, yy, w, 0, 720, " deg/s");
+    }
+    return yy;
+}
+
+fn fxe_amount(s: int, x: int, yy: int, w: int): int {
+    let light: int = on_of(fx_get(s, fxe_layer, "shape") == 12);
+    let burst: int = fx_get(s, fxe_layer, "burst");
+    let nb: int = insp_choice_row("Comes", x, yy, w, "Steadily", "In bursts", "", burst);
+    fxe_pick(s, "burst", nb);
+    yy = yy + 28;
+    if (burst == 0) {
+        if (light == 0) yy = fxe_num(s, "rate", "Each second", x, yy, w);
+    } else {
+        if (light == 0) {
+            yy = fxe_num(s, "count", "Particles", x, yy, w);
+            yy = fxe_num(s, "over", "Spread over (ms)", x, yy, w);
+        }
+        yy = fxe_num(s, "again", "Again after (ms)", x, yy, w);
+    }
+    yy = fxe_num(s, "delay", "Starts after (ms)", x, yy, w);
+    if (light == 0 || burst == 1) yy = fxe_num(s, "life", "Life (ms)", x, yy, w);
+    if (light == 0) {
+        yy = fxe_row(s, "lifevar", "Life variety", x, yy, w, 0, 95, "%");
+        if (burst == 0) yy = fxe_tick(s, "warm", "Already going", x, yy);
+        chrome_field_label(x, yy, "Appear in a");
+        yy = yy + 16;
+        let names = ["Point", "Ball", "Box", "Disc", "Ring"];
+        let from: int = fx_get(s, fxe_layer, "from");
+        let bw: int = (w - 16) / 5;
+        let i: int = 0;
+        while (i < 5) {
+            let kind: string = "secondary";
+            if (i == from) kind = "primary";
+            if (ui_button_kind(rect(x + i * (bw + 4), yy, bw, 22), names[i], kind) == 1) fxe_pick(s, "from", i);
+            i = i + 1;
+        }
+        yy = yy + 28;
+        if (from > 0) yy = fxe_vec(s, "sx", "sy", "sz", "Half size", x, yy, w);
+        if (from == 1) yy = fxe_row(s, "shell", "Only at the edge", x, yy, w, 0, 100, "%");
+    }
+    yy = fxe_vec(s, "ox", "oy", "oz", "Moved by", x, yy, w);
+    if (light == 0 && burst == 1) yy = fxe_vec(s, "mx", "my", "mz", "Travels", x, yy, w);
+    if (burst == 1 && light == 0 && fx_get(s, fxe_layer, "again") == 0) {
+        yy = nav_hint(x, yy, "Plays once. While it is selected here it plays");
+        yy = nav_hint(x, yy, "over and over, so you can see it.");
+    }
+    return yy + 4;
+}
+
+fn fxe_motion(s: int, x: int, yy: int, w: int): int {
+    if (fx_get(s, fxe_layer, "shape") == 12) return nav_hint(x, yy, "A light stays where it is.") + 4;
+    let d: int = insp_choice4("Goes", x, yy, w, "Up", "Out", "In", "Any", fx_get(s, fxe_layer, "dir"));
+    fxe_pick(s, "dir", d);
+    yy = yy + 28;
+    yy = fxe_row(s, "speed", "Speed", x, yy, w, 0, 800, " px/s");
+    yy = fxe_row(s, "speedvar", "Speed variety", x, yy, w, 0, 100, "%");
+    yy = fxe_row(s, "spread", "Spread", x, yy, w, 0, 180, " deg");
+    yy = fxe_row(s, "grav", "Falls", x, yy, w, -600, 1000, "");
+    yy = fxe_row(s, "drag", "Slowed by air", x, yy, w, 0, 600, "%");
+    yy = fxe_row(s, "wind", "Carried by wind", x, yy, w, 0, 200, "%");
+    yy = fxe_row(s, "swirl", "Swirl", x, yy, w, -720, 720, " deg/s");
+    yy = fxe_row(s, "pull", "Pulled in", x, yy, w, -600, 600, "");
+    yy = fxe_row(s, "stir", "Turbulence", x, yy, w, 0, 300, "");
+    if (fx_get(s, fxe_layer, "stir") > 0) {
+        yy = fxe_row(s, "stirsize", "Swirls' size", x, yy, w, 5, 400, " px");
+        yy = fxe_row(s, "stirspeed", "Swirls' speed", x, yy, w, 0, 300, "%");
+    }
+    let h: int = insp_choice4("At the ground", x, yy, w, "Passes", "Bounce", "Stick", "Vanish", fx_get(s, fxe_layer, "hit"));
+    fxe_pick(s, "hit", h);
+    yy = yy + 28;
+    if (h == 1) yy = fxe_row(s, "bounce", "Bounciness", x, yy, w, 0, 100, "%");
+    yy = fxe_tick(s, "follow", "Moves with it", x, yy);
+    return yy;
+}
+
+/* ----- curves ----- */
+fn fxe_save_once(s: int) {
+    if (fxe_undo == 1) return;
+    undo_save_modify(s);
+    fxe_undo = 1;
+}
+
+/* The top of a graph: the first of these the curve fits under. */
+fn fxe_graph_top(s: int, c: int): int {
+    let most: int = 100;
+    let i: int = 0;
+    let n: int = fx_points(s, fxe_layer, c);
+    while (i < n) {
+        let v: int = fx_point_v(s, fxe_layer, c, i);
+        if (v > most) most = v;
+        i = i + 1;
+    }
+    if (c == 1) return 100;
+    if (most < 200) return 200;
+    if (most < 400) return 400;
+    if (most < 600) return 600;
+    return 1000;
+}
+
+fn fxe_graph(s: int, c: int, x: int, yy: int, w: int): int {
+    let gx: int = x + 34;
+    let gw: int = w - 42;
+    let gh: int = 132;
+    let gy: int = yy + 4;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (fxe_drag == 0) fxe_top = fxe_graph_top(s, c);
+    let n: int = fx_points(s, fxe_layer, c);
+    let near: int = -1;
+    let i: int = 0;
+    while (i < n) {
+        let px: int = gx + fx_point_x(s, fxe_layer, c, i) * gw / 1000;
+        let py: int = gy + gh - fx_point_v(s, fxe_layer, c, i) * gh / fxe_top;
+        if (dist_sq(px, py, mx, my) <= 100) near = i;
+        i = i + 1;
+    }
+    let area: Rect = rect(gx - 6, gy - 6, gw + 12, gh + 12);
+    let over: int = 0;
+    if (point_in_rect(mx, my, area) && my >= details_top && settings_block_ui == 0) over = 1;
+    let at: int = (mx - gx) * 1000 / gw;
+    let val: int = (gy + gh - my) * fxe_top / gh;
+    if (at < 0) at = 0;
+    if (at > 1000) at = 1000;
+    if (val < 0) val = 0;
+    if (val > fxe_top) val = fxe_top;
+    if (over == 1) cursor_want = 1;
+    if (over == 1 && fxe_drag == 0 && mouse_pressed(MOUSE_LEFT)) {
+        fxe_undo = 0;
+        edit_target = "";
+        if (near >= 0) fxe_point = near;
+        else {
+            fxe_save_once(s);
+            let made: int = fx_point_add(s, fxe_layer, c, at, val);
+            if (made >= 0) fxe_point = made;
+        }
+        fxe_drag = 1;
+    } else if (over == 1 && near >= 0 && mouse_pressed(MOUSE_RIGHT) && n > 1) {
+        undo_save_modify(s);
+        fx_point_remove(s, fxe_layer, c, near);
+        if (fxe_point >= near && fxe_point > 0) fxe_point = fxe_point - 1;
+    }
+    if (fxe_drag == 1 && mouse_down(MOUSE_LEFT) && mouse_pressed(MOUSE_LEFT) == false) {
+        let ox: int = fx_point_x(s, fxe_layer, c, fxe_point);
+        let ov: int = fx_point_v(s, fxe_layer, c, fxe_point);
+        if (at != ox || val != ov) {
+            fxe_save_once(s);
+            fx_point_set(s, fxe_layer, c, fxe_point, at, val);
+        }
+    }
+    draw_fill_rect(rect(gx, gy, gw, gh), rgb(18, 18, 18));
+    th_font(10);
+    i = 0;
+    while (i <= 4) {
+        let ly: int = gy + gh * i / 4;
+        let lx: int = gx + gw * i / 4;
+        draw_fill_rect(rect(gx, ly, gw, 1), rgb(44, 44, 44));
+        draw_fill_rect(rect(lx, gy, 1, gh), rgb(44, 44, 44));
+        let t: string = "" + (fxe_top * (4 - i) / 4) + "%";
+        draw_text(gx - 5 - eng_text_width(t), ly - 6, t, col_text_dim());
+        i = i + 1;
+    }
+    draw_text(gx, gy + gh + 5, "Birth", col_text_dim());
+    draw_text(gx + gw - eng_text_width("End"), gy + gh + 5, "End", col_text_dim());
+    th_font(14);
+    let hot: Color = col_ui_accent_hot();
+    let lx0: int = gx;
+    let ly0: int = gy + gh - fx_curve_at(s, fxe_layer, c, 0) * gh / fxe_top;
+    let k: int = 1;
+    while (k <= 48) {
+        let nx: int = gx + gw * k / 48;
+        let ny: int = gy + gh - fx_curve_at(s, fxe_layer, c, k * 1000 / 48) * gh / fxe_top;
+        ui_aa_line(lx0, ly0, nx, ny, 2, hot.r, hot.g, hot.b, 255);
+        lx0 = nx;
+        ly0 = ny;
+        k = k + 1;
+    }
+    n = fx_points(s, fxe_layer, c);
+    if (fxe_point >= n) fxe_point = n - 1;
+    i = 0;
+    while (i < n) {
+        let px: int = gx + fx_point_x(s, fxe_layer, c, i) * gw / 1000;
+        let py: int = gy + gh - fx_point_v(s, fxe_layer, c, i) * gh / fxe_top;
+        th_fill(rect(px - 5, py - 5, 11, 11), 5, rgb(12, 12, 12));
+        if (i == fxe_point) th_fill(rect(px - 4, py - 4, 9, 9), 4, th_white());
+        else th_fill(rect(px - 4, py - 4, 9, 9), 4, hot);
+        i = i + 1;
+    }
+    return gy + gh + 24;
+}
+
+/* The point picked, as numbers. */
+fn fxe_point_fields(s: int, c: int, x: int, yy: int, w: int): int {
+    insp_label(x, yy, 24, "Time, value");
+    let ox: int = fx_point_x(s, fxe_layer, c, fxe_point);
+    let ov: int = fx_point_v(s, fxe_layer, c, fxe_point);
+    let fw: int = (w - INSP_LW - 4) / 2;
+    let a: string = ui_field("fxe_ptx", rect(x + INSP_LW, yy, fw, 24), "" + (ox / 10));
+    let b: string = ui_field("fxe_ptv", rect(x + INSP_LW + fw + 4, yy, fw, 24), "" + ov);
+    let nx: int = parse_int_or(a, ox / 10);
+    let nv: int = parse_int_or(b, ov);
+    if (nx != ox / 10 || nv != ov) {
+        undo_save_modify(s);
+        if (nx != ox / 10) ox = nx * 10;
+        fx_point_set(s, fxe_layer, c, fxe_point, ox, nv);
+    }
+    return yy + 28;
+}
+
+fn fxe_color_write(s: int) {
+    let c: int = eng_hsv_r(fxe_h, fxe_s, fxe_v) * 65536 + eng_hsv_g(fxe_h, fxe_s, fxe_v) * 256 + eng_hsv_b(fxe_h, fxe_s, fxe_v);
+    if (c == fx_point_v(s, fxe_layer, 0, fxe_point)) return;
+    fxe_save_once(s);
+    fx_point_set(s, fxe_layer, 0, fxe_point, fx_point_x(s, fxe_layer, 0, fxe_point), c);
+}
+
+fn fxe_gradient(s: int, x: int, yy: int, w: int): int {
+    let gx: int = x + 6;
+    let gw: int = w - 12;
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let free: int = on_of(my >= details_top && settings_block_ui == 0 && fxe_drag == 0);
+    let bar: Rect = rect(gx, yy, gw, 22);
+    let i: int = 0;
+    while (i < gw) {
+        let c: int = fx_curve_at(s, fxe_layer, 0, i * 1000 / gw);
+        eng_fill_rect(gx + i, yy, 2, 22, c / 65536, (c / 256) % 256, c % 256);
+        i = i + 2;
+    }
+    eng_outline_rect(gx - 1, yy - 1, gw + 3, 24, 1, 74, 74, 74);
+    let n: int = fx_points(s, fxe_layer, 0);
+    if (fxe_point >= n) fxe_point = n - 1;
+    let near: int = -1;
+    i = 0;
+    while (i < n) {
+        let px: int = gx + fx_point_x(s, fxe_layer, 0, i) * gw / 1000;
+        if (point_in_rect(mx, my, rect(px - 6, yy + 22, 13, 18))) near = i;
+        i = i + 1;
+    }
+    let at: int = (mx - gx) * 1000 / gw;
+    if (at < 0) at = 0;
+    if (at > 1000) at = 1000;
+    if (free == 1 && mouse_pressed(MOUSE_LEFT)) {
+        if (near >= 0) {
+            fxe_point = near;
+            fxe_undo = 0;
+            fxe_drag = 1;
+        } else if (point_in_rect(mx, my, bar)) {
+            fxe_undo = 0;
+            fxe_save_once(s);
+            let made: int = fx_point_add(s, fxe_layer, 0, at, fx_curve_at(s, fxe_layer, 0, at));
+            if (made >= 0) fxe_point = made;
+            fxe_drag = 1;
+        }
+    } else if (free == 1 && near >= 0 && mouse_pressed(MOUSE_RIGHT) && n > 1) {
+        undo_save_modify(s);
+        fx_point_remove(s, fxe_layer, 0, near);
+        if (fxe_point >= near && fxe_point > 0) fxe_point = fxe_point - 1;
+    }
+    if (fxe_drag == 1 && mouse_down(MOUSE_LEFT) && mouse_pressed(MOUSE_LEFT) == false && at != fx_point_x(s, fxe_layer, 0, fxe_point)) {
+        fxe_save_once(s);
+        fx_point_set(s, fxe_layer, 0, fxe_point, at, fx_point_v(s, fxe_layer, 0, fxe_point));
+    }
+    n = fx_points(s, fxe_layer, 0);
+    i = 0;
+    while (i < n) {
+        let px: int = gx + fx_point_x(s, fxe_layer, 0, i) * gw / 1000;
+        let c: int = fx_point_v(s, fxe_layer, 0, i);
+        let edge: int = 110;
+        if (i == fxe_point) edge = 255;
+        eng_fill_rect(px, yy + 23, 1, 4, edge, edge, edge);
+        eng_fill_rect(px - 6, yy + 27, 13, 13, edge, edge, edge);
+        eng_fill_rect(px - 5, yy + 28, 11, 11, c / 65536, (c / 256) % 256, c % 256);
+        i = i + 1;
+    }
+    yy = yy + 48;
+    /* the picked stop's color */
+    let c: int = fx_point_v(s, fxe_layer, 0, fxe_point);
+    if (fxe_drag < 2) {
+        let sat: int = eng_rgb_sat(c / 65536, (c / 256) % 256, c % 256);
+        if (sat > 0) fxe_h = eng_rgb_hue(c / 65536, (c / 256) % 256, c % 256);
+        fxe_s = sat;
+        fxe_v = eng_rgb_val(c / 65536, (c / 256) % 256, c % 256);
+    }
+    let sw: int = w - 24;
+    let sh: int = 84;
+    let hx: int = x + sw + 8;
+    if (free == 1 && fxe_drag == 0 && mouse_pressed(MOUSE_LEFT)) {
+        if (point_in_rect(mx, my, rect(x, yy, sw, sh))) { fxe_drag = 2; fxe_undo = 0; }
+        else if (point_in_rect(mx, my, rect(hx, yy, 16, sh))) { fxe_drag = 3; fxe_undo = 0; }
+    }
+    if (fxe_drag >= 2 && mouse_down(MOUSE_LEFT)) {
+        let px: int = mx - x;
+        let py: int = my - yy;
+        if (px < 0) px = 0;
+        if (py < 0) py = 0;
+        if (px > sw - 1) px = sw - 1;
+        if (py > sh - 1) py = sh - 1;
+        if (fxe_drag == 2) {
+            fxe_s = px * 255 / (sw - 1);
+            fxe_v = 255 - py * 255 / (sh - 1);
+        } else fxe_h = py * 359 / (sh - 1);
+        fxe_color_write(s);
+    }
+    eng_picker_sv(x, yy, sw, sh, fxe_h);
+    eng_picker_hue(hx, yy, 16, sh);
+    eng_outline_rect(x - 1, yy - 1, sw + 2, sh + 2, 1, 74, 74, 74);
+    eng_outline_rect(hx - 1, yy - 1, 18, sh + 2, 1, 74, 74, 74);
+    let cx: int = x + fxe_s * (sw - 1) / 255;
+    let cy: int = yy + (255 - fxe_v) * (sh - 1) / 255;
+    eng_outline_rect(cx - 6, cy - 6, 13, 13, 2, 0, 0, 0);
+    eng_outline_rect(cx - 4, cy - 4, 9, 9, 1, 255, 255, 255);
+    let mark: int = yy + fxe_h * (sh - 1) / 359;
+    eng_fill_rect(hx - 2, mark - 1, 20, 3, 255, 255, 255);
+    return yy + sh + 10;
+}
+
+fn fxe_curves(s: int, x: int, yy: int, w: int): int {
+    let names = ["Color", "Opacity", "Size", "Speed", "Bright"];
+    let bw: int = (w - 16) / 5;
+    let i: int = 0;
+    while (i < 5) {
+        let kind: string = "secondary";
+        if (i == fxe_curve) kind = "primary";
+        if (ui_button_kind(rect(x + i * (bw + 4), yy, bw, 22), names[i], kind) == 1 && i != fxe_curve) {
+            fxe_curve = i;
+            fxe_point = 0;
+            edit_target = "";
+        }
+        i = i + 1;
+    }
+    yy = yy + 30;
+    if (fxe_curve == 0) yy = fxe_gradient(s, x, yy, w);
+    else {
+        yy = fxe_graph(s, fxe_curve, x, yy, w);
+        yy = fxe_point_fields(s, fxe_curve, x, yy, w);
+    }
+    let hy: int = nav_hint(x, yy, "Click to add a point and drag it.");
+    nav_hint(x, hy, "Right-click a point to take it away.");
+    if (ui_button_kind(rect(x + w - 70, yy + 4, 70, 22), "Reset", "secondary") == 1) {
+        undo_save_modify(s);
+        fx_curve_reset(s, fxe_layer, fxe_curve);
+        fxe_point = 0;
+    }
+    return yy + 40;
+}
+
+/* the whole section */
+fn insp_effect(s: int, x: int, yy: int, w: int): int {
+    if (fxe_slot != s) fxe_restart(s);
+    if (mouse_down(MOUSE_LEFT) == false) { fxe_drag = 0; fxe_undo = 0; }
+    yy = fxe_presets(s, x, yy, w);
+    let n: int = fx_layers(s);
+    if (fxe_layer >= n) fxe_layer = n - 1;
+    if (fxe_layer < 0) fxe_layer = 0;
+    if (insp_tick_row(x, yy, "Plays at the start", ent_fx_auto(s)) == 1) {
+        undo_save_modify(s);
+        ent_set_fx_auto(s, 1 - ent_fx_auto(s));
+    }
+    yy = yy + 28;
+    let h1: int = ui_hslider_held("fxe_all_n");
+    let a: int = ent_fx_amount(s);
+    let na: int = insp_plain_row("fxe_all_n", "Amount", x, yy, w, a, 0, 400, 100, "%");
+    if (na != a) {
+        if (h1 == 0) undo_save_modify(s);
+        ent_set_fx_amount(s, na);
+    }
+    yy = yy + 28;
+    let h2: int = ui_hslider_held("fxe_all_s");
+    let z: int = ent_fx_scale(s);
+    let nz: int = insp_plain_row("fxe_all_s", "Size of it all", x, yy, w, z, 10, 400, 100, "%");
+    if (nz != z) {
+        if (h2 == 0) undo_save_modify(s);
+        ent_set_fx_scale(s, nz);
+    }
+    yy = yy + 38;
+    if (n < 1) return nav_hint(x, yy, "Pick a ready-made effect to start with.") + 4;
+    yy = fxe_layers(s, x, yy, w);
+    insp_label(x, yy, 24, "Name");
+    let cur: string = fx_word(s, fxe_layer, 0);
+    let nn: string = ui_field("fxe_name", rect(x + INSP_LW, yy, w - INSP_LW, 24), cur);
+    if (nn != cur) {
+        undo_save_modify(s);
+        fx_set_word(s, fxe_layer, 0, nn);
+    }
+    yy = yy + 32;
+    let tabs = ["Look", "Amount", "Motion", "Curves"];
+    let bw: int = (w - 12) / 4;
+    let i: int = 0;
+    while (i < 4) {
+        let kind: string = "secondary";
+        if (i == fxe_tab) kind = "primary";
+        if (ui_button_kind(rect(x + i * (bw + 4), yy, bw, 24), tabs[i], kind) == 1 && i != fxe_tab) {
+            fxe_tab = i;
+            edit_target = "";
+        }
+        i = i + 1;
+    }
+    yy = yy + 34;
+    if (fxe_tab == 0) return fxe_look(s, x, yy, w);
+    if (fxe_tab == 1) return fxe_amount(s, x, yy, w);
+    if (fxe_tab == 2) return fxe_motion(s, x, yy, w);
+    return fxe_curves(s, x, yy, w);
+}

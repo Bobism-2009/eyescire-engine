@@ -637,6 +637,13 @@ struct Entity {
     int         emitSize   = 28;
     int         emitHD     = 0;
     float       emitAcc    = 0;
+    /* Its effect in 3D (fx.inl): layers as text, empty for the plain picture
+       spray above; whether it plays by itself; how many particles and how
+       large, in percent. */
+    std::string fx;
+    int         fxAuto     = 1;
+    int         fxAmount   = 100;
+    int         fxScale    = 100;
     /* Edge smoothing for this object. -1 follows the project, 0 off, 1 on.
        Scene field 67, after the public values. */
     int         aa         = -1;
@@ -8848,7 +8855,8 @@ extern "C" int engine_scene_save(const char* path) {
           << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << pipe_esc(e.animBone) << "|" << e.motionWait << "|"
           << e.softOn << "|" << e.softness << "|" << e.softWobble << "|"
           << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "|"
-          << e.keepSaved << "|" << pipe_esc(e.zoneWho) << "|" << pipe_esc(e.zoneTo) << "|" << pipe_esc(e.zoneIn) << "|" << pipe_esc(e.zoneOut) << "|" << e.zoneOnce << "\n";
+          << e.keepSaved << "|" << pipe_esc(e.zoneWho) << "|" << pipe_esc(e.zoneTo) << "|" << pipe_esc(e.zoneIn) << "|" << pipe_esc(e.zoneOut) << "|" << e.zoneOnce << "|"
+          << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "\n";
     }
     if (!write_file_safe(path, f.str())) return 0;
     gi_save_sidecar(path);
@@ -9268,6 +9276,10 @@ extern "C" int engine_scene_load(const char* path) {
                         e.zoneWho = parts[288]; e.zoneTo = parts[289]; e.zoneIn = parts[290]; e.zoneOut = parts[291];
                     }
                     ival(292, e.zoneOnce, 0, 1);
+                    if (parts.size() > 293) e.fx = parts[293];
+                    ival(294, e.fxAuto, 0, 1);
+                    ival(295, e.fxAmount, 0, 1000);
+                    ival(296, e.fxScale, 5, 2000);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -12249,7 +12261,8 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
       << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << e.motionWait << "|"
       << e.softOn << "|" << e.softness << "|" << e.softWobble << "|"
       << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "|"
-      << e.keepSaved << "|" << pipe_esc(e.zoneWho) << "|" << pipe_esc(e.zoneTo) << "|" << pipe_esc(e.zoneIn) << "|" << pipe_esc(e.zoneOut) << "|" << e.zoneOnce << "\n";
+      << e.keepSaved << "|" << pipe_esc(e.zoneWho) << "|" << pipe_esc(e.zoneTo) << "|" << pipe_esc(e.zoneIn) << "|" << pipe_esc(e.zoneOut) << "|" << e.zoneOnce << "|"
+          << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "\n";
     if (!write_file_safe(full, f.str())) return 0;
 
     auto it = std::find(g.projPrefabs.begin(), g.projPrefabs.end(), fname);
@@ -12374,6 +12387,13 @@ extern "C" int engine_project_spawn_prefab(int i, int x, int y) {
                         ze.keepSaved = parts[48] == "1";
                         ze.zoneWho = parts[49]; ze.zoneTo = parts[50]; ze.zoneIn = parts[51]; ze.zoneOut = parts[52];
                         ze.zoneOnce = parts[53] == "1";
+                    }
+                    if (parts.size() > 57) {
+                        Entity& fe = g.entities[slot];
+                        fe.fx = parts[54];
+                        engine_entity_set_fx_auto(slot, parts[55] == "1");
+                        try { engine_entity_set_fx_amount(slot, std::stoi(parts[56])); } catch (...) {}
+                        try { engine_entity_set_fx_scale(slot, std::stoi(parts[57])); } catch (...) {}
                     }
                 }
             }
@@ -15639,6 +15659,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "sfx.inl"
 #include "sky.inl"
 #include "particles.inl"
+#include "fx.inl"
 #include "environ.inl"
 #include "glass.inl"
 #include "raycast.inl"

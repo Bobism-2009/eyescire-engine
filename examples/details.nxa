@@ -245,7 +245,7 @@ fn insp_words(id: string): string {
     if (id == "glow") return "emissive strength color cast light glow map";
     if (id == "glass") return "breakable frost bend tint shards";
     if (id == "snd") return "sound loop range audio";
-    if (id == "part") return "rate life speed spread size high definition emitter";
+    if (id == "part") return "rate life speed spread size emitter effect ready-made layers fire smoke sparks explosion magic shape picture brightness flicker burst amount motion turbulence swirl wind ground bounce curve color opacity gradient light";
     if (id == "scr") return "script blueprint values variables";
     if (id == "body") return "rigidbody type density friction bounce gravity fixed rotation buoyancy drag hitbox mesh collision soft body softness wobble jelly squishy";
     if (id == "act") return "save prefab delete";

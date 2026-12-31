@@ -121,6 +121,12 @@ Scripts can join in. See
 The **Saving** group has nodes that write a save, load it, and remember numbers and
 text. See [Saving, trigger zones and controls](saving-zones-controls.md).
 
+## Playing effects
+
+**Play Effect** plays an explosion, a puff of dust or any other effect where an object is.
+**Start Particles** and **Stop Particles** work on one in the scene. See
+[Effects](effects.md).
+
 ## Making your own nodes
 
 Select a few nodes and press **Collapse Into One Node** in the side panel. Give it

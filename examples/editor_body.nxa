@@ -417,6 +417,7 @@ let tip_dwell_ms: float = 0.0;
 #include "keys_dock.nxa"
 #include "shell.nxa"
 #include "details.nxa"
+#include "effects.nxa"
 #include "placing.nxa"
 #include "model_view.nxa"
 
@@ -10651,6 +10652,14 @@ fn inspector_draw_one(s: int) {
         }
     }
 
+    if (ent_kind(s) == "emitter" && scene_render3d() == 1) {
+        yy = insp_module(x, yy, w, "part", "Particles");
+        if (insp_mod_open == 1) {
+            yy = insp_effect(s, x, yy, w);
+            yy = yy + 8;
+        }
+    }
+
     if (ent_kind(s) == "cloth") {
         yy = insp_module(x, yy, w, "cloth", "Cloth");
         if (insp_mod_open == 1) {
@@ -10765,7 +10774,9 @@ fn inspector_draw_one(s: int) {
     yy = yy + 8;
     }
 
-    yy = insp_module(x, yy, w, "look", "Appearance");
+    /* an effect's look is in its layers */
+    insp_mod_open = 0;
+    if (ent_kind(s) != "emitter" || scene_render3d() == 0) yy = insp_module(x, yy, w, "look", "Appearance");
     if (insp_mod_open == 1) {
     if (ent_kind(s) == "label" || (ent_is_ui(s) == 1 && ent_kind(s) != "sprite2d")) {
         insp_label(x, yy, 24, "Text size");
@@ -10972,7 +10983,7 @@ fn inspector_draw_one(s: int) {
     yy = yy + 8;
     }
 
-    if (ent_kind(s) == "emitter") {
+    if (ent_kind(s) == "emitter" && scene_render3d() == 0) {
         yy = insp_module(x, yy, w, "part", "Particles");
         if (insp_mod_open == 1) {
         th_font(11);
@@ -11024,24 +11035,6 @@ fn inspector_draw_one(s: int) {
             insp_buf_emsize = ezb;
         }
         yy = yy + 28;
-        if (scene_render3d() == 1) {
-            insp_label(x, yy, 24, "High definition");
-            let hd_on: int = ent_emit_hd(s);
-            if (insp_tick(x + INSP_LW, yy, hd_on) == 1) {
-                if (hd_on == 1) {
-                    undo_save_modify(s);
-                    ent_set_emit_hd(s, 0);
-                } else {
-                    undo_save_modify(s);
-                    ent_set_emit_hd(s, 1);
-                }
-            }
-            yy = yy + 28;
-            th_font(11);
-            draw_text(x, yy, "Many more particles, drawn softer. Costs more.", col_text_dim());
-            th_font(14);
-            yy = yy + 18;
-        }
         th_font(11);
         draw_text(x, yy, "A script can also call emit_burst.", col_text_dim());
         th_font(14);
@@ -16908,7 +16901,7 @@ fn menu_item_chevron(rx: int, ry: int, rw: int, label: string, opened: int): int
 /* ----- Create > groups -----
    Each group is a short list of its own, so no menu gets taller than the
    window. An empty label ends a group. */
-let CM_GROUPS: int = 6;
+let CM_GROUPS: int = 7;
 
 fn cm_group_id(i: int): string {
     if (i == 0) return "create_2d";
@@ -16916,6 +16909,7 @@ fn cm_group_id(i: int): string {
     if (i == 2) return "create_light";
     if (i == 3) return "create_world";
     if (i == 4) return "create_nav";
+    if (i == 5) return "create_fx";
     return "create_ui";
 }
 fn cm_group_label(i: int): string {
@@ -16924,6 +16918,7 @@ fn cm_group_label(i: int): string {
     if (i == 2) return "Light";
     if (i == 3) return "World";
     if (i == 4) return "Zones & Navigation";
+    if (i == 5) return "Effects";
     return "UI";
 }
 
@@ -16958,6 +16953,8 @@ fn cm_group_item(group: string, i: int): string {
         if (i == 3) return "Tree";
         if (i == 4) return "Bush";
         if (i == 5) return "Fern";
+    } else if (group == "create_fx") {
+        return fx_preset_name(i);
     } else if (group == "create_nav") {
         if (i == 0) return "Trigger Zone";
         if (i == 1) return "Nav Area";
@@ -16971,6 +16968,7 @@ fn cm_group_split(group: string, i: int): int {
     if (group == "create_3d" && i == 6) return 1;
     if (group == "create_light" && i == 4) return 1;
     if (group == "create_world" && i == 3) return 1;
+    if (group == "create_fx" && i > 0 && fx_preset_group(i) != fx_preset_group(i - 1)) return 1;
     return 0;
 }
 
@@ -17002,7 +17000,7 @@ fn cm_group_spawn(what: string, cx: int, cy: int): int {
     if (what == "Trigger Zone") return spawn_zone_at(cx, cy);
     if (what == "Nav Area") return spawn_nav_area_at(cx, cy);
     if (what == "Waypoint") return spawn_waypoint_at(cx, cy);
-    return -1;
+    return spawn_effect_at(what, cx, cy);
 }
 
 /* On the way to an open submenu the mouse crosses the rows below or above.
@@ -18846,6 +18844,20 @@ fn spawn_emitter_at(x_screen: int, y_screen: int): int {
         let sz: int = spawn_wz - 24.0;
         ent_set_z(s, sz);
     }
+    if (s >= 0 && scene_render3d() == 1) ent_set_fx(s, "name=Particles;shape=glow;add=100;bright=200;size=12;spread=30;color=0:ffffff,1:4aa8ff");
+    return s;
+}
+
+/* One of the ready-made effects; they only play in 3D. */
+fn spawn_effect_at(what: string, x_screen: int, y_screen: int): int {
+    if (scene_render3d() == 0) {
+        eng_log("[effects] " + what + " needs a 3D scene (World Settings > Rendering).");
+        return -1;
+    }
+    let s: int = spawn_emitter_at(x_screen, y_screen);
+    if (s < 0) return s;
+    ent_fx_use(s, what);
+    ent_set_name(s, what);
     return s;
 }
 

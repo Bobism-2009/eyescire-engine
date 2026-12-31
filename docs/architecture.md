@@ -62,7 +62,7 @@ host/                       native engine (C++17)
   build_errors.inl          compiler errors as script lines, marks and links
   script_search.inl         search through every script
   code_editor.inl           opens a script in VS Code or Cursor
-  sfx.inl, sky.inl, environ.inl, particles.inl
+  sfx.inl, sky.inl, environ.inl, particles.inl, fx.inl
   soft_draw.inl, present.inl
                             pixel drawing and showing frames, for every system
   engine_linux_2d.inl       Linux: the window's frames, shapes and pictures

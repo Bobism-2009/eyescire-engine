@@ -66,6 +66,7 @@ jumps, a camera that follows the mouse, and an area to try it in.
 - [Game UI](docs/game-ui.md)
 - [Navigation and AI senses](docs/navigation-and-senses.md)
 - [Saving, trigger zones and controls](docs/saving-zones-controls.md)
+- [Effects](docs/effects.md)
 - [Exporting your game](docs/exporting.md)
 - [Extensions](docs/extensions.md)
 - [Using AI agents with the editor](docs/ai-agents.md)

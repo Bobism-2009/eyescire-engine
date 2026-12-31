@@ -105,6 +105,9 @@ const BpKindInfo kBpKinds[] = {
 
     { BP_INZONE, "What Is In Zone", BC_PHYSICS, "How many objects are in a Trigger Zone, whether one of them is Object, and the first of them. Unwired, both are this object.", "trigger area inside count overlap" },
 
+    { BP_PLAYFX, "Play Effect", BC_LOOK, "Plays a particle effect once where an object is, in 3D: a ready-made one such as Explosion, Dust Puff or Pickup Sparkle, or the name of a Particles object of yours. Size 1 is as it was made.", "particles fx spawn explosion smoke fire sparks burst emit" },
+    { BP_FXSTART, "Start Particles", BC_LOOK, "Starts a Particles object, from its beginning. With nothing wired in: this object.", "emitter effect fx play on emit" },
+    { BP_FXSTOP, "Stop Particles", BC_LOOK, "Stops a Particles object. What is already in the air lives out its time. With nothing wired in: this object.", "emitter effect fx off end" },
     { BP_VISIBLE, "Show / Hide", BC_LOOK, "Shows or hides this object.", "visible invisible appear disappear" },
     { BP_COLOR, "Set Color", BC_LOOK, "Paints this object: red, green and blue, each from 0 to 255.", "colour tint paint rgb" },
     { BP_SIZE, "Set My Size", BC_LOOK, "Sets how wide and tall this object is, in pixels.", "scale width height bigger smaller" },

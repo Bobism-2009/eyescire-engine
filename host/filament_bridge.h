@@ -281,6 +281,14 @@ FB_API void fb_fog_volume(const float xform[16], float r, float g, float b, floa
 FB_API void fb_trail(const float* pos, const float* nrm, const float* rgba, int count,
                      int lit, float glow, float additive);
 
+/* One layer of a particle effect, moved by the graphics card. id is steady
+   from frame to frame (its low 4 bits order the layers of one effect), count
+   how many particles (at most 262144), p its numbers in rows of 4 (listed in
+   filament_fx.inl), data 128 x 12 RGBA floats, sent again when rev differs.
+   key/rgba: the picture, for layers that use one. */
+FB_API void fb_particles(unsigned long long id, int count, const float* p, int np, const float* data, int rev,
+                         const void* key, const unsigned char* rgba, int tw, int th);
+
 /* A terrain, once a frame. xform places its corner (i = 0, j = 0) at the
    base; heights: n * n metres above the base, row j along -z; n - 1 must be
    a multiple of 32. rev / splat_rev change when heights / weights do.

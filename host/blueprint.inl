@@ -163,7 +163,10 @@ enum BpKind {
     BP_ACTIONKEY = 109,
     BP_REBIND = 110,
     BP_RESETCTL = 111,
-    BP_LAST = 111
+    BP_PLAYFX = 112,
+    BP_FXSTART = 113,
+    BP_FXSTOP = 114,
+    BP_LAST = 114
 };
 
 /* Kinds that keep their unwired input defaults as lines of text. */
@@ -702,6 +705,18 @@ PinSet pins_for(int kind) {
         { 1, BP_EXEC, "then" },
         { 1, BP_BOOL, "there" }
     };
+    static const PinDef playfx[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_STRING, "effect" },
+        { 0, BP_ENTITY, "entity" },
+        { 0, BP_FLOAT, "size" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef fxrun[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "entity" },
+        { 1, BP_EXEC, "then" }
+    };
     static const PinDef savenum[] = {
         { 0, BP_EXEC, "" },
         { 0, BP_STRING, "name" },
@@ -774,6 +789,9 @@ PinSet pins_for(int kind) {
         { 1, BP_STRING, "gamepad" }
     };
     switch (kind) {
+    case BP_PLAYFX: return { playfx, 5 };
+    case BP_FXSTART: return { fxrun, 3 };
+    case BP_FXSTOP: return { fxrun, 3 };
     case BP_SAVENUM: return { savenum, 4 };
     case BP_SAVEDNUM: return { savednum, 3 };
     case BP_SAVETEXT: return { savetext, 4 };
@@ -2522,6 +2540,15 @@ void emit_node(Emit& e, int node, int ind, int in_pin = 0) {
         emit_from(e, node, 3, ind + 1);
         indent_nxa(o, ind);
         o << "}\n";
+    } else if (n.kind == BP_PLAYFX) {
+        indent_nxa(o, ind);
+        o << "play_effect_on(" << expr_in_raw(*e.d, node, 2, 0) << ", " << expr_in_raw(*e.d, node, 1, 0) << ", "
+          << expr_in_raw(*e.d, node, 3, 0) << ");\n";
+        emit_from(e, node, 4, ind);
+    } else if (n.kind == BP_FXSTART || n.kind == BP_FXSTOP) {
+        indent_nxa(o, ind);
+        o << (n.kind == BP_FXSTART ? "start_particles(" : "stop_particles(") << expr_in_raw(*e.d, node, 1, 0) << ");\n";
+        emit_from(e, node, 2, ind);
     } else if (n.kind == BP_DELSAVE) {
         indent_nxa(o, ind);
         o << "save_delete((int)(" << expr_in_raw(*e.d, node, 1, 0) << "));\n";
@@ -4056,6 +4083,8 @@ extern "C" int engine_bp_add_node(int kind, int x, int y) {
     if (kind == BP_SENDALL) n.text = "0";
     if (kind == BP_CALLON) n.text = "0\n0\n0\n0\n0";
     if (kind == BP_TOWARD) n.text = "0\n0\n0\n0\n200";
+    if (kind == BP_PLAYFX) n.text = "Explosion\n0\n1";
+    if (kind == BP_FXSTART || kind == BP_FXSTOP) n.text = "0";
     if (kind == BP_SAVENUM || kind == BP_SAVEDNUM) n.text = "coins\n0";
     if (kind == BP_SAVETEXT || kind == BP_SAVEDTEXT) n.text = "player name\n";
     if (kind == BP_SAVEGAME || kind == BP_LOADGAME || kind == BP_SAVEINFO || kind == BP_DELSAVE) n.text = "1";

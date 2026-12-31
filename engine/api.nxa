@@ -1242,6 +1242,39 @@ extern "C" const char* engine_entity_zone(int, int);
 extern "C" void engine_entity_set_zone(int, int, const char*);
 extern "C" int engine_entity_zone_once(int);
 extern "C" void engine_entity_set_zone_once(int, int);
+extern "C" const char* engine_entity_fx(int);
+extern "C" void engine_entity_set_fx(int, const char*);
+extern "C" int engine_entity_fx_auto(int);
+extern "C" void engine_entity_set_fx_auto(int, int);
+extern "C" int engine_entity_fx_amount(int);
+extern "C" void engine_entity_set_fx_amount(int, int);
+extern "C" int engine_entity_fx_scale(int);
+extern "C" void engine_entity_set_fx_scale(int, int);
+extern "C" int engine_fx_preset_count();
+extern "C" const char* engine_fx_preset_name(int);
+extern "C" int engine_fx_preset_group(int);
+extern "C" int engine_entity_fx_use(int, const char*);
+extern "C" int engine_fx_layers(int);
+extern "C" int engine_fx_layer_do(int, int, int);
+extern "C" int engine_fx_get(int, int, const char*);
+extern "C" void engine_fx_set(int, int, const char*, int);
+extern "C" int engine_fx_limit(const char*, int);
+extern "C" const char* engine_fx_word(int, int, int);
+extern "C" void engine_fx_set_word(int, int, int, const char*);
+extern "C" int engine_fx_points(int, int, int);
+extern "C" int engine_fx_point_x(int, int, int, int);
+extern "C" int engine_fx_point_v(int, int, int, int);
+extern "C" void engine_fx_point_set(int, int, int, int, int, int);
+extern "C" int engine_fx_point_add(int, int, int, int, int);
+extern "C" void engine_fx_point_remove(int, int, int, int);
+extern "C" int engine_fx_curve_at(int, int, int, int);
+extern "C" void engine_fx_curve_reset(int, int, int);
+extern "C" void engine_particles_start(int);
+extern "C" void engine_particles_stop(int);
+extern "C" int engine_particles_on(int);
+extern "C" int engine_play_effect(const char*, float, float, float, int);
+extern "C" void engine_effect_stop(int);
+extern "C" int engine_play_effect_on(int, const char*, int);
 extern "C" int engine_action_down(const char*);
 extern "C" int engine_action_pressed(const char*);
 extern "C" int engine_action_released(const char*);
@@ -4355,6 +4388,80 @@ fn ent_zone_leave(slot: int): string {
 fn ent_set_zone_leave(slot: int, v: string) { inline_cpp! { engine_entity_set_zone(slot, 3, v.c_str()); } }
 fn ent_zone_once(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_zone_once(slot); } return r; }
 fn ent_set_zone_once(slot: int, on: int) { inline_cpp! { engine_entity_set_zone_once(slot, on); } }
+
+/* ----- particle effects (3D) ------------------------------------------------
+   play_effect plays a ready-made effect ("Explosion", "Dust Puff", ...) or the
+   one of a Particles object, by its name, once at a place. The rest is for
+   Particles objects in the scene. Sizes and amounts are percent. */
+fn play_effect(name: string, x: float, y: float, z: float): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_play_effect(name.c_str(), x, y, z, 100); }
+    return r;
+}
+fn play_effect_sized(name: string, x: float, y: float, z: float, percent: int): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_play_effect(name.c_str(), x, y, z, percent); }
+    return r;
+}
+/* in the middle of an object; size 1.0 is as it was made */
+fn play_effect_on(object: int, name: string, size: float): int {
+    let r: int = 0;
+    inline_cpp! { r = engine_play_effect_on(object, name.c_str(), (int)(size * 100.0 + 0.5)); }
+    return r;
+}
+/* ends one early: give it the number play_effect gave */
+fn stop_effect(id: int) { inline_cpp! { engine_effect_stop(id); } }
+fn start_particles(slot: int) { inline_cpp! { engine_particles_start(slot); } }
+fn stop_particles(slot: int) { inline_cpp! { engine_particles_stop(slot); } }
+fn particles_on(slot: int): bool { let r: bool = false; inline_cpp! { r = engine_particles_on(slot) != 0; } return r; }
+fn set_particles_amount(slot: int, percent: int) { inline_cpp! { engine_entity_set_fx_amount(slot, percent); } }
+fn set_particles_size(slot: int, percent: int) { inline_cpp! { engine_entity_set_fx_scale(slot, percent); } }
+fn set_particles_effect(slot: int, name: string): bool {
+    let r: bool = false;
+    inline_cpp! { r = engine_entity_fx_use(slot, name.c_str()) != 0; }
+    return r;
+}
+
+/* the editor's side of effects: layers, their settings and curves (host/fx.inl) */
+fn ent_fx(slot: int): string {
+    let r: string = "";
+    inline_cpp! { r = engine_entity_fx(slot); }
+    return r;
+}
+fn ent_set_fx(slot: int, t: string) { inline_cpp! { engine_entity_set_fx(slot, t.c_str()); } }
+fn ent_fx_auto(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_fx_auto(slot); } return r; }
+fn ent_set_fx_auto(slot: int, v: int) { inline_cpp! { engine_entity_set_fx_auto(slot, v); } }
+fn ent_fx_amount(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_fx_amount(slot); } return r; }
+fn ent_set_fx_amount(slot: int, v: int) { inline_cpp! { engine_entity_set_fx_amount(slot, v); } }
+fn ent_fx_scale(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_fx_scale(slot); } return r; }
+fn ent_set_fx_scale(slot: int, v: int) { inline_cpp! { engine_entity_set_fx_scale(slot, v); } }
+fn fx_preset_count(): int { let r: int = 0; inline_cpp! { r = engine_fx_preset_count(); } return r; }
+fn fx_preset_name(i: int): string {
+    let r: string = "";
+    inline_cpp! { r = engine_fx_preset_name(i); }
+    return r;
+}
+fn fx_preset_group(i: int): int { let r: int = 0; inline_cpp! { r = engine_fx_preset_group(i); } return r; }
+fn ent_fx_use(slot: int, name: string): int { let r: int = 0; inline_cpp! { r = engine_entity_fx_use(slot, name.c_str()); } return r; }
+fn fx_layers(slot: int): int { let r: int = 0; inline_cpp! { r = engine_fx_layers(slot); } return r; }
+fn fx_layer_do(slot: int, i: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_fx_layer_do(slot, i, which); } return r; }
+fn fx_get(slot: int, i: int, key: string): int { let r: int = 0; inline_cpp! { r = engine_fx_get(slot, i, key.c_str()); } return r; }
+fn fx_set(slot: int, i: int, key: string, v: int) { inline_cpp! { engine_fx_set(slot, i, key.c_str(), v); } }
+fn fx_limit(key: string, which: int): int { let r: int = 0; inline_cpp! { r = engine_fx_limit(key.c_str(), which); } return r; }
+fn fx_word(slot: int, i: int, which: int): string {
+    let r: string = "";
+    inline_cpp! { r = engine_fx_word(slot, i, which); }
+    return r;
+}
+fn fx_set_word(slot: int, i: int, which: int, t: string) { inline_cpp! { engine_fx_set_word(slot, i, which, t.c_str()); } }
+fn fx_points(slot: int, i: int, c: int): int { let r: int = 0; inline_cpp! { r = engine_fx_points(slot, i, c); } return r; }
+fn fx_point_x(slot: int, i: int, c: int, k: int): int { let r: int = 0; inline_cpp! { r = engine_fx_point_x(slot, i, c, k); } return r; }
+fn fx_point_v(slot: int, i: int, c: int, k: int): int { let r: int = 0; inline_cpp! { r = engine_fx_point_v(slot, i, c, k); } return r; }
+fn fx_point_set(slot: int, i: int, c: int, k: int, x: int, v: int) { inline_cpp! { engine_fx_point_set(slot, i, c, k, x, v); } }
+fn fx_point_add(slot: int, i: int, c: int, x: int, v: int): int { let r: int = 0; inline_cpp! { r = engine_fx_point_add(slot, i, c, x, v); } return r; }
+fn fx_point_remove(slot: int, i: int, c: int, k: int) { inline_cpp! { engine_fx_point_remove(slot, i, c, k); } }
+fn fx_curve_at(slot: int, i: int, c: int, x: int): int { let r: int = 0; inline_cpp! { r = engine_fx_curve_at(slot, i, c, x); } return r; }
+fn fx_curve_reset(slot: int, i: int, c: int) { inline_cpp! { engine_fx_curve_reset(slot, i, c); } }
 
 /* ----- input actions --------------------------------------------------------
    Names such as "Jump" with the keys and gamepad buttons that do them: Project

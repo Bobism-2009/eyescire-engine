@@ -1819,6 +1819,7 @@ static void fil_wind() {
 }
 
 #include "trail3d.inl"
+#include "fx_draw.inl"
 
 /* ---- weather: where rain and snow cannot reach, and what to draw ----
    The shelter map: looking down on a square around the camera, the top of
@@ -2046,6 +2047,7 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     fil_lights();
     fil_sky_live();
     fil_trails();
+    fil_fx();
     fil_weather();
     return 1;
 }

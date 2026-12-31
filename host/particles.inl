@@ -43,7 +43,12 @@ static float part_rnd() {
     return (g_partRng >> 8) * (1.0f / 16777216.0f);
 }
 
+static void fx_reset();   /* fx.inl */
+static void fx_tick();
+namespace r3d { static bool fx_gpu(); }
+
 static void part_reset() {
+    fx_reset();
     for (int i = 0; i < kPartMax; ++i) g_part[i].alive = 0;
     g_partPix.clear();
     for (Entity& e : g.entities) e.emitAcc = 0;
@@ -177,7 +182,10 @@ static void part_tick() {
     if (dt < 0.001f) dt = 0.016f;
     if (dt > 0.05f) dt = 0.05f;
     int dim = g.render3d ? 1 : 0;
-    for (int s = 0; s < (int)g.entities.size(); ++s) {
+    fx_tick();
+    /* in 3D the graphics card moves an emitter's particles (fx.inl) */
+    const bool gpu = dim && r3d::fx_gpu();
+    for (int s = 0; !gpu && s < (int)g.entities.size(); ++s) {
         Entity& e = g.entities[s];
         if (!e.active || e.kind != "emitter" || !entity_shown(s)) continue;
         if (e.sprite.empty()) continue;

@@ -2781,6 +2781,7 @@ void refl_shutdown() {
 #include "filament_vfog.inl"
 #include "filament_bounce.inl"
 #include "filament_trail.inl"
+#include "filament_fx.inl"
 #include "filament_terrain.inl"
 #include "filament_sky.inl"
 #include "filament_glass.inl"
@@ -3195,6 +3196,7 @@ extern "C" void fb_shutdown(void) {
         tree_shutdown();
         fog_shutdown();
         trail_shutdown();
+        fx_shutdown();
         terrain_shutdown();
         sky_live_shutdown();
         glass_shutdown();
@@ -3253,6 +3255,7 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     scatter_gc();
     terrain_gc();
     tree_gc();
+    fx_gc();
     g_fog.on = false;
     g_fog.volCount = 0;
     g_fog.lamps.clear();
@@ -4342,6 +4345,13 @@ static Texture* sprite_tex(const void* key, const unsigned char* rgba, int tw, i
     if (it != A->textures.end() && it->second.tex) A->engine->destroy(it->second.tex);
     A->textures[key] = TexRec{ tex, tw, th };
     return tex;
+}
+
+extern "C" void fb_particles(unsigned long long id, int count, const float* p, int np, const float* data, int rev,
+                             const void* key, const unsigned char* rgba, int tw, int th) {
+    if (!A || !A->engine) return;
+    Texture* image = key && rgba && tw > 0 && th > 0 ? sprite_tex(key, rgba, tw, th) : nullptr;
+    fx_submit(id, count, p, np, data, rev, image);
 }
 
 /* n sprites of one picture in one draw (rain, snow): pos is 4 corners

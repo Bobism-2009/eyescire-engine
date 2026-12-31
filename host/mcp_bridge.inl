@@ -544,6 +544,8 @@ static std::string entity_to_json(int s, bool full = false) {
             e.emitRate, e.emitLife, e.emitSpeed, e.emitSpread, e.emitSize,
             e.emitHD ? "true" : "false");
         o += buf;
+        o += ",\"effect_layers\":" + jesc(e.fx) + ",\"effect_auto\":" + std::to_string(e.fxAuto)
+           + ",\"effect_amount\":" + std::to_string(e.fxAmount) + ",\"effect_size\":" + std::to_string(e.fxScale);
     }
 
     if (e.kind == "model") {
@@ -885,6 +887,11 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "emit_spread", iv))    engine_entity_set_emit_spread(s, iv);
     if (jget_int(req, "emit_size", iv))      engine_entity_set_emit_size(s, iv);
     if (jget_int(req, "emit_hd", iv))        engine_entity_set_emit_hd(s, iv);
+    if (jget_str(req, "effect_layers", sv))  engine_entity_set_fx(s, sv.c_str());
+    if (jget_str(req, "effect", sv))         engine_entity_fx_use(s, sv.c_str());
+    if (jget_int(req, "effect_auto", iv))    engine_entity_set_fx_auto(s, iv);
+    if (jget_int(req, "effect_amount", iv))  engine_entity_set_fx_amount(s, iv);
+    if (jget_int(req, "effect_size", iv))    engine_entity_set_fx_scale(s, iv);
     /* Animation & rendering */
     if (jget_int(req, "anim_play", iv))      engine_entity_set_anim3d(s, 0, iv);
     if (jget_int(req, "anim_rate", iv))      engine_entity_set_anim3d(s, 1, iv);

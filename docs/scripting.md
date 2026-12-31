@@ -47,6 +47,9 @@ fn script_update() {
 - **Saving, trigger zones and controls** have their own page:
   [Saving, trigger zones and controls](saving-zones-controls.md).
 
+- **Effects** such as an explosion: `play_effect("Explosion", x, y, z)`. See
+  [Effects](effects.md).
+
 - Variables a script marks as public appear in the Details panel of the entity
   using it.
 
