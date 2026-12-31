@@ -400,6 +400,15 @@ fn viewport_tabs_draw() {
     if (vtab(xx, w, "person", "Animation", vtab_on("rig"), "") == 1) viewport_show("rig");
     xx = xx + w + 1;
 
+    if (mv_path.len() > 0) {
+        let mtitle: string = path_basename(mv_rel);
+        w = vtab_w(mtitle, 1);
+        hit = vtab(xx, w, "model", mtitle, vtab_on("model"), "win_close");
+        if (hit == 1) viewport_show("model");
+        if (hit == 2) mv_close();
+        xx = xx + w + 1;
+    }
+
     let cur_path: string = bp_tab_path();
     if (cur_path.len() > 0) {
         let stitle: string = path_basename(cur_path);
@@ -738,6 +747,7 @@ fn statusbar_draw() {
     let help: string = "";
     if (app_state == "edit" && (viewport_mode == "ui" || (viewport_mode == "scene" && view3d_active() == 0))) help = tool_help_text();
     if (app_state == "edit" && viewport_mode == "scene" && view3d_active() == 1) help = "Hold the right mouse button and use W A S D to fly. The wheel sets the speed.";
+    if (viewport_mode == "model") help = "Drag to turn, Shift+drag to move, wheel to zoom. F shows it whole, Esc goes back to the scene.";
     if (try_slot >= 0) help = "Let go to put the picture on this object. Esc cancels.";
     else if (hold_slot >= 0) help = "Let go to place it here. Esc cancels.";
     if (help.len() > 0 && x + 16 + eng_text_width(help) < rx - 10) {
@@ -1528,11 +1538,14 @@ fn cb_tiles_assets() {
                 let renaming: int = cb_tile_name(t, "asset", store, full, path_basename(rel), label);
                 if (hover == 1 && renaming == 0) {
                     if (is_snd == 1) tooltip_request("Double-click to listen", t);
+                    let is_mdl: int = path_is_model(rel);
+                    if (is_mdl == 1) tooltip_request("Double-click to look at it, or drag it into the scene", t);
                     if (mouse_pressed(MOUSE_LEFT)) {
                         let now: float = eng_now_ms();
                         let gap: float = now - asset_click_ms;
-                        if (is_snd == 1 && asset_click_path == full && gap > 40.0 && gap < 450.0) {
-                            sound_preview(full);
+                        if ((is_snd == 1 || is_mdl == 1) && asset_click_path == full && gap > 40.0 && gap < 450.0) {
+                            if (is_mdl == 1) mv_open(full, store);
+                            else sound_preview(full);
                             asset_click_path = "";
                             asset_click_ms = 0.0;
                         } else {

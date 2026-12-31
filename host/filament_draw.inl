@@ -1085,7 +1085,7 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
                     roughM = &maps->rough; heightM = &maps->height; aoM = &maps->ao;
                     haveMaps = ent_maps_any(*maps);
                 }
-            } else {
+            } else if (!g_plainModel) {
                 baseM = &model->base; nrmM = &model->nrm; metalM = &model->metal;
                 roughM = &model->rough; heightM = &model->height;
                 haveMaps = model->base.w > 0 || model->nrm.w > 0 || model->metal.w > 0

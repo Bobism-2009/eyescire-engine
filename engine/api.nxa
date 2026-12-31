@@ -480,6 +480,10 @@ extern "C" int engine_entity_anim_holder(int s);
 extern "C" int engine_entity_anim_snap(int s);
 extern "C" void engine_entity_anim_default(int s);
 extern "C" void engine_am_view(int s);
+extern "C" int engine_model_view(const char* path);
+extern "C" int engine_model_view_info(int what);
+extern "C" int engine_model_view_picture(int which);
+extern "C" void engine_model_view_draw(int with_floor, int plain, int wire);
 extern "C" void engine_am_view_on(int on);
 extern "C" int engine_am_view_on_now();
 extern "C" void engine_am_view_show(int clip, int fade_ms);
@@ -3265,6 +3269,11 @@ fn ent_set_anim_bone(s: int, v: string) { inline_cpp! { engine_entity_set_anim_b
 fn ent_anim_holder(s: int): int { let r: int = 0; inline_cpp! { r = engine_entity_anim_holder(s); } return r; }
 fn ent_anim_snap(s: int): int { let r: int = 0; inline_cpp! { r = engine_entity_anim_snap(s); } return r; }
 fn ent_anim_default(s: int) { inline_cpp! { engine_entity_anim_default(s); } }
+/* The editor's model viewer (host/model_view.inl says what the numbers mean). */
+fn model_view(path: string): int { let r: int = 0; inline_cpp! { r = engine_model_view(path.c_str()); } return r; }
+fn model_view_info(what: int): int { let r: int = 0; inline_cpp! { r = engine_model_view_info(what); } return r; }
+fn model_view_picture(which: int): int { let r: int = 0; inline_cpp! { r = engine_model_view_picture(which); } return r; }
+fn model_view_draw(with_floor: int, plain: int, wire: int) { inline_cpp! { engine_model_view_draw(with_floor, plain, wire); } }
 fn am_view(s: int) { inline_cpp! { engine_am_view(s); } }
 fn am_view_on(yes: int) { inline_cpp! { engine_am_view_on(yes); } }
 fn am_view_on_now(): int { let r: int = 0; inline_cpp! { r = engine_am_view_on_now(); } return r; }

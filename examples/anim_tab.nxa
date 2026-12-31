@@ -277,6 +277,25 @@ fn rg_eye_x(): float { return rg_px + rg_dist * m3_sin(rg_yaw) * m3_cos(rg_pitch
 fn rg_eye_y(): float { return rg_py + rg_dist * m3_sin(rg_pitch); }
 fn rg_eye_z(): float { return rg_pz + rg_dist * m3_cos(rg_yaw) * m3_cos(rg_pitch); }
 
+/* Lines along the bones of what is on the stage. */
+fn rg_bones_draw() {
+    let n: int = am_count(rg_slot, 6);
+    let c: Color = col_warn();
+    let i: int = 0;
+    while (i < n) {
+        let up: int = am_num(rg_slot, 6, i, 0);
+        if (up >= 0 && am_num(rg_slot, 6, i, 1) == 1 && am_num(rg_slot, 6, up, 1) == 1) {
+            let r: int = c.r;
+            let g: int = c.g;
+            let b: int = c.b;
+            if (up == rg_bone) { r = 255; g = 255; b = 255; }
+            r3d_line_over(am_view_bone(up, 0), am_view_bone(up, 1), am_view_bone(up, 2),
+                          am_view_bone(i, 0), am_view_bone(i, 1), am_view_bone(i, 2), r, g, b, 230);
+        }
+        i = i + 1;
+    }
+}
+
 fn rig_submit() {
     rg_choose();
     rg_ok = 0;
@@ -296,23 +315,7 @@ fn rig_submit() {
     r3d_stage(1);
     r3d_begin(v.x, v.y, v.w, v.h, rg_eye_x(), rg_eye_y(), rg_eye_z(), rg_px, rg_py, rg_pz, 38.0, 44, 47, 54);
     am_draw(rg_slot, rg_floor);
-    if (rg_bones == 1) {
-        let n: int = am_count(rg_slot, 6);
-        let c: Color = col_warn();
-        let i: int = 0;
-        while (i < n) {
-            let up: int = am_num(rg_slot, 6, i, 0);
-            if (up >= 0 && am_num(rg_slot, 6, i, 1) == 1 && am_num(rg_slot, 6, up, 1) == 1) {
-                let r: int = c.r;
-                let g: int = c.g;
-                let b: int = c.b;
-                if (up == rg_bone) { r = 255; g = 255; b = 255; }
-                r3d_line_over(am_view_bone(up, 0), am_view_bone(up, 1), am_view_bone(up, 2),
-                              am_view_bone(i, 0), am_view_bone(i, 1), am_view_bone(i, 2), r, g, b, 230);
-            }
-            i = i + 1;
-        }
-    }
+    if (rg_bones == 1) rg_bones_draw();
     r3d_end(-1, 0, 0);
     rg_ok = 1;
 }
@@ -355,11 +358,10 @@ fn rg_stage_input(v: Rect) {
     }
 }
 
-fn rg_stage_overlay() {
-    let v: Rect = rg_stage_rect();
+/* Names the bone under the mouse; a click keeps it. */
+fn rg_bones_hover(v: Rect) {
     let mx: int = eng_mouse_x();
     let my: int = eng_mouse_y();
-    if (rg_ok == 0) return;
     /* the bone under the mouse */
     let near: int = -1;
     if (rg_bones == 1 && point_in_rect(mx, my, v) && rg_grab == 0) {
@@ -390,6 +392,14 @@ fn rg_stage_overlay() {
         draw_text(bx + 17, th_text_y(by - 11, 22), nm, col_text_main());
         th_font(14);
     }
+}
+
+fn rg_stage_overlay() {
+    let v: Rect = rg_stage_rect();
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (rg_ok == 0) return;
+    rg_bones_hover(v);
     let x: int = v.x + 10;
     if (ui_pill(rect(x, v.y + 10, 64, 26), "Bones", rg_bones) == 1) { rg_bones = 1 - rg_bones; rg_bone = -1; rg_grab = -1; }
     x = x + 70;

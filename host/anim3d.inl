@@ -544,10 +544,15 @@ struct AnimPreview {
 };
 static AnimPreview g_animView;
 
+/* the model viewer's model: not in the scene, so with a slot number of its own */
+constexpr int kModelViewSlot = 1000000;
+static Entity g_modelView;
+static bool g_plainModel = false;       /* draw models without their pictures */
+
 /* The skin matrices to draw an object with, or null for the model as it is. */
 static const std::vector<Mat>* anim_skin(const Entity& e, const Model& m) {
     if (!m.rig || m.rig->joints.empty()) return nullptr;
-    const ptrdiff_t slot = &e - g.entities.data();
+    const ptrdiff_t slot = &e == &g_modelView ? (ptrdiff_t)kModelViewSlot : &e - g.entities.data();
     if (g_animView.on && slot == g_animView.slot) return g_animView.run.posed ? &g_animView.run.skin : nullptr;
     AnimSet* a = anim_of(e);
     if (!a || a->rig != m.rig.get()) return nullptr;

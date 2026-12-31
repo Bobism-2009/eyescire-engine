@@ -34,6 +34,12 @@
   go to keep it; press Esc or leave the view to take it away. A picture held
   over an object is shown on that object. To swap the model of an object, drop
   the new one on its Outliner row or in its Details.
+- **Model viewer:** double-click a model in the Content Browser to look at it on
+  its own, without adding it to the scene. Drag to turn it, Shift+drag to move,
+  use the wheel to zoom and F to see it whole. The buttons at the top show it
+  plain, as a wireframe, with its bones, or turning. The panel on the right has
+  its triangles, textures and animations; click an animation to play it.
+  **Add to scene** places it.
 - **Layout:** drag the edges between the panels to resize them. The editor
   remembers the sizes. **Window** lists every panel.
 - **Script editor:** select by dragging, Shift+click, Shift+arrows,

@@ -7,7 +7,12 @@
 
 namespace {
 
-r3d::AnimSet* am_of(int s) { return active_slot(s) ? r3d::anim_of(g.entities[s]) : nullptr; }
+/* an object, or the model viewer's model */
+Entity* am_ent(int s) {
+    if (s == r3d::kModelViewSlot) return r3d::g_modelView.active ? &r3d::g_modelView : nullptr;
+    return active_slot(s) ? &g.entities[s] : nullptr;
+}
+r3d::AnimSet* am_of(int s) { Entity* e = am_ent(s); return e ? r3d::anim_of(*e) : nullptr; }
 
 std::string g_amText;
 
@@ -54,7 +59,7 @@ extern "C" double engine_am_front(int s) {
     }
     d.y = 0;
     if (r3d::dot(d, d) < 1e-10f) return 0;
-    d = r3d::m_dir(r3d::anim_frame(g.entities[s]), d);
+    d = r3d::m_dir(r3d::anim_frame(*am_ent(s)), d);
     return std::atan2(d.x, d.z) * 57.29577951308232;
 }
 
@@ -349,7 +354,7 @@ extern "C" void engine_entity_set_anim3d(int s, int which, int v) {
     if (which == 0) g.entities[s].animPlay = std::clamp(v, 0, 2);
     else g.entities[s].animRate = std::clamp(v, -500, 500);
 }
-extern "C" const char* engine_entity_anim_clip(int s) { return active_slot(s) ? g.entities[s].animClip.c_str() : ""; }
+extern "C" const char* engine_entity_anim_clip(int s) { return am_ent(s) ? am_ent(s)->animClip.c_str() : ""; }
 extern "C" void engine_entity_set_anim_clip(int s, const char* v) { if (active_slot(s)) g.entities[s].animClip = v ? v : ""; }
 extern "C" const char* engine_entity_anim_bone(int s) { return active_slot(s) ? g.entities[s].animBone.c_str() : ""; }
 extern "C" void engine_entity_set_anim_bone(int s, const char* v) { if (active_slot(s)) g.entities[s].animBone = v ? v : ""; }
@@ -384,8 +389,8 @@ extern "C" void engine_entity_anim_default(int s) {
         if (at < 0 || a->clips[i].name.size() < a->clips[(size_t)at].name.size()) at = (int)i;
     }
     if (at < 0) at = 0;
-    g.entities[s].animPlay = a->states.empty() ? 1 : 2;
-    g.entities[s].animClip = a->clips[(size_t)at].name;
+    am_ent(s)->animPlay = a->states.empty() ? 1 : 2;
+    am_ent(s)->animClip = a->clips[(size_t)at].name;
 }
 
 /* ---- the Animation tab's own stage ---- */
@@ -452,7 +457,7 @@ extern "C" double engine_am_view_bone(int i, int axis) {
     r3d::AnimSet* a = am_of(s);
     const r3d::ARun& r = r3d::g_animView.run;
     if (!a || !r.posed || i < 0 || i >= (int)r.world.size()) return 0;
-    const Entity& e = g.entities[s];
+    const Entity& e = *am_ent(s);
     const r3d::V3 p = r3d::m_point(r3d::anim_frame(e), (r3d::m_at(r.world[(size_t)i]) - a->rig->mid)
                                    * ((float)std::max(e.w, e.h) * r3d::kUnit / a->rig->ext));
     return axis == 0 ? p.x : axis == 1 ? p.y : p.z;

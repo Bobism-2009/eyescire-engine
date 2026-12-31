@@ -1,0 +1,381 @@
+// The model viewer: a tab that shows one model file on a stage of its own,
+// without adding it to the scene. Double-click a model in the Content Browser.
+// The camera and the bones are the Animation tab's (anim_tab.nxa).
+
+let mv_path:   string = "";
+let mv_rel:    string = "";
+let mv_root:   string = "";     /* the project it belongs to */
+let mv_slot:   int = -1;        /* its slot number in the engine, -1 when it could not be read */
+let mv_clip:   int = -1;        /* -1 shows it at rest */
+let mv_play:   int = 1;
+let mv_plain:  int = 0;
+let mv_wire:   int = 0;
+let mv_turn:   int = 0;
+let mv_scroll: int = 0;
+let mv_side_h: int = 0;
+let mv_seek_row: int = 0;     /* bring the chosen animation into the list */
+let mv_add:    int = 0;         /* frames until it is placed in the scene */
+
+fn mv_clips(): int {
+    if (mv_slot < 0) return 0;
+    return am_count(mv_slot, 0);
+}
+
+fn mv_show(i: int, fade: int) {
+    mv_clip = i;
+    mv_play = 1;
+    mv_seek_row = 1;
+    if (i < 0) am_view_show(-2, fade);
+    else am_view_show(i, fade);
+}
+
+fn mv_reset_view() {
+    rg_px = 0.0;
+    rg_py = 0.0;
+    rg_pz = 0.0;
+    rg_yaw = 28.0 + am_front(mv_slot);
+    rg_pitch = 12.0;
+    let big: int = model_view_info(4);
+    if (model_view_info(5) > big) big = model_view_info(5);
+    if (model_view_info(6) > big) big = model_view_info(6);
+    rg_dist = big * V3_UNIT * 1.9;
+}
+
+/* The stage belongs to this tab from now on. */
+fn mv_take_stage() {
+    rg_slot = mv_slot;
+    rg_model = "";
+    rg_bone = -1;
+    rg_grab = 0;
+    am_view(mv_slot);
+    mv_show(mv_clip, 0);
+    mv_reset_view();
+}
+
+fn mv_open(path: string, rel: string) {
+    mv_path = path;
+    mv_rel = rel;
+    mv_root = proj_root();
+    mv_slot = model_view(path);
+    mv_clip = -1;
+    mv_scroll = 0;
+    if (mv_slot >= 0 && am_count(mv_slot, 0) > 0) {
+        ent_anim_default(mv_slot);
+        mv_clip = rg_find(mv_slot, 0, ent_anim_clip(mv_slot));
+    }
+    if (mv_slot < 0) eng_log("[model] cannot show " + rel);
+    viewport_show("model");
+    mv_take_stage();
+}
+
+fn mv_close() {
+    mv_path = "";
+    mv_rel = "";
+    mv_slot = -1;
+    model_view("");
+    if (viewport_mode == "model") viewport_show("scene");
+}
+
+/* Once a frame, on every tab: another project closes it, and a model that is to
+   be placed waits until the scene has been drawn. */
+fn mv_tick() {
+    if (mv_path.len() > 0 && mv_root != proj_root()) mv_close();
+    if (mv_add == 0) return;
+    mv_add = mv_add - 1;
+    if (mv_add > 0 || viewport_mode != "scene" || drag_is_active()) return;
+    let v: Rect = viewport_rect();
+    drag_asset_path = mv_path;
+    drag_asset_rel = mv_rel;
+    hold_ui = 0;
+    hold_slot = hold_make("model");
+    if (hold_slot >= 0) {
+        hold_move(v.x + v.w / 2, v.y + (v.h * 3) / 5);
+        hold_drop();
+    }
+    drag_asset_path = "";
+    drag_asset_rel = "";
+}
+
+// ----- places ------------------------------------------------------------------
+
+let MV_BAR: int = 44;
+
+fn mv_stage_rect(): Rect {
+    let v: Rect = viewport_rect();
+    if (mv_clips() > 0) return rect(v.x, v.y, v.w, v.h - MV_BAR);
+    return v;
+}
+
+// ----- the stage ------------------------------------------------------------------
+
+fn mv_submit() {
+    rg_ok = 0;
+    if (mv_slot < 0) return;
+    if (rg_slot != mv_slot) mv_take_stage();
+    let dt: float = 0.0;
+    if (mv_play == 1 && mv_clip >= 0) {
+        dt = eng_dt_seconds();
+        if (am_view_ended() == 1) am_view_seek(am_num(mv_slot, 0, mv_clip, 4));
+    }
+    am_view_step(dt);
+    if (mv_turn == 1 && rg_grab == 0) rg_yaw = rg_yaw + eng_dt_seconds() * 30.0;
+    let v: Rect = mv_stage_rect();
+    if (v.w < 40 || v.h < 40) return;
+    r3d_stage(1);
+    r3d_begin(v.x, v.y, v.w, v.h, rg_eye_x(), rg_eye_y(), rg_eye_z(), rg_px, rg_py, rg_pz, 38.0, 44, 47, 54);
+    model_view_draw(rg_floor, mv_plain, mv_wire);
+    if (rg_bones == 1) rg_bones_draw();
+    r3d_end(-1, 0, 0);
+    if (r3d_backend() == 4) rg_ok = 1;
+}
+
+/* A button over the stage; 1 when it was clicked. */
+fn mv_pill(x: int, y: int, label: string, on: int): int {
+    let hit: int = ui_pill(rect(x, y, mv_pill_w(label), 26), label, on);
+    if (hit == 1) rg_grab = -1;
+    return hit;
+}
+fn mv_pill_w(label: string): int {
+    th_font(14);
+    return eng_text_width(label) + 24;
+}
+
+fn mv_stage_draw() {
+    let v: Rect = mv_stage_rect();
+    if (rg_ok == 0) {
+        draw_fill_rect(v, col_viewport());
+        th_font_semi(16);
+        let head: string = "This model needs the Filament renderer";
+        let more: string = "Choose it under Settings, Graphics.";
+        if (mv_slot < 0) {
+            head = "There is nothing to show in " + path_basename(mv_rel);
+            more = "The file is damaged, or it only holds animations and no shape.";
+        }
+        draw_text(v.x + 40, v.y + 60, head, col_text_main());
+        th_font(14);
+        draw_text(v.x + 40, v.y + 92, more, col_text_dim());
+        return;
+    }
+    if (rg_bones == 1) rg_bones_hover(v);
+    let x: int = v.x + 10;
+    let y: int = v.y + 10;
+    if (mv_pill(x, y, "Textured", 1 - mv_plain) == 1) mv_plain = 0;
+    x = x + mv_pill_w("Textured") + 2;
+    if (mv_pill(x, y, "Plain", mv_plain) == 1) mv_plain = 1;
+    x = x + mv_pill_w("Plain") + 14;
+    if (mv_pill(x, y, "Wireframe", mv_wire) == 1) mv_wire = 1 - mv_wire;
+    x = x + mv_pill_w("Wireframe") + 6;
+    if (model_view_info(2) > 0) {
+        if (mv_pill(x, y, "Bones", rg_bones) == 1) { rg_bones = 1 - rg_bones; rg_bone = -1; }
+        x = x + mv_pill_w("Bones") + 6;
+    }
+    if (mv_pill(x, y, "Floor", rg_floor) == 1) rg_floor = 1 - rg_floor;
+    x = x + mv_pill_w("Floor") + 6;
+    if (mv_pill(x, y, "Turn", mv_turn) == 1) mv_turn = 1 - mv_turn;
+    x = x + mv_pill_w("Turn") + 14;
+    if (mv_pill(x, y, "Reset view", 0) == 1) mv_reset_view();
+    if (menu_open.len() > 0 || context_menu_active == 1 || drag_is_active() || scene_picker_open == 1) return;
+    if (rg_grab == -1) { if (mouse_down(MOUSE_LEFT) == false) rg_grab = 0; }
+    else rg_stage_input(v);
+}
+
+/* Play, time and the scrubber, under the stage. */
+fn mv_bar_draw() {
+    let v: Rect = viewport_rect();
+    let b: Rect = rect(v.x, v.y + v.h - MV_BAR, v.w, MV_BAR);
+    draw_fill_rect(b, col_ui_panel());
+    draw_fill_rect(rect(b.x, b.y, b.w, 1), col_bg_deep());
+    let y: int = b.y + 9;
+    if (mv_clip < 0) {
+        th_font(13);
+        draw_text(b.x + 14, th_text_y(y, 26), "At rest. Choose an animation on the right to play it.", col_text_dim());
+        th_font(14);
+        return;
+    }
+    let full: int = am_num(mv_slot, 0, mv_clip, 0);
+    if (full < 1) full = 1;
+    let icon: string = "play";
+    let tip: string = "Play (Space)";
+    if (mv_play == 1) { icon = "pause"; tip = "Pause (Space)"; }
+    if (ui_chrome_icon(rect(b.x + 10, y, 32, 26), icon, tip, "secondary") == 1) mv_play = 1 - mv_play;
+    let now: int = am_view_time();
+    th_font_mono(12);
+    let t: string = rg_secs(now) + " / " + rg_secs(full) + " s";
+    let tw: int = eng_text_width("00.00 / 00.00 s") + 10;
+    draw_text(b.x + b.w - tw - 6, th_text_y(y, 26), t, col_text_dim());
+    th_font(14);
+    let sw: int = b.w - tw - 70;
+    if (sw < 40) return;
+    let to: int = ui_hslider("mv_time", b.x + 52, y - 1, sw, now, 0, full, 0, 1);
+    if (ui_hslider_held("mv_time") == 1) { mv_play = 0; am_view_seek(to); }
+}
+
+// ----- right: what is in the file ----------------------------------------------------
+
+fn mv_head(y: int, title: string): int {
+    let r: Rect = right_rect();
+    draw_fill_rect(rect(r.x, y, r.w, 26), col_ui_header());
+    th_font_semi(12);
+    draw_text(r.x + 14, th_text_y(y, 26), title, col_text_main());
+    th_font(14);
+    return y + 30;
+}
+
+fn mv_row(y: int, label: string, value: string): int {
+    let r: Rect = right_rect();
+    let x: int = r.x + 14;
+    insp_label(x, y, 22, label);
+    th_font(12);
+    draw_text(x + INSP_LW, th_text_y(y, 22), ui_field_fit_text(value, r.w - INSP_LW - 28), col_text_dim());
+    th_font(14);
+    return y + 23;
+}
+
+/* 12345 as 12,345 */
+fn mv_big(n: int): string {
+    let s: string = "" + n;
+    let out: string = "";
+    let i: int = 0;
+    while (i < s.len()) {
+        if (i > 0 && (s.len() - i) % 3 == 0) out = out + ",";
+        out = out + s.substring(i, 1);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn mv_file_size(): string {
+    let kb: int = model_view_info(3);
+    if (kb < 1000) return "" + kb + " KB";
+    let tenths: int = (kb * 10) / 1024;
+    return "" + (tenths / 10) + "." + (tenths % 10) + " MB";
+}
+
+fn mv_side_draw() {
+    let r: Rect = right_rect();
+    chrome_panel(r);
+    chrome_vsep(r.x, r.y, r.h);
+    let strip: Rect = rect(r.x, r.y, r.w, PANEL_TAB_H);
+    draw_fill_rect(strip, col_bg_deep());
+    panel_tab(strip, "model", "Model", 1);
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+
+    let x: int = r.x + 14;
+    let y: int = r.y + PANEL_TAB_H + 10;
+    th_font_semi(14);
+    draw_text(x, th_text_y(y, 22), ui_field_fit_text(path_basename(mv_rel), r.w - 28), col_text_main());
+    th_font(14);
+    y = y + 28;
+    let half: int = (r.w - 36) / 2;
+    let add_kind: string = "primary";
+    if (mv_slot < 0 || app_state != "edit") add_kind = "disabled";
+    let add_r: Rect = rect(x, y, half, 28);
+    if (add_kind == "disabled") ui_pill_disabled(add_r, "Add to scene");
+    else if (ui_button_primary(add_r, "Add to scene") == 1) { viewport_show("scene"); mv_add = 3; }
+    if (ui_button(rect(x + half + 8, y, half, 28), "Show in folder") == 1) open_folder(path_dirname(mv_path));
+    y = y + 38;
+
+    let area: Rect = rect(r.x, y, r.w, r.y + r.h - y);
+    let inside: int = 0;
+    if (point_in_rect(mx, my, area)) inside = 1;
+    if (inside == 1) mv_scroll = mv_scroll - eng_mouse_wheel() * 40;
+    if (mv_scroll > mv_side_h - area.h) mv_scroll = mv_side_h - area.h;
+    if (mv_scroll < 0) mv_scroll = 0;
+    if (mv_slot < 0) return;
+    eng_set_clip(area.x, area.y, area.w, area.h);
+    let top: int = area.y - mv_scroll;
+    y = mv_head(top, "File");
+    y = mv_row(y, "Location", mv_rel);
+    y = mv_row(y, "Size", mv_file_size());
+    y = mv_row(y, "Triangles", mv_big(model_view_info(1)));
+    y = mv_row(y, "Points", mv_big(model_view_info(0)));
+    if (model_view_info(2) > 0) y = mv_row(y, "Bones", mv_big(model_view_info(2)));
+    y = mv_row(y, "Size in scene", "" + model_view_info(4) + " x " + model_view_info(5) + " x " + model_view_info(6));
+    y = y + 8;
+
+    y = mv_head(y, "Textures");
+    let names = ["Color", "Normal", "Roughness", "Metal", "Height"];
+    let any: int = 0;
+    let i: int = 0;
+    while (i < 5) {
+        if (model_view_info(10 + i * 2) > 0) {
+            any = 1;
+            let pic: Rect = rect(x, y + 2, 48, 48);
+            draw_fill_rect(rect(pic.x - 1, pic.y - 1, 50, 50), rgb(60, 60, 60));
+            let id: int = model_view_picture(i);
+            if (id != 0) eng_image_blit_scaled(id, pic.x, pic.y, pic.w, pic.h);
+            th_font(12);
+            draw_text(x + 60, y + 9, names[i], col_text_main());
+            draw_text(x + 60, y + 27, "" + model_view_info(10 + i * 2) + " x " + model_view_info(11 + i * 2), col_text_dim());
+            th_font(14);
+            y = y + 56;
+        }
+        i = i + 1;
+    }
+    if (any == 0) {
+        th_font(12);
+        draw_text(x, th_text_y(y, 22), "None. It takes the color of the object.", col_text_dim());
+        th_font(14);
+        y = y + 26;
+    }
+    y = y + 6;
+
+    let n: int = mv_clips();
+    if (n > 0) {
+        y = mv_head(y, "Animations  " + n);
+        i = -1;
+        while (i < n) {
+            let row: Rect = rect(r.x + 6, y, r.w - 12, 24);
+            if (i == mv_clip && mv_seek_row == 1) {
+                mv_seek_row = 0;
+                if (row.y < area.y) mv_scroll = mv_scroll - (area.y - row.y) - 26;
+                if (row.y + 26 > area.y + area.h) mv_scroll = mv_scroll + row.y + 52 - area.y - area.h;
+            }
+            if (row.y > area.y - 26 && row.y < area.y + area.h) {
+                let hot: int = 0;
+                if (inside == 1 && point_in_rect(mx, my, row)) hot = 1;
+                let on: int = 0;
+                if (i == mv_clip) on = 1;
+                th_row(row, on, hot);
+                let name: string = "None (at rest)";
+                th_font(11);
+                let lw: int = 0;
+                if (i >= 0) {
+                    name = am_text(mv_slot, 0, i, 0);
+                    let secs: string = rg_secs(am_num(mv_slot, 0, i, 6)) + " s";
+                    lw = eng_text_width(secs);
+                    draw_text(row.x + row.w - lw - 10, th_text_y(row.y, row.h), secs, col_text_dim());
+                }
+                th_font(12);
+                draw_text(row.x + 8, th_text_y(row.y, row.h), ui_field_fit_text(name, row.w - lw - 30), col_text_main());
+                th_font(14);
+                if (hot == 1 && mouse_pressed(MOUSE_LEFT)) mv_show(i, 200);
+            }
+            y = y + 25;
+            i = i + 1;
+        }
+    }
+    mv_side_h = y - top + 14;
+    eng_clear_clip();
+}
+
+fn mv_draw() {
+    mv_stage_draw();
+    if (mv_clips() > 0) mv_bar_draw();
+    mv_side_draw();
+}
+
+/* Keys of the tab, while no field is being typed in. */
+fn mv_keys() {
+    if (key_pressed(VK_ESCAPE)) { viewport_show("scene"); return; }
+    if (mv_slot < 0 || ctrl_held()) return;
+    if (key_pressed(VK_F)) mv_reset_view();
+    if (mv_clips() == 0) return;
+    if (key_pressed(VK_UP) && mv_clip >= 0) mv_show(mv_clip - 1, 200);
+    if (key_pressed(VK_DOWN) && mv_clip < mv_clips() - 1) mv_show(mv_clip + 1, 200);
+    if (mv_clip < 0) return;
+    if (key_pressed(VK_SPACE)) mv_play = 1 - mv_play;
+    if (key_pressed(VK_LEFT)) { mv_play = 0; am_view_seek(am_view_time() - 33); }
+    if (key_pressed(VK_RIGHT)) { mv_play = 0; am_view_seek(am_view_time() + 33); }
+}

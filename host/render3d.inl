@@ -3169,8 +3169,9 @@ extern "C" void engine_r3d_entity(int s) {
    being looked at, and what its bones hold. */
 extern "C" void engine_am_draw(int s, int with_floor) {
     using namespace r3d;
-    if (!C.valid || !active_slot(s) || !g_useFilament) return;
-    const Entity& e = g.entities[s];
+    const bool viewer = s == kModelViewSlot && g_modelView.active;
+    if (!C.valid || (!viewer && !active_slot(s)) || !g_useFilament) return;
+    const Entity& e = viewer ? g_modelView : g.entities[s];
     const Model& m = model_load(model_path(e.model));
     if (!m.ok) return;
     g_animView.on = true;

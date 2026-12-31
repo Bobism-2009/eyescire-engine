@@ -34,7 +34,7 @@ let details_page: int = 0;         /* right column: 0 Details, 1 World Settings 
 let app_state: string = "welcome";
 let app_subtab: string = "scenes";   /* assets sub-tab: scenes / scripts / prefabs */
 let dock_tab:   string = "project";  /* bottom-dock tab: project / console / search */
-let viewport_mode: string = "scene"; /* "scene", "play", "script", "ui", "rig" (Animation tab) or "anim" (motion editor) */
+let viewport_mode: string = "scene"; /* "scene", "play", "script", "ui", "rig" (Animation tab), "model" (model viewer) or "anim" (motion editor) */
 let anim_edit_slot: int = -1;
 let anim_preview: int = 1;
 let anim_sel: int = 0;
@@ -418,6 +418,7 @@ let tip_dwell_ms: float = 0.0;
 #include "shell.nxa"
 #include "details.nxa"
 #include "placing.nxa"
+#include "model_view.nxa"
 
 // =============================================================================
 // Layout / colour helpers
@@ -16119,6 +16120,13 @@ fn drop_place_asset(mx: int, my: int) {
 }
 
 fn drag_asset_drop_at(mx: int, my: int) {
+    if (viewport_mode == "model") {
+        /* the model viewer shows no objects; a model dropped on it is shown */
+        let seen: int = 0;
+        if (point_in_rect(mx, my, viewport_rect())) seen = 1;
+        if (seen == 1 && path_is_model(drag_asset_path) == 1) mv_open(drag_asset_path, drag_asset_rel);
+        if (seen == 1 || point_in_rect(mx, my, right_rect())) return;
+    }
     let target: int = -1;
     let where: string = "";
 
@@ -16218,7 +16226,7 @@ fn drag_asset_drop_at(mx: int, my: int) {
 fn drag_script_drop_at(mx: int, my: int) {
     /* 1) inspector script field (only when exactly one entity selected) */
     let s: int = sel_first();
-    if (s >= 0 && sel_count() == 1) {
+    if (s >= 0 && sel_count() == 1 && viewport_mode != "model") {
         let fr: Rect = rect(last_script_field_x, last_script_field_y,
                             last_script_field_w, last_script_field_h);
         if (fr.w > 0 && point_in_rect(mx, my, fr)) {
@@ -17010,11 +17018,14 @@ fn assets_context_menu_draw() {
     if (sel_first() >= 0) has_sel = 1;
     let on_item: int = 0;
     if (assets_cm_kind.len() > 0) on_item = 1;
+    let cm_model: int = 0;
+    if (assets_cm_kind == "asset" && path_is_model(assets_cm_path) == 1) cm_model = 1;
 
     let n_items: int = 1; /* Cancel */
     let n_seps: int = 1;
     if (on_item == 1) {
         n_items = n_items + 2; /* Rename, Delete */
+        if (cm_model == 1) n_items = n_items + 1; /* View */
         if (has_sel == 1 && (assets_cm_kind == "script" || assets_cm_kind == "blueprint" || assets_cm_kind == "asset")) {
             n_items = n_items + 1; /* Attach */
             n_seps = n_seps + 1;
@@ -17042,6 +17053,16 @@ fn assets_context_menu_draw() {
     let yy: int = ry + 4;
     let main_hover_kind: string = "";
 
+    if (cm_model == 1) {
+        let see_r: Rect = rect(rx + 2, yy, dw - 4, item_h);
+        if (point_in_rect(mx, my, see_r)) main_hover_kind = "leaf";
+        if (menu_item(see_r.x, see_r.y, see_r.w, "View Model", "") == 1) {
+            mv_open(assets_cm_path, assets_cm_rel);
+            context_menu_close();
+            return;
+        }
+        yy = yy + item_h;
+    }
     if (on_item == 1) {
         let ren_r: Rect = rect(rx + 2, yy, dw - 4, item_h);
         if (point_in_rect(mx, my, ren_r)) main_hover_kind = "leaf";
@@ -21517,6 +21538,13 @@ fn edit_hotkeys() {
         if (ctrl_held() && key_pressed(VK_B)) compile_begin("idle");
         return;
     }
+    if (viewport_mode == "model") {
+        mv_keys();
+        if (ctrl_held() && key_pressed(VK_S)) save_active_scene();
+        if (ctrl_held() && key_pressed(VK_P)) want_play = 1;
+        if (ctrl_held() && key_pressed(VK_B)) compile_begin("idle");
+        return;
+    }
     if (viewport_mode == "anim") {
         if (key_pressed(VK_ESCAPE)) anim_close();
         else if (anim_edit_slot >= 0 && anim_page == "frames") {
@@ -23101,6 +23129,7 @@ fn edit_frame() {
     menu_dismiss_if_outside_click();
     if (menu_open.len() == 0 && context_menu_active == 0 && scene_picker_open == 0 && bp_new_open == 0 && settings_open == 0
         && export_open == 0 && export_modal_open == 0 && extbuild_open == 0 && extdev_open == 0 && viewport_mode != "anim") split_input();
+    mv_tick();
     drag_update();
     let posed: int = 0;
     if (viewport_mode != "anim" && (app_state == "play" || viewport_mode == "play")) {
@@ -23132,7 +23161,7 @@ fn edit_frame() {
         toolbar_input();
         if (viewport_mode == "script") script_editor_input();
         else if (viewport_mode == "ui") ui_viewport_input();
-        else if (viewport_mode != "play" && viewport_mode != "rig") {
+        else if (viewport_mode != "play" && viewport_mode != "rig" && viewport_mode != "model") {
             if (view3d_active() == 1) viewport3d_input();
             else                      viewport_input();
         }
@@ -23183,6 +23212,7 @@ fn edit_frame() {
 
     if (viewport_mode == "play" && scene_render3d() == 1) play_draw3d();
         else if (viewport_mode == "rig") rig_submit();
+        else if (viewport_mode == "model") mv_submit();
         else if (view3d_active() == 1 && viewport_mode != "script" && viewport_mode != "ui" && viewport_mode != "anim") viewport3d_submit();
 
         menubar_draw();
@@ -23193,10 +23223,11 @@ fn edit_frame() {
         else if (viewport_mode == "ui") ui_viewport_draw();
         else if (viewport_mode == "play") play_viewport_draw();
         else if (viewport_mode == "rig") rig_draw();
+        else if (viewport_mode == "model") mv_draw();
         else if (view3d_active() == 1) viewport3d_overlay();
         else                           viewport_draw();
         if (viewport_mode != "rig") {
-            details_draw();
+            if (viewport_mode != "model") details_draw();
             kf_end(0);
             dock_draw();
         }

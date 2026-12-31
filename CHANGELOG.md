@@ -102,6 +102,8 @@ The engine is now under the MIT License.
 - A model, picture or prefab dragged from the Content Browser shows in the scene
   while you hold it, standing on what is under the mouse. Let go to place it, or
   press Esc to cancel. A picture dropped on a 3D object now covers its surface.
+- Model viewer: double-click a model to see it in a tab of its own, with its
+  textures, wireframe, bones and animations, and without adding it to the scene.
 - Blueprints have colored title bars, arrows for the flow and a finer grid.
 - Undo works while a number box is still in use, and a typed number is one step.
 - New Project screen with templates: empty 2D and 3D scenes, and Third
