@@ -1113,6 +1113,16 @@ static std::string handle_request(const std::string& req) {
         jget_str(req, "name", name);
         int x = 0, y = 0, z = 0, w = 64, h = 64, depth = 0;
         int r = 120, g_ = 180, b = 240, a = 255;
+        {
+            /* game UI starts with the built-in look's colors, as from the editor's menu */
+            Entity probe;
+            probe.kind = kind;
+            const int role = ui_style_role(probe);
+            if (role == 3) { r = 0; g_ = 112; b = 224; }
+            else if (role == 1) r = g_ = b = 36;
+            else if (role == 2) r = g_ = b = 56;
+            else if (role == 4) r = g_ = b = 225;
+        }
         jget_int(req, "x", x); jget_int(req, "y", y); jget_int(req, "z", z);
         jget_int(req, "w", w); jget_int(req, "h", h); jget_int(req, "depth", depth);
         jget_int(req, "r", r); jget_int(req, "g", g_); jget_int(req, "b", b);

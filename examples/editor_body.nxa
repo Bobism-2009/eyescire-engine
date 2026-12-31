@@ -18629,7 +18629,7 @@ fn spawn_ui_panel_at(x_screen: int, y_screen: int): int {
     let uyf: float = screen_to_ui_y(y_screen);
     let ux: int = uxf - 80.0;
     let uy: int = uyf - 50.0;
-    return ent_create("panel", "Panel", ux, uy, 160, 100, 22, 25, 31);
+    return ent_create("panel", "Panel", ux, uy, 160, 100, 36, 36, 36);
 }
 
 /* "UI Button": rect with text. */
@@ -18648,7 +18648,7 @@ fn spawn_ui_button_at(x_screen: int, y_screen: int): int {
     let uyf: float = screen_to_ui_y(y_screen);
     let ux: int = uxf - 60.0;
     let uy: int = uyf - 14.0;
-    let s: int = ent_create("button", "Button", ux, uy, 120, 28, 42, 47, 57);
+    let s: int = ent_create("button", "Button", ux, uy, 120, 28, 56, 56, 56);
     if (s >= 0) ent_set_text(s, "Button");
     return s;
 }
@@ -18666,26 +18666,26 @@ fn spawn_ui_at(x_screen: int, y_screen: int, kind: string, name: string, w: int,
 }
 
 fn spawn_ui_check_at(x_screen: int, y_screen: int): int {
-    return spawn_ui_at(x_screen, y_screen, "checkbox", "Checkbox", 160, 28, 91, 140, 255, "Checkbox", 0);
+    return spawn_ui_at(x_screen, y_screen, "checkbox", "Checkbox", 160, 28, 0, 112, 224, "Checkbox", 0);
 }
 fn spawn_ui_toggle_at(x_screen: int, y_screen: int): int {
-    return spawn_ui_at(x_screen, y_screen, "toggle", "Toggle", 160, 28, 91, 140, 255, "Toggle", 0);
+    return spawn_ui_at(x_screen, y_screen, "toggle", "Toggle", 160, 28, 0, 112, 224, "Toggle", 0);
 }
 fn spawn_ui_slider_at(x_screen: int, y_screen: int): int {
-    return spawn_ui_at(x_screen, y_screen, "slider", "Slider", 220, 28, 91, 140, 255, "", 40);
+    return spawn_ui_at(x_screen, y_screen, "slider", "Slider", 220, 28, 0, 112, 224, "", 40);
 }
 fn spawn_ui_bar_at(x_screen: int, y_screen: int): int {
-    return spawn_ui_at(x_screen, y_screen, "bar", "Progress", 220, 22, 91, 140, 255, "", 65);
+    return spawn_ui_at(x_screen, y_screen, "bar", "Progress", 220, 22, 0, 112, 224, "", 65);
 }
 fn spawn_ui_field_at(x_screen: int, y_screen: int): int {
-    return spawn_ui_at(x_screen, y_screen, "field", "Text field", 200, 28, 91, 140, 255, "", 0);
+    return spawn_ui_at(x_screen, y_screen, "field", "Text field", 200, 28, 0, 112, 224, "", 0);
 }
 fn spawn_ui_slot_at(x_screen: int, y_screen: int): int {
-    return spawn_ui_at(x_screen, y_screen, "slot", "Slot", 64, 64, 91, 140, 255, "", 0);
+    return spawn_ui_at(x_screen, y_screen, "slot", "Slot", 64, 64, 0, 112, 224, "", 0);
 }
 /* A grid panel of 5 x 2 slots, ready to fill from a script. */
 fn spawn_ui_inventory_at(x_screen: int, y_screen: int): int {
-    let s: int = spawn_ui_at(x_screen, y_screen, "panel", "Inventory", 368, 156, 30, 34, 44, "", 0);
+    let s: int = spawn_ui_at(x_screen, y_screen, "panel", "Inventory", 368, 156, 36, 36, 36, "", 0);
     if (s < 0) return s;
     ent_set_ui_layout(s, 2, 3);
     ent_set_ui_layout(s, 6, 5);
@@ -18693,7 +18693,7 @@ fn spawn_ui_inventory_at(x_screen: int, y_screen: int): int {
     ent_set_ui_layout(s, 4, 10);
     let i: int = 0;
     while (i < 10) {
-        let c: int = ent_create("slot", "Slot " + (i + 1), ent_x(s) + 10 + (i % 5) * 72, ent_y(s) + 10 + (i / 5) * 72, 64, 64, 91, 140, 255);
+        let c: int = ent_create("slot", "Slot " + (i + 1), ent_x(s) + 10 + (i % 5) * 72, ent_y(s) + 10 + (i / 5) * 72, 64, 64, 0, 112, 224);
         if (c >= 0) ent_set_parent(c, s);
         i = i + 1;
     }
@@ -18701,7 +18701,7 @@ fn spawn_ui_inventory_at(x_screen: int, y_screen: int): int {
 }
 /* A ring of choices that opens while a key is held (Q, or the gamepad's LB). */
 fn spawn_ui_radial_at(x_screen: int, y_screen: int): int {
-    let s: int = spawn_ui_at(x_screen, y_screen, "radial", "Radial menu", 320, 320, 91, 140, 255, "", 0);
+    let s: int = spawn_ui_at(x_screen, y_screen, "radial", "Radial menu", 320, 320, 0, 112, 224, "", 0);
     if (s < 0) return s;
     ent_set_ui_widget_text(s, 0, "Map\nBag\nSkills\nQuit");
     ent_set_ui_widget(s, 4, 81);
@@ -18710,19 +18710,19 @@ fn spawn_ui_radial_at(x_screen: int, y_screen: int): int {
     return s;
 }
 fn spawn_ui_dropdown_at(x_screen: int, y_screen: int): int {
-    let s: int = spawn_ui_at(x_screen, y_screen, "dropdown", "Dropdown", 200, 32, 91, 140, 255, "", 0);
+    let s: int = spawn_ui_at(x_screen, y_screen, "dropdown", "Dropdown", 200, 32, 0, 112, 224, "", 0);
     if (s >= 0) ent_set_ui_widget_text(s, 0, "Option 1\nOption 2\nOption 3");
     return s;
 }
 /* A tab bar with one panel per tab under it. The panels are its children:
    the bar shows the one whose tab is selected and hides the rest. */
 fn spawn_ui_tabs_at(x_screen: int, y_screen: int): int {
-    let s: int = spawn_ui_at(x_screen, y_screen, "tabs", "Tabs", 360, 36, 91, 140, 255, "", 0);
+    let s: int = spawn_ui_at(x_screen, y_screen, "tabs", "Tabs", 360, 36, 0, 112, 224, "", 0);
     if (s < 0) return s;
     ent_set_ui_widget_text(s, 0, "Tab 1\nTab 2\nTab 3");
     let i: int = 0;
     while (i < 3) {
-        let p: int = ent_create("panel", "Tab " + (i + 1) + " page", ent_x(s), ent_y(s) + 40, 360, 200, 38, 42, 52);
+        let p: int = ent_create("panel", "Tab " + (i + 1) + " page", ent_x(s), ent_y(s) + 40, 360, 200, 36, 36, 36);
         if (p >= 0) {
             ent_set_parent(p, s);
             if (i > 0) ent_set_visible(p, 0);
@@ -18764,7 +18764,7 @@ fn spawn_ui_label_at(x_screen: int, y_screen: int): int {
     let uyf: float = screen_to_ui_y(y_screen);
     let ux: int = uxf;
     let uy: int = uyf;
-    let s: int = ent_create("label", "label", ux, uy, 120, 24, 231, 233, 238);
+    let s: int = ent_create("label", "label", ux, uy, 120, 24, 225, 225, 225);
     if (s >= 0) ent_set_font_px(s, 18);
     if (s >= 0) ent_set_text(s, "Label");
     return s;
@@ -19384,6 +19384,8 @@ fn do_export_web() {
         web_export_fail("Could not copy planck.min.js (physics) into the export folder. If the folder is open in another program, close it and export again."); return;
     }
 
+    export_ship_fonts(web_dir);
+
     let trim: int = pref_int("export_used", 1);
     let used_n: int = 0;
     if (trim == 1) used_n = export_used_count();
@@ -19417,6 +19419,18 @@ fn do_export_web() {
     export_dest = "";
     export_modal_done(web_dir);
     mcp_export_finish(1, "exported web build to " + web_dir);
+}
+
+/* The built-in game text face (Roboto) and its licence, in fonts/ beside the
+   game. Without them a game falls back to the system's sans. */
+fn export_ship_fonts(dist_dir: string) {
+    let from: string = proj_path_join(eng_exe_dir(), "fonts");
+    if (eng_fs_exists(proj_path_join(from, "Roboto-Regular.ttf")) == 0) return;
+    let to: string = proj_path_join(dist_dir, "fonts");
+    eng_fs_make_dir(to);
+    eng_fs_copy_file(proj_path_join(from, "Roboto-Regular.ttf"), proj_path_join(to, "Roboto-Regular.ttf"));
+    eng_fs_copy_file(proj_path_join(from, "Roboto-Medium.ttf"), proj_path_join(to, "Roboto-Medium.ttf"));
+    eng_fs_copy_file(proj_path_join(from, "Roboto-LICENSE.txt"), proj_path_join(to, "Roboto-LICENSE.txt"));
 }
 
 /* EyescirePlayer3D.exe (examples/player3d.nxa), next to the editor */
@@ -21141,6 +21155,7 @@ fn do_export_linux() {
     if (fil_so.len() > 0) {
         eng_fs_copy_file(fil_so, proj_path_join(dist_dir, "libfilament_bridge.so"));
     }
+    export_ship_fonts(dist_dir);
 
     let root: string = proj_root();
     if (eng_content_ship_file(proj_path_join(root, "project.eye"), proj_path_join(dist_dir, "project.eye"), 0) == 0) {
@@ -21330,6 +21345,7 @@ fn do_export() {
     if (eng_fs_copy_file(unw_src, proj_path_join(dist_dir, "libunwind.dll")) == 0) {
         export_fail("FAILED to copy libunwind.dll"); return;
     }
+    export_ship_fonts(dist_dir);
     if (pref_int("export_console", 0) == 1) {
         if (export_set_console(runtime_dst, 1) == 1) eng_log("[export] console window on");
         else eng_log("[export] FAILED to turn the console window on");

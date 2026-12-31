@@ -82,6 +82,11 @@ The engine is now under the MIT License.
 
 ### Game UI
 
+- A new built-in look that matches the editor: gray panels, flat buttons, dark
+  fields, a blue accent and Roboto text, on desktop and web. Exports carry the
+  font. Elements already in a project keep the colors stored in them.
+- Themes color the accents of dropdowns, tabs, slots and radial menus, which used
+  to take the panel or button color.
 - Anchors, scaling with the screen, row, column and grid panels, and scrolling.
 - Themes, gradients, outlines, shadows, glow and project fonts.
 - Show and hide animations, screens with a way back, and keyboard and gamepad

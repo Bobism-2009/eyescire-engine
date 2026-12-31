@@ -126,6 +126,7 @@ fn ui_ent_owns_caption(slot: int): int {
     if (ui_ent_is_field(slot) == 1) return 1;
     if (ui_ent_is_dropdown(slot) == 1) return 1;
     if (ui_ent_is_tabs(slot) == 1) return 1;
+    if (ui_ent_is_slot(slot) == 1 || ui_ent_is_radial(slot) == 1) return 1;
     return 0;
 }
 
@@ -335,9 +336,9 @@ fn ui_style_px(v: int): int {
 
 /* Track (behind bars, sliders, off checks and toggles, fields): the theme's
    track color, else the built-in one. */
-let ui_trk_r: int = 28;
-let ui_trk_g: int = 32;
-let ui_trk_b: int = 40;
+let ui_trk_r: int = 15;
+let ui_trk_g: int = 15;
+let ui_trk_b: int = 15;
 fn ui_load_track(slot: int, dr: int, dg: int, db: int) {
     let c: int = ui_style(slot, 5);
     if (c < 0) { ui_trk_r = dr; ui_trk_g = dg; ui_trk_b = db; return; }
@@ -365,10 +366,22 @@ fn ui_clip_text(sx: int, sy: int, sw: int, sh: int) {
 
 /* Font file of the element being drawn ("" = built-in faces). */
 let ui_cur_font: string = "";
-/* Built-in face of game UI text (no font file chosen): a clean sans. */
-fn ui_face(): string { return "Segoe UI"; }
+/* Built-in face of game UI text (no font file chosen): Roboto, as in the
+   editor, from fonts/ beside the program; without those files, Segoe UI. */
+let ui_face_reg: string = "";
+let ui_face_med: string = "";
+fn ui_faces_load() {
+    if (ui_face_reg.len() > 0) return;
+    ui_face_reg = "Segoe UI";
+    ui_face_med = "Segoe UI Semibold";
+    let dir: string = proj_path_join(eng_exe_dir(), "fonts");
+    if (eng_font_add(proj_path_join(dir, "Roboto-Regular.ttf")) == 0) return;
+    ui_face_reg = "Roboto";
+    if (eng_font_add(proj_path_join(dir, "Roboto-Medium.ttf")) == 1) ui_face_med = "Roboto Medium";
+}
+fn ui_face(): string { ui_faces_load(); return ui_face_reg; }
 /* Button and panel captions: a heavier cut of the same family. */
-fn ui_face_strong(): string { return "Segoe UI Semibold"; }
+fn ui_face_strong(): string { ui_faces_load(); return ui_face_med; }
 /* The old 5x7 pixel font is no longer the default in 3D. */
 fn ui_pixel_text(): int {
     return 0;
@@ -474,9 +487,7 @@ fn ui_is_image_button(slot: int): int {
 }
 
 fn ui_draw_box_body(slot: int, sx: int, sy: int, sw: int, sh: int, is_button: int) {
-    let base: float = 10.0;
-    if (is_button == 1) base = 6.0;
-    let auto_rad: int = base * ui_scale_y;
+    let auto_rad: int = 4.0 * ui_scale_y;
     if (auto_rad < 2 && ui_style(slot, 2) < 0) auto_rad = 2;
     let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
     let drop: int = 2.0 * ui_scale_y;
@@ -500,7 +511,7 @@ fn ui_draw_box_body(slot: int, sx: int, sy: int, sw: int, sh: int, is_button: in
         return;
     }
     let shadow: int = ent_ui_shadow(slot);
-    if (shadow == 2 || shadow == 0) {
+    if (shadow == 2 || (shadow == 0 && is_button == 0)) {
         /* soft elevation: a blurred dark halo, a little below the box */
         let el: float = 10.0;
         if (is_button == 1) el = 4.0;
@@ -522,10 +533,6 @@ fn ui_draw_box_body(slot: int, sx: int, sy: int, sw: int, sh: int, is_button: in
         eng_fill_round_grad(sx, sy, sw, sh, rad, ui_pack_text(r, g, b), ui_pack_text(c2r, c2g, c2b), a, gdir);
     } else {
         eng_fill_round_a(sx, sy, sw, sh, rad, r, g, b, a);
-    }
-    if (is_button == 1 && sh > 6) {
-        /* a faint light line along the top edge reads as a raised face */
-        eng_fill_round_a(sx + rad, sy + 1, sw - rad * 2, 1, 0, 255, 255, 255, 22 * a / 255);
     }
     let border: int = ui_style(slot, 3);
     let draw_edge: int = 0;
@@ -737,7 +744,7 @@ fn ui_draw_label(sx: int, sy: int, sw: int, sh: int, txt: string, r: int, g: int
 /* Button and panel words. Same face in the editor and the desktop player. */
 fn ui_draw_caption(sx: int, sy: int, sw: int, sh: int, txt: string, font_px: int, font_ox: int, font_oy: int, r: int, g: int, b: int, ha: int, va: int) {
     if (txt.len() == 0) return;
-    if (r < 0) { r = 240; g = 240; b = 240; }
+    if (r < 0) { r = 230; g = 230; b = 230; }
     if (ui_pixel_text() == 1) {
         txt = ui_rich_plain(txt);
         let sc: int = ui_px_caption_scale(sw, sh, txt.len());
@@ -858,7 +865,9 @@ fn ui_draw_text(x: int, y: int, s: string, r: int, g: int, b: int, px: int) {
 }
 
 fn ui_text_y(sy: int, sh: int, px: int): int {
-    let y: int = sy + (sh - px) / 2;
+    eng_set_font_ui(ui_face(), px);
+    let y: int = sy + (sh - eng_text_height()) / 2;
+    eng_set_font("Consolas", 14);
     if (y < sy) y = sy;
     return y;
 }
@@ -1010,9 +1019,9 @@ fn ui_draw_check(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let bs: int = sh;
     if (bs > sw) bs = sw;
     if (bs < 8) bs = 8;
-    let rad: int = bs / 5;
+    let rad: int = bs / 6;
     if (rad < 2) rad = 2;
-    ui_load_track(slot, 28, 32, 40);
+    ui_load_track(slot, 15, 15, 15);
     ui_load_accent(slot);
     eng_fill_round_a(sx, sy, bs, bs, rad, ui_trk_r, ui_trk_g, ui_trk_b, 255);
     if (ent_button_toggled(slot) == 1) {
@@ -1026,14 +1035,20 @@ fn ui_draw_check(slot: int, sx: int, sy: int, sw: int, sh: int) {
         eng_line(x0, y0, x1, y1, 245, 245, 245);
         eng_line(x1, y1, x2, y2, 245, 245, 245);
     } else {
-        eng_outline_round_a(sx, sy, bs - 1, bs - 1, rad, 1, 90, 96, 110, 255);
+        eng_outline_round_a(sx, sy, bs - 1, bs - 1, rad, 1, 87, 87, 87, 255);
     }
     let lab: string = ent_text(slot);
     if (lab.len() == 0) lab = ent_name(slot);
     let px: int = ui_text_px_for(slot, sh);
-    ui_load_text_color(slot, 232, 233, 236);
+    ui_load_text_color(slot, 225, 225, 225);
     ui_draw_text(sx + bs + 8, ui_text_y(sy, sh, px), lab, ui_tr, ui_tg, ui_tb, px);
     eng_clip_pop();
+}
+
+/* On a light track a knob needs an outline to be seen. */
+fn ui_knob_edge(x: int, y: int, d: int) {
+    if (ui_lum(ui_trk_r, ui_trk_g, ui_trk_b) <= 150) return;
+    eng_outline_round_a(x, y, d - 1, d - 1, d / 2, 1, 150, 150, 150, 255);
 }
 
 fn ui_draw_toggle(slot: int, sx: int, sy: int, sw: int, sh: int) {
@@ -1043,7 +1058,7 @@ fn ui_draw_toggle(slot: int, sx: int, sy: int, sw: int, sh: int) {
     if (pw < sh) pw = sh;
     let rad: int = sh / 2;
     if (rad < 2) rad = 2;
-    ui_load_track(slot, 40, 44, 54);
+    ui_load_track(slot, 70, 70, 70);
     ui_load_accent(slot);
     if (ent_button_toggled(slot) == 1) {
         eng_fill_round_a(sx, sy, pw, sh, rad, ui_acc_r, ui_acc_g, ui_acc_b, ent_a(slot));
@@ -1055,11 +1070,12 @@ fn ui_draw_toggle(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let kx: int = sx + 3;
     if (ent_button_toggled(slot) == 1) kx = sx + pw - ks - 3;
     let ky: int = sy + (sh - ks) / 2;
-    eng_fill_round_a(kx, ky, ks, ks, ks / 2, 236, 237, 240, 255);
+    eng_fill_round_a(kx, ky, ks, ks, ks / 2, 236, 236, 236, 255);
+    ui_knob_edge(kx, ky, ks);
     let lab: string = ent_text(slot);
     if (lab.len() == 0) lab = ent_name(slot);
     let px: int = ui_text_px_for(slot, sh);
-    ui_load_text_color(slot, 232, 233, 236);
+    ui_load_text_color(slot, 225, 225, 225);
     ui_draw_text(sx + pw + 8, ui_text_y(sy, sh, px), lab, ui_tr, ui_tg, ui_tb, px);
     eng_clip_pop();
 }
@@ -1069,7 +1085,7 @@ fn ui_draw_slider(slot: int, sx: int, sy: int, sw: int, sh: int) {
     ui_slider_layout(slot, sx, sy, sw, sh);
     let px: int = ui_font;
     if (ui_lab_w > 0) {
-        ui_load_text_color(slot, 210, 214, 220);
+        ui_load_text_color(slot, 210, 210, 210);
         ui_draw_text(sx, ui_text_y(sy, sh, px), ent_text(slot), ui_tr, ui_tg, ui_tb, px);
     }
     let th: int = sh / 3;
@@ -1078,7 +1094,7 @@ fn ui_draw_slider(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let ty: int = sy + (sh - th) / 2;
     let trad: int = th / 2;
     if (trad < 2) trad = 2;
-    ui_load_track(slot, 28, 32, 40);
+    ui_load_track(slot, 15, 15, 15);
     ui_load_accent(slot);
     eng_fill_round_a(ui_tx, ty, ui_tw, th, trad, ui_trk_r, ui_trk_g, ui_trk_b, 255);
     let v: int = ent_ui_value(slot);
@@ -1093,19 +1109,20 @@ fn ui_draw_slider(slot: int, sx: int, sy: int, sw: int, sh: int) {
     if (kx < ui_tx - kr / 2) kx = ui_tx - kr / 2;
     if (kx + kr * 2 > ui_tx + ui_tw + kr / 2) kx = ui_tx + ui_tw - kr * 2 + kr / 2;
     let ky: int = sy + sh / 2 - kr;
-    eng_fill_round_a(kx, ky, kr * 2, kr * 2, kr, 236, 237, 240, 255);
+    eng_fill_round_a(kx, ky, kr * 2, kr * 2, kr, 236, 236, 236, 255);
+    ui_knob_edge(kx, ky, kr * 2);
     let num: string = "" + v;
-    ui_load_text_color(slot, 210, 214, 220);
+    ui_load_text_color(slot, 210, 210, 210);
     ui_draw_text(sx + sw - ui_num_w + 6, ui_text_y(sy, sh, px), num, ui_tr, ui_tg, ui_tb, px);
     eng_clip_pop();
 }
 
 fn ui_draw_bar(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let auto_rad: int = sh / 2;
-    if (auto_rad > 8) auto_rad = 8;
+    if (auto_rad > 4) auto_rad = 4;
     if (auto_rad < 2) auto_rad = 2;
     let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
-    ui_load_track(slot, 28, 32, 40);
+    ui_load_track(slot, 15, 15, 15);
     ui_load_accent(slot);
     let glow: int = ui_style_px(ui_style(slot, 13));
     if (glow > 0) eng_glow_round(sx, sy, sw, sh, rad, glow, ui_style(slot, 14), ent_a(slot));
@@ -1126,15 +1143,16 @@ fn ui_draw_bar(slot: int, sx: int, sy: int, sw: int, sh: int) {
 fn ui_draw_field(slot: int, sx: int, sy: int, sw: int, sh: int) {
     ui_clip_text(sx, sy, sw, sh);
     ui_blink = ui_blink + 1;
-    let auto_rad: int = 6;
+    let auto_rad: int = 4.0 * ui_scale_y;
+    if (auto_rad < 2) auto_rad = 2;
     if (auto_rad * 2 > sh) auto_rad = sh / 2;
     let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
-    ui_load_track(slot, 22, 26, 34);
+    ui_load_track(slot, 15, 15, 15);
     ui_load_accent(slot);
     eng_fill_round_a(sx, sy, sw, sh, rad, ui_trk_r, ui_trk_g, ui_trk_b, 255);
     let br: int = 70;
-    let bg: int = 76;
-    let bb: int = 88;
+    let bg: int = 70;
+    let bb: int = 70;
     let bcol: int = ui_style(slot, 4);
     if (bcol >= 0) { br = bcol / 65536; bg = (bcol / 256) % 256; bb = bcol % 256; }
     if (ui_focus == slot) { br = ui_acc_r; bg = ui_acc_g; bb = ui_acc_b; }
@@ -1143,9 +1161,9 @@ fn ui_draw_field(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let txt: string = ent_text(slot);
     let tx: int = sx + 8;
     let ty: int = ui_text_y(sy, sh, px);
-    ui_load_text_color(slot, 232, 233, 236);
+    ui_load_text_color(slot, 225, 225, 225);
     if (txt.len() == 0 && ui_focus != slot) {
-        ui_draw_text(tx, ty, "Text", 120, 126, 138, px);
+        ui_draw_text(tx, ty, "Text", 128, 128, 128, px);
     } else {
         ui_draw_text(tx, ty, txt, ui_tr, ui_tg, ui_tb, px);
     }
@@ -1153,7 +1171,7 @@ fn ui_draw_field(slot: int, sx: int, sy: int, sw: int, sh: int) {
         let cx: int = tx + ui_text_w(txt, px) + 1;
         let ch: int = px;
         if (ch > sh - 6) ch = sh - 6;
-        eng_fill_rect(cx, sy + (sh - ch) / 2, 2, ch, 232, 233, 236);
+        eng_fill_rect(cx, sy + (sh - ch) / 2, 2, ch, 225, 225, 225);
     }
     eng_clip_pop();
 }
@@ -1299,12 +1317,12 @@ fn ui_is_nav_focus(slot: int): int {
 /* A ring in the theme's accent color around the focused element. */
 fn ui_draw_focus_ring(slot: int, sx: int, sy: int, sw: int, sh: int) {
     if (ui_is_nav_focus(slot) == 0) return;
-    let ac: int = 5999871;
+    let ac: int = 28896;
     let ti: int = ui_style(slot, 15);
     if (ti >= 0) ac = ui_theme_get(ti, 2);
     let pad: int = ui_style_px(3);
     let t: int = ui_style_px(2);
-    let rad: int = ui_radius_screen(slot, sw, sh, 6) + pad;
+    let rad: int = ui_radius_screen(slot, sw, sh, 4) + pad;
     eng_outline_round_a(sx - pad, sy - pad, sw + pad * 2, sh + pad * 2, rad, t, ac / 65536, (ac / 256) % 256, ac % 256, 255);
 }
 
@@ -1436,7 +1454,7 @@ fn ui_nav_tick() {
 fn ui_dim_rect(x: int, y: int, w: int, h: int, a: int) {
     if (a <= 0) return;
     eng_ui_layer_begin(x, y, w, h, a);
-    eng_fill_rect(x, y, w, h, 4, 6, 10);
+    eng_fill_rect(x, y, w, h, 5, 5, 5);
     eng_ui_layer_end();
 }
 
@@ -1462,7 +1480,7 @@ fn ui_button_state(slot: int, sx: int, sy: int, sw: int, sh: int): int {
 
 /* The theme's accent (focus ring, chosen tab, chosen option). */
 fn ui_theme_accent(slot: int): int {
-    let ac: int = 5999871;
+    let ac: int = 28896;
     let ti: int = ui_style(slot, 15);
     if (ti >= 0) ac = ui_theme_get(ti, 2);
     return ac;
@@ -1542,7 +1560,7 @@ let ui_ws_r: int = 0;
 let ui_ws_g: int = 0;
 let ui_ws_b: int = 0;
 fn ui_widget_surface(slot: int) {
-    ui_load_track(slot, 24, 28, 36);
+    ui_load_track(slot, 15, 15, 15);
     ui_ws_r = ui_trk_r;
     ui_ws_g = ui_trk_g;
     ui_ws_b = ui_trk_b;
@@ -1551,7 +1569,7 @@ fn ui_lum(r: int, g: int, b: int): int { return (r * 3 + g * 6 + b) / 10; }
 /* A step lighter on dark surfaces, darker on light ones. */
 fn ui_step(v: int, lum: int, amt: int): int {
     if (lum > 150) {
-        let o: int = v - amt;
+        let o: int = v - amt / 2;
         if (o < 0) o = 0;
         return o;
     }
@@ -1559,7 +1577,7 @@ fn ui_step(v: int, lum: int, amt: int): int {
 }
 
 fn ui_draw_dropdown(slot: int, sx: int, sy: int, sw: int, sh: int) {
-    let auto_rad: int = 7.0 * ui_scale_y;
+    let auto_rad: int = 4.0 * ui_scale_y;
     if (auto_rad < 2) auto_rad = 2;
     let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
     let st: int = ui_button_state(slot, sx, sy, sw, sh);
@@ -1570,14 +1588,14 @@ fn ui_draw_dropdown(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let r: int = ui_ws_r;
     let g: int = ui_ws_g;
     let b: int = ui_ws_b;
-    if (st == 1 || st == 2 || open == 1) { r = ui_step(r, lum, 8); g = ui_step(g, lum, 8); b = ui_step(b, lum, 10); }
+    if (st == 1 || st == 2 || open == 1) { r = ui_step(r, lum, 8); g = ui_step(g, lum, 8); b = ui_step(b, lum, 8); }
     let a: int = ent_a(slot);
     eng_fill_round_a(sx, sy, sw, sh, rad, r, g, b, a);
     /* hairline edge; the accent when it is open */
-    let er: int = ui_step(ui_ws_r, lum, 34);
-    let eg: int = ui_step(ui_ws_g, lum, 34);
-    let eb: int = ui_step(ui_ws_b, lum, 40);
-    if (st == 1 || st == 2) { er = ui_step(er, lum, 18); eg = ui_step(eg, lum, 18); eb = ui_step(eb, lum, 20); }
+    let er: int = ui_step(ui_ws_r, lum, 41);
+    let eg: int = ui_step(ui_ws_g, lum, 41);
+    let eb: int = ui_step(ui_ws_b, lum, 41);
+    if (st == 1 || st == 2) { er = ui_step(er, lum, 18); eg = ui_step(eg, lum, 18); eb = ui_step(eb, lum, 18); }
     let bc: int = ui_style(slot, 4);
     if (bc >= 0) { er = bc / 65536; eg = (bc / 256) % 256; eb = bc % 256; }
     let ac: int = ui_style(slot, 0);
@@ -1589,10 +1607,10 @@ fn ui_draw_dropdown(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let chev: int = sh * 26 / 100;
     if (chev < 7) chev = 7;
     let txt: string = ui_option(slot, ent_ui_value(slot));
-    let dr: int = 236;
-    let dg: int = 238;
-    let db: int = 242;
-    if (lum > 150) { dr = 24; dg = 28; db = 36; }
+    let dr: int = 225;
+    let dg: int = 225;
+    let db: int = 225;
+    if (lum > 150) { dr = 30; dg = 30; db = 30; }
     ui_load_text_color(slot, dr, dg, db);
     let mr: int = ui_ws_r + (ui_tr - ui_ws_r) * 55 / 100;
     let mg: int = ui_ws_g + (ui_tg - ui_ws_g) * 55 / 100;
@@ -1743,19 +1761,19 @@ fn ui_draw_dropdown_list() {
     let drop: int = (1.0 - k) * ui_len_h(6);
     let ly: int = ui_dl_y - ip - drop;
     let a: int = 255.0 * k;
-    let rad: int = 8.0 * ui_scale_y;
-    if (rad < 3) rad = 3;
+    let rad: int = 4.0 * ui_scale_y;
+    if (rad < 2) rad = 2;
     /* a popover a step above the box's own surface */
     ui_widget_surface(s);
     let lum: int = ui_lum(ui_ws_r, ui_ws_g, ui_ws_b);
-    let r: int = ui_step(ui_ws_r, lum, 12);
-    let g: int = ui_step(ui_ws_g, lum, 12);
-    let b: int = ui_step(ui_ws_b, lum, 15);
+    let r: int = ui_step(ui_ws_r, lum, 21);
+    let g: int = ui_step(ui_ws_g, lum, 21);
+    let b: int = ui_step(ui_ws_b, lum, 21);
     let es: int = 14.0 * ui_scale_y;
     if (es < 4) es = 4;
     eng_glow_round(ui_dl_x, ly + es / 3, ui_dl_w, lh, rad, es, 0, a * 3 / 4);
     eng_fill_round_a(ui_dl_x, ly, ui_dl_w, lh, rad, r, g, b, a);
-    eng_outline_round_a(ui_dl_x, ly, ui_dl_w - 1, lh - 1, rad, 1, ui_step(r, lum, 26), ui_step(g, lum, 26), ui_step(b, lum, 30), a);
+    eng_outline_round_a(ui_dl_x, ly, ui_dl_w - 1, lh - 1, rad, 1, ui_step(r, lum, 34), ui_step(g, lum, 34), ui_step(b, lum, 34), a);
     let ac: int = ui_style(s, 0);
     let ar: int = ac / 65536;
     let ag: int = (ac / 256) % 256;
@@ -1763,10 +1781,10 @@ fn ui_draw_dropdown_list() {
     let px: int = ui_text_px_for(s, ui_dl_rh);
     let pad: int = ui_len_w(12);
     if (pad < 6) pad = 6;
-    let dr: int = 236;
-    let dg: int = 238;
-    let db: int = 242;
-    if (lum > 150) { dr = 24; dg = 28; db = 36; }
+    let dr: int = 225;
+    let dg: int = 225;
+    let db: int = 225;
+    if (lum > 150) { dr = 30; dg = 30; db = 30; }
     ui_load_text_color(s, dr, dg, db);
     let n: int = ui_option_count(s);
     eng_clip_push_rect(ui_dl_x, ly + 1, ui_dl_w, lh - 2);
@@ -1774,7 +1792,7 @@ fn ui_draw_dropdown_list() {
     while (i < ui_dl_rows) {
         let oi: int = ui_dd_first + i;
         let ry: int = ly + ip + i * ui_dl_rh;
-        if (oi == ui_dd_hi) eng_fill_round_a(ui_dl_x + ip, ry, ui_dl_w - ip * 2, ui_dl_rh, rad - 3, ui_step(r, lum, 14), ui_step(g, lum, 14), ui_step(b, lum, 16), a);
+        if (oi == ui_dd_hi) eng_fill_round_a(ui_dl_x + ip, ry, ui_dl_w - ip * 2, ui_dl_rh, rad / 2, ui_step(r, lum, 24), ui_step(g, lum, 24), ui_step(b, lum, 24), a);
         let tr: int = r + (ui_tr - r) * 80 / 100;
         let tg: int = g + (ui_tg - g) * 80 / 100;
         let tb: int = b + (ui_tb - b) * 80 / 100;
@@ -1807,10 +1825,20 @@ fn ui_draw_dropdown_list() {
 
 /* ---- tabs ---- */
 
+/* One tab's plate (clip to the tab first): square, but it keeps the strip's
+   round corners at the ends. */
+fn ui_tab_plate(sx: int, sy: int, sw: int, sh: int, tx: int, tw: int, rad: int, r: int, g: int, b: int, a: int) {
+    let x0: int = tx - rad;
+    let x1: int = tx + tw + rad;
+    if (x0 < sx) x0 = sx;
+    if (x1 > sx + sw) x1 = sx + sw;
+    eng_fill_round_a(x0, sy, x1 - x0, sh, rad, r, g, b, a);
+}
+
 fn ui_draw_tabs(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let n: int = ui_option_count(slot);
-    let auto_rad: int = 9.0 * ui_scale_y;
-    if (auto_rad < 3) auto_rad = 3;
+    let auto_rad: int = 4.0 * ui_scale_y;
+    if (auto_rad < 2) auto_rad = 2;
     let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
     let a: int = ent_a(slot);
     ui_widget_surface(slot);
@@ -1819,11 +1847,11 @@ fn ui_draw_tabs(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let tkg: int = ui_ws_g;
     let tkb: int = ui_ws_b;
     eng_fill_round_a(sx, sy, sw, sh, rad, tkr, tkg, tkb, a);
-    eng_outline_round_a(sx, sy, sw - 1, sh - 1, rad, 1, ui_step(tkr, lum, 20), ui_step(tkg, lum, 20), ui_step(tkb, lum, 24), a);
-    let dr: int = 236;
-    let dg: int = 238;
-    let db: int = 242;
-    if (lum > 150) { dr = 24; dg = 28; db = 36; }
+    eng_outline_round_a(sx, sy, sw - 1, sh - 1, rad, 1, ui_step(tkr, lum, 41), ui_step(tkg, lum, 41), ui_step(tkb, lum, 41), a);
+    let dr: int = 225;
+    let dg: int = 225;
+    let db: int = 225;
+    if (lum > 150) { dr = 30; dg = 30; db = 30; }
     ui_load_text_color(slot, dr, dg, db);
     let px: int = ui_text_px_for(slot, sh);
     if (n <= 0) {
@@ -1831,33 +1859,33 @@ fn ui_draw_tabs(slot: int, sx: int, sy: int, sw: int, sh: int) {
         return;
     }
     let ac: int = ui_style(slot, 0);
-    let inset: int = 3.0 * ui_scale_y;
-    if (inset < 2) inset = 2;
+    let line: int = 2.0 * ui_scale_y;
+    if (line < 2) line = 2;
     let v: int = ent_ui_value(slot);
     let mx: int = eng_mouse_x();
     let over: int = 0;
     if (ui_point_in(sx, sy, sw, sh) == 1 && ui_blocked(slot) == 0) over = 1;
-    /* the chosen tab: a raised pill a few steps above the track */
-    let pr: int = ui_step(tkr, lum, 22);
-    let pg: int = ui_step(tkg, lum, 22);
-    let pb: int = ui_step(tkb, lum, 26);
+    /* the chosen tab: a lighter plate with the accent along its top */
+    let pr: int = ui_step(tkr, lum, 41);
+    let pg: int = ui_step(tkg, lum, 41);
+    let pb: int = ui_step(tkb, lum, 41);
     let i: int = 0;
     while (i < n) {
         let tx: int = sx + sw * i / n;
         let tw: int = sx + sw * (i + 1) / n - tx;
         let hov: int = 0;
         if (over == 1 && mx >= tx && mx < tx + tw) hov = 1;
-        let ir: int = rad - inset;
-        if (ir < 2) ir = 2;
         if (i == v) {
-            let es: int = 3.0 * ui_scale_y;
-            if (es < 2) es = 2;
-            eng_glow_round(tx + inset, sy + inset + 1, tw - inset * 2, sh - inset * 2, ir, es, 0, a / 2);
-            eng_fill_round_a(tx + inset, sy + inset, tw - inset * 2, sh - inset * 2, ir, pr, pg, pb, a);
-            /* a soft top highlight */
-            eng_fill_round_a(tx + inset + ir, sy + inset, tw - inset * 2 - ir * 2, 1, 0, ui_step(pr, lum, 14), ui_step(pg, lum, 14), ui_step(pb, lum, 16), a / 2);
+            eng_clip_push_rect(tx, sy, tw, sh);
+            ui_tab_plate(sx, sy, sw, sh, tx, tw, rad, pr, pg, pb, a);
+            eng_clip_pop();
+            eng_clip_push_rect(tx, sy, tw, line);
+            ui_tab_plate(sx, sy, sw, sh, tx, tw, rad, ac / 65536, (ac / 256) % 256, ac % 256, a);
+            eng_clip_pop();
         } else if (hov == 1) {
-            eng_fill_round_a(tx + inset, sy + inset, tw - inset * 2, sh - inset * 2, ir, ui_step(tkr, lum, 9), ui_step(tkg, lum, 9), ui_step(tkb, lum, 11), a);
+            eng_clip_push_rect(tx, sy + 1, tw, sh - 2);
+            ui_tab_plate(sx, sy, sw, sh, tx, tw, rad, ui_step(tkr, lum, 16), ui_step(tkg, lum, 16), ui_step(tkb, lum, 16), a);
+            eng_clip_pop();
         }
         let name: string = ui_option(slot, i);
         let nw: int = ui_text_w(name, px);
@@ -1879,7 +1907,7 @@ fn ui_draw_tabs(slot: int, sx: int, sy: int, sw: int, sh: int) {
     if (ui_is_nav_focus(slot) == 1 && v >= 0 && v < n) {
         let ftx: int = sx + sw * v / n;
         let ftw: int = sx + sw * (v + 1) / n - ftx;
-        eng_outline_round_a(ftx + inset, sy + inset, ftw - inset * 2, sh - inset * 2, rad - inset, 1, ac / 65536, (ac / 256) % 256, ac % 256, 220);
+        eng_outline_round_a(ftx + 2, sy + 2, ftw - 5, sh - 5, rad, 1, ac / 65536, (ac / 256) % 256, ac % 256, 220);
     }
 }
 
@@ -2047,12 +2075,12 @@ fn ui_slot_count_text(n: int, x: int, y: int, w: int, h: int) {
     let ty: int = y + h - th - h / 14;
     eng_text(tx + 1, ty + 1, t, 0, 0, 0);
     eng_text(tx - 1, ty + 1, t, 0, 0, 0);
-    eng_text(tx, ty, t, 246, 247, 250);
+    eng_text(tx, ty, t, 240, 240, 240);
     eng_set_font("Consolas", 14);
 }
 
 fn ui_draw_slot(slot: int, sx: int, sy: int, sw: int, sh: int) {
-    let auto_rad: int = 8.0 * ui_scale_y;
+    let auto_rad: int = 4.0 * ui_scale_y;
     if (auto_rad < 2) auto_rad = 2;
     let rad: int = ui_radius_screen(slot, sw, sh, auto_rad);
     let a: int = ent_a(slot);
@@ -2063,14 +2091,12 @@ fn ui_draw_slot(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let r: int = ui_ws_r;
     let g: int = ui_ws_g;
     let b: int = ui_ws_b;
-    if (over == 1) { r = ui_step(r, lum, 7); g = ui_step(g, lum, 7); b = ui_step(b, lum, 9); }
+    if (over == 1) { r = ui_step(r, lum, 7); g = ui_step(g, lum, 7); b = ui_step(b, lum, 7); }
     eng_fill_round_a(sx, sy, sw, sh, rad, r, g, b, a);
-    /* a soft inner shade along the top reads as a recess */
-    eng_fill_round_a(sx + 1, sy + 1, sw - 2, sh / 3, rad, 0, 0, 0, 26 * a / 255);
-    let er: int = ui_step(ui_ws_r, lum, 22);
-    let eg: int = ui_step(ui_ws_g, lum, 22);
-    let eb: int = ui_step(ui_ws_b, lum, 26);
-    if (over == 1) { er = ui_step(er, lum, 22); eg = ui_step(eg, lum, 22); eb = ui_step(eb, lum, 24); }
+    let er: int = ui_step(ui_ws_r, lum, 41);
+    let eg: int = ui_step(ui_ws_g, lum, 41);
+    let eb: int = ui_step(ui_ws_b, lum, 41);
+    if (over == 1) { er = ui_step(er, lum, 22); eg = ui_step(eg, lum, 22); eb = ui_step(eb, lum, 22); }
     if ((ui_hold >= 0 && (over == 1 || (ui_hold_keys == 1 && ui_is_nav_focus(slot) == 1))) || ui_hold == slot) {
         let ac: int = ui_style(slot, 0);
         er = ac / 65536;
@@ -2092,7 +2118,7 @@ fn ui_draw_slot(slot: int, sx: int, sy: int, sw: int, sh: int) {
         let px: int = sh * 22 / 100;
         if (px < 9) px = 9;
         eng_set_font_ui(ui_face(), px);
-        eng_text_box_align(sx + 2, sy + 2, sw - 4, sh - 4, item, 220, 224, 232, 1, 1);
+        eng_text_box_align(sx + 2, sy + 2, sw - 4, sh - 4, item, 210, 210, 210, 1, 1);
         eng_set_font("Consolas", 14);
     }
     if (ui_hold != slot) ui_slot_count_text(slot_count(slot), sx, sy, sw, sh);
@@ -2117,9 +2143,9 @@ fn ui_draw_held_item() {
     if (pic.len() > 0) {
         ui_blit_fit(pic, x + pad, y + pad, sw - pad * 2, sh - pad * 2, 235);
     } else {
-        eng_fill_round_a(x + pad, y + pad, sw - pad * 2, sh - pad * 2, 6, 60, 66, 80, 220);
+        eng_fill_round_a(x + pad, y + pad, sw - pad * 2, sh - pad * 2, 4, 56, 56, 56, 220);
         eng_set_font_ui(ui_face(), sh * 22 / 100 + 1);
-        eng_text_box_align(x, y, sw, sh, slot_item(ui_hold), 236, 238, 242, 1, 1);
+        eng_text_box_align(x, y, sw, sh, slot_item(ui_hold), 225, 225, 225, 1, 1);
         eng_set_font("Consolas", 14);
     }
     ui_slot_count_text(slot_count(ui_hold), x, y, sw, sh);
@@ -2275,10 +2301,10 @@ fn ui_draw_radial(slot: int, sx: int, sy: int, sw: int, sh: int, k: float, hi: i
     eng_glow_round(cx - rr, cy - rr + es / 3, rr * 2, rr * 2, rr, es, 0, a * 3 / 4);
     eng_fill_ring_a(cx, cy, r0 - 2, rr, 0.0, 360.0, ui_ws_r, ui_ws_g, ui_ws_b, a * 94 / 100);
     let n: int = ui_option_count(slot);
-    let dr: int = 236;
-    let dg: int = 238;
-    let db: int = 242;
-    if (lum > 150) { dr = 24; dg = 28; db = 36; }
+    let dr: int = 225;
+    let dg: int = 225;
+    let db: int = 225;
+    if (lum > 150) { dr = 30; dg = 30; db = 30; }
     ui_load_text_color(slot, dr, dg, db);
     let px: int = ui_font_screen(ent_font_px(slot));
     if (px < 6) px = 18.0 * ui_scale_y;
@@ -2299,7 +2325,7 @@ fn ui_draw_radial(slot: int, sx: int, sy: int, sw: int, sh: int, k: float, hi: i
             let a1: float = a0 + wdeg - gap;
             if (n == 1) { a0 = 0.0; a1 = 360.0; }
             if (i == hi) eng_fill_ring_a(cx, cy, r0, rr - 3, a0, a1, ar, ag, ab, a);
-            else eng_fill_ring_a(cx, cy, r0, rr - 3, a0, a1, ui_step(ui_ws_r, lum, 10), ui_step(ui_ws_g, lum, 10), ui_step(ui_ws_b, lum, 12), a);
+            else eng_fill_ring_a(cx, cy, r0, rr - 3, a0, a1, ui_step(ui_ws_r, lum, 33), ui_step(ui_ws_g, lum, 33), ui_step(ui_ws_b, lum, 33), a);
             let mdeg: float = i * wdeg;
             let lx: int = cx + ui_sin_deg(mdeg) * mid_r;
             let ly: int = cy - ui_cos_deg(mdeg) * mid_r;
@@ -2309,8 +2335,8 @@ fn ui_draw_radial(slot: int, sx: int, sy: int, sw: int, sh: int, k: float, hi: i
             let tg: int = ui_ws_g + (ui_tg - ui_ws_g) * 75 / 100;
             let tb: int = ui_ws_b + (ui_tb - ui_ws_b) * 75 / 100;
             if (i == hi) {
-                tr = 250; tg = 251; tb = 253;
-                if (ui_lum(ar, ag, ab) > 170) { tr = 20; tg = 24; tb = 32; }
+                tr = 255; tg = 255; tb = 255;
+                if (ui_lum(ar, ag, ab) > 170) { tr = 24; tg = 24; tb = 24; }
             }
             ui_draw_text(lx - tw / 2, ui_text_y(ly - px, px * 2, px), name, tr, tg, tb, px);
             i = i + 1;
@@ -2318,7 +2344,7 @@ fn ui_draw_radial(slot: int, sx: int, sy: int, sw: int, sh: int, k: float, hi: i
     }
     /* the middle: what is aimed at, or the menu's own words */
     let cr: int = r0 - 6;
-    if (cr > 4) eng_fill_ring_a(cx, cy, 0, cr, 0.0, 360.0, ui_step(ui_ws_r, lum, 4), ui_step(ui_ws_g, lum, 4), ui_step(ui_ws_b, lum, 5), a);
+    if (cr > 4) eng_fill_ring_a(cx, cy, 0, cr, 0.0, 360.0, ui_step(ui_ws_r, lum, 21), ui_step(ui_ws_g, lum, 21), ui_step(ui_ws_b, lum, 21), a);
     let mid: string = ent_text(slot);
     if (hi >= 0 && hi < n) mid = ui_option(slot, hi);
     if (n <= 0) mid = "Add options in the Inspector";
@@ -2410,14 +2436,15 @@ fn ui_draw_tooltip() {
     if (x < ui_cx + 4) x = ui_cx + 4;
     if (y < ui_cy + 4) y = ui_cy + 4;
     let a: int = 240.0 * k;
-    let rad: int = px / 2;
+    let rad: int = 4.0 * ui_scale_y;
+    if (rad < 2) rad = 2;
     eng_glow_round(x, y + 2, w, h, rad, px / 2 + 2, 0, a / 2);
-    eng_fill_round_a(x, y, w, h, rad, 20, 22, 28, a);
-    eng_outline_round_a(x, y, w - 1, h - 1, rad, 1, 64, 68, 82, a);
+    eng_fill_round_a(x, y, w, h, rad, 36, 36, 36, a);
+    eng_outline_round_a(x, y, w - 1, h - 1, rad, 1, 70, 70, 70, a);
     let ta: float = k;
-    let tr: int = 20.0 + 212.0 * ta;
-    let tg: int = 22.0 + 212.0 * ta;
-    let tb: int = 28.0 + 212.0 * ta;
+    let tr: int = 36.0 + 184.0 * ta;
+    let tg: int = 36.0 + 184.0 * ta;
+    let tb: int = 36.0 + 184.0 * ta;
     eng_text_box(x + pad, y + pad - 1, bw + 2, h, txt, tr, tg, tb);
     eng_set_font("Consolas", 14);
 }
@@ -2580,10 +2607,10 @@ fn ui_draw_qdialog() {
     ui_dim_rect(ui_cx, ui_cy, ui_cw, ui_ch, dim);
     let ti: int = 0;
     if (ui_theme_count() <= 0) ti = -1;
-    let pc: int = 1711653;
-    let bc: int = 2896187;
-    let ac: int = 5999871;
-    let tc: int = 15198702;
+    let pc: int = 2368548;
+    let bc: int = 3684408;
+    let ac: int = 28896;
+    let tc: int = 14803425;
     if (ti >= 0) {
         pc = ui_theme_get(ti, 0);
         bc = ui_theme_get(ti, 1);
@@ -2597,8 +2624,8 @@ fn ui_draw_qdialog() {
     let rise: int = (1.0 - pop) * 16.0 * s;
     let cx: int = ui_qd_x + (ui_qd_w - cw) / 2;
     let cy: int = ui_qd_y + (ui_qd_h - ch) / 2 + rise;
-    let rad: int = 12.0 * s;
-    if (rad < 4) rad = 4;
+    let rad: int = 4.0 * s;
+    if (rad < 2) rad = 2;
     let pr: int = pc / 65536;
     let pg: int = (pc / 256) % 256;
     let pb: int = pc % 256;
@@ -2606,7 +2633,7 @@ fn ui_draw_qdialog() {
     if (es < 4) es = 4;
     eng_glow_round(cx, cy + es / 3, cw, ch, rad, es, 0, a);
     eng_fill_round_a(cx, cy, cw, ch, rad, pr, pg, pb, a);
-    eng_outline_round_a(cx, cy, cw - 1, ch - 1, rad, 1, ui_lighten(pr, 26), ui_lighten(pg, 26), ui_lighten(pb, 28), a);
+    eng_outline_round_a(cx, cy, cw - 1, ch - 1, rad, 1, ui_lighten(pr, 34), ui_lighten(pg, 34), ui_lighten(pb, 34), a);
     /* words and buttons fade in with the card */
     let pad: int = 24.0 * s;
     let tr: int = pr + ((tc / 65536) - pr) * k;
@@ -2640,10 +2667,9 @@ fn ui_draw_qdialog() {
         let fg: int = (fc / 256) % 256;
         let fb: int = fc % 256;
         if (hov == 1) { fr = ui_lighten(fr, 16); fg = ui_lighten(fg, 16); fb = ui_lighten(fb, 16); }
-        let brad: int = 7.0 * s;
-        if (brad < 3) brad = 3;
+        let brad: int = 4.0 * s;
+        if (brad < 2) brad = 2;
         eng_fill_round_a(bx, by, ui_qb_w, ui_qd_bh, brad, fr, fg, fb, a);
-        if (j != 0) eng_outline_round_a(bx, by, ui_qb_w - 1, ui_qd_bh - 1, brad, 1, ui_lighten(fr, 24), ui_lighten(fg, 24), ui_lighten(fb, 26), a);
         if (j == ui_qd_hi && ui_qd_t >= 1.0) {
             let rp: int = 3.0 * s;
             eng_outline_round_a(bx - rp, by - rp, ui_qb_w + rp * 2, ui_qd_bh + rp * 2, brad + rp, 2, ac / 65536, (ac / 256) % 256, ac % 256, 200);

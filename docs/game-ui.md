@@ -55,8 +55,14 @@ wider screens get more room across, narrower ones less.
   on an element win over its theme. Theme edits undo with Ctrl+Z.
 - **Fonts:** pick a `.ttf` / `.otf` from the project's assets per element
   (default: the theme's font). Fonts used are shipped in exports,
-  including web. Without a font file, game UI text uses a clean sans
-  (Segoe UI on Windows, the system sans on web), in 2D and 3D.
+  including web. Without a font file, game UI text uses Roboto, the
+  editor's own font, in 2D and 3D. Exports carry it in a `fonts` folder
+  beside the game; if that folder is missing, the system's sans is used.
+- **Built-in look:** new elements match the editor: neutral gray panels
+  and flat buttons, near-black fields and tracks, a blue accent and small
+  corners. The Dark theme preset is the same look. Elements made before
+  this keep the color stored in them: change it in the Details, or give
+  the screen a theme to restyle everything on it at once.
 - **Effects:** gradient fill (down, across or diagonal, with an end color
   or a shade), text outline, text drop shadow or glow, and a soft glow
   around a box. They start subtle; use them sparingly.
@@ -131,8 +137,8 @@ wider screens get more room across, narrower ones less.
   per tab as its children. Each tab shows its own page and hides the
   others; Left/Right switch tabs when the bar has focus.
 - Dropdowns and tabs sit on the theme's track color (dark by default);
-  the element's own color is the accent (the open edge and the check
-  mark beside the chosen option).
+  the element's own color is the accent (the open edge, the check mark
+  beside the chosen option and the line on top of the chosen tab).
 - **Dialogs:** set Dialog to Yes on a top-level panel (Details >
   Behavior). When shown it dims everything behind it, takes the clicks
   and the keyboard / gamepad focus, and Escape or B closes it. New

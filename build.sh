@@ -66,6 +66,10 @@ echo "== copying editor icons"
 mkdir -p build/icons
 cp -f icons/*.png build/icons/
 
+echo "== copying fonts"
+mkdir -p build/fonts
+cp -f fonts/* build/fonts/
+
 echo "== copying project templates"
 rm -rf build/templates
 cp -r templates build/templates

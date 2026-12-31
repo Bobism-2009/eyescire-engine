@@ -232,7 +232,14 @@ extern "C" int engine_mouse_lock_dx() { return g_mouseLockDx; }
 extern "C" int engine_mouse_lock_dy() { return g_mouseLockDy; }
 
 /* editor window chrome: Windows only */
-extern "C" int engine_font_add(const char*) { return 0; }
+/* A font file for this process only (fontconfig, which cairo already uses). */
+extern "C" int engine_font_add(const char* path) {
+    if (!path || !*path) return 0;
+    void* lib = dlopen("libfontconfig.so.1", RTLD_LAZY | RTLD_GLOBAL);
+    if (!lib) return 0;
+    auto add = (int (*)(void*, const unsigned char*))dlsym(lib, "FcConfigAppFontAddFile");
+    return add && add(nullptr, (const unsigned char*)path) ? 1 : 0;
+}
 extern "C" void engine_window_own_caption(int) {}
 extern "C" void engine_window_drag_area(int, int, int, int) {}
 extern "C" int engine_window_maximized() { return 0; }

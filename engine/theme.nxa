@@ -21,7 +21,7 @@ let th_face_semi: string = "";
 
 fn th_fonts_load() {
     if (th_face.len() > 0) return;
-    let dir: string = eng_exe_dir() + "\\fonts\\";
+    let dir: string = proj_path_join(eng_exe_dir(), "fonts") + "/";
     let a: int = eng_font_add(dir + "Roboto-Regular.ttf");
     let b: int = eng_font_add(dir + "Roboto-Medium.ttf");
     th_face = "Segoe UI";

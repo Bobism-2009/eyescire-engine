@@ -595,7 +595,7 @@
     }
   }
 
-  const FONT_FACE = '"Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif';
+  const FONT_FACE = '"Eyescire UI", Roboto, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif';
 
   // ---- Looks (same rules as host/ui_style.inl) ---------------------------
   // Themes: v = [panel, button, accent, track, text, radius, border, border
@@ -624,9 +624,10 @@
     const k = e.kind;
     const is = (n) => k === n || k === 'ui_' + n;
     if (k === 'label' || k === 'ui_label') return 4;
-    if (is('panel') || is('tabs') || is('slot') || is('radial')) return 1;
-    if (is('button') || is('dropdown')) return 2;
-    if (is('bar') || is('slider') || is('checkbox') || is('toggle') || is('field')) return 3;
+    if (is('panel')) return 1;
+    if (is('button')) return 2;
+    if (is('bar') || is('slider') || is('checkbox') || is('toggle') || is('field')
+        || is('dropdown') || is('tabs') || is('slot') || is('radial')) return 3;
     return 0;
   }
   function baseRgb(e) {
@@ -689,6 +690,14 @@
     }
     let n = 0;
     const jobs = [];
+    // the built-in face: Roboto, shipped in fonts/ (else the system's sans)
+    if (typeof FontFace !== 'undefined') {
+      for (const [file, weight] of [['Regular', '400'], ['Medium', '600']]) {
+        const face = new FontFace('Eyescire UI', 'url("fonts/Roboto-' + file + '.ttf")', { weight });
+        jobs.push(face.load().then((f) => { document.fonts.add(f); builtinReady = true; })
+          .catch(() => console.warn('[web] missing font: fonts/Roboto-' + file + '.ttf')));
+      }
+    }
     for (const raw of want) {
       const path = String(raw).replace(/\\/g, '/');
       const fam = 'EyescireFont' + (n++);
@@ -910,6 +919,14 @@
     richDraw(toks, lines, x, ty, w, ha);
     return true;
   }
+  // The canvas sets Roboto a little high on 'top' and 'middle': how far down it
+  // goes to sit centered, as on desktop.
+  let builtinReady = false;
+  function builtinDrop() {
+    if (!builtinReady || ctx.font.indexOf('Eyescire UI') < 0) return 0;
+    if (ctx.textBaseline !== 'top' && ctx.textBaseline !== 'middle') return 0;
+    return Math.round(fontParts().px * 0.14);
+  }
   // fillText with the current element's outline / shadow / glow under it.
   function fxText(str, x, y, color) {
     if (richOn && !richBusy && String(str).indexOf('[') >= 0) {
@@ -932,6 +949,7 @@
         return;
       }
     }
+    y += builtinDrop();
     const T = tStyle;
     if (T.mode > 0) {
       ctx.save();
@@ -1246,7 +1264,7 @@
 
   function drawCheck(e, sx, sy, sw, sh) {
     const bs = Math.max(8, Math.min(sw, sh));
-    const rad = Math.max(2, Math.trunc(bs / 5));
+    const rad = Math.max(2, Math.trunc(bs / 6));
     if (e.btnToggled) {
       roundFill(sx, sy, bs, bs, rad, accentRgb(e));
       ctx.strokeStyle = 'rgb(245,245,245)';
@@ -1257,28 +1275,39 @@
       ctx.lineTo(sx + bs * 0.75, sy + bs / 4);
       ctx.stroke();
     } else {
-      roundFill(sx, sy, bs, bs, rad, trackRgb(e, 'rgb(28,32,40)'));
-      ctx.strokeStyle = 'rgb(90,96,110)';
+      roundFill(sx, sy, bs, bs, rad, trackRgb(e, 'rgb(15,15,15)'));
+      ctx.strokeStyle = 'rgb(87,87,87)';
       ctx.lineWidth = 1;
       roundRectPath(sx + 0.5, sy + 0.5, bs - 1, bs - 1, rad);
       ctx.stroke();
     }
     widgetFont(e, sh);
-    const tc = uiTextRgb(e, [232, 233, 236]);
+    const tc = uiTextRgb(e, [225, 225, 225]);
     ctx.fillStyle = rgb(tc[0], tc[1], tc[2]);
     fxText(e.text || e.name || 'Checkbox', sx + bs + 8, sy + sh / 2, ctx.fillStyle);
+  }
+
+  // On a light track a knob needs an outline to be seen.
+  function knobEdge(e, x, y, d) {
+    const c = uiStyle(e, 5);
+    if (c < 0 || lumOf(unpackRgb(c)) <= 150) return;
+    ctx.strokeStyle = 'rgb(150,150,150)';
+    ctx.lineWidth = 1;
+    roundRectPath(x + 0.5, y + 0.5, d - 1, d - 1, d / 2);
+    ctx.stroke();
   }
 
   function drawToggle(e, sx, sy, sw, sh) {
     let pw = sh * 2;
     if (pw > sw) pw = sw;
     const rad = Math.max(2, sh / 2);
-    roundFill(sx, sy, pw, sh, rad, e.btnToggled ? accentRgb(e) : trackRgb(e, 'rgb(40,44,54)'));
+    roundFill(sx, sy, pw, sh, rad, e.btnToggled ? accentRgb(e) : trackRgb(e, 'rgb(70,70,70)'));
     const ks = Math.max(4, sh - 6);
     const kx = e.btnToggled ? sx + pw - ks - 3 : sx + 3;
-    roundFill(kx, sy + (sh - ks) / 2, ks, ks, ks / 2, 'rgb(236,237,240)');
+    roundFill(kx, sy + (sh - ks) / 2, ks, ks, ks / 2, 'rgb(236,236,236)');
+    knobEdge(e, kx, sy + (sh - ks) / 2, ks);
     widgetFont(e, sh);
-    const tc = uiTextRgb(e, [232, 233, 236]);
+    const tc = uiTextRgb(e, [225, 225, 225]);
     ctx.fillStyle = rgb(tc[0], tc[1], tc[2]);
     fxText(e.text || e.name || 'Toggle', sx + pw + 8, sy + sh / 2, ctx.fillStyle);
   }
@@ -1298,26 +1327,27 @@
   function drawSlider(e, sx, sy, sw, sh) {
     const L = sliderLayout(e, sx, sy, sw, sh);
     widgetFont(e, sh);
-    const tc = uiTextRgb(e, [210, 214, 220]);
+    const tc = uiTextRgb(e, [210, 210, 210]);
     ctx.fillStyle = rgb(tc[0], tc[1], tc[2]);
     if (L.labw > 0) fxText(e.text, sx, sy + sh / 2, ctx.fillStyle);
     const trackH = Math.max(4, Math.min(sh, Math.trunc(sh / 3)));
     const ty = sy + (sh - trackH) / 2;
-    roundFill(L.tx, ty, L.tw, trackH, trackH / 2, trackRgb(e, 'rgb(28,32,40)'));
+    roundFill(L.tx, ty, L.tw, trackH, trackH / 2, trackRgb(e, 'rgb(15,15,15)'));
     const v = Math.max(0, Math.min(100, e.uiValue | 0));
     const fw = L.tw * v / 100;
     if (fw > 0) roundFill(L.tx, ty, fw, trackH, trackH / 2, accentRgb(e));
     const kr = Math.max(5, Math.min(12, sh / 2));
     const kx = L.tx + L.tw * v / 100 - kr;
-    roundFill(kx, sy + sh / 2 - kr, kr * 2, kr * 2, kr, 'rgb(236,237,240)');
+    roundFill(kx, sy + sh / 2 - kr, kr * 2, kr * 2, kr, 'rgb(236,236,236)');
+    knobEdge(e, kx, sy + sh / 2 - kr, kr * 2);
     ctx.fillStyle = rgb(tc[0], tc[1], tc[2]);
     fxText(L.num, sx + sw - L.numw + 6, sy + sh / 2, ctx.fillStyle);
   }
 
   function drawBar(e, sx, sy, sw, sh) {
-    const rad = uiRadius(e, sw, sh, Math.max(2, Math.min(8, sh / 2)));
+    const rad = uiRadius(e, sw, sh, Math.max(2, Math.min(4, sh / 2)));
     drawGlow(e, sx, sy, sw, sh, rad);
-    roundFill(sx, sy, sw, sh, rad, trackRgb(e, 'rgb(28,32,40)'));
+    roundFill(sx, sy, sw, sh, rad, trackRgb(e, 'rgb(15,15,15)'));
     const fw = sw * Math.max(0, Math.min(100, e.uiValue | 0)) / 100;
     if (fw > 0) {
       const gd = uiStyle(e, 6);
@@ -1333,21 +1363,21 @@
   }
   function drawFieldBody(e, sx, sy, sw, sh) {
     uiBlink++;
-    const rad = uiRadius(e, sw, sh, Math.min(6, sh / 2));
-    roundFill(sx, sy, sw, sh, rad, trackRgb(e, 'rgb(22,26,34)'));
+    const rad = uiRadius(e, sw, sh, Math.min(Math.max(2, Math.trunc(4 * uiScaleY)), sh / 2));
+    roundFill(sx, sy, sw, sh, rad, trackRgb(e, 'rgb(15,15,15)'));
     const bcol = uiStyle(e, 4);
-    ctx.strokeStyle = (uiFocus >= 0 && entities[uiFocus] === e) ? accentRgb(e) : (bcol >= 0 ? hexRgb(bcol) : 'rgb(70,76,88)');
+    ctx.strokeStyle = (uiFocus >= 0 && entities[uiFocus] === e) ? accentRgb(e) : (bcol >= 0 ? hexRgb(bcol) : 'rgb(70,70,70)');
     ctx.lineWidth = 1;
     roundRectPath(sx + 0.5, sy + 0.5, sw - 1, sh - 1, rad);
     ctx.stroke();
     widgetFont(e, sh);
     const focused = uiFocus >= 0 && entities[uiFocus] === e;
     const txt = e.text || '';
-    const tc = uiTextRgb(e, [232, 233, 236]);
-    fxText(txt || (focused ? '' : 'Text'), sx + 8, sy + sh / 2, txt || focused ? rgb(tc[0], tc[1], tc[2]) : 'rgb(120,126,138)');
+    const tc = uiTextRgb(e, [225, 225, 225]);
+    fxText(txt || (focused ? '' : 'Text'), sx + 8, sy + sh / 2, txt || focused ? rgb(tc[0], tc[1], tc[2]) : 'rgb(128,128,128)');
     if (focused && Math.floor(uiBlink / 18) % 2 === 0) {
       const cx = sx + 8 + ctx.measureText(txt).width + 1;
-      ctx.fillStyle = 'rgb(232,233,236)';
+      ctx.fillStyle = 'rgb(225,225,225)';
       ctx.fillRect(cx, sy + 4, 2, sh - 8);
     }
   }
@@ -1380,7 +1410,7 @@
 
   function drawUiBoxBody(e, sx, sy, sw, sh) {
     const button = entIsButton(e);
-    let autoRad = Math.trunc((button ? 6 : 10) * uiScaleY);
+    let autoRad = Math.trunc(4 * uiScaleY);
     if (autoRad < 2 && !(uiStyle(e, 2) >= 0)) autoRad = 2;
     const rad = uiRadius(e, sw, sh, autoRad);
     let drop = Math.trunc(2 * uiScaleY);
@@ -1399,7 +1429,7 @@
       return;
     }
     const shadow = e.uiShadow | 0;
-    if (shadow === 0 || shadow === 2) {
+    if (shadow === 2 || (shadow === 0 && !button)) {
       // soft elevation: a blurred dark halo, a little below the box
       const es = Math.max(2, Math.trunc((button ? 4 : 10) * uiScaleY));
       ctx.save();
@@ -1424,11 +1454,6 @@
     }
     roundRectPath(sx, sy, sw, sh, rad);
     ctx.fill();
-    if (button && sh > 6) {
-      // a faint light line along the top edge reads as a raised face
-      ctx.fillStyle = 'rgba(255,255,255,' + (0.086 * ((e.a == null ? 255 : e.a) / 255)) + ')';
-      ctx.fillRect(sx + rad, sy + 1, Math.max(0, sw - rad * 2), 1);
-    }
     const border = uiStyle(e, 3);
     let drawEdge = false;
     let thick = 1;
@@ -1582,7 +1607,7 @@
       if (ha === 0 && uiVa(e) === 0 && !e.fontOx && !e.fontOy) ha = 1;
       drawIconCaption(e, sx, sy, sw, sh, e.text || '', ha);
     } else if (e.text && sw > 10 && sh > 8 && !e.rot && !ownsCaption(e)) {
-      const tc = uiTextRgb(e, [240, 240, 240]);
+      const tc = uiTextRgb(e, [230, 230, 230]);
       let ha = uiHa(e), va = uiVa(e);
       // like the desktop runtime: a button left at the default alignment centers its caption
       if (entIsButton(e) && ha === 0 && va === 0 && !e.fontOx && !e.fontOy) { ha = 1; va = 1; }
@@ -2196,13 +2221,13 @@
   }
   function drawFocusRing(e, q) {
     const t = themeOf(e);
-    const ac = t >= 0 ? uiThemes[t].v[2] : 0x5B8CFF;
+    const ac = t >= 0 ? uiThemes[t].v[2] : 0x0070E0;
     const pad = Math.max(1, Math.round(3 * uiScaleY)), th = Math.max(1, Math.round(2 * uiScaleY));
     ctx.save();
     ctx.globalAlpha = uiAlphaMul;
     ctx.strokeStyle = rgb((ac >> 16) & 255, (ac >> 8) & 255, ac & 255);
     ctx.lineWidth = th;
-    roundRectPath(q.x - pad, q.y - pad, q.w + pad * 2, q.h + pad * 2, uiRadius(e, q.w, q.h, 6 * uiScaleY) + pad);
+    roundRectPath(q.x - pad, q.y - pad, q.w + pad * 2, q.h + pad * 2, uiRadius(e, q.w, q.h, 4 * uiScaleY) + pad);
     ctx.stroke();
     ctx.restore();
   }
@@ -2341,7 +2366,7 @@
   }
   function themeAccent(e) {
     const t = themeOf(e);
-    return t >= 0 ? uiThemes[t].v[2] : 0x5B8CFF;
+    return t >= 0 ? uiThemes[t].v[2] : 0x0070E0;
   }
   const acCss = (c, a) => 'rgba(' + ((c >> 16) & 255) + ',' + ((c >> 8) & 255) + ',' + (c & 255) + ',' + (a === undefined ? 1 : a) + ')';
   const lt = (v, d) => Math.min(255, v + d);
@@ -2404,16 +2429,16 @@
   // the element's own color is the accent.
   function widgetSurface(e) {
     const c = uiStyle(e, 5);
-    return c < 0 ? [24, 28, 36] : unpackRgb(c);
+    return c < 0 ? [15, 15, 15] : unpackRgb(c);
   }
   const lumOf = (c) => (c[0] * 3 + c[1] * 6 + c[2]) / 10;
   // A step lighter on dark surfaces, darker on light ones.
-  const stepC = (v, lum, amt) => lum > 150 ? Math.max(0, v - amt) : Math.min(255, v + amt);
-  const stepRgb = (c, lum, a) => [stepC(c[0], lum, a), stepC(c[1], lum, a), stepC(c[2], lum, a + Math.trunc(a / 4))];
+  const stepC = (v, lum, amt) => lum > 150 ? Math.max(0, v - (amt >> 1)) : Math.min(255, v + amt);
+  const stepRgb = (c, lum, a) => [stepC(c[0], lum, a), stepC(c[1], lum, a), stepC(c[2], lum, a)];
   const mixRgb = (a, b, f) => [a[0] + (b[0] - a[0]) * f | 0, a[1] + (b[1] - a[1]) * f | 0, a[2] + (b[2] - a[2]) * f | 0];
   const rgbaA = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
   function widgetText(e, lum) {
-    return uiTextRgb(e, lum > 150 ? [24, 28, 36] : [236, 238, 242]);
+    return uiTextRgb(e, lum > 150 ? [30, 30, 30] : [225, 225, 225]);
   }
   function ddInset() { return Math.max(2, Math.trunc(4 * uiScaleY)); }
   function softShadow(x, y, w, h, rad, size, alpha) {
@@ -2429,14 +2454,14 @@
   }
 
   function drawDropdown(e, sx, sy, sw, sh) {
-    const rad = uiRadius(e, sw, sh, Math.max(2, Math.trunc(7 * uiScaleY)));
+    const rad = uiRadius(e, sw, sh, Math.max(2, Math.trunc(4 * uiScaleY)));
     const st = buttonState(e, sx, sy, sw, sh);
     const open = ddOpen === e.slot;
     const surf = widgetSurface(e), lum = lumOf(surf);
     const ea = Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255));
     const fill = (st === 1 || st === 2 || open) ? stepRgb(surf, lum, 8) : surf;
     roundFill(sx, sy, sw, sh, rad, rgbaA(fill, ea));
-    let edge = stepRgb(surf, lum, 34);
+    let edge = stepRgb(surf, lum, 41);
     if (st === 1 || st === 2) edge = stepRgb(edge, lum, 18);
     const bc = uiStyle(e, 4);
     if (bc >= 0) edge = unpackRgb(bc);
@@ -2531,15 +2556,15 @@
     const ip = ddInset();
     const lh = L.rh * L.rows + ip * 2;
     const ly = L.y - ip - (1 - k) * uiLenH(6);
-    const rad = Math.max(3, Math.trunc(8 * uiScaleY));
+    const rad = Math.max(2, Math.trunc(4 * uiScaleY));
     const surf = widgetSurface(e), lum = lumOf(surf);
-    const bg = stepRgb(surf, lum, 12);
+    const bg = stepRgb(surf, lum, 21);
     textStyleBegin(e);
     ctx.save();
     ctx.globalAlpha = k;
     softShadow(L.x, ly, L.w, lh, rad, Math.max(4, Math.trunc(14 * uiScaleY)), 0.75);
     roundFill(L.x, ly, L.w, lh, rad, rgb(bg[0], bg[1], bg[2]));
-    const be = stepRgb(bg, lum, 26);
+    const be = stepRgb(bg, lum, 34);
     ctx.strokeStyle = rgb(be[0], be[1], be[2]);
     ctx.lineWidth = 1;
     roundRectPath(L.x + 0.5, ly + 0.5, L.w - 1, lh - 1, rad);
@@ -2547,7 +2572,7 @@
     const ac = baseRgb(e);
     const tc = widgetText(e, lum);
     const soft = mixRgb(bg, tc, 0.8);
-    const hi = stepRgb(bg, lum, 14);
+    const hi = stepRgb(bg, lum, 24);
     const pad = Math.max(6, uiLenW(12));
     const opts = optionList(e);
     ctx.beginPath();
@@ -2556,7 +2581,7 @@
     widgetFont(e, L.rh);
     for (let i = 0; i < L.rows; i++) {
       const oi = ddFirst + i, ry = ly + ip + i * L.rh;
-      if (oi === ddHi) roundFill(L.x + ip, ry, L.w - ip * 2, L.rh, Math.max(2, rad - 3), rgb(hi[0], hi[1], hi[2]));
+      if (oi === ddHi) roundFill(L.x + ip, ry, L.w - ip * 2, L.rh, rad / 2, rgb(hi[0], hi[1], hi[2]));
       let c = soft;
       if (oi === ddHi || oi === e.uiValue) c = tc;
       if (oi === e.uiValue) {
@@ -2590,11 +2615,11 @@
   function drawTabs(e, sx, sy, sw, sh) {
     const opts = optionList(e);
     const n = opts.length;
-    const rad = uiRadius(e, sw, sh, Math.max(3, Math.trunc(9 * uiScaleY)));
+    const rad = uiRadius(e, sw, sh, Math.max(2, Math.trunc(4 * uiScaleY)));
     const ea = Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255));
     const trk = widgetSurface(e), lum = lumOf(trk);
     roundFill(sx, sy, sw, sh, rad, rgbaA(trk, ea));
-    const te = stepRgb(trk, lum, 20);
+    const te = stepRgb(trk, lum, 41);
     ctx.strokeStyle = rgbaA(te, ea);
     ctx.lineWidth = 1;
     roundRectPath(sx + 0.5, sy + 0.5, sw - 1, sh - 1, rad);
@@ -2606,23 +2631,29 @@
       fxText('Add tabs in the Inspector', sx + uiLenW(12), sy + sh / 2, rgb(m[0], m[1], m[2]));
       return;
     }
-    const inset = Math.max(2, Math.trunc(3 * uiScaleY));
-    const ir = Math.max(2, rad - inset);
+    const line = Math.max(2, Math.trunc(2 * uiScaleY));
+    const ac = baseRgb(e);
+    // one tab's plate: square, but it keeps the strip's round corners
+    const plate = (tx, tw, y, h, css) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(tx, y, tw, h);
+      ctx.clip();
+      roundFill(sx, sy, sw, sh, rad, css);
+      ctx.restore();
+    };
     const v = e.uiValue;
     const over = mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh && !uiBlocked(e);
-    const pill = stepRgb(trk, lum, 22);
+    const pill = stepRgb(trk, lum, 41);
     for (let i = 0; i < n; i++) {
       const tx = sx + Math.floor(sw * i / n);
       const tw = sx + Math.floor(sw * (i + 1) / n) - tx;
       const hov = over && mouseX >= tx && mouseX < tx + tw;
       if (i === v) {
-        softShadow(tx + inset, sy + inset, tw - inset * 2, sh - inset * 2, ir, Math.max(2, Math.trunc(3 * uiScaleY)), 0.5 * ea);
-        roundFill(tx + inset, sy + inset, tw - inset * 2, sh - inset * 2, ir, rgbaA(pill, ea));
-        const hl = stepRgb(pill, lum, 14);
-        ctx.fillStyle = rgbaA(hl, ea / 2);
-        ctx.fillRect(tx + inset + ir, sy + inset, tw - inset * 2 - ir * 2, 1);
+        plate(tx, tw, sy, sh, rgbaA(pill, ea));
+        plate(tx, tw, sy, line, rgbaA(ac, ea));
       } else if (hov) {
-        roundFill(tx + inset, sy + inset, tw - inset * 2, sh - inset * 2, ir, rgbaA(stepRgb(trk, lum, 9), ea));
+        plate(tx, tw, sy + 1, sh - 2, rgbaA(stepRgb(trk, lum, 16), ea));
       }
       const c = i === v ? tc : mixRgb(trk, tc, hov ? 0.8 : 0.55);
       ctx.save();
@@ -2635,10 +2666,9 @@
     }
     if (navShown && navFocus === e.slot && v >= 0 && v < n) {
       const ftx = sx + Math.floor(sw * v / n), ftw = sx + Math.floor(sw * (v + 1) / n) - ftx;
-      const ac = baseRgb(e);
       ctx.strokeStyle = rgbaA(ac, 0.86);
       ctx.lineWidth = 1;
-      roundRectPath(ftx + inset + 0.5, sy + inset + 0.5, ftw - inset * 2 - 1, sh - inset * 2 - 1, ir);
+      roundRectPath(ftx + 2.5, sy + 2.5, ftw - 5, sh - 5, rad);
       ctx.stroke();
     }
   }
@@ -2685,7 +2715,7 @@
       ctx.restore();
     }
     if (txt) {
-      const tc = uiTextRgb(e, [240, 240, 240]);
+      const tc = uiTextRgb(e, [230, 230, 230]);
       const tx = gx + isz + gap;
       fillTextBox(txt, tx, sy, Math.max(4, sx + sw - tx), sh, px, rgb(tc[0], tc[1], tc[2]), 0, 0, 0, 1, true);
     }
@@ -2812,18 +2842,17 @@
     ctx.fillStyle = 'rgb(0,0,0)';
     ctx.fillText(String(n), tx + 1, ty + 1);
     ctx.fillText(String(n), tx - 1, ty + 1);
-    ctx.fillStyle = 'rgb(246,247,250)';
+    ctx.fillStyle = 'rgb(240,240,240)';
     ctx.fillText(String(n), tx, ty);
     ctx.restore();
   }
   function drawSlot(e, sx, sy, sw, sh) {
-    const rad = uiRadius(e, sw, sh, Math.max(2, Math.trunc(8 * uiScaleY)));
+    const rad = uiRadius(e, sw, sh, Math.max(2, Math.trunc(4 * uiScaleY)));
     const ea = Math.max(0, Math.min(1, (e.a == null ? 255 : e.a) / 255));
     const surf = widgetSurface(e), lum = lumOf(surf);
     const over = mouseX >= sx && mouseY >= sy && mouseX < sx + sw && mouseY < sy + sh && !uiBlocked(e);
     roundFill(sx, sy, sw, sh, rad, rgbaA(over ? stepRgb(surf, lum, 7) : surf, ea));
-    roundFill(sx + 1, sy + 1, sw - 2, sh / 3, rad, 'rgba(0,0,0,' + (0.1 * ea) + ')');
-    let edge = stepRgb(surf, lum, 22);
+    let edge = stepRgb(surf, lum, 41);
     if (over) edge = stepRgb(edge, lum, 22);
     if ((hold >= 0 && (over || (holdKeys && navShown && navFocus === e.slot))) || hold === e.slot) edge = baseRgb(e);
     ctx.strokeStyle = rgbaA(edge, ea);
@@ -2839,8 +2868,8 @@
       ctx.font = Math.max(9, Math.round(sh * 0.22)) + 'px ' + FONT_FACE;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(220,224,232,' + ia + ')';
-      ctx.fillText(e.uiItem, sx + sw / 2, sy + sh / 2);
+      ctx.fillStyle = 'rgba(210,210,210,' + ia + ')';
+      ctx.fillText(e.uiItem, sx + sw / 2, sy + sh / 2 + builtinDrop());
       ctx.restore();
     }
     if (hold !== e.slot) slotCountText(e.uiItemCount, sx, sy, sw, sh);
@@ -2858,12 +2887,12 @@
     const pad = q.h * 0.1;
     if (H.uiItemImg) blitFit(H.uiItemImg, x + pad, y + pad, q.w - pad * 2, q.h - pad * 2, 0.92);
     else {
-      roundFill(x + pad, y + pad, q.w - pad * 2, q.h - pad * 2, 6, 'rgba(60,66,80,0.86)');
+      roundFill(x + pad, y + pad, q.w - pad * 2, q.h - pad * 2, 4, 'rgba(56,56,56,0.86)');
       ctx.save();
       ctx.font = Math.round(q.h * 0.22 + 1) + 'px ' + FONT_FACE;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgb(236,238,242)';
-      ctx.fillText(H.uiItem, x + q.w / 2, y + q.h / 2);
+      ctx.fillStyle = 'rgb(225,225,225)';
+      ctx.fillText(H.uiItem, x + q.w / 2, y + q.h / 2 + builtinDrop());
       ctx.restore();
     }
     slotCountText(H.uiItemCount, x, y, q.w, q.h);
@@ -2969,7 +2998,7 @@
     let px = e.fontPx > 0 ? Math.round(e.fontPx * uiScaleY) : Math.round(18 * uiScaleY);
     px = Math.max(9, Math.min(px, Math.trunc((rr - r0) * 0.3)));
     const ac = baseRgb(e);
-    const slice = stepRgb(surf, lum, 10);
+    const slice = stepRgb(surf, lum, 33);
     if (n > 0) {
       const wdeg = 360 / n, mid = (r0 + rr) / 2;
       const gap = 4 * uiScaleY * 57.3 / mid;
@@ -2982,7 +3011,7 @@
         const md = i * wdeg * Math.PI / 180;
         const lx = cx + Math.sin(md) * mid, ly = cy - Math.cos(md) * mid;
         let col = mixRgb(surf, tc, 0.75);
-        if (i === hi) col = lumOf(ac) > 170 ? [20, 24, 32] : [250, 251, 253];
+        if (i === hi) col = lumOf(ac) > 170 ? [24, 24, 24] : [255, 255, 255];
         ctx.font = px + 'px ' + tStyle.face;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -2991,7 +3020,7 @@
     }
     const cr = r0 - 6;
     if (cr > 4) {
-      const c = stepRgb(surf, lum, 4);
+      const c = stepRgb(surf, lum, 21);
       ctx.fillStyle = rgb(c[0], c[1], c[2]);
       ringPath(cx, cy, 0, cr, 0, 360);
       ctx.fill();
@@ -3066,7 +3095,7 @@
     const pad = px * 2 / 3;
     const maxw = Math.max(160, 300 * uiScaleY);
     const tip = tipText(t);
-    const rb = richBlock(tip, 'rgb(232,234,240)', px, maxw);
+    const rb = richBlock(tip, 'rgb(220,220,220)', px, maxw);
     const lines = rb ? [] : wrapLines(tip, maxw);
     let bw = rb ? rb.w : 0;
     for (const l of lines) bw = Math.max(bw, ctx.measureText(l).width);
@@ -3080,16 +3109,16 @@
     if (x < gv.x + 4) x = gv.x + 4;
     if (y < gv.y + 4) y = gv.y + 4;
     ctx.globalAlpha = 0.94 * k;
-    const rad = px / 2;
+    const rad = Math.max(2, 4 * uiScaleY);
     softShadow(x, y, w, h, rad, px / 2 + 2, 0.5);
-    roundFill(x, y, w, h, rad, 'rgb(20,22,28)');
-    ctx.strokeStyle = 'rgb(64,68,82)';
+    roundFill(x, y, w, h, rad, 'rgb(36,36,36)');
+    ctx.strokeStyle = 'rgb(70,70,70)';
     ctx.lineWidth = 1;
     roundRectPath(x + 0.5, y + 0.5, w - 1, h - 1, rad);
     ctx.stroke();
-    ctx.fillStyle = 'rgb(232,234,240)';
+    ctx.fillStyle = 'rgb(220,220,220)';
     if (rb) richDraw(rb.toks, rb.lines, x + pad, y + pad - 2, rb.w, 0);
-    lines.forEach((l, i) => ctx.fillText(l, x + pad, y + pad - 1 + i * lh));
+    lines.forEach((l, i) => ctx.fillText(l, x + pad, y + pad - 1 + i * lh + builtinDrop()));
     ctx.restore();
   }
 
@@ -3154,20 +3183,20 @@
     const gv = gameViewRect();
     const s = uiScaleY;
     ctx.save();
-    ctx.fillStyle = 'rgba(4,6,10,' + (160 / 255 * k) + ')';
+    ctx.fillStyle = 'rgba(5,5,5,' + (160 / 255 * k) + ')';
     ctx.fillRect(gv.x, gv.y, gv.w, gv.h);
-    let pc = 0x1A1E25, bc = 0x2C313B, ac = 0x5B8CFF, tc = 0xE7EAEE;
+    let pc = 0x242424, bc = 0x383838, ac = 0x0070E0, tc = 0xE1E1E1;
     if (uiThemes.length) { const tv = uiThemes[0].v; pc = tv[0]; bc = tv[1]; ac = tv[2]; tc = tv[4]; }
     const sc = 0.94 + 0.06 * pop;
     const cw = L.w * sc, ch = L.h * sc;
     const rise = (1 - pop) * 16 * s;
     const cx = L.x + (L.w - cw) / 2, cy = L.y + (L.h - ch) / 2 + rise;
-    const rad = Math.max(4, 12 * s);
+    const rad = Math.max(2, 4 * s);
     const [pr, pg, pb] = unpackRgb(pc);
     ctx.globalAlpha = k;
     softShadow(cx, cy, cw, ch, rad, Math.max(4, 18 * s), 1);
     roundFill(cx, cy, cw, ch, rad, rgb(pr, pg, pb));
-    ctx.strokeStyle = rgb(lt(pr, 26), lt(pg, 26), lt(pb, 28));
+    ctx.strokeStyle = rgb(lt(pr, 34), lt(pg, 34), lt(pb, 34));
     ctx.lineWidth = 1;
     roundRectPath(cx + 0.5, cy + 0.5, cw - 1, ch - 1, rad);
     ctx.stroke();
@@ -3177,10 +3206,10 @@
     ctx.textAlign = 'left';
     ctx.font = '600 ' + Math.max(13, Math.round(20 * s)) + 'px ' + FONT_FACE;
     ctx.fillStyle = rgb(tr, tg, tb);
-    ctx.fillText(qd.title || '', L.x + L.pad + ox, L.y + L.pad + oy);
+    ctx.fillText(qd.title || '', L.x + L.pad + ox, L.y + L.pad + oy + builtinDrop());
     ctx.font = Math.max(11, Math.round(15 * s)) + 'px ' + FONT_FACE;
     ctx.fillStyle = rgb(tr * 3 >> 2, tg * 3 >> 2, tb * 3 >> 2);
-    L.lines.forEach((l, i) => ctx.fillText(l, L.x + L.pad + ox, L.y + L.pad + L.titleH + oy + i * L.lh));
+    L.lines.forEach((l, i) => ctx.fillText(l, L.x + L.pad + ox, L.y + L.pad + L.titleH + oy + i * L.lh + builtinDrop()));
     if (L.rich) {
       const rb = richBlock(qd.text, rgb(tr * 3 >> 2, tg * 3 >> 2, tb * 3 >> 2), L.tpx, Math.max(40, L.w - L.pad * 2));
       if (rb) richDraw(rb.toks, rb.lines, L.x + L.pad + ox, L.y + L.pad + L.titleH + oy, rb.w, 0);
@@ -3192,13 +3221,8 @@
       const hov = mouseX >= b.x && mouseX < b.x + b.w && mouseY >= L.by && mouseY < L.by + L.bh;
       let [fr, fg, fb] = unpackRgb(j === 0 ? ac : bc);
       if (hov) { fr = lt(fr, 16); fg = lt(fg, 16); fb = lt(fb, 16); }
-      const brad = Math.max(3, 7 * s);
+      const brad = Math.max(2, 4 * s);
       roundFill(bx, by, b.w, L.bh, brad, rgb(fr, fg, fb));
-      if (j !== 0) {
-        ctx.strokeStyle = rgb(lt(fr, 24), lt(fg, 24), lt(fb, 26));
-        roundRectPath(bx + 0.5, by + 0.5, b.w - 1, L.bh - 1, brad);
-        ctx.stroke();
-      }
       if (j === qdHi && qdT >= 1) {
         const rp = 3 * s;
         ctx.strokeStyle = acCss(ac, 0.8);
@@ -3212,7 +3236,7 @@
       ctx.fillStyle = 'rgb(255,255,255)';
       ctx.textBaseline = 'middle';
       const lw = ctx.measureText(labs[j]).width;
-      ctx.fillText(labs[j], bx + (b.w - lw) / 2, by + L.bh / 2);
+      ctx.fillText(labs[j], bx + (b.w - lw) / 2, by + L.bh / 2 + builtinDrop());
       ctx.textBaseline = 'top';
     }
     ctx.restore();

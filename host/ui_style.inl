@@ -20,9 +20,9 @@ struct UiTheme {
        7 border color, 8 gradient dir, 9 gradient shade, 10 text outline,
        11 outline color, 12 text effect (0 none, 1 shadow, 2 glow),
        13 effect color, 14 effect size, 15 box glow, 16 glow color */
-    /* default = the clean modern Dark preset */
-    int v[17] = { 0x1A1E25, 0x2C313B, 0x5B8CFF, 0x2A2F38, 0xE7E9EE, 6, 1, 0x363C48,
-                  1, -10, 0, 0x000000, 0, 0x000000, 4, 0, 0x5B8CFF };
+    /* default = the Dark preset: the editor's own grays and blue */
+    int v[17] = { 0x242424, 0x383838, 0x0070E0, 0x0F0F0F, 0xE1E1E1, 4, 1, 0x464646,
+                  0, -10, 0, 0x000000, 0, 0x000000, 4, 0, 0x0070E0 };
     std::string font;
 };
 static const int kUiThemeFields = 17;
@@ -115,9 +115,8 @@ static int ui_style_role(const Entity& e) {
     if (k == "label" || k == "ui_label") return 4;
     if (is("panel")) return 1;
     if (is("button")) return 2;
-    if (is("dropdown")) return 2;
-    if (is("tabs")) return 1;
-    if (is("slot") || is("radial")) return 1;
+    /* these draw on the track color; their own color is the accent */
+    if (is("dropdown") || is("tabs") || is("slot") || is("radial")) return 3;
     if (is("bar") || is("slider") || is("checkbox") || is("toggle") || is("field")) return 3;
     return 0;
 }
@@ -223,8 +222,8 @@ static UiTheme ui_theme_preset(int preset) {
     UiTheme t;
     switch (preset) {
     case 1: /* Light: white cards, thin gray borders, blue accent */
-        t.v[0] = 0xF6F7F9; t.v[1] = 0xFFFFFF; t.v[2] = 0x2F6FEB; t.v[3] = 0xE1E5EB; t.v[4] = 0x1C2027;
-        t.v[5] = 6; t.v[6] = 1; t.v[7] = 0xD7DCE3; t.v[16] = 0x2F6FEB;
+        t.v[0] = 0xF3F3F3; t.v[1] = 0xFFFFFF; t.v[2] = 0x0070E0; t.v[3] = 0xDEDEDE; t.v[4] = 0x1E1E1E;
+        t.v[5] = 4; t.v[6] = 1; t.v[7] = 0xC8C8C8; t.v[16] = 0x0070E0;
         break;
     case 2: /* Fantasy: dark leather, muted gold, a soft text shadow */
         t.v[0] = 0x231D18; t.v[1] = 0x3A2F26; t.v[2] = 0xC9A45C; t.v[3] = 0x16120F; t.v[4] = 0xEDE2CC;
@@ -233,7 +232,7 @@ static UiTheme ui_theme_preset(int preset) {
         break;
     case 3: /* Sci-fi: deep navy, square corners, thin teal lines */
         t.v[0] = 0x0D141B; t.v[1] = 0x142230; t.v[2] = 0x46C8E8; t.v[3] = 0x0A1016; t.v[4] = 0xD4ECF3;
-        t.v[5] = 2; t.v[6] = 1; t.v[7] = 0x2B5568; t.v[16] = 0x46C8E8;
+        t.v[5] = 2; t.v[6] = 1; t.v[7] = 0x2B5568; t.v[8] = 1; t.v[16] = 0x46C8E8;
         break;
     default: break; /* Dark: the built-in look */
     }
