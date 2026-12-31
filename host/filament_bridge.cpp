@@ -419,12 +419,26 @@ class EsPlatform final : public GlPlatform {
 };
 EsPlatform* g_platform = nullptr;
 
-/* after endFrame: until the frame before this one is on its way */
-void pace_wait() {
-    std::unique_lock<std::mutex> l(g_paceLock);
+/* before endFrame: a small frame can be through the GL thread before the engine
+   gets to its next line, and must be counted as sent by then. Counted later it
+   would never count as done, and "Preparing shaders" would wait for it forever. */
+void pace_send() {
+    std::lock_guard<std::mutex> l(g_paceLock);
     ++g_paceSent;
     if (g_framesSent == g_framesDone) g_frameSince = std::chrono::steady_clock::now();
     ++g_framesSent;
+}
+
+/* after flushAndWait: nothing can still be on its way */
+void pace_all_done() {
+    std::lock_guard<std::mutex> l(g_paceLock);
+    g_paceDone = g_paceSent;
+    g_framesDone = g_framesSent;
+}
+
+/* after endFrame: until the frame before this one is on its way */
+void pace_wait() {
+    std::unique_lock<std::mutex> l(g_paceLock);
     /* a late frame that is building shaders gives the engine time to say so */
     const int limit = g_programs != g_programsCalm ? 120 : 300;
     if (!g_paceCv.wait_for(l, std::chrono::milliseconds(limit), [] { return g_paceSent - g_paceDone <= 1; }))
@@ -2884,7 +2898,7 @@ extern "C" int fb_init(void* hwnd) {
                makes one: there is none, but that is how they are counted */
             g_platform->setBlobFunc({}, [](const void*, size_t, void*, size_t) -> size_t { ++g_programs; return 0; });
         }
-        { std::lock_guard<std::mutex> l(g_paceLock); g_paceDone = g_paceSent; g_framesDone = g_framesSent; }
+        pace_all_done();
         A->engine = Engine::Builder().backend(Engine::Backend::OPENGL).platform(g_platform).config(&cfg).build();
         if (!A->engine) { set_err("Engine::create failed"); fb_shutdown(); return 0; }
         if (g_glVersion < ES_MIN_GL) {
@@ -4604,12 +4618,12 @@ static bool g_settleLate = false;   /* a frame that is building shaders: waited 
 extern "C" void fb_resizing(void) {
     if (g_framesSent == 0) return;   /* nothing was drawn yet */
     g_settle = 12;
-    if (A && A->engine) A->engine->flushAndWait();
+    if (A && A->engine) { A->engine->flushAndWait(); pace_all_done(); }
 }
 
 extern "C" int fb_draw(int capture) {
     if (!A || !A->renderer || !A->swap) return 0;
-    if (g_settleLate) { g_settleLate = false; A->engine->flushAndWait(); }
+    if (g_settleLate) { g_settleLate = false; A->engine->flushAndWait(); pace_all_done(); }
     bk_step();
     gi_collect();
     gi_draw_probes();
@@ -4654,6 +4668,7 @@ extern "C" int fb_draw(int capture) {
         A->capH = h;
         A->capReady = 0;
     }
+    pace_send();
     A->renderer->endFrame();
     if (captured) probe_finish();
     A->engine->flush();
@@ -4663,13 +4678,14 @@ extern "C" int fb_draw(int capture) {
         std::unique_lock<std::mutex> l(g_paceLock);
         g_settleLate = !g_paceCv.wait_for(l, std::chrono::milliseconds(250), [] { return g_framesDone == g_framesSent; });
         l.unlock();
-        if (!g_settleLate) A->engine->flushAndWait();
+        if (!g_settleLate) { A->engine->flushAndWait(); pace_all_done(); }
     }
     if (capture) {
         // readPixels finishes on the GL thread and only then queues the user
         // callback. flushAndWait runs that finish and then drains the callback,
         // so fb_take_capture sees the buffer before it returns.
         A->engine->flushAndWait();
+        pace_all_done();
     }
     return 1;
 }
