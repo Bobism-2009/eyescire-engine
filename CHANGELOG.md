@@ -168,6 +168,7 @@ The engine is now under the MIT License.
   and text effects, fullscreen, file dialogs, the clipboard and extensions.
   Projects made on Windows open there, also when a script writes paths the Windows
   way or with other capitals.
+- 3D starts on older graphics cards too: OpenGL 4.1 is enough, it no longer needs 4.5.
 - Two editors open at the same time no longer mix up their scenes when Play stops.
 - Esc stops Play in a project that was only just created.
 - Stronger content protection for Windows games, now with AES-256-GCM.

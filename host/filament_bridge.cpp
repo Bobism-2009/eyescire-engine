@@ -329,6 +329,8 @@ using GlPlatform = backend::PlatformGLX;
 static void* gl_proc(const char* name) { return (void*)glXGetProcAddressARB((const GLubyte*)name); }
 #endif
 
+std::atomic<int> g_glVersion{ 450 };   /* what the graphics driver has: 430 is OpenGL 4.3 */
+
 class EsPlatform final : public GlPlatform {
     using GlSync = struct EsSync_*;
 #ifdef _WIN32
@@ -352,6 +354,20 @@ class EsPlatform final : public GlPlatform {
     SwapChain* on_ = nullptr;
     GlSync last_ = nullptr;
 
+    /* Filament's GL thread, with the context just made */
+    backend::Driver* createDriver(void* shared, const DriverConfig& config) override {
+        backend::Driver* d = GlPlatform::createDriver(shared, config);
+        using IntFn = void (ES_GLAPI*)(unsigned, int*);
+        IntFn get = (IntFn)gl_proc("glGetIntegerv");
+#ifdef _WIN32
+        /* an old function: only the library itself has it */
+        if (!get) get = (IntFn)(void*)GetProcAddress(GetModuleHandleA("opengl32.dll"), "glGetIntegerv");
+#endif
+        int major = 0, minor = 0;
+        if (d && get) { get(0x821B /* GL_MAJOR_VERSION */, &major); get(0x821C /* GL_MINOR_VERSION */, &minor); }
+        g_glVersion = major > 0 ? major * 100 + minor * 10 : 450;
+        return d;
+    }
     /* Filament's GL thread */
     void commit(SwapChain* sc) noexcept override {
         if (!loaded_) {
@@ -923,7 +939,18 @@ static void pkg_unnumber_blocks(char* p, size_t n) {
     }
 }
 
-Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& key) {
+/* Filament writes its larger shaders for OpenGL 4.5, but they hold for 4.3,
+   which is all that some older cards have (same length again). */
+static void pkg_lower_version(char* p, size_t n) {
+    static const char k45[] = "#version 450", k43[] = "#version 430";
+    const size_t len = sizeof(k45) - 1;
+    for (size_t i = 0; i + len <= n; ++i)
+        if (p[i] == '#' && std::memcmp(p + i, k45, len) == 0) std::memcpy(p + i, k43, len);
+}
+
+Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& wanted) {
+    const bool older = g_glVersion < 450;
+    const std::string key = older ? wanted + "|430" : wanted;
     stdfs::path file;
     const stdfs::path& dir = pkg_cache_dir();
     if (!dir.empty()) {
@@ -945,6 +972,7 @@ Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& ke
     filamat::Package pkg = b.build(A->engine->getJobSystem());
     if (!pkg.isValid() || pkg.getSize() == 0) return nullptr;
     pkg_unnumber_blocks((char*)pkg.getData(), pkg.getSize());
+    if (older) pkg_lower_version((char*)pkg.getData(), pkg.getSize());
     if (!file.empty()) {
         /* written beside, then moved in place, so a half-written file is never read */
         stdfs::path tmp = file;
