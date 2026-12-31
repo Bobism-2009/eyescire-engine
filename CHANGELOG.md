@@ -30,6 +30,8 @@ The engine is now under the MIT License.
 - 3D runs several times faster: fog, bounce light and the interface over the view
   take far less work for the same picture. The fps counter now counts only frames
   that reach the screen, and turning VSync off works in 3D.
+- A third-person character no longer goes missing when the game plays in its own
+  window or is exported.
 - Large floors and other shapes no longer vanish, or lose their shadow, at some
   camera angles.
 - Models can be `.fbx`, `.glb`, `.gltf` or `.obj`, with their materials and pictures.

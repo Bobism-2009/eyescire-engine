@@ -15839,7 +15839,9 @@ fn play_draw3d() {
     aspect = aspect / gv.h;
     gamecam_compute(aspect);
     r3d_begin(gv.x, gv.y, gv.w, gv.h, gc_ex, gc_ey, gc_ez, gc_tx, gc_ty, gc_tz, scene_fov(), scene_clear_r(), scene_clear_g(), scene_clear_b());
+    r3d_hide_pawn(1);   /* a first-person camera does not see its own body */
     view3d_draw_meshes(0);
+    r3d_hide_pawn(0);
     r3d_end(-1, 0, 0);
 }
 

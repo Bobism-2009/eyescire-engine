@@ -3078,6 +3078,7 @@ extern "C" void engine_r3d_begin(int x, int y, int w, int h,
 }
 
 static bool pawn_hidden(const Entity& e) {
+    using namespace r3d;
     if (!g_hidePawn) return false;
     if (g_lookCam < 0) {
         g_lookCam = 0;
@@ -3086,8 +3087,15 @@ static bool pawn_hidden(const Entity& e) {
         }
     }
     if (!g_lookCam) return false;
-    if (e.name == "hero") return true;
-    return e.script.find("player.nxa") != std::string::npos;
+    if (e.name != "hero" && e.script.find("player.nxa") == std::string::npos) return false;
+    /* Only while the eye is inside the character or right at its face, as in
+       a first-person game: a camera that follows from behind must see it. */
+    const float reach = 48.f * kUnit;
+    const float dx = C.eye.x - (e.x + e.w * 0.5f) * kUnit;
+    const float dy = C.eye.y + (e.y + e.h * 0.5f) * kUnit;
+    const float dz = C.eye.z + (e.z + depth_of(e) * 0.5f) * kUnit;
+    const float side = std::max(e.w, depth_of(e)) * 0.5f * kUnit + reach;
+    return dx * dx + dz * dz < side * side && std::fabs(dy) < e.h * 0.5f * kUnit + reach;
 }
 
 extern "C" void engine_r3d_hide_pawn(int on) { g_hidePawn = on ? 1 : 0; }

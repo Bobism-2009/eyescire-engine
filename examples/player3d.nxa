@@ -220,17 +220,10 @@ fn setup_camera() {
 }
 
 fn draw_world3d() {
-    r3d_hide_pawn(1);
-    let hide_hero: int = 0;
-    let cam: int = ent_find_main_camera();
-    if (cam >= 0) {
-        if (ent_text(cam) == "look") hide_hero = 1;
-    }
+    r3d_hide_pawn(1);   /* a first-person camera does not see its own body */
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        let skip: int = 0;
-        if (hide_hero == 1 && ent_name(i) == "hero") skip = 1;
-        if (skip == 0 && ent_kind(i) != "emitter" && ent_shown(i) == 1 && ent_is_empty3d(i) == 0 && ent_is_ui(i) == 0 && ent_is_camera3d(i) == 0 && ent_is_light(i) == 0) {
+        if (ent_kind(i) != "emitter" && ent_shown(i) == 1 && ent_is_empty3d(i) == 0 && ent_is_ui(i) == 0 && ent_is_camera3d(i) == 0 && ent_is_light(i) == 0) {
             r3d_entity(i);
         }
         i = ent_iter_next(i + 1);
