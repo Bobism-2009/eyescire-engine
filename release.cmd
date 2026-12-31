@@ -32,6 +32,16 @@ if not exist build\EyescirePlayer3D.exe (echo build\EyescirePlayer3D.exe missing
 if not exist build\EyescirePlayer.exe (echo build\EyescirePlayer.exe missing - run build.cmd first & exit /b 1)
 if not exist build\EyescirePlayer.dll (echo build\EyescirePlayer.dll missing - run build.cmd first & exit /b 1)
 
+rem A blueprint node that does not build must not get into a release (20 s).
+where python >nul 2>&1
+if errorlevel 1 (
+  echo WARNING: Python not found - the blueprint nodes were not checked
+) else (
+  echo checking the blueprint nodes...
+  python test\check_blueprints.py
+  if errorlevel 1 (echo fix the blueprint nodes above first & exit /b 1)
+)
+
 rem Prefer the copies build.cmd already staged; fall back to the compiler bin.
 set "CXX_DLL=build\libc++.dll"
 set "UNW_DLL=build\libunwind.dll"

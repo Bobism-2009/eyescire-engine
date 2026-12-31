@@ -93,6 +93,7 @@ icons/                      editor icons, app icon, icon generators (Python)
 fonts/                      Roboto, the font of the editor and of game UI (Apache License 2.0)
 test/jolt-demo/             sample 3D project
 templates/                  projects on the New Project screen (Third Person)
+test/check_blueprints.py    builds every blueprint node and example
 test/modern-ui/             UI skin experiments
 third_party/                box2d, jolt, ufbx, cgltf, stb, miniaudio, filament (submodule)
 backup/                     snapshots from before the UI rework

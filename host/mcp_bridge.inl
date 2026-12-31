@@ -2210,6 +2210,16 @@ extern "C" void engine_mcp_enable(int on) {
     mcp::g_enabled = true;
 }
 
+/* One bp_* request from this process, so the blueprint check needs no window
+   and no port. Not in exported games. */
+extern "C" const char* engine_bp_request(const char* json) {
+    static std::string answer;
+    std::string cmd;
+    if (mcp::g_locked || !json || !mcp::jget_str(json, "cmd", cmd) || cmd.compare(0, 3, "bp_") != 0) return "{}";
+    answer = bp_mcp(cmd, json);
+    return answer.c_str();
+}
+
 /* One-way: after this, engine_mcp_enable(1) closes the game. Players call it
    first thing, before loading any script or extension DLL. */
 extern "C" void engine_mcp_lockout() {

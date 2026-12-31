@@ -71,7 +71,23 @@ its own files in `~/.local/share/eyescire`, compiled shaders are in
 WSL works for all of it. Its 3D goes through the Windows graphics driver, which
 is a good deal slower than Linux on the same computer.
 
-Packaging:
+## Checking the blueprint nodes
+
+```
+python test/check_blueprints.py
+```
+
+This builds every blueprint node, with all of its choices and with and without
+wires, and every ready-made example. It takes about 20 seconds, opens no window,
+and names each node that does not build, with the compiler's error. Run it after
+changing a node, a script function that nodes use, or NexaC. `release.cmd` runs
+it too and stops when a node is broken. On Linux it is the same command with
+`python3`.
+
+A new node is tried by itself. When it needs something special to work, such as
+a name, add that to `FIELDS` at the top of the file.
+
+## Packaging
 
 ```cmd
 release.cmd      rem copies exactly the files the editor needs into release\

@@ -1053,6 +1053,7 @@ EYESCIRE_API int         engine_bp_is_open();
 EYESCIRE_API const char* engine_bp_path();
 EYESCIRE_API int         engine_bp_dirty();
 EYESCIRE_API int         engine_bp_save();
+EYESCIRE_API const char* engine_bp_request(const char* json); /* a bp_* call of the MCP bridge without the bridge; for test/check_blueprints.py */
 EYESCIRE_API int         engine_bp_prepare_build(); /* save, translate every .ebp; returns failures */
 
 EYESCIRE_API int         engine_bp_pan_x();
