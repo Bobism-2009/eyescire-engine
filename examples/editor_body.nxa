@@ -15230,12 +15230,20 @@ fn m3_hypot(x: float, y: float): float {
     return r;
 }
 
-/* Meshes only. A selected child is left alone; its parent carries it. */
+/* Invisible boxes whose size is what they do: the room a light probe volume
+   lights, the fog, the walkable area. */
+fn ent_is_volume3d(slot: int): int {
+    let k: string = ent_kind(slot);
+    if (k == "light_probe_volume" || k == "fog_volume" || k == "nav_area") return 1;
+    return 0;
+}
+
+/* Meshes and volumes. A selected child is left alone; its parent carries it. */
 fn view3d_scale_capture() {
     xform_grab_begin();
     let s: int = sel_first();
     while (s >= 0) {
-        if (view3d_carried(s) == 0 && ent_is_mesh3d(s) == 1) xform_grab_add(s);
+        if (view3d_carried(s) == 0 && (ent_is_mesh3d(s) == 1 || ent_is_volume3d(s) == 1)) xform_grab_add(s);
         s = sel_iter_next(s + 1);
     }
 }

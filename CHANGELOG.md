@@ -137,6 +137,8 @@ The engine is now under the MIT License.
   text grows and shrinks with its box.
 - Labels no longer cut off the bottom of their own words.
 - More control for AI agents over MCP.
+- Fixed the scale tool doing nothing on light probe volumes, fog volumes and nav
+  areas.
 
 ### Blueprints
 
