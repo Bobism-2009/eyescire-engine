@@ -2181,7 +2181,7 @@ std::string expr_new_kind(const BpDoc& d, int node, int pin, int depth) {
         std::string a = in(0);
         return "(" + a + " + ((" + in(1) + ") - (" + a + ")) * (" + in(2) + "))";
     }
-    case BP_JOIN: return "(" + in(0) + " + " + in(1) + ")";
+    case BP_JOIN: return "bp_join(" + in(0) + ", " + in(1) + ")";
     case BP_TOTEXT: return "bp_fmt(" + in(0) + ", " + std::to_string(n.op < 0 || n.op > 4 ? 0 : n.op) + ")";
     case BP_FIND:
         if (pin == 2) return "(ent_find_by_name(" + in(0) + ") >= 0)";
@@ -2305,7 +2305,7 @@ std::string expr_out_raw(const BpDoc& d, int node, int pin, int depth) {
     if (n.kind == BP_MOUSE) {
         int b = n.op;
         if (b < 0 || b > 2) b = 0;
-        return "eng_mouse_down(" + std::to_string(b) + ")";
+        return "(eng_mouse_down(" + std::to_string(b) + ") != 0)";
     }
     if (n.kind == BP_GETVEL) return pin == 1 ? "ent_velocity_y(me)" : "ent_velocity_x(me)";
     if (n.kind == BP_GETYAW) return "bp_yaw(me)";
@@ -2810,14 +2810,7 @@ void emit_node(Emit& e, int node, int ind, int in_pin = 0) {
         emit_from(e, node, 2, ind);
     } else if (n.kind == BP_SCENE) {
         indent_nxa(o, ind);
-        o << "{\n";
-        indent_nxa(o, ind + 1);
-        o << "let bp_sp" << node << ": string = proj_root() + \"/\" + "
-          << expr_in_raw(*e.d, node, 1, 0) << ";\n";
-        indent_nxa(o, ind + 1);
-        o << "if (eng_fs_exists(bp_sp" << node << ") == 1) eng_scene_load(bp_sp" << node << ");\n";
-        indent_nxa(o, ind);
-        o << "}\n";
+        o << "bp_open_scene(" << expr_in_raw(*e.d, node, 1, 0) << ");\n";
         emit_from(e, node, 2, ind);
     } else if (n.kind == BP_TWEEN) {
         indent_nxa(o, ind);
@@ -3365,6 +3358,14 @@ void emit_flow_api(std::ostringstream& o) {
     o << "    let r: string = \"\";\n";
     o << "    inline_cpp! { r = engine_bp_fmt(v, dec); }\n";
     o << "    return r;\n";
+    o << "}\n";
+    o << "fn bp_join(a: string, b: string): string {\n";
+    o << "    return a + b;\n";
+    o << "}\n";
+    o << "fn bp_open_scene(path: string) {\n";
+    o << "    let full: string = proj_root() + \"/\" + path;\n";
+    o << "    if (eng_fs_exists(full) == 1) eng_scene_load(full);\n";
+    o << "    else eng_log(\"Load Scene: there is no \" + path);\n";
     o << "}\n";
     o << "fn bp_tr(h: int, k: int) {\n";
     o << "    inline_cpp! { engine_bp_trace(h, k); }\n";

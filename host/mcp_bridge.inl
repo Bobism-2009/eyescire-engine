@@ -1927,6 +1927,7 @@ static std::string handle_request(const std::string& req) {
         } else if (cmd == "create_scene") {
             if (!jget_str(req, "name", next.args[0]) || next.args[0].empty())
                 return "{\"ok\":false,\"error\":\"missing name\"}";
+            if (!ends_with(next.args[0], ".scene")) next.args[0] += ".scene";
             int sw = 1;
             jget_int(req, "switch", sw);
             next.args[1] = sw ? "1" : "0";

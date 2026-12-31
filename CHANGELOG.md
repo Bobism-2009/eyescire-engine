@@ -155,6 +155,8 @@ The engine is now under the MIT License.
 - Fixed the scale tool doing nothing on light probe volumes, fog volumes and nav
   areas.
 - Fixed games exported with "Export used files only" off losing their UI theme.
+- Fixed blueprints that would not build: Mouse Button Is Held, Load Scene, and Join
+  Text with both texts typed in.
 - Duplicate copies every setting of an object. It used to lose some, such as
   materials and physics.
 
