@@ -18,6 +18,7 @@ The engine is now under the MIT License.
 - Glowing materials, sky and screen-space reflections, reflection probes and
   mirrors.
 - Soft sun shadows, lamp shadows and contact shadows.
+- Shadow edges are smooth instead of wavy, most of all behind a character.
 - Bounce light for the whole scene with one switch: light picks up the color of
   what it hits, so a wall on grass gets a hint of green.
 - Baked or live bounce light for single rooms, volumetric fog and light beams.

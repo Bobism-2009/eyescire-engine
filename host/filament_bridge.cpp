@@ -336,6 +336,7 @@ static void* gl_proc(const char* name) { return (void*)glXGetProcAddressARB((con
 #define ES_MIN_GL 410
 #endif
 std::atomic<int> g_glVersion{ 450 };   /* what the graphics driver has: 430 is OpenGL 4.3 */
+std::atomic<bool> g_glOnD3D12{ false };   /* Mesa's OpenGL over Direct3D 12, which WSL uses */
 
 class EsPlatform final : public GlPlatform {
     using GlSync = struct EsSync_*;
@@ -364,14 +365,19 @@ class EsPlatform final : public GlPlatform {
     backend::Driver* createDriver(void* shared, const DriverConfig& config) override {
         backend::Driver* d = GlPlatform::createDriver(shared, config);
         using IntFn = void (ES_GLAPI*)(unsigned, int*);
+        using StrFn = const unsigned char* (ES_GLAPI*)(unsigned);
         IntFn get = (IntFn)gl_proc("glGetIntegerv");
+        StrFn str = (StrFn)gl_proc("glGetString");
 #ifdef _WIN32
-        /* an old function: only the library itself has it */
+        /* old functions: only the library itself has them */
         if (!get) get = (IntFn)(void*)GetProcAddress(GetModuleHandleA("opengl32.dll"), "glGetIntegerv");
+        if (!str) str = (StrFn)(void*)GetProcAddress(GetModuleHandleA("opengl32.dll"), "glGetString");
 #endif
         int major = 0, minor = 0;
         if (d && get) { get(0x821B /* GL_MAJOR_VERSION */, &major); get(0x821C /* GL_MINOR_VERSION */, &minor); }
         g_glVersion = major > 0 ? major * 100 + minor * 10 : 450;
+        const char* card = d && str ? (const char*)str(0x1F01 /* GL_RENDERER */) : nullptr;
+        g_glOnD3D12 = card && std::strncmp(card, "D3D12", 5) == 0;
         return d;
     }
     /* Filament's GL thread */
@@ -3903,6 +3909,11 @@ extern "C" void fb_shadows(const float* v, int n) {
         SoftShadowOptions sso;
         sso.penumbraScale = A->shSoft;
         A->view->setSoftShadowOptions(sso);
+        /* Smooth the outlines drawn into the maps. The blur is only a texel or
+           two wide close up, so without this their stairs show as waves. */
+        VsmShadowOptions vso;
+        vso.msaaSamples = g_glOnD3D12 ? 1 : 4;   /* that driver returns empty maps, so all is in shadow */
+        A->view->setVsmShadowOptions(vso);
     }
 }
 
