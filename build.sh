@@ -92,6 +92,15 @@ fi
 if [ ! -f bin/libjolt.a ]; then
   echo "== building Jolt (bin/libjolt.a)"
   compile_lib bin/libjolt.a third_party/jolt/Jolt $JOLT_INC $JOLT_DEFS
+  touch bin/libjolt_soft2.txt
+fi
+# A library from before our fix to Jolt's soft bodies: redo that one file.
+if [ ! -f bin/libjolt_soft2.txt ]; then
+  jo=bin/Physics_SoftBody_SoftBodyMotionProperties.cpp.o
+  "$CXX" -std=c++17 -O2 -fPIC -c $JOLT_INC $JOLT_DEFS third_party/jolt/Jolt/Physics/SoftBody/SoftBodyMotionProperties.cpp -o "$jo"
+  "$AR" rcs bin/libjolt.a "$jo"
+  rm -f "$jo"
+  touch bin/libjolt_soft2.txt
 fi
 if [ ! -f bin/libufbx.a ]; then
   echo "== building ufbx (bin/libufbx.a)"

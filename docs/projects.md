@@ -83,7 +83,8 @@ Each `ENTITY` line holds every entity field, separated by `|` (escaped
 inside strings). The fields cover:
 
 - **Transform:** parent, z/depth, x/y rotation
-- **Physics:** body type, density, friction, restitution, gravity scale, CCD.
+- **Physics:** body type, density, friction, restitution, gravity scale, CCD,
+  soft body.
   2D and 3D physics run in fixed 1/60 s steps with smoothing in between, so a jump
   is the same height at any frame rate
 - **Rendering:** model, lights, PBR texture maps and material values,

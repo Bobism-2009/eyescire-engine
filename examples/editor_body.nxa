@@ -10920,7 +10920,10 @@ fn inspector_draw_one(s: int) {
 
     yy = insp_module(x, yy, w, "body", "Physics");
     if (insp_mod_open == 1) {
-    if (ent_kind(s) == "model") {
+    let can_soft: int = ent_can_soften(s);
+    let soft: int = 0;
+    if (can_soft == 1 && ent_soft_body(s) == 1 && ent_has_body(s) == 1 && ent_body_type(s) == 1) soft = 1;
+    if (ent_kind(s) == "model" && soft == 0) {
         let hb: int = ent_hitbox(s);
         if (hb == 0) {
             if (ui_button(rect(x, yy, w, 24), "Mesh hitbox") == 1) {
@@ -10963,6 +10966,47 @@ fn inspector_draw_one(s: int) {
             yy = yy + 22;
         }
     }
+    if (can_soft == 1) {
+        if (insp_tick_row(x, yy, "Soft body", soft) == 1) {
+            undo_save_modify(s);
+            if (soft == 1) {
+                ent_set_soft_body(s, 0);
+                soft = 0;
+            } else {
+                /* it has to be able to fall and bend */
+                ent_set_body(s, 1);
+                ent_set_body_type(s, 1);
+                ent_set_soft_body(s, 1);
+                refresh_physics_buffers(s);
+                soft = 1;
+            }
+        }
+        yy = yy + 28;
+    }
+    if (soft == 1) {
+        let sw: int = w - INSP_LW;
+        if (sw < 40) sw = 40;
+        insp_label(x, yy, 24, "Softness");
+        let sv: int = ent_softness(s);
+        let sh: int = ui_hslider_held("phys_soft");
+        let nsv: int = ui_hslider("phys_soft", x + INSP_LW, yy, sw, sv, 0, 100, 50, 1);
+        if (nsv != sv) {
+            if (sh == 0) undo_save_modify(s);
+            ent_set_softness(s, nsv);
+        }
+        insp_value(x + w, yy, "" + ent_softness(s) + "%");
+        yy = yy + 28;
+        insp_label(x, yy, 24, "Wobble");
+        let wv: int = ent_soft_wobble(s);
+        let wh: int = ui_hslider_held("phys_wobble");
+        let nwv: int = ui_hslider("phys_wobble", x + INSP_LW, yy, sw, wv, 0, 100, 50, 1);
+        if (nwv != wv) {
+            if (wh == 0) undo_save_modify(s);
+            ent_set_soft_wobble(s, nwv);
+        }
+        insp_value(x + w, yy, "" + ent_soft_wobble(s) + "%");
+        yy = yy + 28;
+    }
     if (ent_has_body(s) == 0) {
         if (insp_tick_row(x, yy, "Rigidbody", 0) == 1) {
             undo_save_modify(s);
@@ -10977,13 +11021,15 @@ fn inspector_draw_one(s: int) {
         }
         yy = yy + 28;
 
-        let bt: int = ent_body_type(s);
-        let nt: int = insp_choice_row("Type", x, yy, w, "Static", "Dynamic", "Kinematic", bt);
-        if (nt != bt) {
-            undo_save_modify(s);
-            ent_set_body_type(s, nt);
+        if (soft == 0) {
+            let bt: int = ent_body_type(s);
+            let nt: int = insp_choice_row("Type", x, yy, w, "Static", "Dynamic", "Kinematic", bt);
+            if (nt != bt) {
+                undo_save_modify(s);
+                ent_set_body_type(s, nt);
+            }
+            yy = yy + 28;
         }
-        yy = yy + 28;
 
         insp_label(x, yy, 24, "Density");
         insp_label(x, yy + 28, 24, "Friction");
@@ -11017,12 +11063,14 @@ fn inspector_draw_one(s: int) {
         }
         yy = yy + 56;
 
-        let cur: int = ent_fixed_rotation(s);
-        if (insp_tick_row(x, yy, "Fixed rotation", cur) == 1) {
-            undo_save_modify(s);
-            ent_set_fixed_rotation(s, 1 - cur);
+        if (soft == 0) {
+            let cur: int = ent_fixed_rotation(s);
+            if (insp_tick_row(x, yy, "Fixed rotation", cur) == 1) {
+                undo_save_modify(s);
+                ent_set_fixed_rotation(s, 1 - cur);
+            }
+            yy = yy + 28;
         }
-        yy = yy + 28;
         /* in water: how it floats and how much the water slows it */
         if (ent_body_type(s) == 1) {
             insp_label(x, yy, 24, "Buoyancy");
@@ -15235,6 +15283,14 @@ fn m3_hypot(x: float, y: float): float {
 fn ent_is_volume3d(slot: int): int {
     let k: string = ent_kind(slot);
     if (k == "light_probe_volume" || k == "fog_volume" || k == "nav_area") return 1;
+    return 0;
+}
+
+/* Shapes with an inside that the 3D physics can fill with springs. */
+fn ent_can_soften(slot: int): int {
+    if (scene_render3d() == 0 || ent_glass(slot) == 1) return 0;
+    let k: string = ent_kind(slot);
+    if (k == "cube" || k == "sphere" || k == "cylinder" || k == "capsule" || k == "model") return 1;
     return 0;
 }
 

@@ -244,7 +244,7 @@ fn insp_words(id: string): string {
     if (id == "snd") return "sound loop range audio";
     if (id == "part") return "rate life speed spread size high definition emitter";
     if (id == "scr") return "script blueprint values variables";
-    if (id == "body") return "rigidbody type density friction bounce gravity fixed rotation buoyancy drag hitbox mesh collision";
+    if (id == "body") return "rigidbody type density friction bounce gravity fixed rotation buoyancy drag hitbox mesh collision soft body softness wobble jelly squishy";
     if (id == "act") return "save prefab delete";
     if (id == "w_render") return "2d 3d renderer";
     if (id == "w_bounce") return "global illumination strength";

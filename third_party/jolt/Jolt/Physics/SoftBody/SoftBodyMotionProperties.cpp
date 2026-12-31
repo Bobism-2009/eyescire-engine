@@ -418,7 +418,8 @@ void SoftBodyMotionProperties::ApplyVolumeConstraints(const SoftBodyUpdateContex
 		Vec3 x1x2 = x2 - x1;
 		Vec3 x1x3 = x3 - x1;
 		Vec3 x1x4 = x4 - x1;
-		float c = abs(x1x2.Cross(x1x3).Dot(x1x4)) - v->mSixRestVolume;
+		// Eyescire: signed, not abs(). A tetrahedron pushed inside out must be pushed back, with abs() it was pushed further.
+		float c = x1x2.Cross(x1x3).Dot(x1x4) - v->mSixRestVolume;
 
 		// Calculate gradient of constraint equation
 		Vec3 d1c = (x4 - x2).Cross(x3 - x2);

@@ -755,6 +755,11 @@ struct Entity {
        gently it sinks). Scene fields 175..176. */
     int         buoyancy      = 100;
     int         waterDrag     = 50;
+    /* Soft body (3D scenes, dynamic bodies; softbody.inl): on, softness and
+       wobble 0..100. Scene fields 279..281. */
+    int         softOn        = 0;
+    int         softness      = 50;
+    int         softWobble    = 50;
     /* Play only, not saved: how far the centre was below the water last
        step (scene px, -1e9 = no water under it), and time since its last
        wake ring. */
@@ -6217,6 +6222,7 @@ void jolt_set_restitution(Entity& e, float v);
 void jolt_set_gravity_scale(Entity& e, float v);
 void jolt_set_fixed_rotation(Entity& e, int on);
 void jolt_rebuild_body(int slot);
+void jolt_set_softness(Entity& e);
 }
 
 static void destroy_subtree(int s) {
@@ -7969,6 +7975,31 @@ extern "C" int engine_entity_water_drag(int s) { return active_slot(s) ? g.entit
 extern "C" void engine_entity_set_water_drag(int s, int v) {
     if (active_slot(s)) g.entities[s].waterDrag = std::clamp(v, 0, 100);
 }
+/* Soft body: squashes and wobbles like jelly. Turning it on gives the object a
+   dynamic body, as only those can be soft. */
+extern "C" int engine_entity_soft_body(int s) { return active_slot(s) ? g.entities[s].softOn : 0; }
+extern "C" void engine_entity_set_soft_body(int s, int on) {
+    if (!active_slot(s)) return;
+    Entity& e = g.entities[s];
+    const int want = on ? 1 : 0;
+    if (want == e.softOn && (!want || (e.hasBody && e.bodyType == 1))) return;
+    e.softOn = want;
+    if (want) { e.hasBody = true; e.bodyType = 1; }
+    if (jolt_active() || g.physWorld) physics_rebuild_body(s);
+}
+extern "C" int engine_entity_softness(int s) { return active_slot(s) ? g.entities[s].softness : 0; }
+extern "C" void engine_entity_set_softness(int s, int v) {
+    if (!active_slot(s)) return;
+    Entity& e = g.entities[s];
+    v = std::clamp(v, 0, 100);
+    if (v == e.softness) return;
+    e.softness = v;
+    if (jolt_active() && e.softOn) jolt_set_softness(e);
+}
+extern "C" int engine_entity_soft_wobble(int s) { return active_slot(s) ? g.entities[s].softWobble : 0; }
+extern "C" void engine_entity_set_soft_wobble(int s, int v) {
+    if (active_slot(s)) g.entities[s].softWobble = std::clamp(v, 0, 100);
+}
 extern "C" float engine_entity_friction(int s) { return active_slot(s) ? g.entities[s].friction : 0.0f; }
 extern "C" void  engine_entity_set_friction(int s, float v) {
     if (!active_slot(s)) return;
@@ -8725,7 +8756,8 @@ extern "C" int engine_scene_save(const char* path) {
           << pipe_esc(e.uiImgOff) << "|" << pipe_esc(e.uiIcon) << "|"
           << e.uiItemCount << "|" << e.uiStackMax << "|" << e.uiRadialKey << "|" << e.uiRadialPad << "|"
           << pipe_esc(e.uiItem) << "|" << pipe_esc(e.uiItemImg) << "|" << pipe_esc(e.uiItemName) << "|"
-          << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << pipe_esc(e.animBone) << "|" << e.motionWait << "\n";
+          << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << pipe_esc(e.animBone) << "|" << e.motionWait << "|"
+          << e.softOn << "|" << e.softness << "|" << e.softWobble << "\n";
     }
     if (!write_file_safe(path, f.str())) return 0;
     gi_save_sidecar(path);
@@ -9132,6 +9164,9 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(276, e.animRate, -500, 500);
                     if (parts.size() > 277) e.animBone = parts[277];
                     ival(278, e.motionWait, 0, 1);
+                    ival(279, e.softOn, 0, 1);
+                    ival(280, e.softness, 0, 100);
+                    ival(281, e.softWobble, 0, 100);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -12107,7 +12142,8 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
       << e.animFps << "|" << (e.animLoop ? 1 : 0) << "|"
       << e.animCols << "|" << e.animRows << "|" << pipe_esc(e.animFrames) << "|"
       << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "|"
-      << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << e.motionWait << "\n";
+      << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << e.motionWait << "|"
+      << e.softOn << "|" << e.softness << "|" << e.softWobble << "\n";
     if (!write_file_safe(full, f.str())) return 0;
 
     auto it = std::find(g.projPrefabs.begin(), g.projPrefabs.end(), fname);
@@ -12215,6 +12251,11 @@ extern "C" int engine_project_spawn_prefab(int i, int x, int y) {
                     pe.animClip = parts[37];
                     try { pe.animRate = std::clamp(std::stoi(parts[38]), -500, 500); } catch (...) {}
                     if (parts.size() > 39) pe.motionWait = parts[39] == "1" ? 1 : 0;
+                    if (parts.size() > 42) {
+                        try { pe.softness = std::clamp(std::stoi(parts[41]), 0, 100); } catch (...) {}
+                        try { pe.softWobble = std::clamp(std::stoi(parts[42]), 0, 100); } catch (...) {}
+                        if (parts[40] == "1") engine_entity_set_soft_body(slot, 1);
+                    }
                 }
             }
             return slot;

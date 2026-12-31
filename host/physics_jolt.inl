@@ -24,8 +24,18 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Geometry/Triangle.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
+#include <Jolt/Physics/SoftBody/SoftBodyCreationSettings.h>
+#include <Jolt/Physics/SoftBody/SoftBodyMotionProperties.h>
+#include <array>
+#include <map>
+#include <set>
 
 JPH_SUPPRESS_WARNINGS
+
+/* render3d side: the corners of a model, in its unit box (filament_draw.inl). */
+namespace r3d { static bool soft_model_points(const Entity& e, std::vector<float>& out); }
 
 /* Implementation lives in the TU anonymous namespace (same as HitCache / solid_depth). */
 namespace {
@@ -37,18 +47,27 @@ constexpr uint32_t kJoltInvalid = 0xffffffffu;
 namespace JoltLayers {
     static constexpr ObjectLayer NON_MOVING = 0;
     static constexpr ObjectLayer MOVING = 1;
-    static constexpr ObjectLayer NUM_LAYERS = 2;
+    static constexpr ObjectLayer SOFT = 2;      /* soft bodies */
+    static constexpr ObjectLayer SHELL = 3;     /* what soft bodies feel of each other, and nothing else does */
+    static constexpr ObjectLayer NUM_LAYERS = 4;
 }
 
 class JoltObjectLayerPairFilter : public ObjectLayerPairFilter {
 public:
     bool ShouldCollide(ObjectLayer a, ObjectLayer b) const override {
         switch (a) {
-        case JoltLayers::NON_MOVING: return b == JoltLayers::MOVING;
-        case JoltLayers::MOVING:     return true;
+        case JoltLayers::NON_MOVING: return b == JoltLayers::MOVING || b == JoltLayers::SOFT;
+        case JoltLayers::MOVING:     return b != JoltLayers::SHELL;
+        case JoltLayers::SOFT:       return true;
+        case JoltLayers::SHELL:      return b == JoltLayers::SOFT;
         default:                     return false;
         }
     }
+};
+
+/* For questions asked of the world: soft bodies answer for themselves. */
+struct JoltNoShells : ObjectLayerFilter {
+    bool ShouldCollide(ObjectLayer l) const override { return l != JoltLayers::SHELL; }
 };
 
 namespace JoltBPLayers {
@@ -62,6 +81,8 @@ public:
     JoltBPLayerInterface() {
         mMap[JoltLayers::NON_MOVING] = JoltBPLayers::NON_MOVING;
         mMap[JoltLayers::MOVING] = JoltBPLayers::MOVING;
+        mMap[JoltLayers::SOFT] = JoltBPLayers::MOVING;
+        mMap[JoltLayers::SHELL] = JoltBPLayers::MOVING;
     }
     uint GetNumBroadPhaseLayers() const override { return JoltBPLayers::NUM_LAYERS; }
     BroadPhaseLayer GetBroadPhaseLayer(ObjectLayer inLayer) const override {
@@ -85,7 +106,9 @@ public:
     bool ShouldCollide(ObjectLayer inLayer1, BroadPhaseLayer inLayer2) const override {
         switch (inLayer1) {
         case JoltLayers::NON_MOVING: return inLayer2 == JoltBPLayers::MOVING;
-        case JoltLayers::MOVING:     return true;
+        case JoltLayers::MOVING:
+        case JoltLayers::SOFT:       return true;
+        case JoltLayers::SHELL:      return inLayer2 == JoltBPLayers::MOVING;
         default:                     return false;
         }
     }
@@ -304,10 +327,16 @@ static void jolt_add_terrain(const Entity& e, float ppm) {
     if (!id.IsInvalid()) g_terrBodies.push_back({ id.GetIndexAndSequenceNumber(), (int)(&e - g.entities.data()) });
 }
 
+/* render3d.inl: the water surface under scene x, z and how the water moves. */
+extern "C" int eyescire_water_probe(double x, double z, double* y, float* vel);
+
+#include "softbody.inl"
+
 static void jolt_snap(Entity& e);
 static void jolt_create_body(int slot) {
     if (!g_jolt.system || !active_slot(slot)) return;
     Entity& e = g.entities[slot];
+    if (soft_wants(e) && soft_create(slot)) return;
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;
 
@@ -378,9 +407,11 @@ static void jolt_destroy_body(Entity& e) {
     if (!g_jolt.system || !jolt_has(e)) return;
     BodyInterface& bi = g_jolt.system->GetBodyInterface();
     BodyID id = jolt_id(e);
+    if (SoftLive* soft = soft_of(e)) soft_shell_drop(*soft);
     bi.RemoveBody(id);
     bi.DestroyBody(id);
     e.joltBody = kJoltInvalid;
+    g_soft.erase(soft_slot(e));
 }
 
 static void jolt_rebuild_body(int slot) {
@@ -474,6 +505,7 @@ static void jolt_end() {
             e.joltBody = kJoltInvalid;
         }
     }
+    g_soft.clear();
     delete g_jolt.system;
     g_jolt.system = nullptr;
     delete g_jolt.jobs;
@@ -483,9 +515,6 @@ static void jolt_end() {
     g_jolt.inited = false;
     g_joltHold = 0;
 }
-
-/* render3d.inl: the water surface under scene x, z and how the water moves. */
-extern "C" int eyescire_water_probe(double x, double z, double* y, float* vel);
 
 /* Floating: before each slice, every dynamic body over water gets Jolt's
    buoyancy and drag against the moving surface there. The surface is a
@@ -503,7 +532,7 @@ static void jolt_buoyancy(float dt) {
     Vec3 grav = g_jolt.system->GetGravity();
     for (int s = 0; s < (int)g.entities.size(); ++s) {
         Entity& e = g.entities[s];
-        if (!e.active || !e.hasBody || e.bodyType != 1 || e.buoyancy <= 0 || !jolt_has(e)) continue;
+        if (!e.active || !e.hasBody || e.bodyType != 1 || e.buoyancy <= 0 || !jolt_has(e) || soft_of(e)) continue;
         if (e.kind == "water" || e.kind == "terrain") continue;
         BodyID id = jolt_id(e);
         RVec3 p = bi.GetCenterOfMassPosition(id);
@@ -648,6 +677,7 @@ static void jolt_step(float dt) {
     for (int i = 0; i < steps; ++i) {
         for (Entity& e : g.entities) {
             if (e.joltBody == kJoltInvalid || !e.active || !e.hasBody || e.bodyType == 0) continue;
+            if (soft_of(e)) continue;   /* soft_before */
             BodyID id = jolt_id(e);
             if (e.physJX != 0.f || e.physJY != 0.f || e.physJZ != 0.f)
                 sbi.AddForce(id, Vec3(e.physJX, e.physJY, e.physJZ) / (h * steps));
@@ -663,7 +693,9 @@ static void jolt_step(float dt) {
         }
         glass_jolt_before();
         jolt_buoyancy(h);
+        soft_before(h, steps);
         g_jolt.system->Update(h, 1, g_jolt.temp, g_jolt.jobs);
+        soft_after(h);
     }
     if (steps > 0) {
         for (Entity& e : g.entities) {
@@ -699,10 +731,16 @@ static void jolt_step(float dt) {
 
         RVec3 p;
         Quat q;
-        bi.GetPositionAndRotation(id, p, q);
+        SoftLive* soft = soft_at(s);
+        if (soft) {
+            soft_pose(*soft, p, q);
+            if (!awake) { e.physLive = false; soft->prev = soft->cur; }
+            else e.physLive = true;
+        } else bi.GetPositionAndRotation(id, p, q);
         const RVec3 was(e.physPX, e.physPY, e.physPZ);
         const Quat wasQ(e.physPQ[0], e.physPQ[1], e.physPQ[2], e.physPQ[3]);
-        if (!awake && (g_physAlpha >= 1.f || (was == p && wasQ == q))) {
+        if (soft) {}
+        else if (!awake && (g_physAlpha >= 1.f || (was == p && wasQ == q))) {
             e.physLive = false;
             jolt_snap(e);
         } else if (g_physAlpha < 1.f) {
@@ -733,19 +771,20 @@ static void jolt_step(float dt) {
 
         /* A plain sphere looks the same however it turns, so skip the costly
            quat→euler. One with a picture or a surface has to be seen rolling. */
-        const bool plainBall = e.kind == "sphere" && e.texAlbedo.empty() && e.texNormal.empty() &&
+        const bool plainBall = !soft && e.kind == "sphere" && e.texAlbedo.empty() && e.texNormal.empty() &&
                                e.texEmissive.empty() && e.matSurface == 0;
-        if (!e.fixedRotation && !plainBall) {
+        if ((soft || !e.fixedRotation) && !plainBall) {
             int rx = 0, ry = 0, rz = 0;
             jolt_orient_to_scene(q, rx, ry, rz);
             e.rotX = rx;
             e.rotY = ry;
             e.rotDeg = rz;
+            if (soft) { soft->rot[0] = rx; soft->rot[1] = ry; soft->rot[2] = rz; }
         }
 
         /* and the rest of the pixel and the degree, for drawing */
         float axes[9];
-        const bool turns = !e.fixedRotation && !plainBall;
+        const bool turns = (soft || !e.fixedRotation) && !plainBall;
         if (turns) {
             const Vec3 a[3] = { q.RotateAxisX(), q.RotateAxisY(), q.RotateAxisZ() };
             for (int c = 0; c < 3; ++c) for (int k = 0; k < 3; ++k) axes[c * 3 + k] = a[c][k];
@@ -761,6 +800,7 @@ static void jolt_apply_entity(Entity& e) {
     RVec3 p;
     Quat q;
     jolt_entity_pose(e, ppm, p, q);
+    if (SoftLive* soft = soft_of(e)) { soft_follow(e, *soft, p, true); return; }
     BodyInterface& bi = g_jolt.system->GetBodyInterface();
     BodyID id = jolt_id(e);
     bi.SetPositionAndRotation(id, p, q, EActivation::Activate);
@@ -795,7 +835,9 @@ static void jolt_apply_impulse(Entity& e, float ix, float iy, float iz) {
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;
     BodyInterface& bi = g_jolt.system->GetBodyInterface();
-    bi.AddImpulse(jolt_id(e), Vec3(ix / ppm, -iy / ppm, -iz / ppm));
+    const Vec3 push(ix / ppm, -iy / ppm, -iz / ppm);
+    if (SoftLive* soft = soft_of(e)) { soft_push(e, push / soft->mass); bi.ActivateBody(jolt_id(e)); return; }
+    bi.AddImpulse(jolt_id(e), push);
 }
 
 static void jolt_set_velocity(Entity& e, float vx, float vy, float vz) {
@@ -803,7 +845,23 @@ static void jolt_set_velocity(Entity& e, float vx, float vy, float vz) {
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;
     BodyInterface& bi = g_jolt.system->GetBodyInterface();
-    bi.SetLinearVelocity(jolt_id(e), Vec3(vx / ppm, -vy / ppm, -vz / ppm));
+    const Vec3 v(vx / ppm, -vy / ppm, -vz / ppm);
+    if (soft_of(e)) { soft_velocity(e, v); bi.ActivateBody(jolt_id(e)); return; }
+    bi.SetLinearVelocity(jolt_id(e), v);
+}
+
+/* The object was turned (it faces where it walks): the body with it. */
+static void jolt_turn(Entity& e) {
+    if (!g_jolt.system || !jolt_has(e)) return;
+    const Quat q = scene_orient_to_jolt(e.rotX, e.rotY, e.rotDeg);
+    if (SoftLive* soft = soft_of(e)) {
+        const Quat by = (q * soft->turn.Conjugated()).Normalized();
+        soft_move(e, *soft, Vec3::sZero(), by, false);
+        soft->rot[0] = e.rotX; soft->rot[1] = e.rotY; soft->rot[2] = e.rotDeg;
+        return;
+    }
+    g_jolt.system->GetBodyInterface().SetRotation(jolt_id(e), q, EActivation::Activate);
+    jolt_snap_rotation(e);
 }
 
 static void jolt_get_velocity(const Entity& e, float& vx, float& vy, float& vz) {
@@ -819,6 +877,7 @@ static void jolt_get_velocity(const Entity& e, float& vx, float& vy, float& vz) 
 
 static void jolt_set_body_type(Entity& e, int t) {
     if (!g_jolt.system || !jolt_has(e)) return;
+    if (e.softOn) { jolt_rebuild_body(soft_slot(e)); return; }
     BodyInterface& bi = g_jolt.system->GetBodyInterface();
     bi.SetMotionType(jolt_id(e), jolt_motion(t), EActivation::Activate);
     bi.SetObjectLayer(jolt_id(e), jolt_layer(t));
@@ -851,7 +910,7 @@ static void jolt_set_fixed_rotation(Entity& e, int on) {
 }
 
 static void jolt_set_ccd(Entity& e, int on) {
-    if (!g_jolt.system || !jolt_has(e)) return;
+    if (!g_jolt.system || !jolt_has(e) || soft_of(e)) return;
     g_jolt.system->GetBodyInterface().SetMotionQuality(
         jolt_id(e), on ? EMotionQuality::LinearCast : EMotionQuality::Discrete);
 }

@@ -250,12 +250,15 @@ static void fil_disp_eval(int kind, int face, float s, float t, V3& p, V3& n, fl
     }
 }
 
-static void fil_disp_build(FilDisp& d, const FilHeightGrid& hg) {
+/* less: every side in this many times fewer pieces (soft bodies bend it, so it
+   needs some, but not a texture's worth). */
+static void fil_disp_build(FilDisp& d, const FilHeightGrid& hg, int less = 1) {
     struct Patch { int face, nu, nv, base; };
     std::vector<Patch> patches;
     if (d.kind == 2) for (int f = 0; f < 6; ++f) patches.push_back({ f, 112, 112, 0 });
     else if (d.kind == 1) for (int f = 0; f < 6; ++f) patches.push_back({ f, 96, 96, 0 });
     else { patches.push_back({ 0, 192, 96, 0 }); patches.push_back({ 1, 192, 24, 0 }); patches.push_back({ 2, 192, 24, 0 }); }
+    for (Patch& pt : patches) { pt.nu /= less; pt.nv /= less; }
     std::vector<V3> P, N0, D;
     std::vector<float> UV;
     for (Patch& pt : patches) {
@@ -357,6 +360,91 @@ static const FilDisp* fil_disp_for(int slot, int kind, const MapImg& height, flo
     d.rise = 0;
     fil_disp_build(d, fil_height_grid(height));
     return &d;
+}
+
+/* A corner of every triangle of a model, for softbody.inl. */
+static bool soft_model_points(const Entity& e, std::vector<float>& out) {
+    if (e.model.empty()) return false;
+    const Model& m = model_load(model_path(e.model));
+    if (!m.ok || m.tri.size() < 3) return false;
+    /* and points across the big ones, so none slips between two cells */
+    for (size_t t = 0; t + 2 < m.tri.size(); t += 3) {
+        const V3 a = m.pos[m.tri[t]], b = m.pos[m.tri[t + 1]], c = m.pos[m.tri[t + 2]];
+        const V3 ab = b - a, ac = c - a, bc = c - b;
+        const float longest = std::sqrt(std::max(dot(ab, ab), std::max(dot(ac, ac), dot(bc, bc))));
+        const int n = std::clamp((int)std::ceil(longest / 0.05f), 1, 24);
+        for (int i = 0; i <= n; ++i)
+            for (int j = 0; j <= n - i; ++j) {
+                const V3 p = a + ab * ((float)i / n) + ac * ((float)j / n);
+                out.push_back(p.x); out.push_back(p.y); out.push_back(p.z);
+            }
+    }
+    return true;
+}
+
+/* What a soft body in Play is drawn with: the object's mesh at its own size,
+   each corner hung on the four nodes around it. */
+struct FilSoft {
+    uint32_t stamp = 0;
+    const void* height = nullptr;
+    FilModelCpu cpu;
+    std::vector<unsigned short> jo;
+    std::vector<float> we, bones;
+};
+static std::unordered_map<int, std::unique_ptr<FilSoft>> g_filSoft;
+
+static void fil_soft_clear() {
+    if (g_filSoft.empty() || !g_soft.empty()) return;
+    for (auto& kv : g_filSoft) if (p_fb_model_forget) p_fb_model_forget(kv.second.get());
+    g_filSoft.clear();
+}
+
+static void fil_soft_hang(FilSoft& s, const SoftView& v) {
+    const float unit = v.ppm * kUnit;
+    struct Tet { V3 o, r0, r1, r2; int n[4]; };
+    std::vector<Tet> tets;
+    auto at = [&](int i) { const auto& p = (*v.rest)[(size_t)i]; return v3(p.GetX() * unit, p.GetY() * unit, p.GetZ() * unit); };
+    for (const auto& t : *v.tets) {
+        const V3 o = at(t[0]), a = at(t[1]) - o, b = at(t[2]) - o, c = at(t[3]) - o;
+        const float d = dot(a, cross(b, c));
+        if (std::fabs(d) < 1e-12f) continue;
+        tets.push_back({ o, cross(b, c) * (1.f / d), cross(c, a) * (1.f / d), cross(a, b) * (1.f / d), { t[0], t[1], t[2], t[3] } });
+    }
+    const size_t n = s.cpu.pos.size() / 3;
+    s.jo.assign(n * 4, 0);
+    s.we.assign(n * 4, 0.f);
+    std::unordered_map<uint64_t, size_t> done;      /* corners meet: work each place out once */
+    size_t last = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const V3 p = v3(s.cpu.pos[i * 3], s.cpu.pos[i * 3 + 1], s.cpu.pos[i * 3 + 2]);
+        uint32_t bits[3];
+        std::memcpy(bits, &s.cpu.pos[i * 3], 12);
+        const uint64_t key = (bits[0] * 0x9E3779B97F4A7C15ull) ^ (bits[1] * 0xC2B2AE3D27D4EB4Full) ^ (bits[2] * 0x165667B19E3779F9ull);
+        auto it = done.find(key);
+        if (it != done.end()) {
+            for (int k = 0; k < 4; ++k) { s.jo[i * 4 + k] = s.jo[it->second * 4 + k]; s.we[i * 4 + k] = s.we[it->second * 4 + k]; }
+            continue;
+        }
+        done[key] = i;
+        float best = -1e30f, bw[4] = { 1, 0, 0, 0 };
+        size_t bt = 0;
+        auto test = [&](size_t t) {
+            const V3 q = p - tets[t].o;
+            float w[4] = { 0, dot(q, tets[t].r0), dot(q, tets[t].r1), dot(q, tets[t].r2) };
+            w[0] = 1.f - w[1] - w[2] - w[3];
+            const float m = std::min(std::min(w[0], w[1]), std::min(w[2], w[3]));
+            if (m > best) { best = m; bt = t; std::memcpy(bw, w, sizeof(bw)); }
+        };
+        if (last < tets.size()) test(last);
+        for (size_t t = 0; t < tets.size() && best < -1e-4f; ++t) test(t);
+        last = bt;
+        float sum = 0;
+        for (float& w : bw) { w = std::max(w, 0.f); sum += w; }
+        for (int k = 0; k < 4; ++k) {
+            s.jo[i * 4 + k] = tets.empty() ? 0 : (unsigned short)tets[bt].n[k];
+            s.we[i * 4 + k] = bw[k] / std::max(sum, 1e-6f);
+        }
+    }
 }
 
 /* Kinds that are drawn as something solid. */
@@ -1166,6 +1254,60 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
         }
     };
     again();
+    SoftView soft;
+    if (p_fb_skin && p_fb_model_forget && soft_view(slot, soft)) {
+        if (outline) return;
+        std::unique_ptr<FilSoft>& own = g_filSoft[slot];
+        if (!own) own = std::make_unique<FilSoft>();
+        FilSoft& s = *own;
+        const float bump = std::clamp((float)e.matBump / 100.f, 0.f, 4.f);
+        const MapImg* rise = haveMaps && !surfM && kind >= 1 && kind <= 3 && map_ptr(heightM) && bump > 0.01f ? heightM : nullptr;
+        const void* rk = rise ? (const void*)rise->rgb.data() : nullptr;
+        if (s.stamp != soft.stamp || s.height != rk || s.cpu.pos.empty()) {
+            if (!s.cpu.pos.empty()) p_fb_model_forget(&s);
+            s.stamp = soft.stamp;
+            s.height = rk;
+            s.cpu = {};
+            if (kind == 5 && model) s.cpu = fil_model_cpu(*model);
+            else if (kind == 4) {
+                capsule_emit(capsule_local((float)e.w, (float)e.h), c0, c1, c2, [&](float x, float y, float z, float nx, float ny, float nz) {
+                    s.cpu.pos.insert(s.cpu.pos.end(), { x, y, z });
+                    s.cpu.nrm.insert(s.cpu.nrm.end(), { nx, ny, nz });
+                    s.cpu.uv.insert(s.cpu.uv.end(), { 0.f, 0.f });
+                });
+            } else {
+                FilDisp d;
+                static const FilHeightGrid kFlat = [] { FilHeightGrid h; h.w = h.h = 1; h.v = { 0.5f }; return h; }();
+                d.kind = kind;
+                d.tile = std::clamp((float)e.matTile, 0.25f, 32.f);
+                d.amp = rise ? 0.05f * bump : 0.f;
+                fil_disp_build(d, rise ? fil_height_grid(*rise) : kFlat, rise ? 1 : 4);
+                s.cpu = std::move(d.cpu);
+            }
+            /* the object's size goes into the mesh, so the bones only turn and bend */
+            for (size_t i = 0; i + 2 < s.cpu.pos.size(); i += 3) {
+                s.cpu.pos[i] *= c0; s.cpu.pos[i + 1] *= c1; s.cpu.pos[i + 2] *= c2;
+                V3 nn = norm(v3(s.cpu.nrm[i] / c0, s.cpu.nrm[i + 1] / c1, s.cpu.nrm[i + 2] / c2));
+                s.cpu.nrm[i] = nn.x; s.cpu.nrm[i + 1] = nn.y; s.cpu.nrm[i + 2] = nn.z;
+            }
+            fil_soft_hang(s, soft);
+        }
+        soft_bones(slot, soft.ppm * kUnit, s.bones);
+        float at[16];
+        fil_ident(at);
+        for (int k = 0; k < 3; ++k) at[12 + k] = shape[12 + k];
+        for (size_t i = 0; i + 15 < s.bones.size(); i += 16)
+            for (int k = 0; k < 3; ++k) s.bones[i + 12 + k] -= at[12 + k];
+        p_fb_skin(s.jo.data(), s.we.data(), s.bones.data(), (int)s.bones.size() / 16);
+        p_fb_model(&s, s.cpu.pos.data(), s.cpu.nrm.data(), s.cpu.uv.data(), (int)s.cpu.pos.size() / 3,
+                   at, r, g, b, a, cast,
+                   map_ptr(baseM), map_w(baseM), map_h(baseM),
+                   map_ptr(nrmM), map_w(nrmM), map_h(nrmM),
+                   map_ptr(metalM), map_w(metalM), map_h(metalM),
+                   map_ptr(roughM), map_w(roughM), map_h(roughM),
+                   map_ptr(heightM), map_w(heightM), map_h(heightM));
+        return;
+    }
     if (kind == 4) {
         CapsuleLocal cap = capsule_local((float)e.w, (float)e.h);
         float sx = shape[0], sy = shape[5], sz = shape[10];
@@ -1787,6 +1929,7 @@ static void fil_weather() {
 static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     if (!p_fb_begin) return 0;
     g_filSel.clear();
+    fil_soft_clear();
     float aspect = h > 0 ? (float)w / (float)h : 1.f;
     float dist = (g_fog && g_fogDist > 0) ? g_fogDist * kUnit : 0.f;
     p_fb_begin(C.eye.x, C.eye.y, C.eye.z, C.target.x, C.target.y, C.target.z,

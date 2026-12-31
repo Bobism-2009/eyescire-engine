@@ -34,6 +34,7 @@ host/                       native engine (C++17)
   filament_bridge.cpp/.h    Filament renderer, built separately with MSVC
   filament_draw.inl, filament_load.inl
   physics_jolt.inl          Jolt Physics for 3D scenes
+  softbody.inl              soft bodies (jelly) in 3D scenes
   blueprint.inl             blueprint graph -> Nexa code generator
   blueprint_tools.inl       blueprint undo, clipboard, problem checks, MCP calls
   blueprint_catalog.inl     name, group and explanation of every blueprint node

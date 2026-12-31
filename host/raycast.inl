@@ -91,7 +91,7 @@ static int ray_cast(const float from[3], const float toward[3], float distance, 
     how.mTreatConvexAsSolid = false;
     ClosestHitCollisionCollector<CastRayCollector> hit;
     RayBodies bodies(alsoSkip);
-    g_jolt.system->GetNarrowPhaseQuery().CastRay(ray, how, hit, {}, {}, bodies);
+    g_jolt.system->GetNarrowPhaseQuery().CastRay(ray, how, hit, {}, JoltNoShells(), bodies);
     if (!hit.HadHit()) return 0;
     RVec3 p = ray.GetPointOnRay(hit.mHit.mFraction);
     Vec3 n = Vec3::sZero();

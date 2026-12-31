@@ -828,6 +828,12 @@ extern "C" void   engine_entity_set_buoyancy(int, int);
 extern "C" int    engine_entity_water_drag(int);
 extern "C" void   engine_entity_set_water_drag(int, int);
 extern "C" double engine_entity_water_depth(int);
+extern "C" int    engine_entity_soft_body(int);
+extern "C" void   engine_entity_set_soft_body(int, int);
+extern "C" int    engine_entity_softness(int);
+extern "C" void   engine_entity_set_softness(int, int);
+extern "C" int    engine_entity_soft_wobble(int);
+extern "C" void   engine_entity_set_soft_wobble(int, int);
 extern "C" void   engine_entity_set_density(int, float);
 extern "C" float  engine_entity_friction(int);
 extern "C" void   engine_entity_set_friction(int, float);
@@ -3095,6 +3101,16 @@ fn ent_buoyancy(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entit
 fn ent_set_buoyancy(slot: int, v: int) { inline_cpp! { engine_entity_set_buoyancy(slot, v); } }
 fn ent_water_drag(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_water_drag(slot); } return r; }
 fn ent_set_water_drag(slot: int, v: int) { inline_cpp! { engine_entity_set_water_drag(slot, v); } }
+/* Soft body (3D scenes): 1 makes the object squash and wobble like jelly, and
+   gives it a dynamic body; 0 makes it solid again. Works on cubes, spheres,
+   cylinders, capsules and models. Softness 0 (firm rubber) .. 100 (barely set
+   jelly), wobble 0..100 (how long it keeps shaking). */
+fn ent_soft_body(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_soft_body(slot); } return r; }
+fn ent_set_soft_body(slot: int, on: int) { inline_cpp! { engine_entity_set_soft_body(slot, on); } }
+fn ent_softness(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_softness(slot); } return r; }
+fn ent_set_softness(slot: int, v: int) { inline_cpp! { engine_entity_set_softness(slot, v); } }
+fn ent_soft_wobble(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_soft_wobble(slot); } return r; }
+fn ent_set_soft_wobble(slot: int, v: int) { inline_cpp! { engine_entity_set_soft_wobble(slot, v); } }
 /* How far the centre is below the water surface (scene px; less than 0
    above it); -1000000000 when there is no water under it. */
 fn ent_water_depth(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_water_depth(slot); } return r; }

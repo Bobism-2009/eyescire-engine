@@ -75,6 +75,8 @@ The engine is now under the MIT License.
 ### Physics and gameplay
 
 - Jolt physics for 3D scenes.
+- Soft bodies: tick Soft body under Physics and a 3D object squashes and wobbles
+  like jelly, with Softness and Wobble sliders.
 - 2D and 3D physics run in fixed steps, so games play the same at every frame
   rate.
 - Raycasts for scripts, in 2D and 3D.

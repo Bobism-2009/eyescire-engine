@@ -41,6 +41,15 @@ if not exist bin\jolt.lib (
   )
   call llvm-ar rcs bin\jolt.lib third_party\jolt\obj\*.o
 )
+rem A library from before our fix to Jolt's soft bodies: redo that one file.
+if not exist bin\jolt_soft2.txt (
+  if not exist third_party\jolt\obj mkdir third_party\jolt\obj
+  call clang++ -std=c++17 -O2 -c %JOLT_INC% %JOLT_DEFS% third_party\jolt\Jolt\Physics\SoftBody\SoftBodyMotionProperties.cpp -o third_party\jolt\obj\SoftBodyMotionProperties.o
+  if errorlevel 1 (echo jolt compile failed & exit /b 1)
+  call llvm-ar rcs bin\jolt.lib third_party\jolt\obj\SoftBodyMotionProperties.o
+  if errorlevel 1 (echo jolt build failed & exit /b 1)
+  echo soft body fix > bin\jolt_soft2.txt
+)
 if not exist bin\jolt.lib (echo jolt build failed & exit /b 1)
 
 echo == building ufbx (bin\ufbx.lib)

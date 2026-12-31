@@ -364,11 +364,12 @@ static std::string entity_to_json(int s, bool full = false) {
         std::snprintf(buf, sizeof(buf),
             ",\"density\":%.3f,\"friction\":%.3f,\"restitution\":%.3f,"
             "\"gravity_scale\":%.3f,\"fixed_rotation\":%s,\"ccd\":%s,\"hitbox\":%d,"
-            "\"vx\":%.3f,\"vy\":%.3f,\"vz\":%.3f,\"buoyancy\":%d,\"water_drag\":%d",
+            "\"vx\":%.3f,\"vy\":%.3f,\"vz\":%.3f,\"buoyancy\":%d,\"water_drag\":%d,"
+            "\"soft_body\":%d,\"softness\":%d,\"soft_wobble\":%d",
             (double)e.density, (double)e.friction, (double)e.restitution,
             (double)e.gravityScale, e.fixedRotation ? "true" : "false",
             e.ccd ? "true" : "false", e.hitbox,
-            vx, vy, vz, e.buoyancy, e.waterDrag);
+            vx, vy, vz, e.buoyancy, e.waterDrag, e.softOn, e.softness, e.softWobble);
         o += buf;
         double wd = engine_entity_water_depth(s);
         if (wd > -1e8) {
@@ -662,6 +663,9 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "ccd", iv))            engine_entity_set_ccd(s, iv);
     if (jget_int(req, "buoyancy", iv))       engine_entity_set_buoyancy(s, iv);
     if (jget_int(req, "water_drag", iv))     engine_entity_set_water_drag(s, iv);
+    if (jget_int(req, "softness", iv))       engine_entity_set_softness(s, iv);
+    if (jget_int(req, "soft_wobble", iv))    engine_entity_set_soft_wobble(s, iv);
+    if (jget_int(req, "soft_body", iv))      engine_entity_set_soft_body(s, iv);
     if (jget_int(req, "hitbox", iv))         engine_entity_set_hitbox(s, iv);
     double vx = 0, vy = 0, vz = 0;
     bool has_vx = jget_num(req, "vx", vx), has_vy = jget_num(req, "vy", vy), has_vz = jget_num(req, "vz", vz);

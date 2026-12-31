@@ -624,6 +624,14 @@ EYESCIRE_API void engine_entity_set_buoyancy(int slot, int v);
 EYESCIRE_API int  engine_entity_water_drag(int slot);
 EYESCIRE_API void engine_entity_set_water_drag(int slot, int v);
 EYESCIRE_API double engine_entity_water_depth(int slot);
+/* Soft body (3D scenes): 1 makes the object squash and wobble like jelly, and
+   gives it a dynamic body. Softness and wobble 0..100. */
+EYESCIRE_API int  engine_entity_soft_body(int slot);
+EYESCIRE_API void engine_entity_set_soft_body(int slot, int on);
+EYESCIRE_API int  engine_entity_softness(int slot);
+EYESCIRE_API void engine_entity_set_softness(int slot, int v);
+EYESCIRE_API int  engine_entity_soft_wobble(int slot);
+EYESCIRE_API void engine_entity_set_soft_wobble(int slot, int v);
 EYESCIRE_API float engine_entity_friction(int slot);
 EYESCIRE_API void  engine_entity_set_friction(int slot, float v);
 EYESCIRE_API float engine_entity_restitution(int slot);

@@ -289,8 +289,7 @@ static void sense_turn(int slot, SenseRun& sr, float want, float dt) {
         e.rotY = iy;
         e.lookFine = false;
         if (jolt_active() && jolt_has(e) && e.hasBody && e.bodyType == 1) {
-            g_jolt.system->GetBodyInterface().SetRotation(jolt_id(e), scene_orient_to_jolt(e.rotX, e.rotY, e.rotDeg), EActivation::Activate);
-            jolt_snap_rotation(e);
+            jolt_turn(e);
         }
     }
 }
