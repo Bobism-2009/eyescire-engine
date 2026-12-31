@@ -4,6 +4,11 @@ Current version: **1.0-dev** (`installer/VERSION`), the work toward 1.0.
 
 ## Requirements
 
+The 3D renderer needs a graphics driver with at least the OpenGL version in
+`ES_MIN_GL` (`host/filament_bridge.cpp`), 4.1 at the moment. That is not a
+promise: it goes up when a feature needs more. Older drivers then get a message
+in the Output Log and the much simpler built-in renderer.
+
 **Windows 10/11**
 
 - `clang++`, `llvm-ar` and `windres` on PATH (llvm-mingw / UCRT64). The

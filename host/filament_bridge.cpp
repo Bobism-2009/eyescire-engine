@@ -329,6 +329,12 @@ using GlPlatform = backend::PlatformGLX;
 static void* gl_proc(const char* name) { return (void*)glXGetProcAddressARB((const GLubyte*)name); }
 #endif
 
+/* The oldest OpenGL the 3D renderer starts on. Raise it whenever a feature
+   needs more: older drivers then get a message and the simple renderer. From
+   450 on, pkg_lower_version and what uses it can go. */
+#ifndef ES_MIN_GL
+#define ES_MIN_GL 410
+#endif
 std::atomic<int> g_glVersion{ 450 };   /* what the graphics driver has: 430 is OpenGL 4.3 */
 
 class EsPlatform final : public GlPlatform {
@@ -2846,6 +2852,15 @@ extern "C" int fb_init(void* hwnd) {
         { std::lock_guard<std::mutex> l(g_paceLock); g_paceDone = g_paceSent; }
         A->engine = Engine::Builder().backend(Engine::Backend::OPENGL).platform(g_platform).config(&cfg).build();
         if (!A->engine) { set_err("Engine::create failed"); fb_shutdown(); return 0; }
+        if (g_glVersion < ES_MIN_GL) {
+            const int has = g_glVersion, needs = ES_MIN_GL;
+            char msg[160];
+            std::snprintf(msg, sizeof(msg), "the graphics driver has OpenGL %d.%d and 3D needs %d.%d (a newer driver may help)",
+                          has / 100, has / 10 % 10, needs / 100, needs / 10 % 10);
+            fb_shutdown();
+            set_err(msg);
+            return 0;
+        }
         A->engine->setActiveFeatureLevel(A->engine->getSupportedFeatureLevel());
         A->swap = A->engine->createSwapChain(hwnd, SwapChain::CONFIG_READABLE);
         A->renderer = A->engine->createRenderer();
