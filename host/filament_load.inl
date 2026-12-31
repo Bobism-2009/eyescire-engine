@@ -33,6 +33,10 @@ static void (*p_fb_model)(const void*, const float*, const float*, const float*,
                           const unsigned char*, int, int, const unsigned char*, int, int,
                           const unsigned char*, int, int, const unsigned char*, int, int) = nullptr;
 static void (*p_fb_model_forget)(const void*) = nullptr;
+static void (*p_fb_sheet)(const void*, const float*, int, int, int, int, int, int, int,
+                          const unsigned char*, int, int, const unsigned char*, int, int,
+                          const unsigned char*, int, int, const unsigned char*, int, int,
+                          const unsigned char*, int, int) = nullptr;
 static void (*p_fb_tris)(const float*, const float*, int, const float*, int, int, int, int, int, int, int, int) = nullptr;
 static void (*p_fb_line)(float, float, float, float, float, float, int, int, int, int, int) = nullptr;
 static void (*p_fb_sprite)(const void*, const unsigned char*, int, int, const float*, const float*, int, int, int, int) = nullptr;
@@ -131,6 +135,7 @@ static int fil_bind() {
     p_fb_prim_maps = (decltype(p_fb_prim_maps))sym("fb_prim_maps");
     p_fb_model = (decltype(p_fb_model))sym("fb_model");
     p_fb_model_forget = (decltype(p_fb_model_forget))sym("fb_model_forget");
+    p_fb_sheet = (decltype(p_fb_sheet))sym("fb_sheet");
     p_fb_tris = (decltype(p_fb_tris))sym("fb_tris");
     p_fb_line = (decltype(p_fb_line))sym("fb_line");
     p_fb_sprite = (decltype(p_fb_sprite))sym("fb_sprite");

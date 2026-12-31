@@ -99,6 +99,8 @@ struct GpuMesh {
     IndexBuffer* ib = nullptr;
     uint32_t count = 0;
     float3 lo{ 0.f }, hi{ 0.f };             /* bounds of its points */
+    std::vector<float> sheet;                /* fb_sheet: the places it has now */
+    int cols = 0;
 };
 
 struct TexRec {
@@ -1786,6 +1788,7 @@ VertexBuffer* make_pos_vb(const float* pos, int count) {
 void track_entity(utils::Entity e) { A->ents.push_back(e); }
 
 bool g_noReceive = false;   /* add_mesh: the next mesh takes no shadows (unlit water) */
+const Box* g_meshBox = nullptr;   /* add_mesh: how far the next mesh really reaches */
 
 void add_mesh(VertexBuffer* vb, IndexBuffer* ib, uint32_t count, const mat4f& xf,
               MaterialInstance* mi, int castShadow, int priority, bool keep, int layer,
@@ -1797,14 +1800,15 @@ void add_mesh(VertexBuffer* vb, IndexBuffer* ib, uint32_t count, const mat4f& xf
     A->engine->getTransformManager().create(e, {}, xf);
     RenderableManager::Builder rb(1);
     /* middle and half size (not two corners): unit shapes reach 0.5 each way */
-    rb.boundingBox({ { 0, 0, 0 }, float3{ A->meshCull ? 0.51f : 1.f } })
+    rb.boundingBox(g_meshBox ? *g_meshBox : Box{ { 0, 0, 0 }, float3{ A->meshCull ? 0.51f : 1.f } })
         .material(0, mi)
         .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, vb, ib, 0, count)
-        .culling(A->meshCull)
+        .culling(A->meshCull || g_meshBox)
         .castShadows(castShadow != 0)
         .receiveShadows(receive)
         .priority((uint8_t)priority)
         .layerMask(0xFF, (uint8_t)layer);
+    g_meshBox = nullptr;
     if (skin) rb.skinning((size_t)skin->n, reinterpret_cast<const mat4f*>(skin->mats));
     rb.build(*A->engine, e);
     A->scene->addEntity(e);
@@ -4168,6 +4172,75 @@ extern "C" void fb_model(const void* key,
         bk_note(5, xform, mesh.lo, mesh.hi, r, g, b, a, cast != 0, float3{ 1.f },
                 bk_mesh((uint64_t)(uintptr_t)key, pos, nrm, uv, count, mapped ? albedo : nullptr, aw, ah, std::max(g_matTile, 0.25f)));
     add_mesh(mesh.vb, mesh.ib, mesh.count, mat_from(xform), mi, cast, a < 250 ? 5 : 4, true, A->drawLayer, skin);
+}
+
+extern "C" void fb_sheet(const void* key, const float* pos, int cols, int rows,
+                         int r, int g, int b, int a, int cast_shadow,
+                         const unsigned char* albedo, int aw, int ah,
+                         const unsigned char* normal, int nw, int nh,
+                         const unsigned char* metal, int mw, int mh,
+                         const unsigned char* rough, int rw, int rh,
+                         const unsigned char* height, int hw, int hh) {
+    EmisScope emisScope;
+    if (!A || !A->engine || !key || !pos || cols < 2 || rows < 2 || a < 8) return;
+    const size_t n = (size_t)cols * rows;
+    GpuMesh& m = A->models[key];
+    if (m.vb && (m.cols != cols || m.sheet.size() != n * 3)) destroy_mesh(m);
+    const bool fresh = !m.vb;
+    struct V { float p[3]; float q[4]; float u, v; };
+    if (fresh) {
+        m.vb = VertexBuffer::Builder()
+            .vertexCount((uint32_t)n).bufferCount(1)
+            .attribute(VertexAttribute::POSITION, 0, VertexBuffer::AttributeType::FLOAT3, 0, sizeof(V))
+            .attribute(VertexAttribute::TANGENTS, 0, VertexBuffer::AttributeType::FLOAT4, 12, sizeof(V))
+            .attribute(VertexAttribute::UV0, 0, VertexBuffer::AttributeType::FLOAT2, 28, sizeof(V))
+            .build(*A->engine);
+        auto* idx = new std::vector<unsigned char>((size_t)(cols - 1) * (rows - 1) * 6 * sizeof(uint32_t));
+        auto* o = reinterpret_cast<uint32_t*>(idx->data());
+        for (int j = 0; j + 1 < rows; ++j) for (int i = 0; i + 1 < cols; ++i) {
+            const uint32_t p = (uint32_t)(j * cols + i), q = p + cols;
+            const uint32_t t[6] = { p, q, q + 1, p, q + 1, p + 1 };
+            for (uint32_t v : t) *o++ = v;
+        }
+        m.count = (uint32_t)(idx->size() / sizeof(uint32_t));
+        m.ib = IndexBuffer::Builder().indexCount(m.count).bufferType(IndexBuffer::IndexType::UINT).build(*A->engine);
+        if (!m.vb || !m.ib) { delete idx; destroy_mesh(m); return; }
+        m.ib->setBuffer(*A->engine, IndexBuffer::BufferDescriptor(idx->data(), idx->size(), free_buf, idx));
+        m.cols = cols;
+    }
+    if (fresh || std::memcmp(m.sheet.data(), pos, n * 12) != 0) {
+        m.sheet.assign(pos, pos + n * 3);
+        auto* heap = new std::vector<unsigned char>(n * sizeof(V));
+        auto* o = reinterpret_cast<V*>(heap->data());
+        auto at = [&](int i, int j) { const float* p = pos + ((size_t)j * cols + i) * 3; return float3{ p[0], p[1], p[2] }; };
+        m.lo = m.hi = at(0, 0);
+        for (int j = 0; j < rows; ++j) for (int i = 0; i < cols; ++i, ++o) {
+            const float3 p = at(i, j);
+            const float3 across = at(std::min(i + 1, cols - 1), j) - at(std::max(i - 1, 0), j);
+            const float3 up = at(i, std::max(j - 1, 0)) - at(i, std::min(j + 1, rows - 1));
+            float3 N = cross(across, up);
+            const float nl = length(N);
+            N = nl > 1e-12f ? N * (1.f / nl) : float3{ 0, 0, 1 };
+            float3 T = across - N * dot(N, across);
+            const float tl = length(T);
+            T = tl > 1e-9f ? T * (1.f / tl) : normalize(cross(std::fabs(N.y) < 0.9f ? float3{ 0, 1, 0 } : float3{ 1, 0, 0 }, N));
+            const quatf q = mat3f::packTangentFrame(mat3f{ T, cross(N, T), N });
+            *o = V{ { p.x, p.y, p.z }, { q.x, q.y, q.z, q.w }, (float)i / (cols - 1), 1.f - (float)j / (rows - 1) };
+            m.lo = min(m.lo, p);
+            m.hi = max(m.hi, p);
+        }
+        m.vb->setBufferAt(*A->engine, 0, VertexBuffer::BufferDescriptor(heap->data(), heap->size(), free_buf, heap));
+    }
+    const bool mapped = (albedo && aw > 0 && ah > 0) || (normal && nw > 0 && nh > 0) || (metal && mw > 0 && mh > 0)
+                     || (rough && rw > 0 && rh > 0) || (height && hw > 0 && hh > 0) || emis_map_pending();
+    static const unsigned char kWhite[3] = { 255, 255, 255 };
+    if (mapped && !(albedo && aw > 0 && ah > 0)) { albedo = kWhite; aw = 1; ah = 1; }
+    MaterialInstance* mi = lit_mi(r, g, b, a, mapped ? 1 : 0);
+    if (mapped)
+        apply_maps(mi, albedo, aw, ah, normal, nw, nh, metal, mw, mh, rough, rw, rh, height, hw, hh);
+    const Box box{ (m.lo + m.hi) * 0.5f, (m.hi - m.lo) * 0.5f + 0.01f };
+    g_meshBox = &box;
+    add_mesh(m.vb, m.ib, m.count, mat4f(), mi, a >= 250 ? cast_shadow : 0, a < 250 ? 5 : 4, true, A->drawLayer);
 }
 
 /* Drop the GPU copy cached for key so the next fb_model uploads new vertices. */

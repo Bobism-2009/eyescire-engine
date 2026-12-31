@@ -79,6 +79,8 @@ The engine is now under the MIT License.
 - Jolt physics for 3D scenes.
 - Soft bodies: tick Soft body under Physics and a 3D object squashes and wobbles
   like jelly, with Softness and Wobble sliders.
+- Cloth: flags, capes, curtains and tarps that fold, blow in the wind and drape
+  over things. Add > 3D Object > Cloth.
 - 2D and 3D physics run in fixed steps, so games play the same at every frame
   rate.
 - Raycasts for scripts, in 2D and 3D.
@@ -144,6 +146,8 @@ The engine is now under the MIT License.
 - More control for AI agents over MCP.
 - Fixed the scale tool doing nothing on light probe volumes, fog volumes and nav
   areas.
+- Duplicate copies every setting of an object. It used to lose some, such as
+  materials and physics.
 
 ### Blueprints
 

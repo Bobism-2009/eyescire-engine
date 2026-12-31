@@ -95,6 +95,17 @@ FB_API void fb_model(const void* key,
                      const unsigned char* rough, int rw, int rh,
                      const unsigned char* height, int hw, int hh);
 
+/* A sheet that bends (cloth), seen from both sides: cols x rows places in the
+   world, the top row first, uploaded again whenever they change. A picture
+   covers it once, times the tile of fb_mat_params. fb_model_forget drops it. */
+FB_API void fb_sheet(const void* key, const float* pos, int cols, int rows,
+                     int r, int g, int b, int a, int cast_shadow,
+                     const unsigned char* albedo, int aw, int ah,
+                     const unsigned char* normal, int nw, int nh,
+                     const unsigned char* metal, int mw, int mh,
+                     const unsigned char* rough, int rw, int rh,
+                     const unsigned char* height, int hw, int hh);
+
 /* The next fb_model is held by bones: four joints and weights per point, and
    n (at most 255) matrices from the mesh's space to the posed one. A mesh
    keeps the joints and weights it was first drawn with. Cleared after that draw. */

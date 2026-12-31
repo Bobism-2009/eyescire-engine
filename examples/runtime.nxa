@@ -201,7 +201,7 @@ fn rt_cam_signed(deg: int): int {
 
 fn rt_is_mesh3d(slot: int): int {
     let k: string = ent_kind(slot);
-    if (k == "cube" || k == "sphere" || k == "cylinder" || k == "cone" || k == "capsule" || k == "plane" || k == "mesh" || k == "model") return 1;
+    if (k == "cube" || k == "sphere" || k == "cylinder" || k == "cone" || k == "capsule" || k == "plane" || k == "mesh" || k == "model" || k == "cloth") return 1;
     return 0;
 }
 

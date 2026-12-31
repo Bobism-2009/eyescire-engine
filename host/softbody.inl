@@ -259,7 +259,8 @@ struct SoftLock {
     BodyLockWrite lock;
     SoftBodyMotionProperties* mp = nullptr;
     RMat44 com;
-    explicit SoftLock(const Entity& e) : lock(g_jolt.system->GetBodyLockInterfaceNoLock(), jolt_id(e)) {
+    explicit SoftLock(const Entity& e) : SoftLock(jolt_id(e)) {}
+    explicit SoftLock(BodyID id) : lock(g_jolt.system->GetBodyLockInterfaceNoLock(), id) {
         if (!lock.Succeeded() || !lock.GetBody().IsSoftBody()) return;
         mp = static_cast<SoftBodyMotionProperties*>(lock.GetBody().GetMotionProperties());
         com = lock.GetBody().GetCenterOfMassTransform();

@@ -632,6 +632,21 @@ EYESCIRE_API int  engine_entity_softness(int slot);
 EYESCIRE_API void engine_entity_set_softness(int slot, int v);
 EYESCIRE_API int  engine_entity_soft_wobble(int slot);
 EYESCIRE_API void engine_entity_set_soft_wobble(int slot, int v);
+/* Cloth (kind "cloth", 3D scenes). Pin: 0 top edge, 1 top corners, 2 left
+   side, 3 all corners, 4 nothing. Weight and stiffness 0..100, wind 0..200 %,
+   folds (more cloth than width) 0..100 %. */
+EYESCIRE_API int  engine_entity_cloth_pin(int slot);
+EYESCIRE_API void engine_entity_set_cloth_pin(int slot, int v);
+EYESCIRE_API int  engine_entity_cloth_weight(int slot);
+EYESCIRE_API void engine_entity_set_cloth_weight(int slot, int v);
+EYESCIRE_API int  engine_entity_cloth_stiffness(int slot);
+EYESCIRE_API void engine_entity_set_cloth_stiffness(int slot, int v);
+EYESCIRE_API int  engine_entity_cloth_wind(int slot);
+EYESCIRE_API void engine_entity_set_cloth_wind(int slot, int v);
+EYESCIRE_API int  engine_entity_cloth_folds(int slot);
+EYESCIRE_API void engine_entity_set_cloth_folds(int slot, int v);
+/* A copy with all its settings, moved by dx, dy; its slot, or -1. */
+EYESCIRE_API int  engine_entity_duplicate(int slot, int dx, int dy);
 EYESCIRE_API float engine_entity_friction(int slot);
 EYESCIRE_API void  engine_entity_set_friction(int slot, float v);
 EYESCIRE_API float engine_entity_restitution(int slot);

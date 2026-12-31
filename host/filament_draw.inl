@@ -382,6 +382,56 @@ static bool soft_model_points(const Entity& e, std::vector<float>& out) {
     return true;
 }
 
+/* Where a cloth's object is, for cloth.inl: turn and place, sizes left out. */
+static bool fil_shape(const Entity& e, float* shape, int* kind, const Model** model);
+static bool cloth_frame(const Entity& e, float ppm, float out[16]) {
+    int kind;
+    const Model* model;
+    if (!fil_shape(e, out, &kind, &model)) return false;
+    for (int c = 0; c < 3; ++c) {
+        const V3 a = norm(v3(out[c * 4], out[c * 4 + 1], out[c * 4 + 2]));
+        out[c * 4] = a.x; out[c * 4 + 1] = a.y; out[c * 4 + 2] = a.z;
+        out[12 + c] /= ppm * kUnit;
+    }
+    return true;
+}
+
+static void cloth_wind(float out[3]) {
+    const float a = g_env.windDir * 0.017453293f, v = 9.f * std::min(2.f, env_wind_now());
+    out[0] = std::cos(a) * v; out[1] = 0.f; out[2] = -std::sin(a) * v;
+}
+
+/* A cloth's sheet, for drawing. */
+struct FilCloth { std::vector<float> node, fine; };
+static std::unordered_map<int, std::unique_ptr<FilCloth>> g_filCloth;
+
+/* A curve through the nodes, `times` points a cell, along both ways. */
+static void fil_cloth_smooth(const std::vector<float>& in, int& cols, int& rows, int times, std::vector<float>& out) {
+    auto curve = [&](const float* p, int n, int step, float* o, int ostep) {
+        auto at = [&](int i, int k) {
+            if (i < 0) return 2.f * p[k] - p[step + k];
+            if (i >= n) return 2.f * p[(n - 1) * step + k] - p[(n - 2) * step + k];
+            return p[i * step + k];
+        };
+        for (int i = 0; i < n; ++i)
+            for (int s = 0; s < (i + 1 < n ? times : 1); ++s) {
+                const float t = (float)s / times;
+                for (int k = 0; k < 3; ++k) {
+                    const float a = at(i - 1, k), b = at(i, k), c = at(i + 1, k), d = i + 2 <= n ? at(i + 2, k) : c;
+                    o[(i * times + s) * ostep + k] = s == 0 ? b
+                        : 0.5f * (2.f * b + (c - a) * t + (2.f * a - 5.f * b + 4.f * c - d) * t * t + (3.f * b - a - 3.f * c + d) * t * t * t);
+                }
+            }
+    };
+    const int fc = (cols - 1) * times + 1, fr = (rows - 1) * times + 1;
+    std::vector<float> mid((size_t)fc * rows * 3);
+    for (int j = 0; j < rows; ++j) curve(&in[(size_t)j * cols * 3], cols, 3, &mid[(size_t)j * fc * 3], 3);
+    out.resize((size_t)fc * fr * 3);
+    for (int i = 0; i < fc; ++i) curve(&mid[(size_t)i * 3], rows, fc * 3, &out[(size_t)i * 3], fc * 3);
+    cols = fc;
+    rows = fr;
+}
+
 /* What a soft body in Play is drawn with: the object's mesh at its own size,
    each corner hung on the four nodes around it. */
 struct FilSoft {
@@ -450,7 +500,7 @@ static void fil_soft_hang(FilSoft& s, const SoftView& v) {
 /* Kinds that are drawn as something solid. */
 static bool fil_mesh_kind(const Entity& e) {
     return e.kind == "cube" || e.kind == "sphere" || e.kind == "cylinder" || e.kind == "capsule" || e.kind == "model"
-        || e.kind == "rect" || e.kind == "sprite2d";
+        || e.kind == "rect" || e.kind == "sprite2d" || e.kind == "cloth";
 }
 
 static bool fil_shape(const Entity& e, float* shape, int* kind, const Model** model) {
@@ -1055,6 +1105,26 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
     int r = outline ? or_ : e.r;
     int g = outline ? og : e.g;
     int b = outline ? ob : e.b;
+    if (outline && e.kind == "cloth" && p_fb_line) {
+        /* along the edge of the sheet; a box would cut through its folds */
+        std::vector<float> n;
+        int cols, rows;
+        cloth_view(slot, e, cloth_ppm() * kUnit, n, cols, rows);
+        auto line = [&](int p, int q) {
+            const float* u = &n[(size_t)p * 3];
+            const float* v = &n[(size_t)q * 3];
+            const V3 mid = v3(u[0], u[1], u[2]);
+            const V3 to = C.eye - mid;
+            const float px = std::sqrt(dot(to, to)) / (C.f > 1.f ? C.f : 1.f);
+            for (int k = 0; k < 2; ++k) {   /* two pixels wide */
+                const V3 o = (std::fabs(v[1] - u[1]) > std::fabs(v[0] - u[0]) + std::fabs(v[2] - u[2]) ? C.right : C.up) * (px * k);
+                p_fb_line(u[0] + o.x, u[1] + o.y, u[2] + o.z, v[0] + o.x, v[1] + o.y, v[2] + o.z, r, g, b, 255, 0);
+            }
+        };
+        for (int i = 0; i + 1 < cols; ++i) { line(i, i + 1); line((rows - 1) * cols + i, (rows - 1) * cols + i + 1); }
+        for (int j = 0; j + 1 < rows; ++j) { line(j * cols, (j + 1) * cols); line(j * cols + cols - 1, (j + 1) * cols + cols - 1); }
+        return;
+    }
     int a = outline ? 255 : std::clamp(e.a, 0, 255);
     if (outline) {
         /* A fixed scale (the old 3%) is a hairline on a small prop and a wide
@@ -1083,7 +1153,7 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
     float c0 = std::sqrt(shape[0] * shape[0] + shape[1] * shape[1] + shape[2] * shape[2]);
     float c1 = std::sqrt(shape[4] * shape[4] + shape[5] * shape[5] + shape[6] * shape[6]);
     float c2 = std::sqrt(shape[8] * shape[8] + shape[9] * shape[9] + shape[10] * shape[10]);
-    bool floorLike = fil_is_floor(c0, c1, c2) && !(g_env.bounce[0] && p_fb_gi_follow)
+    bool floorLike = e.kind != "cloth" && fil_is_floor(c0, c1, c2) && !(g_env.bounce[0] && p_fb_gi_follow)
                   && !(g_filGiBoxes.size() && fil_in_gi_box(e));
     int cast = (!outline && a >= 250 && g_shadows && !floorLike) ? 1 : 0;
     int mode = outline ? 2 : 0;
@@ -1254,6 +1324,21 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
         }
     };
     again();
+    if (!outline && p_fb_sheet && e.kind == "cloth") {
+        std::unique_ptr<FilCloth>& own = g_filCloth[slot];
+        if (!own) own = std::make_unique<FilCloth>();
+        FilCloth& s = *own;
+        int cols = 2, rows = 2;
+        cloth_view(slot, e, cloth_ppm() * kUnit, s.node, cols, rows);
+        fil_cloth_smooth(s.node, cols, rows, 3, s.fine);
+        p_fb_sheet(&s, s.fine.data(), cols, rows, r, g, b, a, cast,
+                   map_ptr(baseM), map_w(baseM), map_h(baseM),
+                   map_ptr(nrmM), map_w(nrmM), map_h(nrmM),
+                   map_ptr(metalM), map_w(metalM), map_h(metalM),
+                   map_ptr(roughM), map_w(roughM), map_h(roughM),
+                   map_ptr(heightM), map_w(heightM), map_h(heightM));
+        return;
+    }
     SoftView soft;
     if (p_fb_skin && p_fb_model_forget && soft_view(slot, soft)) {
         if (outline) return;

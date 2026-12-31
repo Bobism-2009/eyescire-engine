@@ -35,6 +35,7 @@ host/                       native engine (C++17)
   filament_draw.inl, filament_load.inl
   physics_jolt.inl          Jolt Physics for 3D scenes
   softbody.inl              soft bodies (jelly) in 3D scenes
+  cloth.inl                 cloth in 3D scenes: flags, capes, curtains
   blueprint.inl             blueprint graph -> Nexa code generator
   blueprint_tools.inl       blueprint undo, clipboard, problem checks, MCP calls
   blueprint_catalog.inl     name, group and explanation of every blueprint node

@@ -760,6 +760,15 @@ struct Entity {
     int         softOn        = 0;
     int         softness      = 50;
     int         softWobble    = 50;
+    /* Cloth (kind "cloth", cloth.inl): which edges are held (0 top, 1 top
+       corners, 2 left side, 3 all corners, 4 none), how heavy and how stiff
+       0..100, how much wind it feels 0..200 %, and how much more cloth than
+       width is gathered in folds 0..100 %. Scene fields 282..286. */
+    int         clothPin      = 0;
+    int         clothWeight   = 50;
+    int         clothStiff    = 25;
+    int         clothWind     = 100;
+    int         clothFolds    = 0;
     /* Play only, not saved: how far the centre was below the water last
        step (scene px, -1e9 = no water under it), and time since its last
        wake ring. */
@@ -6227,6 +6236,7 @@ void jolt_set_gravity_scale(Entity& e, float v);
 void jolt_set_fixed_rotation(Entity& e, int on);
 void jolt_rebuild_body(int slot);
 void jolt_set_softness(Entity& e);
+static void cloth_put(Entity& e);
 }
 
 static void destroy_subtree(int s) {
@@ -6294,10 +6304,46 @@ extern "C" int engine_entity_create(const char* kind, const char* name,
                 e.terrSeed = 1 + (int)(e.id * 7919 % 99991);
                 terr_generate(e);
             }
+            if (e.kind == "cloth") {
+                e.depth = 4;        /* a sheet */
+                e.matTile = 1;      /* a picture covers it once, like a flag */
+                e.matRough = 80;
+            }
             return s;
         }
     }
     return -1;
+}
+
+/* A copy with everything the object has; what only a running game knows about
+   it starts over. The main camera's copy is an ordinary object. */
+extern "C" int engine_entity_duplicate(int src, int dx, int dy) {
+    if (!active_slot(src)) return -1;
+    const int s = engine_entity_create("rect", "", 0, 0, 4, 4, 0, 0, 0);
+    if (s < 0) return -1;
+    Entity& e = g.entities[s];
+    const Entity fresh = e;
+    e = g.entities[src];
+    e.id = fresh.id;
+    e.x += dx;
+    e.y += dy;
+    e.selected = false;
+    e.isCamera = false;
+    e.hierExpanded = true;
+    e.spriteId = 0;
+    if (!e.sprite.empty()) e.spriteId = engine_image_load(asset_resolve(e.sprite).c_str());
+    e.glassBroken = false;
+    e.glassDamage = 0.f;
+    e.glassCracks.clear();
+    if (e.kind == "terrain") terr_touch(e, true);
+    e.scatterRev = ++g_scatterRevSeq;
+    e.wPrev = fresh.wPrev;
+    e.wWake = fresh.wWake;
+    e.body = nullptr;
+    e.physFX = e.physFY = e.physFZ = e.physJX = e.physJY = e.physJZ = 0.f;
+    e.physLive = e.physKin = false;
+    e.joltBody = fresh.joltBody;
+    return s;
 }
 
 extern "C" void engine_entity_destroy(int s) {
@@ -7487,7 +7533,8 @@ void physics_rebuild_body(int slot) {
 static void physics_apply_entity(Entity& e) {
     if (g_physWriteback) return;
     if (jolt_active()) {
-        if (e.hasBody) jolt_apply_entity(e);
+        if (e.kind == "cloth") cloth_put(e);
+        else if (e.hasBody) jolt_apply_entity(e);
         return;
     }
     if (!g.physWorld || !e.hasBody || !e.body) return;
@@ -8004,6 +8051,17 @@ extern "C" int engine_entity_soft_wobble(int s) { return active_slot(s) ? g.enti
 extern "C" void engine_entity_set_soft_wobble(int s, int v) {
     if (active_slot(s)) g.entities[s].softWobble = std::clamp(v, 0, 100);
 }
+/* Cloth. The physics looks at these every frame, so they can change in Play. */
+extern "C" int engine_entity_cloth_pin(int s) { return active_slot(s) ? g.entities[s].clothPin : 0; }
+extern "C" void engine_entity_set_cloth_pin(int s, int v) { if (active_slot(s)) g.entities[s].clothPin = std::clamp(v, 0, 4); }
+extern "C" int engine_entity_cloth_weight(int s) { return active_slot(s) ? g.entities[s].clothWeight : 0; }
+extern "C" void engine_entity_set_cloth_weight(int s, int v) { if (active_slot(s)) g.entities[s].clothWeight = std::clamp(v, 0, 100); }
+extern "C" int engine_entity_cloth_stiffness(int s) { return active_slot(s) ? g.entities[s].clothStiff : 0; }
+extern "C" void engine_entity_set_cloth_stiffness(int s, int v) { if (active_slot(s)) g.entities[s].clothStiff = std::clamp(v, 0, 100); }
+extern "C" int engine_entity_cloth_wind(int s) { return active_slot(s) ? g.entities[s].clothWind : 0; }
+extern "C" void engine_entity_set_cloth_wind(int s, int v) { if (active_slot(s)) g.entities[s].clothWind = std::clamp(v, 0, 200); }
+extern "C" int engine_entity_cloth_folds(int s) { return active_slot(s) ? g.entities[s].clothFolds : 0; }
+extern "C" void engine_entity_set_cloth_folds(int s, int v) { if (active_slot(s)) g.entities[s].clothFolds = std::clamp(v, 0, 100); }
 extern "C" float engine_entity_friction(int s) { return active_slot(s) ? g.entities[s].friction : 0.0f; }
 extern "C" void  engine_entity_set_friction(int s, float v) {
     if (!active_slot(s)) return;
@@ -8761,7 +8819,8 @@ extern "C" int engine_scene_save(const char* path) {
           << e.uiItemCount << "|" << e.uiStackMax << "|" << e.uiRadialKey << "|" << e.uiRadialPad << "|"
           << pipe_esc(e.uiItem) << "|" << pipe_esc(e.uiItemImg) << "|" << pipe_esc(e.uiItemName) << "|"
           << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << pipe_esc(e.animBone) << "|" << e.motionWait << "|"
-          << e.softOn << "|" << e.softness << "|" << e.softWobble << "\n";
+          << e.softOn << "|" << e.softness << "|" << e.softWobble << "|"
+          << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "\n";
     }
     if (!write_file_safe(path, f.str())) return 0;
     gi_save_sidecar(path);
@@ -9171,6 +9230,11 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(279, e.softOn, 0, 1);
                     ival(280, e.softness, 0, 100);
                     ival(281, e.softWobble, 0, 100);
+                    ival(282, e.clothPin, 0, 4);
+                    ival(283, e.clothWeight, 0, 100);
+                    ival(284, e.clothStiff, 0, 100);
+                    ival(285, e.clothWind, 0, 200);
+                    ival(286, e.clothFolds, 0, 100);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -12147,7 +12211,8 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
       << e.animCols << "|" << e.animRows << "|" << pipe_esc(e.animFrames) << "|"
       << pipe_esc(e.animMotion) << "|" << pipe_esc(e.animHover) << "|"
       << e.animPlay << "|" << pipe_esc(e.animClip) << "|" << e.animRate << "|" << e.motionWait << "|"
-      << e.softOn << "|" << e.softness << "|" << e.softWobble << "\n";
+      << e.softOn << "|" << e.softness << "|" << e.softWobble << "|"
+      << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "\n";
     if (!write_file_safe(full, f.str())) return 0;
 
     auto it = std::find(g.projPrefabs.begin(), g.projPrefabs.end(), fname);
@@ -12259,6 +12324,13 @@ extern "C" int engine_project_spawn_prefab(int i, int x, int y) {
                         try { pe.softness = std::clamp(std::stoi(parts[41]), 0, 100); } catch (...) {}
                         try { pe.softWobble = std::clamp(std::stoi(parts[42]), 0, 100); } catch (...) {}
                         if (parts[40] == "1") engine_entity_set_soft_body(slot, 1);
+                    }
+                    if (parts.size() > 47) {
+                        try { engine_entity_set_cloth_folds(slot, std::stoi(parts[47])); } catch (...) {}
+                        try { engine_entity_set_cloth_pin(slot, std::stoi(parts[43])); } catch (...) {}
+                        try { engine_entity_set_cloth_weight(slot, std::stoi(parts[44])); } catch (...) {}
+                        try { engine_entity_set_cloth_stiffness(slot, std::stoi(parts[45])); } catch (...) {}
+                        try { engine_entity_set_cloth_wind(slot, std::stoi(parts[46])); } catch (...) {}
                     }
                 }
             }

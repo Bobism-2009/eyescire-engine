@@ -28,14 +28,21 @@
 #include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/SoftBody/SoftBodyCreationSettings.h>
 #include <Jolt/Physics/SoftBody/SoftBodyMotionProperties.h>
+#include <Jolt/Physics/SoftBody/SoftBodyContactListener.h>
 #include <array>
 #include <map>
 #include <set>
 
 JPH_SUPPRESS_WARNINGS
 
-/* render3d side: the corners of a model, in its unit box (filament_draw.inl). */
-namespace r3d { static bool soft_model_points(const Entity& e, std::vector<float>& out); }
+/* render3d side (filament_draw.inl): the corners of a model, in its unit box;
+   where a cloth's object is, bones and keyframes included, in metres; the wind
+   in metres a second. */
+namespace r3d {
+static bool soft_model_points(const Entity& e, std::vector<float>& out);
+static bool cloth_frame(const Entity& e, float ppm, float out[16]);
+static void cloth_wind(float out[3]);
+}
 
 /* Implementation lives in the TU anonymous namespace (same as HitCache / solid_depth). */
 namespace {
@@ -49,17 +56,19 @@ namespace JoltLayers {
     static constexpr ObjectLayer MOVING = 1;
     static constexpr ObjectLayer SOFT = 2;      /* soft bodies */
     static constexpr ObjectLayer SHELL = 3;     /* what soft bodies feel of each other, and nothing else does */
-    static constexpr ObjectLayer NUM_LAYERS = 4;
+    static constexpr ObjectLayer CLOTH = 4;     /* feels solid things; no question about the world finds it */
+    static constexpr ObjectLayer NUM_LAYERS = 5;
 }
 
 class JoltObjectLayerPairFilter : public ObjectLayerPairFilter {
 public:
     bool ShouldCollide(ObjectLayer a, ObjectLayer b) const override {
         switch (a) {
-        case JoltLayers::NON_MOVING: return b == JoltLayers::MOVING || b == JoltLayers::SOFT;
+        case JoltLayers::NON_MOVING: return b == JoltLayers::MOVING || b == JoltLayers::SOFT || b == JoltLayers::CLOTH;
         case JoltLayers::MOVING:     return b != JoltLayers::SHELL;
-        case JoltLayers::SOFT:       return true;
+        case JoltLayers::SOFT:       return b != JoltLayers::CLOTH;
         case JoltLayers::SHELL:      return b == JoltLayers::SOFT;
+        case JoltLayers::CLOTH:      return b == JoltLayers::NON_MOVING || b == JoltLayers::MOVING;
         default:                     return false;
         }
     }
@@ -67,7 +76,7 @@ public:
 
 /* For questions asked of the world: soft bodies answer for themselves. */
 struct JoltNoShells : ObjectLayerFilter {
-    bool ShouldCollide(ObjectLayer l) const override { return l != JoltLayers::SHELL; }
+    bool ShouldCollide(ObjectLayer l) const override { return l != JoltLayers::SHELL && l != JoltLayers::CLOTH; }
 };
 
 namespace JoltBPLayers {
@@ -83,6 +92,7 @@ public:
         mMap[JoltLayers::MOVING] = JoltBPLayers::MOVING;
         mMap[JoltLayers::SOFT] = JoltBPLayers::MOVING;
         mMap[JoltLayers::SHELL] = JoltBPLayers::MOVING;
+        mMap[JoltLayers::CLOTH] = JoltBPLayers::MOVING;
     }
     uint GetNumBroadPhaseLayers() const override { return JoltBPLayers::NUM_LAYERS; }
     BroadPhaseLayer GetBroadPhaseLayer(ObjectLayer inLayer) const override {
@@ -107,7 +117,8 @@ public:
         switch (inLayer1) {
         case JoltLayers::NON_MOVING: return inLayer2 == JoltBPLayers::MOVING;
         case JoltLayers::MOVING:
-        case JoltLayers::SOFT:       return true;
+        case JoltLayers::SOFT:
+        case JoltLayers::CLOTH:      return true;
         case JoltLayers::SHELL:      return inLayer2 == JoltBPLayers::MOVING;
         default:                     return false;
         }
@@ -331,6 +342,7 @@ static void jolt_add_terrain(const Entity& e, float ppm) {
 extern "C" int eyescire_water_probe(double x, double z, double* y, float* vel);
 
 #include "softbody.inl"
+#include "cloth.inl"
 
 static void jolt_snap(Entity& e);
 static void jolt_create_body(int slot) {
@@ -349,6 +361,7 @@ static void jolt_create_body(int slot) {
     float cz = e.z + d * 0.5f;
 
     if (e.kind == "tree" && e.treeSpecies >= 3) return;   /* bushes and ferns: walk-through */
+    if (e.kind == "cloth") return;     /* cloth.inl */
     if (e.kind == "terrain") return;   /* its height field is made in jolt_begin */
     ShapeRefC shape = jolt_make_shape(e, ppm);
     if (shape == nullptr) return;
@@ -440,6 +453,8 @@ static void jolt_begin() {
     g_jolt.system->Init(cMaxBodies, 0, cMaxBodyPairs, cMaxContacts,
                         g_jolt.bpLayers, g_jolt.objVsBp, g_jolt.objPair);
 
+    g_jolt.system->SetSoftBodyContactListener(&g_clothContacts);
+
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;
     /* Scene +Y gravity pulls down the screen → negative Jolt Y. */
@@ -484,6 +499,7 @@ static void jolt_begin() {
 static void jolt_end() {
     if (!g_jolt.system) return;
     glass_jolt_end();
+    cloth_end();
     BodyInterface& bi = g_jolt.system->GetBodyInterface();
     if (g_forestBody != kJoltInvalid) {
         BodyID fid(g_forestBody);
@@ -662,6 +678,7 @@ static void jolt_step(float dt) {
         dt = std::min(dt, h);
     }
     const int steps = phys_clock(dt);
+    cloth_sync();
     const float scenePpm = g.pixelsPerMeter < 1.f ? 50.f : g.pixelsPerMeter;
     BodyInterface& sbi = g_jolt.system->GetBodyInterface();
 
@@ -694,8 +711,10 @@ static void jolt_step(float dt) {
         glass_jolt_before();
         jolt_buoyancy(h);
         soft_before(h, steps);
+        cloth_before(h, i, steps);
         g_jolt.system->Update(h, 1, g_jolt.temp, g_jolt.jobs);
         soft_after(h);
+        cloth_after();
     }
     if (steps > 0) {
         for (Entity& e : g.entities) {
@@ -711,6 +730,7 @@ static void jolt_step(float dt) {
         jolt_water_events(h * steps);
         glass_jolt_after(h * steps);
     }
+    cloth_write_back();
 
     float ppm = g.pixelsPerMeter;
     if (ppm < 1.f) ppm = 50.f;

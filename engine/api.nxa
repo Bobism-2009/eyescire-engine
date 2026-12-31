@@ -834,6 +834,17 @@ extern "C" int    engine_entity_softness(int);
 extern "C" void   engine_entity_set_softness(int, int);
 extern "C" int    engine_entity_soft_wobble(int);
 extern "C" void   engine_entity_set_soft_wobble(int, int);
+extern "C" int    engine_entity_cloth_pin(int);
+extern "C" void   engine_entity_set_cloth_pin(int, int);
+extern "C" int    engine_entity_cloth_weight(int);
+extern "C" void   engine_entity_set_cloth_weight(int, int);
+extern "C" int    engine_entity_cloth_stiffness(int);
+extern "C" void   engine_entity_set_cloth_stiffness(int, int);
+extern "C" int    engine_entity_cloth_wind(int);
+extern "C" void   engine_entity_set_cloth_wind(int, int);
+extern "C" int    engine_entity_cloth_folds(int);
+extern "C" void   engine_entity_set_cloth_folds(int, int);
+extern "C" int    engine_entity_duplicate(int, int, int);
 extern "C" void   engine_entity_set_density(int, float);
 extern "C" float  engine_entity_friction(int);
 extern "C" void   engine_entity_set_friction(int, float);
@@ -3111,6 +3122,23 @@ fn ent_softness(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entit
 fn ent_set_softness(slot: int, v: int) { inline_cpp! { engine_entity_set_softness(slot, v); } }
 fn ent_soft_wobble(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_soft_wobble(slot); } return r; }
 fn ent_set_soft_wobble(slot: int, v: int) { inline_cpp! { engine_entity_set_soft_wobble(slot, v); } }
+/* Cloth (3D scenes, kind "cloth"). What holds it: 0 its top edge, 1 the top
+   corners, 2 its left side (a flag), 3 all four corners, 4 nothing, so it falls.
+   Weight 0 (silk) .. 100 (heavy canvas), stiffness 0 .. 100, how much of the
+   wind it feels, 0 .. 200 %, and folds: how much more cloth than width there
+   is, 0 .. 100 %, for curtains. All can change while playing. */
+fn ent_cloth_pin(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_cloth_pin(slot); } return r; }
+fn ent_set_cloth_pin(slot: int, v: int) { inline_cpp! { engine_entity_set_cloth_pin(slot, v); } }
+fn ent_cloth_weight(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_cloth_weight(slot); } return r; }
+fn ent_set_cloth_weight(slot: int, v: int) { inline_cpp! { engine_entity_set_cloth_weight(slot, v); } }
+fn ent_cloth_stiffness(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_cloth_stiffness(slot); } return r; }
+fn ent_set_cloth_stiffness(slot: int, v: int) { inline_cpp! { engine_entity_set_cloth_stiffness(slot, v); } }
+fn ent_cloth_wind(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_cloth_wind(slot); } return r; }
+fn ent_set_cloth_wind(slot: int, v: int) { inline_cpp! { engine_entity_set_cloth_wind(slot, v); } }
+fn ent_cloth_folds(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_cloth_folds(slot); } return r; }
+fn ent_set_cloth_folds(slot: int, v: int) { inline_cpp! { engine_entity_set_cloth_folds(slot, v); } }
+/* A copy of an object with all its settings, moved by dx, dy. Returns its slot, -1 when full. */
+fn ent_duplicate(slot: int, dx: int, dy: int): int { let r: int = 0; inline_cpp! { r = engine_entity_duplicate(slot, dx, dy); } return r; }
 /* How far the centre is below the water surface (scene px; less than 0
    above it); -1000000000 when there is no water under it. */
 fn ent_water_depth(slot: int): float { let r: float = 0.0; inline_cpp! { r = engine_entity_water_depth(slot); } return r; }

@@ -11,13 +11,13 @@
 // Kinds: "cube" (box w x h x depth), "sphere" (diameter = min(w, h)),
 // "cylinder" (upright, diameter w, height h), "capsule" (upright, diameter
 // w, full length h, round ends; shorter than it is wide it is a sphere of
-// diameter h), "model" (.obj fitted to max(w, h)). Every other visible kind
+// diameter h), "model" (.obj fitted to max(w, h)), "cloth" (a sheet w x h). Every other visible kind
 // is extruded to a box in 3D.
 // =============================================================================
 
 fn ent_is_3d_kind(slot: int): int {
     let k: string = ent_kind(slot);
-    if (k == "cube" || k == "sphere" || k == "cylinder" || k == "capsule" || k == "model") return 1;
+    if (k == "cube" || k == "sphere" || k == "cylinder" || k == "capsule" || k == "model" || k == "cloth") return 1;
     return 0;
 }
 

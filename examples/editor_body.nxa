@@ -279,7 +279,7 @@ let move_from_x: int = 0; /* position of the drag root when the drag started */
 let move_from_y: int = 0;
 let move_axis: int = 0;   /* 0=free, 1=x only, 2=y only */
 
-let insp_mods: string = ",xf,uilay,d3,light,terrain,water,tree,trail,fogv,navarea,cam,look,mat,btn,ctrl,part,scr,body,w_render,w_bounce,w_phys,w_day,w_sky,"; /* inspector modules that are open */
+let insp_mods: string = ",xf,uilay,d3,light,terrain,water,tree,trail,cloth,fogv,navarea,cam,look,mat,btn,ctrl,part,scr,body,w_render,w_bounce,w_phys,w_day,w_sky,"; /* inspector modules that are open */
 let insp_mod_open: int = 1;
 
 let resize_active: int = 0;
@@ -6965,6 +6965,63 @@ fn trail_write_rgb(slot: int, r: int, gv: int, b: int) {
     ent_set_trail(slot, 7, b);
 }
 
+/* Inspector > Cloth: what holds it, how heavy and stiff it is, the wind. */
+fn insp_cloth(s: int, x: int, yy: int, w: int): int {
+    chrome_field_label(x, yy, "Held by");
+    yy = yy + 16;
+    let names = ["Top edge", "Top corners", "Left side", "All corners", "Nothing"];
+    let bw: int = (w - 16) / 3;
+    let cur: int = ent_cloth_pin(s);
+    let i: int = 0;
+    while (i < 5) {
+        let kind: string = "secondary";
+        if (i == cur) kind = "primary";
+        if (ui_button_kind(rect(x + (i % 3) * (bw + 8), yy + (i / 3) * 30, bw, 24), names[i], kind) == 1 && i != cur) {
+            undo_save_modify(s);
+            ent_set_cloth_pin(s, i);
+        }
+        i = i + 1;
+    }
+    yy = yy + 64;
+    let h1: int = ui_hslider_held("cloth_wt");
+    let v1: int = ent_cloth_weight(s);
+    let n1: int = insp_plain_row("cloth_wt", "Weight", x, yy, w, v1, 0, 100, 50, "%");
+    if (n1 != v1) {
+        if (h1 == 0) undo_save_modify(s);
+        ent_set_cloth_weight(s, n1);
+    }
+    yy = yy + 28;
+    let h2: int = ui_hslider_held("cloth_st");
+    let v2: int = ent_cloth_stiffness(s);
+    let n2: int = insp_plain_row("cloth_st", "Stiffness", x, yy, w, v2, 0, 100, 25, "%");
+    if (n2 != v2) {
+        if (h2 == 0) undo_save_modify(s);
+        ent_set_cloth_stiffness(s, n2);
+    }
+    yy = yy + 28;
+    if (cur != 2) {
+        let h4: int = ui_hslider_held("cloth_fo");
+        let v4: int = ent_cloth_folds(s);
+        let n4: int = insp_plain_row("cloth_fo", "Folds", x, yy, w, v4, 0, 100, 0, "%");
+        if (n4 != v4) {
+            if (h4 == 0) undo_save_modify(s);
+            ent_set_cloth_folds(s, n4);
+        }
+        yy = yy + 28;
+    }
+    let h3: int = ui_hslider_held("cloth_wi");
+    let v3: int = ent_cloth_wind(s);
+    let n3: int = insp_plain_row("cloth_wi", "Wind", x, yy, w, v3, 0, 200, 100, "%");
+    if (n3 != v3) {
+        if (h3 == 0) undo_save_modify(s);
+        ent_set_cloth_wind(s, n3);
+    }
+    yy = yy + 28;
+    yy = nav_hint(x, yy, "It hangs and blows in Play. How hard the wind");
+    yy = nav_hint(x, yy, "blows is in World Settings; 0% is indoors.");
+    return yy + 4;
+}
+
 /* Inspector > Trail: presets, trail or beam, shape, size, glow, end color. */
 fn insp_trail(s: int, x: int, yy: int, w: int): int {
     chrome_field_label(x, yy, "Presets");
@@ -10497,6 +10554,14 @@ fn inspector_draw_one(s: int) {
         }
     }
 
+    if (ent_kind(s) == "cloth") {
+        yy = insp_module(x, yy, w, "cloth", "Cloth");
+        if (insp_mod_open == 1) {
+            yy = insp_cloth(s, x, yy, w);
+            yy = yy + 8;
+        }
+    }
+
     if (ent_kind(s) == "fog_volume") {
         yy = insp_module(x, yy, w, "fogv", "Fog");
         if (insp_mod_open == 1) {
@@ -10737,10 +10802,12 @@ fn inspector_draw_one(s: int) {
             yy = insp_glow(s, x, yy, w);
             yy = yy + 8;
         }
-        yy = insp_module(x, yy, w, "glass", "Glass");
-        if (insp_mod_open == 1) {
-            yy = insp_glass(s, x, yy, w);
-            yy = yy + 8;
+        if (ent_kind(s) != "cloth") {
+            yy = insp_module(x, yy, w, "glass", "Glass");
+            if (insp_mod_open == 1) {
+                yy = insp_glass(s, x, yy, w);
+                yy = yy + 8;
+            }
         }
         if (scatter_surface_kind(s) == 1) {
             yy = insp_module(x, yy, w, "scatter", "Scatter");
@@ -10918,7 +10985,8 @@ fn inspector_draw_one(s: int) {
     yy = yy + 8;
     }
 
-    yy = insp_module(x, yy, w, "body", "Physics");
+    if (ent_kind(s) == "cloth") insp_mod_open = 0;   /* its own section has all it needs */
+    else yy = insp_module(x, yy, w, "body", "Physics");
     if (insp_mod_open == 1) {
     let can_soft: int = ent_can_soften(s);
     let soft: int = 0;
@@ -16079,6 +16147,10 @@ fn attach_asset_to(slot: int, path: string, rel: string) {
         ent_set_sound(slot, path);
         insp_buf_sound = ent_sound(slot);
         eng_log("[asset] sound " + rel + " -> " + ent_name(slot));
+    } else if ((path_is_image(rel) == 1 || path_is_image(path) == 1) && ent_kind(slot) == "cloth") {
+        ent_set_tex_albedo(slot, path);
+        insp_buf_tex_albedo = ent_tex_albedo(slot);
+        eng_log("[asset] " + rel + " -> " + ent_name(slot));
     } else if (path_is_image(rel) == 1 || path_is_image(path) == 1) {
         ent_set_sprite(slot, path);
         eng_log("[asset] " + rel + " -> " + ent_name(slot));
@@ -16741,10 +16813,11 @@ fn cm_group_item(group: string, i: int): string {
         if (i == 2) return "Cylinder";
         if (i == 3) return "Capsule";
         if (i == 4) return "Model (.fbx, .glb, .obj)...";
-        if (i == 5) return "Mirror";
-        if (i == 6) return "Particles";
-        if (i == 7) return "Trail 3D";
-        if (i == 8) return "Screen Sprite";
+        if (i == 5) return "Cloth";
+        if (i == 6) return "Mirror";
+        if (i == 7) return "Particles";
+        if (i == 8) return "Trail 3D";
+        if (i == 9) return "Screen Sprite";
     } else if (group == "create_light") {
         if (i == 0) return "Directional Light";
         if (i == 1) return "Point Light";
@@ -16768,7 +16841,7 @@ fn cm_group_item(group: string, i: int): string {
 
 /* A thin line above this item sets off a different kind of thing. */
 fn cm_group_split(group: string, i: int): int {
-    if (group == "create_3d" && i == 5) return 1;
+    if (group == "create_3d" && i == 6) return 1;
     if (group == "create_light" && i == 4) return 1;
     if (group == "create_world" && i == 3) return 1;
     return 0;
@@ -16784,6 +16857,7 @@ fn cm_group_spawn(what: string, cx: int, cy: int): int {
     if (what == "Cylinder") return spawn_shape3d_at("cylinder", cx, cy);
     if (what == "Capsule") return spawn_shape3d_at("capsule", cx, cy);
     if (what == "Model (.fbx, .glb, .obj)...") return spawn_shape3d_at("model", cx, cy);
+    if (what == "Cloth") return spawn_cloth_at(cx, cy);
     if (what == "Mirror") return spawn_mirror_at(cx, cy);
     if (what == "Screen Sprite") return spawn_screen_sprite_at(cx, cy);
     if (what == "Directional Light") return spawn_light_at("light_directional", cx, cy);
@@ -17310,68 +17384,8 @@ fn context_menu_draw() {
             context_menu_close();
             let s: int = sel_first();
             if (s >= 0) {
-                let ns: int = ent_create(ent_kind(s), ent_name(s),
-                                         ent_x(s) + 16, ent_y(s) + 16, ent_w(s), ent_h(s),
-                                         ent_r(s), ent_g(s), ent_b(s));
+                let ns: int = ent_duplicate(s, 16, 16);
                 if (ns >= 0) {
-                    ent_set_text(ns, ent_text(s));
-                    ent_set_font_px(ns, ent_font_px(s));
-                    ent_set_font_ox(ns, ent_font_ox(s));
-                    ent_set_font_oy(ns, ent_font_oy(s));
-                    ent_set_ui_radius(ns, ent_ui_radius(s));
-                    ent_set_ui_border(ns, ent_ui_border(s));
-                    ent_set_ui_align(ns, ent_ui_align(s));
-                    ent_set_ui_shadow(ns, ent_ui_shadow(s));
-                    ent_set_ui_text(ns, ent_ui_text(s));
-                    ent_set_pixel(ns, ent_pixel(s));
-                    ent_set_anim_fps(ns, ent_anim_fps(s));
-                    ent_set_anim_loop(ns, ent_anim_loop(s)); ent_set_motion_wait(ns, ent_motion_wait(s));
-                    ent_set_anim3d(ns, 0, ent_anim3d(s, 0)); ent_set_anim3d(ns, 1, ent_anim3d(s, 1)); ent_set_anim_clip(ns, ent_anim_clip(s)); ent_set_anim_bone(ns, ent_anim_bone(s));
-                    ent_set_anim_cols(ns, ent_anim_cols(s));
-                    ent_set_anim_rows(ns, ent_anim_rows(s));
-                    ent_set_anim_frames(ns, ent_anim_frames(s));
-                    ent_set_anim_motion(ns, ent_anim_motion(s));
-                    ent_set_anim_hover(ns, ent_anim_hover(s));
-                    ent_set_script(ns, ent_script(s));
-                    ent_set_sprite(ns, ent_sprite(s));
-                    ent_set_parent(ns, ent_parent(s));
-                    ent_set_rot(ns, ent_rot(s));
-                    ent_set_rot_x(ns, ent_rot_x(s));
-                    ent_set_rot_y(ns, ent_rot_y(s));
-                    ent_set_z(ns, ent_z(s));
-                    ent_set_depth(ns, ent_depth(s));
-                    ent_set_model(ns, ent_model(s));
-                    ent_set_sound(ns, ent_sound(s));
-                    ent_set_sound_loop(ns, ent_sound_loop(s));
-                    ent_set_sound_range(ns, ent_sound_range(s));
-                    ent_set_emit_rate(ns, ent_emit_rate(s));
-                    ent_set_emit_life(ns, ent_emit_life(s));
-                    ent_set_emit_speed(ns, ent_emit_speed(s));
-                    ent_set_emit_spread(ns, ent_emit_spread(s));
-                    ent_set_emit_size(ns, ent_emit_size(s));
-                    ent_set_emit_hd(ns, ent_emit_hd(s));
-                    ent_set_light_intensity(ns, ent_light_intensity(s));
-                    ent_set_light_range(ns, ent_light_range(s));
-                    ent_set_light_angle(ns, ent_light_angle(s));
-                    ent_set_light_tilt(ns, ent_light_tilt(s));
-                    ent_set_light_shadow(ns, ent_light_shadow(s));
-                    ent_set_light_softness(ns, ent_light_softness(s));
-                    let tw_i: int = 0;
-                    while (tw_i < 14) {
-                        ent_set_trail(ns, tw_i, ent_trail(s, tw_i));
-                        tw_i = tw_i + 1;
-                    }
-                    ent_set_trail_target(ns, ent_trail_target(s));
-                    if (ent_kind(s) == "terrain") terrain_copy(ns, s);
-                    ent_set_visible(ns, ent_visible(s));
-                    ent_set_alpha(ns, ent_a(s));
-                    ent_set_body(ns, ent_has_body(s));
-                    ent_set_body_type(ns, ent_body_type(s));
-                    ent_set_hitbox(ns, ent_hitbox(s));
-                    ent_set_ui_value(ns, ent_ui_value(s));
-                    ent_copy_button(ns, s);
-                    eng_pub_copy(ns, s);
-                    ent_set_aa(ns, ent_aa(s));
                     undo_save_create(ns);
                     sel_clear();
                     ent_set_selected(ns, 1);
@@ -18545,6 +18559,22 @@ fn spawn_trail_at(x_screen: int, y_screen: int, t: int): int {
     ent_set_depth(s, sz);
     if (view3d_active() == 1 || t >= 0) ent_set_z(s, wz);
     if (scene_render3d() == 0) eng_log("[3d] tip: trails only show in 3D scenes with Filament");
+    return s;
+}
+
+/* A sheet of cloth, held along its top edge. */
+fn spawn_cloth_at(x_screen: int, y_screen: int): int {
+    spawn_locate(x_screen, y_screen);
+    let ew: int = 180;
+    let eh: int = 120;
+    let wx: int = spawn_wx - ew / 2;
+    let wy: int = spawn_wy - eh / 2;
+    let s: int = ent_create("cloth", "Cloth", wx, wy, ew, eh, 196, 58, 52);
+    if (s < 0) return s;
+    ent_set_cloth_folds(s, 30);
+    let wz: int = spawn_wz - 2;
+    if (view3d_active() == 1) ent_set_z(s, wz);
+    if (scene_render3d() == 0) eng_log("[3d] tip: cloth only moves in 3D scenes (World Settings > Rendering)");
     return s;
 }
 
@@ -21717,68 +21747,8 @@ fn edit_hotkeys() {
         if (key_pressed(VK_D)) {
             let s: int = sel_first();
             if (s >= 0) {
-                let ns: int = ent_create(ent_kind(s), ent_name(s),
-                                         ent_x(s) + 16, ent_y(s) + 16, ent_w(s), ent_h(s),
-                                         ent_r(s), ent_g(s), ent_b(s));
+                let ns: int = ent_duplicate(s, 16, 16);
                 if (ns >= 0) {
-                    ent_set_text(ns, ent_text(s));
-                    ent_set_font_px(ns, ent_font_px(s));
-                    ent_set_font_ox(ns, ent_font_ox(s));
-                    ent_set_font_oy(ns, ent_font_oy(s));
-                    ent_set_ui_radius(ns, ent_ui_radius(s));
-                    ent_set_ui_border(ns, ent_ui_border(s));
-                    ent_set_ui_align(ns, ent_ui_align(s));
-                    ent_set_ui_shadow(ns, ent_ui_shadow(s));
-                    ent_set_ui_text(ns, ent_ui_text(s));
-                    ent_set_pixel(ns, ent_pixel(s));
-                    ent_set_anim_fps(ns, ent_anim_fps(s));
-                    ent_set_anim_loop(ns, ent_anim_loop(s)); ent_set_motion_wait(ns, ent_motion_wait(s));
-                    ent_set_anim3d(ns, 0, ent_anim3d(s, 0)); ent_set_anim3d(ns, 1, ent_anim3d(s, 1)); ent_set_anim_clip(ns, ent_anim_clip(s)); ent_set_anim_bone(ns, ent_anim_bone(s));
-                    ent_set_anim_cols(ns, ent_anim_cols(s));
-                    ent_set_anim_rows(ns, ent_anim_rows(s));
-                    ent_set_anim_frames(ns, ent_anim_frames(s));
-                    ent_set_anim_motion(ns, ent_anim_motion(s));
-                    ent_set_anim_hover(ns, ent_anim_hover(s));
-                    ent_set_script(ns, ent_script(s));
-                    ent_set_sprite(ns, ent_sprite(s));
-                    ent_set_parent(ns, ent_parent(s));
-                    ent_set_rot(ns, ent_rot(s));
-                    ent_set_rot_x(ns, ent_rot_x(s));
-                    ent_set_rot_y(ns, ent_rot_y(s));
-                    ent_set_z(ns, ent_z(s));
-                    ent_set_depth(ns, ent_depth(s));
-                    ent_set_model(ns, ent_model(s));
-                    ent_set_sound(ns, ent_sound(s));
-                    ent_set_sound_loop(ns, ent_sound_loop(s));
-                    ent_set_sound_range(ns, ent_sound_range(s));
-                    ent_set_emit_rate(ns, ent_emit_rate(s));
-                    ent_set_emit_life(ns, ent_emit_life(s));
-                    ent_set_emit_speed(ns, ent_emit_speed(s));
-                    ent_set_emit_spread(ns, ent_emit_spread(s));
-                    ent_set_emit_size(ns, ent_emit_size(s));
-                    ent_set_emit_hd(ns, ent_emit_hd(s));
-                    ent_set_light_intensity(ns, ent_light_intensity(s));
-                    ent_set_light_range(ns, ent_light_range(s));
-                    ent_set_light_angle(ns, ent_light_angle(s));
-                    ent_set_light_tilt(ns, ent_light_tilt(s));
-                    ent_set_light_shadow(ns, ent_light_shadow(s));
-                    ent_set_light_softness(ns, ent_light_softness(s));
-                    let tw_i: int = 0;
-                    while (tw_i < 14) {
-                        ent_set_trail(ns, tw_i, ent_trail(s, tw_i));
-                        tw_i = tw_i + 1;
-                    }
-                    ent_set_trail_target(ns, ent_trail_target(s));
-                    if (ent_kind(s) == "terrain") terrain_copy(ns, s);
-                    ent_set_visible(ns, ent_visible(s));
-                    ent_set_alpha(ns, ent_a(s));
-                    ent_set_body(ns, ent_has_body(s));
-                    ent_set_body_type(ns, ent_body_type(s));
-                    ent_set_hitbox(ns, ent_hitbox(s));
-                    ent_set_ui_value(ns, ent_ui_value(s));
-                    ent_copy_button(ns, s);
-                    eng_pub_copy(ns, s);
-                    ent_set_aa(ns, ent_aa(s));
                     undo_save_create(ns);
                     sel_clear();
                     ent_set_selected(ns, 1);

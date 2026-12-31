@@ -371,6 +371,11 @@ static std::string entity_to_json(int s, bool full = false) {
             e.ccd ? "true" : "false", e.hitbox,
             vx, vy, vz, e.buoyancy, e.waterDrag, e.softOn, e.softness, e.softWobble);
         o += buf;
+        if (e.kind == "cloth") {
+            std::snprintf(buf, sizeof(buf), ",\"cloth_pin\":%d,\"cloth_weight\":%d,\"cloth_stiffness\":%d,\"cloth_wind\":%d,\"cloth_folds\":%d",
+                          e.clothPin, e.clothWeight, e.clothStiff, e.clothWind, e.clothFolds);
+            o += buf;
+        }
         double wd = engine_entity_water_depth(s);
         if (wd > -1e8) {
             std::snprintf(buf, sizeof(buf), ",\"water_depth\":%.1f", wd);
@@ -666,6 +671,11 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "softness", iv))       engine_entity_set_softness(s, iv);
     if (jget_int(req, "soft_wobble", iv))    engine_entity_set_soft_wobble(s, iv);
     if (jget_int(req, "soft_body", iv))      engine_entity_set_soft_body(s, iv);
+    if (jget_int(req, "cloth_pin", iv))      engine_entity_set_cloth_pin(s, iv);
+    if (jget_int(req, "cloth_weight", iv))   engine_entity_set_cloth_weight(s, iv);
+    if (jget_int(req, "cloth_stiffness", iv)) engine_entity_set_cloth_stiffness(s, iv);
+    if (jget_int(req, "cloth_wind", iv))     engine_entity_set_cloth_wind(s, iv);
+    if (jget_int(req, "cloth_folds", iv))    engine_entity_set_cloth_folds(s, iv);
     if (jget_int(req, "hitbox", iv))         engine_entity_set_hitbox(s, iv);
     double vx = 0, vy = 0, vz = 0;
     bool has_vx = jget_num(req, "vx", vx), has_vy = jget_num(req, "vy", vy), has_vz = jget_num(req, "vz", vz);
