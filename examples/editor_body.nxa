@@ -2391,14 +2391,16 @@ fn new_proj_loc_hint(): string {
     if (is_linux_host() == 1) return "e.g. /home/me/Games";
     return "e.g. D:\\Games";
 }
+/* --export-own keeps the engine's 1,700 script functions out of the script's
+   exports, so unused ones cost no compile time. An older NexaC ignores it. */
 fn nexac_command(src: string, target: string): string {
     let check: string = build_check_file(target);
     if (is_linux_host() == 1) {
-        let lx: string = "NexaC \"" + src + "\" --shared --link \"" + eng_engine_lib() + "\" -p -o \"" + target + "\"";
+        let lx: string = "NexaC \"" + src + "\" --shared --export-own --link \"" + eng_engine_lib() + "\" -p -o \"" + target + "\"";
         lx = lx + " || { NexaC \"" + src + "\" --shared -p -g --source \"" + check + "\"";
         return lx + " && ${CXX:-clang++} -std=c++20 -fsyntax-only -w \"" + check + "\"; exit 1; }";
     }
-    let cmd: string = "cmd /c NexaC \"" + src + "\" --dll --link \"" + eng_engine_lib() + "\" -p -o \"" + target + "\"";
+    let cmd: string = "cmd /c NexaC \"" + src + "\" --dll --export-own --link \"" + eng_engine_lib() + "\" -p -o \"" + target + "\"";
     cmd = cmd + " || (NexaC \"" + src + "\" --dll -p -g --source \"" + check + "\"";
     cmd = cmd + " && clang++ -std=c++17 -fsyntax-only -w \"" + check + "\" & exit 1)";
     return cmd;
@@ -21336,7 +21338,7 @@ fn export_compile_linux_scripts_wsl(engine_so_path: string): int {
             }
         }
         let cpp_path: string = proj_path_join(bin_dir, stem + "_linux.cpp");
-        let ncmd: string = "cmd /c NexaC \"" + src + "\" --dll -p --source \"" + cpp_path + "\"";
+        let ncmd: string = "cmd /c NexaC \"" + src + "\" --dll --export-own -p --source \"" + cpp_path + "\"";
         eng_log("[export] linux script: " + sn + " -> " + stem + ".so");
         if (eng_run_command(ncmd) != 0 || eng_fs_exists(cpp_path) == 0) {
             eng_log("[export] FAILED NexaC --source for " + sn + ": " + eng_last_command_output());

@@ -147,6 +147,8 @@ The engine is now under the MIT License.
   keeps the last good copy.
 - Scripts, textures and trees load or build in the background, without
   freezing the editor.
+- Scripts and blueprints build about twice as fast with a current NexaC, so Play
+  starts sooner after a change, and the built files are much smaller.
 - Resizing is exact: a box follows the pointer without jumping, the opposite
   side stays put, and text no longer slides out of a game UI element. The
   text grows and shrinks with its box.

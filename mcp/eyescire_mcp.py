@@ -1207,7 +1207,7 @@ def check_script_file(p: pathlib.Path, timeout: float = 180.0) -> Dict[str, Any]
     tmpdir = pathlib.Path(tempfile.mkdtemp(prefix="eyescire_check_"))
     try:
         out_dll = tmpdir / (p.stem + (".dll" if os.name == "nt" else ".so"))
-        cmd = _nexac_argv([str(p), "--dll", "--link", str(lib), "-p", "-o", str(out_dll)])
+        cmd = _nexac_argv([str(p), "--dll", "--export-own", "--link", str(lib), "-p", "-o", str(out_dll)])
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                                   errors="replace", timeout=timeout, cwd=str(p.parent))

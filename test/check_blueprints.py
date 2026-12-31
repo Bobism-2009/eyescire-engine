@@ -191,7 +191,7 @@ def compile_script(folder, name, text, engine):
     src, out = folder / (name + ".nxa"), folder / (name + (".dll" if WIN else ".so"))
     src.write_text(text, encoding="utf-8", newline="\n")
     lib = engine / ("engine.lib" if WIN else "libengine.so")
-    run = subprocess.run([shutil.which("NexaC"), str(src), "--dll" if WIN else "--shared", "--link", str(lib), "-p", "-o", str(out)],
+    run = subprocess.run([shutil.which("NexaC"), str(src), "--dll" if WIN else "--shared", "--export-own", "--link", str(lib), "-p", "-o", str(out)],
                          cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, errors="replace", timeout=300)
     built = out.exists() and run.returncode == 0
