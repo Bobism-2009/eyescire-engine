@@ -1,6 +1,6 @@
 # Building from source
 
-Current version: **1.0** (`installer/VERSION`).
+Current version: **1.1-dev** (`installer/VERSION`), the work toward 1.1.
 
 ## Requirements
 

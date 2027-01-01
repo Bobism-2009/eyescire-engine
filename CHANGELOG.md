@@ -4,6 +4,10 @@ What is new in each published release of Eyescire Engine. Numbers change when
 a release comes out: 1.1 brings features, 1.1.1 only fixes, and 2.0 would be a
 new generation. A version ending in `-dev` is work toward that release.
 
+## 1.1 (not released yet)
+
+Nothing yet.
+
 ## 1.0 (2027-01-01)
 
 Everything since 0.1. Builds along the way were numbered up to 0.16; those
