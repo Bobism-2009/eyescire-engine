@@ -40,9 +40,9 @@ the games you make are yours.
 Download **1.0** for Windows or Linux from
 [Releases](https://github.com/Bobism-2009/eyescire-engine/releases/latest).
 
-- **Windows 10 or 11:** run `EyescireSetup.exe`. Leave **Install NexaC** ticked: it
-  builds your scripts. Setup is not signed yet, so Windows may show a blue warning;
-  choose **More info > Run anyway**.
+- **Windows 10 or 11:** unpack the zip and run `EyescireSetup.exe`. Leave
+  **Install NexaC** ticked: it builds your scripts. Setup is not signed yet, so
+  Windows may show a blue warning; choose **More info > Run anyway**.
 - **Linux (64-bit, Ubuntu 24.04 or as new):** unpack the download and run
   `./install.sh`. Scripts also need
   [NexaC](https://github.com/Bobism-2009/Nexa-Lang/releases/latest).

@@ -72,6 +72,14 @@ echo Packing EyescireSetup.exe...
 installer\out\pack.exe release\EyescireSetup.exe installer\out\setup_stub.exe installer\payload
 if errorlevel 1 exit /b 1
 
+rem The download is a zip: a raw .exe is never published.
+set "VER="
+set /p VER=<installer\VERSION
+set "ZIP=eyescire-engine-%VER%-windows-x64.zip"
+if exist "release\%ZIP%" del /f /q "release\%ZIP%"
+"%SystemRoot%\System32\tar.exe" -a -c -f "release\%ZIP%" -C release EyescireSetup.exe
+if errorlevel 1 (echo could not make release\%ZIP% & exit /b 1)
+
 echo.
-echo Built release\EyescireSetup.exe
-dir release\EyescireSetup.exe
+echo Built release\EyescireSetup.exe and, to publish, release\%ZIP%
+dir release\EyescireSetup.exe "release\%ZIP%"

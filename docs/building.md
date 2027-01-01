@@ -91,7 +91,7 @@ a name, add that to `FIELDS` at the top of the file.
 
 ```cmd
 release.cmd      rem copies exactly the files the editor needs into release\
-installer.cmd    rem builds EyescireSetup.exe from release\
+installer.cmd    rem builds EyescireSetup.exe from release\, and the zip to publish
 python installer\test.py    rem installs, updates and uninstalls it
 ```
 
