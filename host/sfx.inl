@@ -506,9 +506,11 @@ static void sfx_shutdown() {
     sfx_device_close();
 }
 
-struct SfxEar { float x, y, z, yaw; int mode; };
+struct SfxEar { float x, y, z, yaw; int mode; int n = 1; float at[4][3] = {}; };   /* n > 1: split screen, an ear a player */
 
-static SfxEar sfx_ear() {
+static int sfx_players(int cams[4]);   /* players.inl */
+
+static SfxEar sfx_ear_at(int only) {
     SfxEar L;
     L.x = g.width * 0.5f;
     L.y = g.height * 0.5f;
@@ -517,7 +519,7 @@ static SfxEar sfx_ear() {
     L.mode = g.render3d ? 1 : 0;
     for (int s = 0; s < (int)g.entities.size(); ++s) {
         const Entity& e = g.entities[s];
-        if (!e.active || !e.isCamera) continue;
+        if (!e.active || (only >= 0 ? s != only : !e.isCamera)) continue;
         L.x = e.x + e.w * 0.5f;
         L.y = e.y + e.h * 0.5f;
         L.z = (float)e.z;
@@ -544,6 +546,19 @@ static SfxEar sfx_ear() {
     return L;
 }
 
+static SfxEar sfx_ear() {
+    int cams[4];
+    const int n = sfx_players(cams);
+    if (n == 0) return sfx_ear_at(-1);
+    SfxEar L = sfx_ear_at(cams[0]);
+    for (int i = 0; i < n; ++i) {
+        const SfxEar e = sfx_ear_at(cams[i]);
+        L.at[i][0] = e.x; L.at[i][1] = e.y; L.at[i][2] = e.z;
+    }
+    L.n = n;
+    return L;
+}
+
 static void sfx_apply(SfxSlot& s, const SfxEar& L) {
     float master = g.sfxVolume / 1000.f;
     float atten = 1.f;
@@ -554,7 +569,14 @@ static void sfx_apply(SfxSlot& s, const SfxEar& L) {
         float dz = s.z - L.z;
         float dist;
         float side;
-        if (L.mode == 0) {
+        if (L.n > 1) {   /* as loud as for the player nearest to it, and from the middle */
+            dist = 1e30f;
+            side = 0.f;
+            for (int i = 0; i < L.n; ++i) {
+                const float ax = s.x - L.at[i][0], ay = s.y - L.at[i][1], az = s.z - L.at[i][2];
+                dist = std::min(dist, std::sqrt(ax * ax + ay * ay + az * az));
+            }
+        } else if (L.mode == 0) {
             dist = std::sqrt(dx * dx + dy * dy);
             side = dx;
         } else if (L.mode == 2) {

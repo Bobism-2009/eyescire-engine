@@ -50,6 +50,7 @@ host/                       native engine (C++17)
   save.inl                  saved games and the player's settings
   zones.inl                 trigger zones
   actions.inl               input actions and changing controls
+  players.inl               players on one PC: split screen, devices, joining
   fbx_model.inl             loads .fbx models (with ufbx)
   gltf_model.inl            loads .gltf and .glb models (with cgltf)
   rig.inl                   skeletons, clips, clips from other files

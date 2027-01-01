@@ -1229,6 +1229,28 @@ EYESCIRE_API void engine_entity_set_zone(int, int, const char*);
 EYESCIRE_API int engine_entity_zone_once(int);
 EYESCIRE_API void engine_entity_set_zone_once(int, int);
 
+/* host/players.inl: players and split screen. p is 1 to 4. */
+EYESCIRE_API int engine_split_count();
+EYESCIRE_API int engine_split_player(int i);
+EYESCIRE_API int engine_split_rect(int i, int which, int w, int h);
+EYESCIRE_API void engine_r3d_split(int n, int x, int y, int w, int h);
+EYESCIRE_API int engine_entity_player(int s);
+EYESCIRE_API void engine_entity_set_player(int s, int p);
+EYESCIRE_API int engine_entity_player_of(int s);
+EYESCIRE_API int engine_player_setting(int which);   /* 0 join by a button, 1 one above the other, 2 share the keyboard */
+EYESCIRE_API void engine_player_set_setting(int which, int v);
+EYESCIRE_API int engine_player_in(int p);
+EYESCIRE_API int engine_player_now(int p);
+EYESCIRE_API int engine_player_count();
+EYESCIRE_API int engine_player_max();
+EYESCIRE_API int engine_player_add();
+EYESCIRE_API int engine_player_remove(int p);
+EYESCIRE_API int engine_player_device(int p);
+EYESCIRE_API int engine_player_set_device(int p, int dev);
+EYESCIRE_API int engine_player_camera(int p);
+EYESCIRE_API int engine_action_state(const char* name, int p, int which);
+EYESCIRE_API float engine_player_action_strength(const char* name, int p);
+
 /* host/fx.inl: particle effects */
 EYESCIRE_API const char* engine_entity_fx(int s);
 EYESCIRE_API void engine_entity_set_fx(int s, const char* t);

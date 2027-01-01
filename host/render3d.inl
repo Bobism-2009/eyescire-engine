@@ -60,9 +60,22 @@ struct Cam {
     V3 eye, target, right, up, fwd;
     float f = 1.0f;            /* focal length in px */
     int sx = 0, sy = 0;        /* viewport origin on the back buffer */
+    int vx = 0, vy = 0, vw = 0, vh = 0;   /* this camera's own part of it: all of it, unless the screen is split */
     bool valid = false;
 };
 static Cam C;
+
+/* Split screen (players.inl): one picture from several cameras. Each
+   engine_r3d_begin ... engine_r3d_end draws the next part. */
+struct Split {
+    int n = 1, at = 0;         /* parts, and the one being drawn */
+    int x = 0, y = 0, w = 0, h = 0;      /* the whole view */
+    bool held = false;         /* "Preparing shaders": nothing is drawn this frame */
+    Cam first;                 /* what the frame leaves behind in C */
+    V3 eye[4], ahead[4];
+    int seen = 0;              /* how many of those are from a whole frame */
+};
+static Split g_split;
 
 /* 78 = Filament, which is what the view opens with. 33 is OpenGL 3.3, 0 is
    the 1.1 path. g_wantVk asks for Vulkan 1.4. If Filament or Vulkan cannot
@@ -3056,8 +3069,8 @@ static void stamp_particles() {
 
 /* direction of the ray through back-buffer pixel (x, y) */
 static V3 pixel_ray(int x, int y) {
-    float cx = (x - C.sx + 0.5f - T.w * 0.5f) / C.f;
-    float cy = -(y - C.sy + 0.5f - T.h * 0.5f) / C.f;
+    float cx = (x - C.vx + 0.5f - C.vw * 0.5f) / C.f;
+    float cy = -(y - C.vy + 0.5f - C.vh * 0.5f) / C.f;
     return norm(C.right * cx + C.up * cy + C.fwd);
 }
 
@@ -3095,6 +3108,15 @@ namespace r3d {
 
 static int g_lookCam = -1; /* -1 unknown this frame, 0 none, 1 a look camera */
 
+/* The next n engine_r3d_begin ... engine_r3d_end are parts of one view. */
+extern "C" void engine_r3d_split(int n, int x, int y, int w, int h) {
+    using namespace r3d;
+    g_split.n = std::clamp(n, 1, 4);
+    g_split.at = 0;
+    g_split.x = x; g_split.y = y; g_split.w = w; g_split.h = h;
+    g_split.held = false;
+}
+
 extern "C" void engine_r3d_begin(int x, int y, int w, int h,
                                  double ex, double ey, double ez,
                                  double tx, double ty, double tz,
@@ -3102,6 +3124,20 @@ extern "C" void engine_r3d_begin(int x, int y, int w, int h,
     using namespace r3d;
     C.valid = false;
     if (w < 8 || h < 8) return;
+    /* Filament draws every part into the one view window, which the interface
+       then covers as a whole. The simple renderer has them as views of their
+       own. OpenGL 3.3 and Vulkan only draw player 1, in all of it. */
+    const int part = g_split.n > 1 ? g_split.at : 0;
+    const bool parts = g_split.n > 1 && p_fb_view && p_fb_part_done && (prep_first_due() || (glb::ready() && glb::is_filament()));
+    if (g_split.n > 1 && !parts && glb::ready()) {
+        if (part > 0) return;
+        x = g_split.x; y = g_split.y; w = g_split.w; h = g_split.h;
+    }
+    const int vx = x, vy = y, vw = w, vh = h;
+    if (parts) {
+        if (part > 0 && g_split.held) return;
+        x = g_split.x; y = g_split.y; w = g_split.w; h = g_split.h;
+    }
     ensure_target(w, h);
     if (!T.px) return;
     C.eye = v3((float)ex, (float)ey, (float)ez);
@@ -3113,16 +3149,20 @@ extern "C" void engine_r3d_begin(int x, int y, int w, int h,
     if (dot(right, right) < 1e-8f) right = cross(C.fwd, v3(0, 0, 1));
     C.right = norm(right);
     C.up = cross(C.right, C.fwd);
-    C.f = (h * 0.5f) / (float)std::tan(fov_deg * 0.5 * 3.14159265358979 / 180.0);
+    C.f = (vh * 0.5f) / (float)std::tan(fov_deg * 0.5 * 3.14159265358979 / 180.0);
     C.sx = x;
     C.sy = y;
+    C.vx = vx; C.vy = vy; C.vw = vw; C.vh = vh;
     C.valid = true;
     g_drawn.clear();
     g_lookCam = -1;
     /* Weather spawn volume follows the look-at point (scene pixels). */
     if (g_stage) stage_lights();
     else {
-        engine_env_set_focus((float)tx / kUnit, -(float)ty / kUnit, -(float)tz / kUnit);
+        /* rain and snow fall around one camera: the players take turns */
+        static unsigned turn = 0;
+        if (part == 0) ++turn;
+        if (g_split.n < 2 || (int)(turn % (unsigned)g_split.n) == part) engine_env_set_focus((float)tx / kUnit, -(float)ty / kUnit, -(float)tz / kUnit);
         collect_lights();
         add_default_lights();
         add_emissive_lights();
@@ -3132,16 +3172,22 @@ extern "C" void engine_r3d_begin(int x, int y, int w, int h,
     g_useFilament = false;
     g_prepHeld = g_prepDraw = false;
     if (prep_first()) {   /* starting the renderer takes a while: show the window as it is now first */
-        g_prepHeld = true;
+        g_prepHeld = g_split.held = true;
         C.valid = false;
         return;
     }
     if (glb::ready() && glb::is_filament()) {
-        g_prepHeld = prep_hold();
-        glb::g_keepHidden = g_prep.on;
-        if (g_prepHeld) { C.valid = false; return; }   /* not resized either: that waits for the renderer */
-        glb::place_view(w, h);
-        g_useFilament = fil_frame(w, h, fov_deg, br, bg, bb) != 0;
+        if (part == 0) {
+            g_prepHeld = g_split.held = prep_hold();
+            glb::g_keepHidden = g_prep.on;
+            if (g_prepHeld) { C.valid = false; return; }   /* not resized either: that waits for the renderer */
+            glb::place_view(w, h);
+            static int parted = 1;
+            if (p_fb_resizing && parted != (parts ? g_split.n : 1)) p_fb_resizing();   /* the screen splits, or is whole again */
+            parted = parts ? g_split.n : 1;
+        }
+        if (parts) p_fb_view(part, g_split.n, vx - x, vy - y, w, h);
+        g_useFilament = fil_frame(vw, vh, fov_deg, br, bg, bb) != 0;
         if (!g_useFilament) C.valid = false;
         return;
     }
@@ -3594,8 +3640,36 @@ static bool g_ovAny = false;
    next frame — after the first script has already finished. */
 extern "C" void engine_r3d_dismiss() { g_glFrame = false; r3d::g_prepMine = false; }
 
+static void r3d_finish(int or_, int og, int ob);
+
 /* Outline every selected entity's silhouette (outline_rgb >= 0), then show. */
 extern "C" void engine_r3d_end(int or_, int og, int ob) {
+    using namespace r3d;
+    if (g_split.n > 1) {
+        const int at = g_split.at++;
+        const bool last = g_split.at >= g_split.n;
+        if (at == 0) g_split.first = C;
+        g_split.eye[at] = C.eye;
+        g_split.ahead[at] = C.fwd;
+        if (!last) {
+            if (g_split.held || (g_useFilament && C.valid)) {
+                if (!g_split.held) { fil_glass_shards(); fil_particles(); p_fb_part_done(); }
+                g_viewSlot = -1;
+                return;
+            }
+        } else {
+            if (g_split.held) g_prepHeld = true;
+            g_split.seen = g_split.held ? 0 : g_split.n;
+            g_split.n = 1;
+            struct Back { ~Back() { const bool v = C.valid; C = g_split.first; C.valid = C.valid && v; } } back;
+            r3d_finish(or_, og, ob);
+            return;
+        }
+    } else g_split.seen = 0;
+    r3d_finish(or_, og, ob);
+}
+
+static void r3d_finish(int or_, int og, int ob) {
     using namespace r3d;
     if (g_prepHeld && g.backDC) {   /* before the gizmos and menus, so they stay on top */
         g_prepHeld = false;
@@ -3687,7 +3761,7 @@ extern "C" void engine_r3d_end(int or_, int og, int ob) {
 extern "C" int engine_r3d_pick(int x, int y) {
     using namespace r3d;
     if (!C.valid) return -1;
-    if (x < C.sx || y < C.sy || x >= C.sx + T.w || y >= C.sy + T.h) return -1;
+    if (x < C.vx || y < C.vy || x >= C.vx + C.vw || y >= C.vy + C.vh) return -1;
     V3 dir = pixel_ray(x, y);
     int best = -1;
     float best_t = 1e30f;
@@ -3709,7 +3783,7 @@ extern "C" int engine_r3d_project(double wx, double wy, double wz) {
     if (!C.valid) return 0;
     /* Filament's camera can disagree with the software basis by a few pixels;
        gizmos and picks use Filament's own matrices when it is drawing. */
-    if (g_useFilament && p_fb_project) {
+    if (g_useFilament && p_fb_project && g_split.seen < 2) {
         float sx = 0, sy = 0;
         if (!p_fb_project((float)wx, (float)wy, (float)wz, &sx, &sy)) return 0;
         g_px = C.sx + sx;
@@ -3718,8 +3792,8 @@ extern "C" int engine_r3d_project(double wx, double wy, double wz) {
     }
     V3 c = to_cam(v3((float)wx, (float)wy, (float)wz));
     if (c.z < kNear) return 0;
-    g_px = C.sx + T.w * 0.5f + c.x * C.f / c.z;
-    g_py = C.sy + T.h * 0.5f - c.y * C.f / c.z;
+    g_px = C.vx + C.vw * 0.5f + c.x * C.f / c.z;
+    g_py = C.vy + C.vh * 0.5f - c.y * C.f / c.z;
     return 1;
 }
 extern "C" double engine_r3d_px() { return r3d::g_px; }

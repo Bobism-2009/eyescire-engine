@@ -644,6 +644,9 @@ struct Entity {
     int         fxAuto     = 1;
     int         fxAmount   = 100;
     int         fxScale    = 100;
+    /* host/players.inl */
+    int         player     = 0;      /* 1..4: whose it is */
+    bool        parked     = false;  /* not active because its player has not joined */
     /* Edge smoothing for this object. -1 follows the project, 0 off, 1 on.
        Scene field 67, after the public values. */
     int         aa         = -1;
@@ -1721,6 +1724,12 @@ static HCURSOR cursor_for(int kind) {
     return LoadCursor(nullptr, IDC_ARROW);
 }
 
+/* Shift and Ctrl say with which hand: 160 left Shift, 161 right, 162 left Ctrl, 163 right */
+static int key_side(int vk, LPARAM lp) {
+    if (vk == VK_SHIFT) return (int)MapVirtualKeyA((UINT)(lp >> 16) & 0xFF, MAPVK_VSC_TO_VK_EX) == VK_RSHIFT ? VK_RSHIFT : VK_LSHIFT;
+    if (vk == VK_CONTROL) return lp & (1 << 24) ? VK_RCONTROL : VK_LCONTROL;
+    return 0;
+}
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_NCCALCSIZE:
@@ -1827,6 +1836,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
             const int vk = (int)wp;
+            if (const int side = key_side(vk, lp)) { g.keyPressed[side] = g.keyPressed[side] || !g.keyDown[side]; g.keyDown[side] = true; }
             if (vk >= 0 && vk < 256) {
                 if (!g.keyDown[vk]) g.keyPressed[vk] = true;
                 g.keyDown[vk] = true;
@@ -1839,6 +1849,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_KEYUP:
         case WM_SYSKEYUP: {
             const int vk = (int)wp;
+            if (const int side = key_side(vk, lp)) { g.keyDown[side] = false; g.keyReleased[side] = true; }
             if (vk >= 0 && vk < 256) {
                 g.keyDown[vk]     = false;
                 g.keyReleased[vk] = true;
@@ -2024,6 +2035,26 @@ static void save_step_hook();
 static void zone_begin_hook();
 static void zone_step_hook();
 static void action_tick();
+/* host/players.inl */
+static bool g_multi = false;          /* the running scene has cameras for two or more players */
+static int input_scope();
+static int player_scope(int p);
+static int key_right_for(const std::string& action);
+extern "C" int engine_entity_player_of(int s);
+/* a script of a player without the mouse does not hear it (host/players.inl) */
+static bool input_mouse() { const int s = input_scope(); return s == -1 || s == 1 || s == 2; }
+static int input_key(int vk, int scope);
+static int script_player();
+static int player_script(int handle, int p);
+static void player_scripts_drop(int handle);
+static int players_main_camera();
+static void players_tick();
+static void players_scene();
+static void players_play_hook(bool on);
+static void players_settings_reset();
+static void players_settings_save(std::ostream& f);
+static bool players_settings_line(const std::string& line);
+static int split_list(int* who);
 static void action_load();
 static void action_reset();
 static void action_play_hook(bool on);
@@ -2305,6 +2336,7 @@ extern "C" void engine_shutdown() {
     engine_tilemap_destroy();
     engine_physics_end();
 
+    player_scripts_drop(-1);
     for (auto& kv : g.dlls) {
         engine_content_guard_unwatch(dll_entry_base(kv.second));
         dll_entry_free(kv.second);
@@ -2362,6 +2394,7 @@ extern "C" int engine_pump() {
     content_guard_tick();
     pad_poll();
     if (!g.quit) mcp_tick();
+    players_tick();
     action_tick();
     return g.quit ? 0 : 1;
 }
@@ -2486,6 +2519,7 @@ extern "C" void engine_mouse_lock(int on) {
 }
 extern "C" int engine_mouse_locked() { return g_mouseLocked ? 1 : 0; }
 extern "C" void engine_mouse_lock_poll() {
+    if (!input_mouse()) return;   /* another player's */
     g_mouseLockDx = g_mouseLockDy = 0;
     if (!g_mouseLocked) return;
     if (g_rawMouse) {
@@ -2501,8 +2535,8 @@ extern "C" void engine_mouse_lock_poll() {
     g_mouseLockDy = p.y - g_mouseLockAt.y;
     if (g_mouseLockDx != 0 || g_mouseLockDy != 0) SetCursorPos(g_mouseLockAt.x, g_mouseLockAt.y);
 }
-extern "C" int engine_mouse_lock_dx() { return g_mouseLockDx; }
-extern "C" int engine_mouse_lock_dy() { return g_mouseLockDy; }
+extern "C" int engine_mouse_lock_dx() { return input_mouse() ? g_mouseLockDx : 0; }
+extern "C" int engine_mouse_lock_dy() { return input_mouse() ? g_mouseLockDy : 0; }
 
 /* A font file next to the program (fonts/Roboto-Regular.ttf), for this process
    only. Afterwards eng_set_font finds it by its family name. */
@@ -4039,17 +4073,17 @@ extern "C" int engine_ui_hover(int x, int y, int w, int h) {
     int sh = engine_ui_screen_h(h);
     return g.mouseX >= sx && g.mouseY >= sy && g.mouseX < sx + sw && g.mouseY < sy + sh ? 1 : 0;
 }
-extern "C" int engine_mouse_down(int btn) { return (btn >= 0 && btn < 3 && g.mouseDown[btn]) ? 1 : 0; }
+extern "C" int engine_mouse_down(int btn) { return input_mouse() && (btn >= 0 && btn < 3 && g.mouseDown[btn]) ? 1 : 0; }
 /* 1: clicks are not reported until it is set back to 0, so what lies under an
    open menu does not see a click meant for the menu. */
 static bool g_mouseBlock = false;
 extern "C" void engine_mouse_block(int on) { g_mouseBlock = on != 0; }
-extern "C" int engine_mouse_pressed(int btn) { return (btn >= 0 && btn < 3 && !g_mouseBlock && g.mousePressed[btn]) ? 1 : 0; }
-extern "C" int engine_mouse_released(int btn) { return (btn >= 0 && btn < 3 && g.mouseReleased[btn]) ? 1 : 0; }
-extern "C" int engine_mouse_wheel() { return g.mouseWheelAccum; }
-extern "C" int engine_key_down(int vk) { return (vk >= 0 && vk < 256 && g.keyDown[vk]) ? 1 : 0; }
-extern "C" int engine_key_pressed(int vk) { return (vk >= 0 && vk < 256 && g.keyPressed[vk]) ? 1 : 0; }
-extern "C" int engine_key_released(int vk) { return (vk >= 0 && vk < 256 && g.keyReleased[vk]) ? 1 : 0; }
+extern "C" int engine_mouse_pressed(int btn) { return input_mouse() && (btn >= 0 && btn < 3 && !g_mouseBlock && g.mousePressed[btn]) ? 1 : 0; }
+extern "C" int engine_mouse_released(int btn) { return input_mouse() && (btn >= 0 && btn < 3 && g.mouseReleased[btn]) ? 1 : 0; }
+extern "C" int engine_mouse_wheel() { return input_mouse() ? g.mouseWheelAccum : 0; }
+extern "C" int engine_key_down(int vk) { vk = input_key(vk, input_scope()); return (vk >= 0 && vk < 256 && g.keyDown[vk]) ? 1 : 0; }
+extern "C" int engine_key_pressed(int vk) { vk = input_key(vk, input_scope()); return (vk >= 0 && vk < 256 && g.keyPressed[vk]) ? 1 : 0; }
+extern "C" int engine_key_released(int vk) { vk = input_key(vk, input_scope()); return (vk >= 0 && vk < 256 && g.keyReleased[vk]) ? 1 : 0; }
 extern "C" int engine_process_id() {
 #ifdef _WIN32
     return (int)GetCurrentProcessId();
@@ -5211,6 +5245,8 @@ extern "C" void engine_entity_set_camera(int s, int on) {
     }
 }
 extern "C" int engine_find_main_camera() {
+    const int mine = players_main_camera();   /* split screen: the one of the script's player */
+    if (mine >= 0) return mine;
     for (int i = 0; i < (int)g.entities.size(); ++i)
         if (g.entities[i].active && g.entities[i].isCamera) return i;
     return -1;
@@ -6320,7 +6356,7 @@ extern "C" int engine_entity_create(const char* kind, const char* name,
                                     int x, int y, int w, int h,
                                     int r, int g_, int b) {
     for (int s = 0; s < (int)g.entities.size(); ++s) {
-        if (!g.entities[s].active) {
+        if (!g.entities[s].active && !g.entities[s].parked) {
             Entity& e = g.entities[s];
             e = Entity{};
             e.active = true;
@@ -8668,6 +8704,7 @@ static void scene_settings_write(std::ostream& f) {
         f << "\n";
     } else f << "SKY day\n";
     env_save_header(f);
+    players_settings_save(f);
 }
 
 static void scene_settings_reset() {
@@ -8679,11 +8716,13 @@ static void scene_settings_reset() {
     g.skyMode = 4;
     for (int i = 0; i < 6; ++i) g.skyFace[i].clear();
     env_reset();
+    players_settings_reset();
 }
 
 /* 1 when the line was a scene setting (and is now applied). */
 static int scene_settings_line(const std::string& line) {
     if (env_try_load_line(line)) return 1;
+    if (players_settings_line(line)) return 1;
     if (line.rfind("GRAVITY ", 0) == 0) {
         std::istringstream gs(line.substr(8));
         gs >> g.gravityX >> g.gravityY;
@@ -8856,7 +8895,7 @@ extern "C" int engine_scene_save(const char* path) {
           << e.softOn << "|" << e.softness << "|" << e.softWobble << "|"
           << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "|"
           << e.keepSaved << "|" << pipe_esc(e.zoneWho) << "|" << pipe_esc(e.zoneTo) << "|" << pipe_esc(e.zoneIn) << "|" << pipe_esc(e.zoneOut) << "|" << e.zoneOnce << "|"
-          << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "\n";
+          << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "|" << e.player << "\n";
     }
     if (!write_file_safe(path, f.str())) return 0;
     gi_save_sidecar(path);
@@ -9280,6 +9319,7 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(294, e.fxAuto, 0, 1);
                     ival(295, e.fxAmount, 0, 1000);
                     ival(296, e.fxScale, 5, 2000);
+                    ival(297, e.player, 0, 4);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -9318,6 +9358,7 @@ extern "C" int engine_scene_load(const char* path) {
     }
     part_reset();
     env_apply_day();
+    players_scene();
     sfx_on_scene_loaded();
     g_gamePaused = 0;
     r3d::ent_maps_invalidate();
@@ -10294,6 +10335,7 @@ extern "C" int engine_dll_reload(const char* path) {
 }
 
 extern "C" void engine_dll_unload(int handle) {
+    player_scripts_drop(handle);
     auto it = g.dlls.find(handle);
     if (it == g.dlls.end()) return;
     g_dllByRaw.clear();
@@ -10378,8 +10420,11 @@ void engine_bp_share_pop();
 static int g_bpRunHandle = 0;
 
 extern "C" int engine_dll_call(int handle, const char* sym) {
+    if (!sym) return 0;
+    if (const int p = std::strcmp(sym, "script_init") != 0 ? script_player() : 0)
+        if (g.dlls.count(handle) && !g.dllIsExt.count(handle)) handle = player_script(handle, p);
     auto it = g.dlls.find(handle);
-    if (it == g.dlls.end() || !sym) return 0;
+    if (it == g.dlls.end()) return 0;
     typedef void (*VoidFn)();
     VoidFn fn = (VoidFn)dll_entry_sym(it->second, sym);
     if (!fn) return 0;
@@ -12262,7 +12307,7 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
       << e.softOn << "|" << e.softness << "|" << e.softWobble << "|"
       << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "|"
       << e.keepSaved << "|" << pipe_esc(e.zoneWho) << "|" << pipe_esc(e.zoneTo) << "|" << pipe_esc(e.zoneIn) << "|" << pipe_esc(e.zoneOut) << "|" << e.zoneOnce << "|"
-          << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "\n";
+          << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "|" << e.player << "\n";
     if (!write_file_safe(full, f.str())) return 0;
 
     auto it = std::find(g.projPrefabs.begin(), g.projPrefabs.end(), fname);
@@ -12395,6 +12440,7 @@ extern "C" int engine_project_spawn_prefab(int i, int x, int y) {
                         try { engine_entity_set_fx_amount(slot, std::stoi(parts[56])); } catch (...) {}
                         try { engine_entity_set_fx_scale(slot, std::stoi(parts[57])); } catch (...) {}
                     }
+                    if (parts.size() > 58) { try { engine_entity_set_player(slot, std::stoi(parts[58])); } catch (...) {} }
                 }
             }
             return slot;
@@ -15671,6 +15717,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "zones.inl"
 #include "save.inl"
 #include "actions.inl"
+#include "players.inl"
 #include "senses.inl"
 #include "ui_layout.inl"
 #include "ui_style.inl"

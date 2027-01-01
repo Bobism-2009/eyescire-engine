@@ -530,6 +530,7 @@ static std::string entity_to_json(int s, bool full = false) {
         o += ",\"sense_watch\":" + jesc(e.senseWatch);
     }
 
+    if (full || e.player) o += ",\"player\":" + std::to_string(e.player);
     if (full || !e.sound.empty()) {
         o += ",\"sound\":" + jesc(e.sound);
         std::snprintf(buf, sizeof(buf), ",\"sound_loop\":%s,\"sound_range\":%d",
@@ -892,6 +893,7 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "effect_auto", iv))    engine_entity_set_fx_auto(s, iv);
     if (jget_int(req, "effect_amount", iv))  engine_entity_set_fx_amount(s, iv);
     if (jget_int(req, "effect_size", iv))    engine_entity_set_fx_scale(s, iv);
+    if (jget_int(req, "player", iv))         engine_entity_set_player(s, iv);
     /* Animation & rendering */
     if (jget_int(req, "anim_play", iv))      engine_entity_set_anim3d(s, 0, iv);
     if (jget_int(req, "anim_rate", iv))      engine_entity_set_anim3d(s, 1, iv);
@@ -1825,6 +1827,8 @@ static std::string handle_request(const std::string& req) {
         for (int i = 0; i < 12; ++i) o += ",\"" + std::string(kVf[i]) + "\":" + std::to_string(engine_vfog(i));
         static const char* kSh[] = { "shadow_soft", "shadow_dist", "shadow_contact", "shadow_contact_reach" };
         for (int i = 0; i < 4; ++i) o += ",\"" + std::string(kSh[i]) + "\":" + std::to_string(engine_shadow_get(i));
+        o += ",\"players_join\":" + std::to_string(engine_player_setting(0)) + ",\"players_stacked\":" + std::to_string(engine_player_setting(1))
+           + ",\"players_share_keyboard\":" + std::to_string(engine_player_setting(2));
         o += ",\"bounce_light\":" + std::to_string(engine_bounce_get(0)) + ",\"bounce_strength\":" + std::to_string(engine_bounce_get(1));
         static const char* kCl[] = { "cloud_cover", "cloud_density", "cloud_height", "cloud_speed",
                                      "cloud_r", "cloud_g", "cloud_b", "cloud_quality", "cloud_change",
@@ -1893,6 +1897,8 @@ static std::string handle_request(const std::string& req) {
             for (int i = 0; i < 12; ++i) if (jget_int(req, kVf[i], iv)) engine_set_vfog(i, iv);
             static const char* kSh[] = { "shadow_soft", "shadow_dist", "shadow_contact", "shadow_contact_reach" };
             for (int i = 0; i < 4; ++i) if (jget_int(req, kSh[i], iv)) engine_shadow_set(i, iv);
+            static const char* kPl[] = { "players_join", "players_stacked", "players_share_keyboard" };
+            for (int i = 0; i < 3; ++i) if (jget_int(req, kPl[i], iv)) engine_player_set_setting(i, iv);
             if (jget_int(req, "bounce_light", iv)) engine_bounce_set(0, iv);
             if (jget_int(req, "bounce_strength", iv)) engine_bounce_set(1, iv);
             static const char* kCl[] = { "cloud_cover", "cloud_density", "cloud_height", "cloud_speed",

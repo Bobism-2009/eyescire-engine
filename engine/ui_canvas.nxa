@@ -71,6 +71,40 @@ fn ui_canvas_layout_game_view(v: Rect) {
     eng_ui_set_map(ox, oy, s, s);
 }
 
+/* Split screen: an element with a player number is laid out in that player's
+   part of the view v and drawn there, the others over the whole. Draw pass 0
+   first, then 1 to split_count(). ui_pass_layout says what pass i is for (a
+   player, or 0 for the rest) and lays the interface out for it. */
+fn ui_pass_count(): int {
+    if (split_count() > 1) return split_count() + 1;
+    return 1;
+}
+fn ui_pass_layout(i: int, v: Rect): int {
+    if (i == 0) { ui_canvas_layout_game_view(v); return 0; }
+    let k: int = i - 1;
+    ui_canvas_layout_game_view(rect(v.x + split_rect(k, 0, v.w, v.h), v.y + split_rect(k, 1, v.w, v.h),
+                                    split_rect(k, 2, v.w, v.h), split_rect(k, 3, v.w, v.h)));
+    return split_player(k);
+}
+fn ui_pass_has(slot: int, who: int): int {
+    if (split_count() < 2) return 1;
+    if (player_of(slot) == who) return 1;
+    return 0;
+}
+/* The bars between the parts, and the empty quarter with three players. */
+fn split_bars(v: Rect) {
+    let n: int = split_count();
+    if (n < 2) return;
+    let w: int = split_rect(0, 2, v.w, v.h);
+    let h: int = split_rect(0, 3, v.w, v.h);
+    if (w < v.w) eng_fill_rect(v.x + w, v.y, split_rect(1, 0, v.w, v.h) - w, v.h, 6, 6, 7);
+    if (h < v.h) {
+        let y1: int = split_rect(n - 1, 1, v.w, v.h);
+        eng_fill_rect(v.x, v.y + h, v.w, y1 - h, 6, 6, 7);
+        if (n == 3) eng_fill_rect(v.x + v.w - w, v.y + y1, w, v.h - y1, 6, 6, 7);
+    }
+}
+
 fn ui_canvas_area(): Rect { return rect(ui_cx, ui_cy, ui_cw, ui_ch); }
 
 fn ui_to_screen_x(ux: float): int {

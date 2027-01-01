@@ -180,6 +180,17 @@ inline int keysym_to_vk(KeySym ks) {
 
 /* The key's number whatever is held with it. On a layout without Latin
    letters (Russian, Greek) the second layout group usually has them. */
+/* Shift and Ctrl say with which hand, as on Windows: 160 left Shift, 161
+   right, 162 left Ctrl, 163 right */
+inline void key_side(XKeyEvent& ev, bool down) {
+    const KeySym k = XkbKeycodeToKeysym(g_lx.dpy, (KeyCode)ev.keycode, 0, 0);
+    const int vk = k == XK_Shift_L ? 160 : k == XK_Shift_R ? 161 : k == XK_Control_L ? 162 : k == XK_Control_R ? 163 : 0;
+    if (!vk) return;
+    if (down && !g_lx.keyDown[vk]) g_lx.keyPressed[vk] = true;
+    if (!down) g_lx.keyReleased[vk] = true;
+    g_lx.keyDown[vk] = down;
+}
+
 inline int key_vk(XKeyEvent& ev) {
     if (ev.state & Mod2Mask) {   /* Num Lock */
         int vk = keysym_to_vk(XkbKeycodeToKeysym(g_lx.dpy, (KeyCode)ev.keycode, 0, 1));
@@ -762,6 +773,7 @@ inline void handle(XEvent& ev) {
     if (ev.type != ClientMessage && XFilterEvent(&ev, 0)) {
         /* part of a composed letter: still a key going down for the game */
         if (ev.type != KeyPress && ev.type != KeyRelease) return;
+        key_side(ev.xkey, ev.type == KeyPress);
         const int vk = key_vk(ev.xkey);
         if (vk > 0 && vk < 256) {
             if (ev.type == KeyPress && !g_lx.keyDown[vk]) g_lx.keyPressed[vk] = true;
@@ -794,6 +806,7 @@ inline void handle(XEvent& ev) {
             }
             break;
         case KeyPress: {
+            key_side(ev.xkey, true);
             const int vk = key_vk(ev.xkey);
             if (vk > 0 && vk < 256) {
                 if (!g_lx.keyDown[vk]) g_lx.keyPressed[vk] = true;
@@ -811,6 +824,7 @@ inline void handle(XEvent& ev) {
             break;
         }
         case KeyRelease: {
+            key_side(ev.xkey, false);
             const int vk = key_vk(ev.xkey);
             if (vk > 0 && vk < 256) { g_lx.keyDown[vk] = false; g_lx.keyReleased[vk] = true; }
             break;

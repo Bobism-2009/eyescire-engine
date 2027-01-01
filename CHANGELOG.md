@@ -105,6 +105,12 @@ The engine is now under the MIT License.
   Settings such as volume are kept apart from saves.
 - Trigger Zones: invisible areas that tell another object when something comes
   in or leaves, such as a door that opens, with no script or blueprint needed.
+- Split screen: two to four players on one PC in 3D scenes. Give each camera and
+  character a player number and the screen splits by itself. Players join by pressing
+  a button, with gamepads or two on one keyboard. See
+  [Split screen](docs/split-screen.md).
+- Scripts and blueprints that listen to any gamepad now hear it. The Third Person
+  template could not be played with one before.
 - Input actions: name an action such as Jump and give it keys, mouse and gamepad
   buttons in Project Settings > Controls. Games can let players change them.
 - Blueprint nodes and script functions for all three.

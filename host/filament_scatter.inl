@@ -984,7 +984,7 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
     if (cells.size() > (size_t)kGrassListW * rows * 2) cells.resize((size_t)kGrassListW * rows * 2);
     if (cells != r.cells || !r.list[r.listAt]) {   /* a camera that stands still sends nothing */
         r.cells = cells;
-        r.listAt = (r.listAt + 1) % 3;             /* the last ones may still be drawn from */
+        r.listAt = (r.listAt + 1) % (3 * A->part.n);             /* the last ones may still be drawn from */
         Texture*& t = r.list[r.listAt];
         if (!t) t = Texture::Builder().width(kGrassListW).height(rows).levels(1)
                 .sampler(Texture::Sampler::SAMPLER_2D).format(Texture::InternalFormat::RG32F).build(*A->engine);

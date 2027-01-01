@@ -1344,8 +1344,8 @@ struct TreeState {
         /* near and middle trees in view: their rows, and where each list starts */
         std::vector<float> nearRows[kTreeSpecies][kTreeVariants][2];
         std::vector<float> eyeRows;
-        Texture* eye[3] = {};
-        int eyeH[3] = {}, eyeAt = 0;
+        Texture* eye[12] = {};         /* three for each part of a split screen */
+        int eyeH[12] = {}, eyeAt = 0;
     };
     std::unordered_map<int, Forest> forests;
     std::future<std::vector<std::vector<uint8_t>>> atlasJob;
@@ -1768,7 +1768,7 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev, 
                 }
         if (!eye.empty() && (eye != f.eyeRows || !f.eye[f.eyeAt])) {   /* the same trees: nothing to send */
             f.eyeRows = eye;
-            f.eyeAt = (f.eyeAt + 1) % 3;                               /* the last ones may still be drawn from */
+            f.eyeAt = (f.eyeAt + 1) % (3 * A->part.n);                               /* the last ones may still be drawn from */
             const int need = ((int)eye.size() / 16 + kTreeRow - 1) / kTreeRow;
             Texture*& t = f.eye[f.eyeAt];
             if (t && f.eyeH[f.eyeAt] < need) { A->engine->destroy(t); t = nullptr; }

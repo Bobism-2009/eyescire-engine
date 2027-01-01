@@ -119,7 +119,15 @@ struct App {
     Engine* engine = nullptr;
     SwapChain* swap = nullptr;
     Renderer* renderer = nullptr;
-    View* view = nullptr;
+    View* view = nullptr;      /* of the part being drawn: one of views */
+    /* Split screen: fb_view says which part of the window the next fb_begin is
+       for. Each part has a view of its own, since a view remembers its last
+       frame. They are drawn one after the other, each from the whole scene
+       submitted again, and the window shows them when the last one is done. */
+    View* views[4] = {};
+    struct Part { int i = 0, n = 1, x = 0, y = 0, W = 0, H = 0; } part, nextPart;
+    View* blankView = nullptr;       /* shows nothing: see part_draw */
+    Scene* blankScene = nullptr;
     Scene* scene = nullptr;
     /* Bounce-light captures draw this copy of the scene's layer-1 meshes and
        lights, with a cheap sun (one small shadow map instead of four big
@@ -278,7 +286,7 @@ struct App {
         std::vector<unsigned char> most;    /* the most grass in each chunk, 0..255 */
         int mostRev = -1, mostX = 0, mostZ = 0;
         std::vector<float> cells;           /* the chunks in view, as last sent to list[listAt] */
-        Texture* list[3] = {};              /* RG32F */
+        Texture* list[12] = {};             /* RG32F; three for each part of a split screen */
         int listAt = 0;
         VertexBuffer* sheetV = nullptr;     /* the lawn */
         IndexBuffer* sheetI = nullptr;
@@ -329,6 +337,7 @@ std::string g_err;
 std::atomic<int> g_swapWant{ 1 };
 std::mutex g_paceLock;
 std::condition_variable g_paceCv;
+std::deque<bool> g_showNext;               /* split screen: whether the next finished parts end a picture */
 uint64_t g_paceSent = 0, g_paceDone = 0;   /* frames handed over / through the GPU */
 
 /* For the "Preparing shaders" screen: the frames the GL thread still has to
@@ -402,6 +411,12 @@ class EsPlatform final : public GlPlatform {
     }
     /* Filament's GL thread */
     void commit(SwapChain* sc) noexcept override {
+        {
+            std::lock_guard<std::mutex> l(g_paceLock);
+            bool show = true;
+            if (!g_showNext.empty()) { show = g_showNext.front(); g_showNext.pop_front(); }
+            if (!show) return;      /* more parts of this picture are to come */
+        }
         if (!loaded_) {
             loaded_ = true;
             swap_ = (SwapFn)gl_proc(kSwapName);
@@ -434,6 +449,7 @@ EsPlatform* g_platform = nullptr;
    would never count as done, and "Preparing shaders" would wait for it forever. */
 void pace_send() {
     std::lock_guard<std::mutex> l(g_paceLock);
+    g_showNext.push_back(true);
     ++g_paceSent;
     if (g_framesSent == g_framesDone) g_frameSince = std::chrono::steady_clock::now();
     ++g_framesSent;
@@ -2887,6 +2903,21 @@ extern "C" void fb_mat_params(float roughness, float metallic, float bump, float
 extern "C" const char* fb_last_error(void) { return g_err.c_str(); }
 extern "C" int fb_ok(void) { return A && A->engine ? 1 : 0; }
 
+/* The view of a part of the window, made when it is first needed. */
+static void part_view(int i) {
+    View*& v = A->views[i];
+    if (!v) {
+        v = A->engine->createView();
+        v->setCamera(A->camera);
+        v->setScene(A->scene);
+        v->setPostProcessingEnabled(true);
+        v->setShadowingEnabled(true);
+        v->setVisibleLayers(0xFF, 0xF | kLayerEye);
+        if (A->grading) v->setColorGrading(A->grading);
+    }
+    A->view = v;
+}
+
 extern "C" int fb_init(void* hwnd) {
     if (A) fb_shutdown();
     g_err.clear();
@@ -2927,14 +2958,9 @@ extern "C" int fb_init(void* hwnd) {
         A->swap = A->engine->createSwapChain(hwnd, SwapChain::CONFIG_READABLE);
         A->renderer = A->engine->createRenderer();
         A->scene = A->engine->createScene();
-        A->view = A->engine->createView();
         A->cameraEntity = utils::EntityManager::get().create();
         A->camera = A->engine->createCamera(A->cameraEntity);
-        A->view->setCamera(A->camera);
-        A->view->setScene(A->scene);
-        A->view->setPostProcessingEnabled(true);
-        A->view->setShadowingEnabled(true);
-        A->view->setVisibleLayers(0xFF, 0xF | kLayerEye);
+        part_view(0);
         /* UI view: no post-processing, blended over the 3D view. The overlay
            quad is in the device domain, so its camera is only a placeholder. */
         A->uiScene = A->engine->createScene();
@@ -2947,6 +2973,14 @@ extern "C" int fb_init(void* hwnd) {
         A->uiView->setPostProcessingEnabled(false);
         A->uiView->setShadowingEnabled(false);
         A->uiView->setBlendMode(View::BlendMode::TRANSLUCENT);
+        A->blankScene = A->engine->createScene();
+        A->blankView = A->engine->createView();
+        A->blankView->setCamera(A->uiCamera);
+        A->blankView->setScene(A->blankScene);
+        A->blankView->setViewport({ 0, 0, 1, 1 });
+        A->blankView->setPostProcessingEnabled(false);
+        A->blankView->setShadowingEnabled(false);
+        A->blankView->setBlendMode(View::BlendMode::TRANSLUCENT);
         Renderer::ClearOptions clear;
         clear.clear = true;
         clear.clearColor = { 0, 0, 0, 1 };
@@ -3255,7 +3289,12 @@ extern "C" void fb_shutdown(void) {
         if (A->uiScene) A->engine->destroy(A->uiScene);
         if (A->camera) A->engine->destroyCameraComponent(A->cameraEntity);
         utils::EntityManager::get().destroy(A->cameraEntity);
-        if (A->view) A->engine->destroy(A->view);
+        for (View*& v : A->views) if (v) { A->engine->destroy(v); v = nullptr; }
+        A->view = nullptr;
+        if (A->blankView) A->engine->destroy(A->blankView);
+        if (A->blankScene) A->engine->destroy(A->blankScene);
+        A->blankView = nullptr;
+        A->blankScene = nullptr;
         if (A->scene) A->engine->destroy(A->scene);
         if (A->renderer) A->engine->destroy(A->renderer);
         if (A->swap) A->engine->destroy(A->swap);
@@ -3265,6 +3304,13 @@ extern "C" void fb_shutdown(void) {
     }
     delete A;
     A = nullptr;
+}
+
+/* The next fb_begin draws part i of n, x y (from the top left) in a window of
+   W by H. Without it a frame is one part that fills the window. */
+extern "C" void fb_view(int i, int n, int x, int y, int W, int H) {
+    if (!A || i < 0 || i >= 4) return;
+    A->nextPart = App::Part{ i, std::clamp(n, 1, 4), x, y, W, H };
 }
 
 extern "C" void fb_begin(float ex, float ey, float ez,
@@ -3277,25 +3323,31 @@ extern "C" void fb_begin(float ex, float ey, float ez,
                          int fog, int fog_r, int fog_g, int fog_b, float fog_dist) {
     if (!A || !A->engine) return;
     destroy_frame();
-    ++A->frameNo;
-    tris_gc();
-    scatter_gc();
-    terrain_gc();
-    tree_gc();
-    fx_gc();
+    A->part = A->nextPart;
+    A->nextPart = App::Part{};
+    part_view(A->part.i);
+    if (A->part.i == 0) {
+        ++A->frameNo;
+        tris_gc();
+        scatter_gc();
+        terrain_gc();
+        tree_gc();
+        fx_gc();
+    }
     g_fog.on = false;
     g_fog.volCount = 0;
     g_fog.lamps.clear();
     if (w < 1) w = 1;
     if (h < 1) h = 1;
+    if (A->part.n < 2) A->part = App::Part{ 0, 1, 0, 0, w, h };
     /* Keep the child window's client size exact. A mismatch stretches the
        swap chain relative to the editor overlay and shifts every 2D gizmo. */
 #ifdef _WIN32
     if (A->hwnd) {   /* on Linux the engine has just sized it */
         RECT cr{};
         GetClientRect((HWND)A->hwnd, &cr);
-        if (cr.right != w || cr.bottom != h) {
-            SetWindowPos((HWND)A->hwnd, nullptr, 0, 0, w, h,
+        if (cr.right != A->part.W || cr.bottom != A->part.H) {
+            SetWindowPos((HWND)A->hwnd, nullptr, 0, 0, A->part.W, A->part.H,
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
@@ -3329,8 +3381,8 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     A->eye = eye;
     A->target = target;
     A->up = up;
-    A->view->setViewport({ 0, 0, (uint32_t)w, (uint32_t)h });
-    if (A->uiView) A->uiView->setViewport({ 0, 0, (uint32_t)w, (uint32_t)h });
+    A->view->setViewport({ A->part.x, A->part.H - A->part.y - h, (uint32_t)w, (uint32_t)h });
+    if (A->uiView) A->uiView->setViewport({ 0, 0, (uint32_t)A->part.W, (uint32_t)A->part.H });
     A->view->setShadowingEnabled(shadows != 0);
     MultiSampleAntiAliasingOptions msaa;
     msaa.enabled = aa != 0;
@@ -3455,7 +3507,7 @@ extern "C" void fb_post(const float* v, int n) {
         ColorGrading* old = A->grading;
         ColorGrading* cg = nullptr;
         try { cg = build_grading(tone, key[1], key[2], key[3]); } catch (...) { cg = nullptr; }
-        A->view->setColorGrading(cg);
+        for (View* v : A->views) if (v) v->setColorGrading(cg);
         if (old) A->engine->destroy(old);
         A->grading = cg;
         std::memcpy(A->gradeKey, key, sizeof key);
@@ -4634,36 +4686,75 @@ extern "C" void fb_resizing(void) {
     if (A && A->engine) { A->engine->flushAndWait(); pace_all_done(); }
 }
 
-extern "C" int fb_draw(int capture) {
-    if (!A || !A->renderer || !A->swap) return 0;
-    if (g_settleLate) { g_settleLate = false; A->engine->flushAndWait(); pace_all_done(); }
-    bk_step();
-    gi_collect();
+static bool g_partCaptured = false;   /* the reflection probe was drawn this frame */
+
+/* Draws what was submitted since fb_begin into its part of the window. What a
+   frame does once (baking, light and reflection captures) goes with part 0. */
+static void part_draw() {
+    const bool first = A->part.i == 0;
+    if (first) {
+        if (g_settleLate) { g_settleLate = false; A->engine->flushAndWait(); pace_all_done(); }
+        bk_step();
+        gi_collect();
+    }
     gi_draw_probes();
     fog_emit();
     if (A->shContact && A->shadows) g_depthWanted = true;
     depth_helper_emit();
     flush_lines();
-    draw_overlay();
     mirror_prepare();
-    if (A->probeOn && A->probeWait > 0 && --A->probeWait == 0) A->probeDue = true;
-    /* false only means the GPU is still busy; pace_wait keeps the queue short */
+    if (first && A->probeOn && A->probeWait > 0 && --A->probeWait == 0) A->probeDue = true;
+    /* Each part is a frame for Filament, which hands materials to the graphics
+       card only when a frame begins. false only means the GPU is still busy;
+       pace_wait keeps the queue short. */
     A->renderer->beginFrame(A->swap);
-    bool captured = false;
-    if (A->probeOn && A->probeDue && !A->probeNext) {
-        probe_capture();
-        captured = true;
-        A->probeDue = false;
+    if (!first) {
+        /* The first view of a frame clears the window, and the parts before this
+           one are in it. So an empty one goes first, told not to; the real one
+           still clears the pictures it is made in. */
+        Renderer::ClearOptions keep;
+        keep.clear = keep.discard = false;
+        A->renderer->setClearOptions(keep);
+        A->renderer->render(A->blankView);
+        Renderer::ClearOptions clear;
+        clear.clear = true;
+        clear.clearColor = { 0, 0, 0, 1 };
+        A->renderer->setClearOptions(clear);
     }
-    gi_capture();
+    if (first) {
+        g_partCaptured = false;
+        if (A->probeOn && A->probeDue && !A->probeNext) {
+            probe_capture();
+            g_partCaptured = true;
+            A->probeDue = false;
+        }
+        gi_capture();
+    }
     for (auto& s : A->mslot) if (s.used && s.view) {
         A->renderer->render(s.view);
         if (s.blur && s.color->getLevels() > 1) s.color->generateMipmaps(*A->engine);
     }
     A->renderer->render(A->view);
+}
+
+/* Split screen: every part but the last, which fb_draw draws. */
+extern "C" void fb_part_done(void) {
+    if (!A || !A->renderer || !A->swap || A->part.i >= A->part.n - 1) return;
+    part_draw();
+    {
+        std::lock_guard<std::mutex> l(g_paceLock);
+        g_showNext.push_back(false);
+    }
+    A->renderer->endFrame();
+}
+
+extern "C" int fb_draw(int capture) {
+    if (!A || !A->renderer || !A->swap) return 0;
+    draw_overlay();
+    part_draw();
     if (A->uiView && !A->uiEnts.empty()) A->renderer->render(A->uiView);
-    if (capture && A->width > 0 && A->height > 0) {
-        int w = A->width, h = A->height;
+    if (capture && A->part.W > 0 && A->part.H > 0) {
+        int w = A->part.W, h = A->part.H;
         auto* bytes = new std::vector<unsigned char>((size_t)w * h * 4);
         A->renderer->readPixels(0, 0, (uint32_t)w, (uint32_t)h,
             Texture::PixelBufferDescriptor(bytes->data(), bytes->size(),
@@ -4683,7 +4774,7 @@ extern "C" int fb_draw(int capture) {
     }
     pace_send();
     A->renderer->endFrame();
-    if (captured) probe_finish();
+    if (g_partCaptured) { g_partCaptured = false; probe_finish(); }
     A->engine->flush();
     pace_wait();
     if (g_settle > 0) {

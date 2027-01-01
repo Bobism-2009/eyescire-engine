@@ -166,7 +166,14 @@ enum BpKind {
     BP_PLAYFX = 112,
     BP_FXSTART = 113,
     BP_FXSTOP = 114,
-    BP_LAST = 114
+    BP_JOINEV = 115,
+    BP_PLAYERS = 116,
+    BP_PLAYERIN = 117,
+    BP_ADDPLAYER = 118,
+    BP_DROPPLAYER = 119,
+    BP_SETPLAYER = 120,
+    BP_PLAYEROF = 121,
+    BP_LAST = 121
 };
 
 /* Kinds that keep their unwired input defaults as lines of text. */
@@ -770,6 +777,37 @@ PinSet pins_for(int kind) {
         { 1, BP_EXEC, "left" },
         { 1, BP_ENTITY, "object" }
     };
+    static const PinDef joinev[] = {
+        { 1, BP_EXEC, "then" },
+        { 1, BP_FLOAT, "player" }
+    };
+    static const PinDef players[] = {
+        { 1, BP_FLOAT, "count" },
+        { 1, BP_FLOAT, "most" }
+    };
+    static const PinDef playerin[] = {
+        { 0, BP_FLOAT, "player" },
+        { 1, BP_BOOL, "in game" }
+    };
+    static const PinDef addplayer[] = {
+        { 0, BP_EXEC, "" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef dropplayer[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_FLOAT, "player" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef setplayer[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_ENTITY, "object" },
+        { 0, BP_FLOAT, "player" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef playerof[] = {
+        { 0, BP_ENTITY, "object" },
+        { 1, BP_FLOAT, "player" }
+    };
     static const PinDef inzone[] = {
         { 0, BP_ENTITY, "zone" },
         { 0, BP_ENTITY, "object" },
@@ -803,6 +841,13 @@ PinSet pins_for(int kind) {
     case BP_FORGET: return { justrun, 2 };
     case BP_ZONEEV: return { zoneev, 3 };
     case BP_INZONE: return { inzone, 5 };
+    case BP_JOINEV: return { joinev, 2 };
+    case BP_PLAYERS: return { players, 2 };
+    case BP_PLAYERIN: return { playerin, 2 };
+    case BP_ADDPLAYER: return { addplayer, 2 };
+    case BP_DROPPLAYER: return { dropplayer, 3 };
+    case BP_SETPLAYER: return { setplayer, 4 };
+    case BP_PLAYEROF: return { playerof, 2 };
     case BP_ACTIONEV: return { keyev, 3 };
     case BP_ACTIONHELD: return { actionheld, 2 };
     case BP_ACTIONAXIS: return { actionaxis, 1 };
@@ -2229,6 +2274,10 @@ std::string expr_new_kind(const BpDoc& d, int node, int pin, int depth) {
     case BP_SAVEDTEXT: return std::string(n.op ? "setting_get_text(" : "save_get_text(") + in(0) + ", " + in(1) + ")";
     case BP_SAVEINFO: return std::string(pin == 1 ? "save_exists((int)(" : "save_when((int)(") + in(0) + "))";
     case BP_ZONEEV: return "bp_zo" + std::to_string(node);
+    case BP_JOINEV: return "bp_pj" + std::to_string(node);
+    case BP_PLAYERS: return pin == 0 ? "bp_num(player_count())" : "bp_num(player_limit())";
+    case BP_PLAYERIN: return "player_in_game((int)(" + in(0) + "))";
+    case BP_PLAYEROF: return "bp_num(player_of(" + in(0) + "))";
     case BP_INZONE:
         if (pin == 2) return "bp_zcount(" + in(0) + ")";
         if (pin == 3) return "zone_has(" + in(0) + ", " + in(1) + ")";
@@ -2549,6 +2598,18 @@ void emit_node(Emit& e, int node, int ind, int in_pin = 0) {
         indent_nxa(o, ind);
         o << (n.kind == BP_FXSTART ? "start_particles(" : "stop_particles(") << expr_in_raw(*e.d, node, 1, 0) << ");\n";
         emit_from(e, node, 2, ind);
+    } else if (n.kind == BP_ADDPLAYER) {
+        indent_nxa(o, ind);
+        o << "add_player();\n";
+        emit_from(e, node, 1, ind);
+    } else if (n.kind == BP_DROPPLAYER) {
+        indent_nxa(o, ind);
+        o << "remove_player((int)(" << expr_in_raw(*e.d, node, 1, 0) << "));\n";
+        emit_from(e, node, 2, ind);
+    } else if (n.kind == BP_SETPLAYER) {
+        indent_nxa(o, ind);
+        o << "set_player(" << expr_in_raw(*e.d, node, 1, 0) << ", (int)(" << expr_in_raw(*e.d, node, 2, 0) << "));\n";
+        emit_from(e, node, 3, ind);
     } else if (n.kind == BP_DELSAVE) {
         indent_nxa(o, ind);
         o << "save_delete((int)(" << expr_in_raw(*e.d, node, 1, 0) << "));\n";
@@ -3013,6 +3074,23 @@ void emit_events(Emit& e, int ind) {
                 o << "}\n";
             }
             e.seen[i] = 1;
+        } else if (n.kind == BP_JOINEV) {
+            if (!out_linked(d, i, 0)) continue;
+            indent_nxa(o, ind);
+            o << "bp_pj" << N << " = 1.0;\n";
+            indent_nxa(o, ind);
+            o << "while (bp_pj" << N << " < 4.5) {\n";
+            indent_nxa(o, ind + 1);
+            o << "if (player_joined((int)(bp_pj" << N << "))) {\n";
+            emit_trace(o, i, ind + 2);
+            emit_from(e, i, 0, ind + 2);
+            indent_nxa(o, ind + 1);
+            o << "}\n";
+            indent_nxa(o, ind + 1);
+            o << "bp_pj" << N << " = bp_pj" << N << " + 1.0;\n";
+            indent_nxa(o, ind);
+            o << "}\n";
+            e.seen[i] = 1;
         } else if (n.kind == BP_ARRIVED) {
             if (!out_linked(d, i, 0) && !out_linked(d, i, 1)) continue;
             indent_nxa(o, ind);
@@ -3090,6 +3168,8 @@ void emit_locals(const BpDoc& d, std::ostringstream& o) {
         }
         if (d.nodes[i].kind == BP_ARRIVED)
             o << "    let bp_ar" << i << ": int = 0;\n";
+        if (d.nodes[i].kind == BP_JOINEV)
+            o << "    let bp_pj" << i << ": float = 0.0;\n";
         if (d.nodes[i].kind == BP_ZONEEV)
             o << "    let bp_zo" << i << ": int = -1;\n";
         if (d.nodes[i].kind == BP_SENSEEV)
@@ -3445,6 +3525,7 @@ void emit_flow_api(std::ostringstream& o) {
     o << "    let r: float = sense_awareness(e);\n";
     o << "    return r / 100.0;\n";
     o << "}\n";
+    o << "fn bp_num(i: int): float {\n    let f: float = i;\n    return f;\n}\n";
     o << "fn bp_zcount(e: int): float {\n";
     o << "    let r: float = zone_count(e);\n";
     o << "    return r;\n";
@@ -4088,6 +4169,9 @@ extern "C" int engine_bp_add_node(int kind, int x, int y) {
     if (kind == BP_SAVENUM || kind == BP_SAVEDNUM) n.text = "coins\n0";
     if (kind == BP_SAVETEXT || kind == BP_SAVEDTEXT) n.text = "player name\n";
     if (kind == BP_SAVEGAME || kind == BP_LOADGAME || kind == BP_SAVEINFO || kind == BP_DELSAVE) n.text = "1";
+    if (kind == BP_PLAYERIN || kind == BP_DROPPLAYER) n.text = "2";
+    if (kind == BP_SETPLAYER) n.text = "0\n1";
+    if (kind == BP_PLAYEROF) n.text = "0";
     if (bp_is_action(kind)) n.name = kind == BP_ACTIONAXIS ? "Left|Right" : "Jump";
     if (kind == BP_AXIS) { n.op = 68; n.a = 65.f; }
     g_bp.nodes.push_back(n);

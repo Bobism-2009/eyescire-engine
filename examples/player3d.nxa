@@ -145,14 +145,13 @@ let cam_tz: float = 0.0;
 
 /* The main camera's rect is framed exactly at its z (like the 2D view);
    its rotation tilts the view down (+) or up (-), in degrees. */
-fn setup_camera() {
+fn setup_camera(cam: int, vw: int, vh: int) {
     let cx: float = 640.0;
     let cy: float = 360.0;
     let cw: float = 1280.0;
     let ch: float = 720.0;
     let cz: float = 0.0;
     let tilt: float = 0.0;
-    let cam: int = ent_find_main_camera();
     if (cam >= 0) {
         if (ent_text(cam) == "look") {
             let ex: float = ent_exact(cam, 0) + ent_w(cam) / 2.0;
@@ -194,8 +193,8 @@ fn setup_camera() {
         let frame_yaw: float = ent_exact(cam, 4);
         let cam_yaw: float = frame_yaw * math.pi / 180.0;
         let cam_pitch: float = tilt * math.pi / 180.0;
-        let vw0: int = eng_window_w();
-        let vh0: int = eng_window_h();
+        let vw0: int = vw;
+        let vh0: int = vh;
         if (vw0 < 1) vw0 = WIN_W;
         if (vh0 < 1) vh0 = WIN_H;
         let aspect0: float = vw0;
@@ -213,8 +212,6 @@ fn setup_camera() {
         cam_ez = cam_tz + math.cos(cam_yaw) * cp0 * dist0;
         return;
     }
-    let vw: int = eng_window_w();
-    let vh: int = eng_window_h();
     if (vw < 1) vw = WIN_W;
     if (vh < 1) vh = WIN_H;
     let aspect: float = vw;
@@ -243,15 +240,46 @@ fn draw_world3d() {
     }
 }
 
+/* The main camera's view, or one part for each player of a split screen. */
+fn draw_view3d() {
+    let w: int = eng_window_w();
+    let h: int = eng_window_h();
+    let n: int = split_count();
+    if (n > 1) r3d_split(n, 0, 0, w, h);
+    let i: int = 0;
+    while (i < n) {
+        let pw: int = split_rect(i, 2, w, h);
+        let ph: int = split_rect(i, 3, w, h);
+        let cam: int = ent_find_main_camera();
+        if (n > 1) cam = player_camera(split_player(i));
+        setup_camera(cam, pw, ph);
+        r3d_begin(split_rect(i, 0, w, h), split_rect(i, 1, w, h), pw, ph,
+                  cam_ex, cam_ey, cam_ez, cam_tx, cam_ty, cam_tz, scene_fov(),
+                  scene_clear_r(), scene_clear_g(), scene_clear_b());
+        draw_world3d();
+        r3d_end(-1, 0, 0);
+        i = i + 1;
+    }
+}
+
 /* UI sits on the engine back buffer. That buffer is the clear color, which the
    present step treats as transparent so the 3D picture shows through. */
 fn draw_ui_layer() {
     let vw: int = eng_window_w();
     let vh: int = eng_window_h();
-    ui_canvas_layout_game_view(rect(0, 0, vw, vh));
+    split_bars(rect(0, 0, vw, vh));
+    let pass: int = ui_pass_count() - 1;
+    while (pass >= 0) {      /* the players' own first, then what is over the whole screen */
+        draw_ui_pass(ui_pass_layout(pass, rect(0, 0, vw, vh)));
+        pass = pass - 1;
+    }
+    ui_overlays_draw();
+}
+
+fn draw_ui_pass(who: int) {
     let i: int = ent_next_by_depth(-1);
     while (i >= 0) {
-        if (ent_is_ui(i) == 1 && ent_shown(i) == 1) {
+        if (ent_is_ui(i) == 1 && ent_shown(i) == 1 && ui_pass_has(i, who) == 1) {
             let sx: int = ui_to_screen_x(ui_rx(i));
             let sy: int = ui_to_screen_y(ui_ry(i));
             let sw: int = ui_len_w(ui_rw(i));
@@ -269,7 +297,6 @@ fn draw_ui_layer() {
         }
         i = ent_next_by_depth(i);
     }
-    ui_overlays_draw();
 }
 
 // ----- problems are shown in the window, not a console -------------------------------
@@ -344,12 +371,7 @@ fn main() {
         /* 28,32,40 is both the 3D clear and the color present punches out,
            so the interface draws over the picture. */
         eng_clear(scene_clear_r(), scene_clear_g(), scene_clear_b());
-        setup_camera();
-        r3d_begin(0, 0, eng_window_w(), eng_window_h(),
-                  cam_ex, cam_ey, cam_ez, cam_tx, cam_ty, cam_tz, scene_fov(),
-                  scene_clear_r(), scene_clear_g(), scene_clear_b());
-        draw_world3d();
-        r3d_end(-1, 0, 0);
+        draw_view3d();
         dispatch_draw();
         draw_ui_layer();
         eng_anim_pose_end();

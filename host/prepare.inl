@@ -136,6 +136,8 @@ static bool prep_hold() {
     return false;
 }
 
+static bool prep_first_due() { return !g_prep.begun && g_wantFilament; }
+
 /* True for the first 3D frame of all. */
 static bool prep_first() {
     if (g_prep.begun) return false;

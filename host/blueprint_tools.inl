@@ -380,11 +380,18 @@ const BpTypeInfo kBpTypes[] = {
     { BP_TOWARD, "move_toward", "entity", "Moves an entity (unwired: this one) in a straight line toward x, y, z at speed pixels a second. Run it every frame. 'there' is true once it has arrived." },
     { BP_ACTIONEV, "on_action", "events", "Runs 'pressed' once, 'released' once, 'held' every frame for an input action. action: its name (input_actions lists them)." },
     { BP_ZONEEV, "on_zone", "events", "On a trigger_zone: runs 'entered' for each object that comes in, 'left' for each that goes out. 'object': which one." },
+    { BP_JOINEV, "on_player_joined", "events", "Split screen: runs when another player joins. 'player': their number, 1..4." },
     { BP_ACTIONHELD, "action", "input", "Bool 'held' while an input action is held; 'strength' 0..1. action: its name." },
     { BP_ACTIONAXIS, "action_axis", "input", "-1..1 from two input actions. negative_action, action: their names." },
     { BP_ACTIONKEY, "action_text", "input", "What to press for an action, as text. action: its name." },
     { BP_REBIND, "change_control", "input", "The next press becomes the control for an action. action: its name, device: keyboard or gamepad." },
     { BP_RESETCTL, "reset_controls", "input", "Undoes every control the player changed." },
+    { BP_PLAYERS, "players", "input", "Split screen: how many are playing, and the most the scene has cameras for." },
+    { BP_PLAYERIN, "player_in_game", "input", "Split screen: whether player 1..4 is playing." },
+    { BP_ADDPLAYER, "add_player", "input", "Split screen: lets the next player in." },
+    { BP_DROPPLAYER, "remove_player", "input", "Split screen: takes a player out; the last one stays." },
+    { BP_SETPLAYER, "set_player", "input", "Gives an entity (unwired: this one) to player 1..4, or 0 for everyone." },
+    { BP_PLAYEROF, "player_of", "input", "The player an entity (unwired: this one) belongs to, or 0." },
     { BP_INZONE, "zone_info", "physics", "Count of objects in a trigger_zone ('zone', unwired: this one), whether 'object' is inside, and the first one." },
     { BP_PLAYFX, "play_effect", "look", "Plays a particle effect once at an entity (unwired: this one), 3D only. effect: a ready-made one (Explosion, Dust Puff...) or the name of an emitter. size: 1 = as made." },
     { BP_FXSTART, "start_particles", "look", "Starts an emitter from its beginning (unwired: this entity)." },
@@ -1057,7 +1064,7 @@ struct BpIssue {
     std::string msg;
 };
 
-bool is_event_kind(int k) { return k == BP_KEYEVENT || k == BP_EVERY || k == BP_COLLIDE || k == BP_ARRIVED || k == BP_SENSEEV || k == BP_ONEVENT || k == BP_ACTIONEV || k == BP_ZONEEV; }
+bool is_event_kind(int k) { return k == BP_KEYEVENT || k == BP_EVERY || k == BP_COLLIDE || k == BP_ARRIVED || k == BP_SENSEEV || k == BP_ONEVENT || k == BP_ACTIONEV || k == BP_ZONEEV || k == BP_JOINEV; }
 
 bool has_exec_in(const BpNode& n) {
     PinInfo p = pin_info(n, 0);

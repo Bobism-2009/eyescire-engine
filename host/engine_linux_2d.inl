@@ -203,6 +203,7 @@ extern "C" int engine_pump() {
     using namespace eyescire_linux;
     if (!g_lx.dpy) {
         mcp_tick();
+        players_tick();
         action_tick();
         return g.quit ? 0 : 1;
     }
@@ -233,6 +234,7 @@ extern "C" int engine_pump() {
     }
     pad_poll();
     if (!g.quit) mcp_tick();
+    players_tick();
     action_tick();
     return g.quit ? 0 : 1;
 }
@@ -332,14 +334,15 @@ extern "C" void engine_mouse_lock(int on) {
 }
 extern "C" int  engine_mouse_locked() { return g_mouseLocked ? 1 : 0; }
 extern "C" void engine_mouse_lock_poll() {
+    if (!input_mouse()) return;   /* another player's */
     using eyescire_linux::g_lx;
     eyescire_linux::held_edges();
     g_mouseLockDx = g_lx.moveDx;
     g_mouseLockDy = g_lx.moveDy;
     g_lx.moveDx = g_lx.moveDy = 0;
 }
-extern "C" int engine_mouse_lock_dx() { return g_mouseLockDx; }
-extern "C" int engine_mouse_lock_dy() { return g_mouseLockDy; }
+extern "C" int engine_mouse_lock_dx() { return input_mouse() ? g_mouseLockDx : 0; }
+extern "C" int engine_mouse_lock_dy() { return input_mouse() ? g_mouseLockDy : 0; }
 
 extern "C" void engine_window_own_caption(int on) {
     if (eyescire_linux::g_lx.ownCaption != (on != 0)) eyescire_linux::own_caption(on != 0);

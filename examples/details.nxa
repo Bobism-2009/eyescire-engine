@@ -237,6 +237,8 @@ fn insp_words(id: string): string {
     if (id == "gi") return "strength baked live detail probes bake";
     if (id == "refl") return "bake probe mirror";
     if (id == "cam") return "main camera view";
+    if (id == "player") return "split screen belongs controls gamepad";
+    if (id == "w_split") return "players join keyboard gamepad side by side stacked";
     if (id == "look") return "color opacity text size label sprite picture scale pixel smooth radius border shadow align";
     if (id == "anim") return "frames sheet clip keyframes model state";
     if (id == "btn") return "on click script function toggle hover pressed color";
@@ -301,7 +303,7 @@ fn insp_module(x: int, y: int, w: int, id: string, title: string): int {
 /* Every category closed (0) or open (1). */
 fn insp_mods_all(open: int) {
     insp_mods = ",";
-    if (open == 1) insp_mods = ",xf,uilay,uilook,uibeh,d3,light,terrain,scatter,tree,water,trail,cloth,fogv,navarea,zone,navwp,navagent,senses,gi,refl,cam,look,anim,btn,ctrl,mat,glow,glass,snd,part,scr,body,save,act,w_render,w_bounce,w_phys,w_day,w_weather,w_wind,w_season,w_sky,w_fog,w_shadow,";
+    if (open == 1) insp_mods = ",xf,uilay,uilook,uibeh,d3,light,terrain,scatter,tree,water,trail,cloth,fogv,navarea,zone,navwp,navagent,senses,gi,refl,cam,player,look,anim,btn,ctrl,mat,glow,glass,snd,part,scr,body,save,act,w_render,w_bounce,w_split,w_phys,w_day,w_weather,w_wind,w_season,w_sky,w_fog,w_shadow,";
 }
 
 // ----- the panel ---------------------------------------------------------------------

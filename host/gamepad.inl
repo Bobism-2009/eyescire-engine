@@ -201,30 +201,44 @@ static bool pad_ok(int i) { return i >= 0 && i < kPadMax && g_pads[i].on; }
 
 }  // namespace
 
-extern "C" int engine_pad_connected(int i) { return pad_ok(i) ? 1 : 0; }
-/* pad -1 = any pad */
+/* pad -1 = any pad, or the one of the player the running script belongs to
+   (host/players.inl; -2 when they have none) */
+static int pad_mine(int i) {
+    if (i >= 0) return i;
+    const int s = input_scope();
+    return s == -1 ? -1 : (s >= 4 ? s - 4 : -2);
+}
+extern "C" int engine_pad_connected(int i) {
+    i = pad_mine(i);
+    for (int k = 0; k < kPadMax; ++k) if ((i == -1 || i == k) && pad_ok(k)) return 1;
+    return 0;
+}
 extern "C" int engine_pad_down(int i, int b) {
     if (b < 0 || b >= kPadButtons) return 0;
+    i = pad_mine(i);
     for (int k = 0; k < kPadMax; ++k)
-        if ((i < 0 || i == k) && pad_ok(k) && (g_pads[k].down & (1u << b))) return 1;
+        if ((i == -1 || i == k) && pad_ok(k) && (g_pads[k].down & (1u << b))) return 1;
     return 0;
 }
 extern "C" int engine_pad_pressed(int i, int b) {
     if (b < 0 || b >= kPadButtons) return 0;
+    i = pad_mine(i);
     for (int k = 0; k < kPadMax; ++k)
-        if ((i < 0 || i == k) && pad_ok(k) && (g_pads[k].down & ~g_pads[k].prev & (1u << b))) return 1;
+        if ((i == -1 || i == k) && pad_ok(k) && (g_pads[k].down & ~g_pads[k].prev & (1u << b))) return 1;
     return 0;
 }
 extern "C" int engine_pad_released(int i, int b) {
     if (b < 0 || b >= kPadButtons) return 0;
+    i = pad_mine(i);
     for (int k = 0; k < kPadMax; ++k)
-        if ((i < 0 || i == k) && pad_ok(k) && (~g_pads[k].down & g_pads[k].prev & (1u << b))) return 1;
+        if ((i == -1 || i == k) && pad_ok(k) && (~g_pads[k].down & g_pads[k].prev & (1u << b))) return 1;
     return 0;
 }
 /* pad -1 = the first connected pad */
 extern "C" float engine_pad_axis(int i, int a) {
     if (a < 0 || a >= 6) return 0.f;
-    if (i < 0) { for (int k = 0; k < kPadMax; ++k) if (pad_ok(k)) { i = k; break; } }
+    i = pad_mine(i);
+    if (i == -1) { for (int k = 0; k < kPadMax; ++k) if (pad_ok(k)) { i = k; break; } }
     return pad_ok(i) ? g_pads[i].ax[a] : 0.f;
 }
 /* -1 none, 0 up, 1 down, 2 left, 3 right: pressed this frame or repeating */

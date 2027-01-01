@@ -46,6 +46,8 @@ static void (*p_fb_overlay)(const void*, int, int) = nullptr;
 static int (*p_fb_draw)(int) = nullptr;
 static void (*p_fb_vsync)(int) = nullptr;   /* optional: older bridges always wait */
 static void (*p_fb_resizing)() = nullptr;   /* optional */
+static void (*p_fb_view)(int, int, int, int, int, int) = nullptr;   /* optional: split screen */
+static void (*p_fb_part_done)() = nullptr;
 static int (*p_fb_prepare)(int*, int*) = nullptr;   /* optional: without it no "Preparing shaders" */
 static void (*p_fb_build_note)(void (*)()) = nullptr;   /* optional */
 static int (*p_fb_take_capture)(unsigned char*, int, int*, int*) = nullptr;
@@ -147,6 +149,8 @@ static int fil_bind() {
     p_fb_draw = (decltype(p_fb_draw))sym("fb_draw");
     p_fb_vsync = (decltype(p_fb_vsync))sym("fb_vsync");
     p_fb_resizing = (decltype(p_fb_resizing))sym("fb_resizing");
+    p_fb_view = (decltype(p_fb_view))sym("fb_view");
+    p_fb_part_done = (decltype(p_fb_part_done))sym("fb_part_done");
     p_fb_prepare = (decltype(p_fb_prepare))sym("fb_prepare");
     p_fb_build_note = (decltype(p_fb_build_note))sym("fb_build_note");
     p_fb_take_capture = (decltype(p_fb_take_capture))sym("fb_take_capture");

@@ -38,6 +38,12 @@ FB_API void fb_begin(float ex, float ey, float ez,
                      int aa, int shadows,
                      int fog, int fog_r, int fog_g, int fog_b, float fog_dist);
 
+/* Split screen: the next fb_begin draws part i (0..3) of n, x y from the top
+   left of a window of W by H. Submit the scene for each part: fb_part_done()
+   after every one but the last, then fb_draw(). */
+FB_API void fb_view(int i, int n, int x, int y, int W, int H);
+FB_API void fb_part_done(void);
+
 /* dir is the direction the light travels. color is linear 0..1. */
 FB_API void fb_sun(float dx, float dy, float dz, float r, float g, float b, float lux, int shadows);
 /* Shadows for the next fb_sun / fb_point / fb_spot: cast -1 default (the

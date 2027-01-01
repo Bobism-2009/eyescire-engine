@@ -965,6 +965,11 @@ static void fil_gi() {
         float ahead = 0.2f * n[0] * cell[k];
         if (!frozen) { V3 t = C.target - C.eye; ahead = std::max(ahead, std::sqrt(dot(t, t))); }
         V3 at = C.eye + C.fwd * ahead;
+        if (g_split.n > 1) {   /* split screen shares one: between the players */
+            const int m = g_split.seen ? g_split.seen : 1;
+            at = v3(0, 0, 0);
+            for (int i = 0; i < m; ++i) at = at + (g_split.seen ? g_split.eye[i] : C.eye) * (1.f / m);
+        }
         float p[6] = { g_env.bounce[1] / 100.f, cell[k], frozen ? 1.f : 0.f, at.x, at.y, at.z };
         int id = -1 - k;                     /* no entity has these */
         p_fb_gi_follow(id, n, p);

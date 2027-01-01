@@ -3446,6 +3446,34 @@ fn inspector_draw_world() {
 
     }
 
+    if (is3d == 1) {
+        yy = insp_module(x, yy, w, "w_split", "Split Screen");
+        if (insp_mod_open == 1) {
+            let sp0: int = player_setting(0);
+            let sp1: int = insp_choice_row("Players", x, yy, w, "All at once", "Join", "", sp0);
+            if (sp1 != sp0) { set_player_setting(0, sp1); save_active_scene(); }
+            yy = yy + 28;
+            let st0: int = player_setting(1);
+            let st1: int = insp_choice_row("Two players", x, yy, w, "Side by side", "Stacked", "", st0);
+            if (st1 != st0) { set_player_setting(1, st1); save_active_scene(); }
+            yy = yy + 28;
+            if (insp_tick_row(x, yy, "Share keyboard", player_setting(2)) == 1) {
+                set_player_setting(2, 1 - player_setting(2));
+                save_active_scene();
+            }
+            yy = yy + 28;
+            th_font(11);
+            let sj: string = "Every player is there from the start.";
+            if (sp1 == 1) sj = "Players come in when they press a button.";
+            draw_text(x, yy, sj, col_text_dim());
+            yy = yy + 16;
+            if (player_setting(2) == 1) { draw_text(x, yy, "Enter adds a second player on the keyboard.", col_text_dim()); yy = yy + 16; }
+            draw_text(x, yy, "Give each camera a player in Details.", col_text_dim());
+            th_font(14);
+            yy = yy + 26;
+        }
+    }
+
     yy = insp_module(x, yy, w, "w_phys", "Physics");
     if (insp_mod_open == 1) {
 
@@ -5770,6 +5798,46 @@ fn insp_choice_row(label: string, x: int, yy: int, w: int, a: string, b: string,
 }
 
 /* A row of four buttons; returns the one clicked (or cur). */
+/* Inspector > Player: whose object it is, for games with a split screen. */
+fn insp_player(s: int, x: int, yy: int, w: int): int {
+    let cur: int = ent_player(s);
+    let title: string = "Player";
+    if (cur > 0) title = "Player " + cur;
+    yy = insp_module(x, yy, w, "player", title);
+    if (insp_mod_open == 0) return yy;
+    insp_label(x, yy, 24, "Belongs to");
+    let bx: int = x + INSP_LW;
+    let bw: int = (w - INSP_LW - 32) / 5;
+    let i: int = 0;
+    while (i < 5) {
+        let k: string = "secondary";
+        if (i == cur) k = "primary";
+        let at: int = bx;
+        let wide: int = bw + 20;
+        let t: string = "All";
+        if (i > 0) { at = bx + 20 + i * (bw + 3); wide = bw; t = "" + i; }
+        if (ui_button_kind(rect(at, yy, wide, 24), t, k) == 1 && i != cur) {
+            undo_save_modify(s);
+            set_player(s, i);
+        }
+        i = i + 1;
+    }
+    yy = yy + 28;
+    th_font(11);
+    let said: string = "Hears everyone's controls.";
+    if (ent_is_camera_ent(s) == 1) {
+        said = "Two or more players split the screen.";
+        if (cur == 0 && ent_camera(s) == 1) said = "Player 1's, when another player has one.";
+    } else if (ent_is_ui(s) == 1) {
+        said = "Shown over the whole screen.";
+        if (cur > 0) said = "Shown in player " + cur + "'s part of the screen.";
+    } else if (cur > 0) said = "Its script hears only player " + cur + ".";
+    else if (player_of(s) > 0) said = "Player " + player_of(s) + "'s, like what it is in.";
+    draw_text(x, yy, said, col_text_dim());
+    th_font(14);
+    return yy + 24;
+}
+
 fn insp_choice4(label: string, x: int, yy: int, w: int, a: string, b: string, c: string, d: string, cur: int): int {
     insp_label(x, yy, 24, label);
     let bx: int = x + INSP_LW;
@@ -10774,6 +10842,8 @@ fn inspector_draw_one(s: int) {
     yy = yy + 8;
     }
 
+    if (scene_render3d() == 1) yy = insp_player(s, x, yy, w);
+
     /* an effect's look is in its layers */
     insp_mod_open = 0;
     if (ent_kind(s) != "emitter" || scene_render3d() == 0) yy = insp_module(x, yy, w, "look", "Appearance");
@@ -13709,14 +13779,10 @@ fn ui_box_on_game(sx: int, sy: int, sw: int, sh: int): Rect {
     return rect(x, y, r - x, b - y);
 }
 
-fn viewport_draw_ui_overlay() {
-    let gv: Rect = game_view_rect();
-    ui_canvas_layout_game_view(gv);
-    if (app_state == "play" || viewport_mode == "play") ui_react_tick();
-    eng_set_clip(gv.x, gv.y, gv.w, gv.h);
+fn viewport_draw_ui_pass(who: int) {
     let i: int = ent_next_by_depth(-1);
     while (i >= 0) {
-        if (ent_is_ui(i) == 0 || ent_shown(i) == 0) {
+        if (ent_is_ui(i) == 0 || ent_shown(i) == 0 || ui_pass_has(i, who) == 0) {
             i = ent_next_by_depth(i);
             continue;
         }
@@ -13732,10 +13798,23 @@ fn viewport_draw_ui_overlay() {
         ui_clip_end(clip);
         i = ent_next_by_depth(i);
     }
+}
+
+fn viewport_draw_ui_overlay() {
+    let gv: Rect = game_view_rect();
+    ui_canvas_layout_game_view(gv);
+    if (app_state == "play" || viewport_mode == "play") ui_react_tick();
+    eng_set_clip(gv.x, gv.y, gv.w, gv.h);
+    if (app_state == "play") split_bars(gv);
+    let pass: int = ui_pass_count() - 1;
+    while (pass >= 0) {      /* the players' own first, then what is over the whole screen */
+        viewport_draw_ui_pass(ui_pass_layout(pass, gv));
+        pass = pass - 1;
+    }
     ui_overlays_draw();
     eng_clear_clip();
     if (app_state == "play") return;
-    i = ent_iter_next(0);
+    let i: int = ent_iter_next(0);
     while (i >= 0) {
         if (ent_is_ui(i) == 0 || ent_shown(i) == 0) {
             i = ent_iter_next(i + 1);
@@ -16084,14 +16163,24 @@ fn viewport3d_input() {
 /* Play: the game camera's view in the 16:9 game rect, like EyescirePlayer3D. */
 fn play_draw3d() {
     let gv: Rect = game_view_rect();
-    let aspect: float = gv.w;
-    aspect = aspect / gv.h;
-    gamecam_compute(aspect);
-    r3d_begin(gv.x, gv.y, gv.w, gv.h, gc_ex, gc_ey, gc_ez, gc_tx, gc_ty, gc_tz, scene_fov(), scene_clear_r(), scene_clear_g(), scene_clear_b());
-    r3d_hide_pawn(1);   /* a first-person camera does not see its own body */
-    view3d_draw_meshes(0);
-    r3d_hide_pawn(0);
-    r3d_end(-1, 0, 0);
+    let n: int = split_count();
+    if (n > 1) r3d_split(n, gv.x, gv.y, gv.w, gv.h);
+    let i: int = 0;
+    while (i < n) {      /* more than one: a split screen */
+        let pw: int = split_rect(i, 2, gv.w, gv.h);
+        let ph: int = split_rect(i, 3, gv.w, gv.h);
+        let aspect: float = pw;
+        aspect = aspect / ph;
+        if (n > 1) camera_place(player_camera(split_player(i)), aspect);
+        else gamecam_compute(aspect);
+        r3d_begin(gv.x + split_rect(i, 0, gv.w, gv.h), gv.y + split_rect(i, 1, gv.w, gv.h), pw, ph,
+                  gc_ex, gc_ey, gc_ez, gc_tx, gc_ty, gc_tz, scene_fov(), scene_clear_r(), scene_clear_g(), scene_clear_b());
+        r3d_hide_pawn(1);   /* a first-person camera does not see its own body */
+        view3d_draw_meshes(0);
+        r3d_hide_pawn(0);
+        r3d_end(-1, 0, 0);
+        i = i + 1;
+    }
 }
 
 fn viewport_draw() {

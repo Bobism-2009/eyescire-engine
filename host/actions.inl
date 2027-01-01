@@ -20,8 +20,9 @@ struct InputAction {
     std::string name;
     std::vector<std::string> own;   /* what the project says */
     std::vector<std::string> use;   /* what counts now */
-    float strength = 0.f;
-    bool down = false, was = false;
+    struct State { float strength = 0.f; bool down = false, was = false; };
+    State all;                      /* whoever does it */
+    State by[5];                    /* players 1 to 4 of a split screen (players.inl) */
 };
 std::vector<InputAction> g_actions;
 bool g_actPlay = false;
@@ -103,8 +104,18 @@ std::string act_token_from(const std::string& text) {
     return "";
 }
 
-float act_token_strength(const std::string& t) {
-    const ActToken k = act_token(t);
+float act_token_strength(const std::string& t, int scope = -1) {
+    ActToken k = act_token(t);
+    if (scope != -1) {              /* one player's device */
+        if (k.type == 0) { k.n = input_key(k.n, scope); if (!k.n) return 0.f; }
+        if (k.type == 1 && scope != 1 && scope != 2) return 0.f;
+        if (k.type >= 2) {
+            const int p = scope - 4;
+            if (p < 0) return 0.f;
+            if (k.type == 2) return engine_pad_down(p, k.n) || engine_pad_pressed(p, k.n) ? 1.f : 0.f;
+            return std::max(0.f, engine_pad_axis(p, k.n) * k.dir);
+        }
+    }
     if (k.type == 0) return g.keyDown[k.n] || g.keyPressed[k.n] ? 1.f : 0.f;
     if (k.type == 1) return g.mouseDown[k.n] || g.mousePressed[k.n] ? 1.f : 0.f;
     if (k.type == 2) return engine_pad_down(-1, k.n) || engine_pad_pressed(-1, k.n) ? 1.f : 0.f;
@@ -269,6 +280,12 @@ void act_listen_tick() {
     g.typedHead = g.typedTail;
 }
 
+/* The key that does an action on the right side of a shared keyboard. */
+int act_right_key(const InputAction& a) {
+    for (const std::string& t : a.use) { const ActToken k = act_token(t); if (k.type == 0) if (const int vk = input_key(k.n, 3)) return vk; }
+    return key_right_for(a.name);
+}
+
 }  // namespace
 
 static bool action_known(const std::string& name) { return act_find(name) >= 0; }
@@ -279,10 +296,22 @@ static void action_tick() {
     if (g_actQuiet && !g_actListen && act_all_let_go()) g_actQuiet = false;
     const bool off = !g_actPlay || g_actListen || g_actQuiet;
     for (InputAction& a : g_actions) {
-        a.was = a.down;
-        a.strength = 0.f;
-        if (!off) for (const std::string& t : a.use) a.strength = std::max(a.strength, act_token_strength(t));
-        a.down = a.strength >= 0.5f;
+        a.all.was = a.all.down;
+        a.all.strength = 0.f;
+        if (!off) for (const std::string& t : a.use) a.all.strength = std::max(a.all.strength, act_token_strength(t));
+        a.all.down = a.all.strength >= 0.5f;
+        for (int p = 1; p < 5; ++p) {
+            InputAction::State& b = a.by[p];
+            b.was = b.down;
+            b.strength = 0.f;
+            const int scope = off || !g_multi ? 0 : player_scope(p);
+            if (scope > 0) for (const std::string& t : a.use) b.strength = std::max(b.strength, act_token_strength(t, scope));
+            if (scope == 3 && b.strength < 1.f) {   /* the right side of the keyboard */
+                const int vk = act_right_key(a);
+                if (vk && (g.keyDown[vk] || g.keyPressed[vk])) b.strength = 1.f;
+            }
+            b.down = b.strength >= 0.5f;
+        }
     }
 }
 
@@ -300,15 +329,30 @@ static void action_play_hook(bool on) {
     g_actListen = 0;
     g_actQuiet = false;
     g_actUnknown.clear();
-    for (InputAction& a : g_actions) { a.use = a.own; a.down = a.was = false; a.strength = 0.f; }
+    for (InputAction& a : g_actions) { a.use = a.own; a.all = {}; for (auto& b : a.by) b = {}; }
     if (on) act_player_load();
 }
 
 /* --- for scripts --- */
-extern "C" int engine_action_down(const char* name) { const InputAction* a = act_named(name); return a && a->down ? 1 : 0; }
-extern "C" int engine_action_pressed(const char* name) { const InputAction* a = act_named(name); return a && a->down && !a->was ? 1 : 0; }
-extern "C" int engine_action_released(const char* name) { const InputAction* a = act_named(name); return a && !a->down && a->was ? 1 : 0; }
-extern "C" float engine_action_strength(const char* name) { const InputAction* a = act_named(name); return a ? a->strength : 0.f; }
+
+/* What a script hears of an action: player p's, or with p 0 that of the player
+   the script's own object belongs to, or everybody's. */
+static const InputAction::State* act_state(const char* name, int p) {
+    const InputAction* a = act_named(name);
+    if (!a) return nullptr;
+    if (p < 1 || p > 4) p = g_multi && g.selfSlot >= 0 ? engine_entity_player_of(g.selfSlot) : 0;
+    return p && g_multi ? &a->by[p] : (p > 1 ? nullptr : &a->all);
+}
+extern "C" int engine_action_state(const char* name, int p, int which) {
+    const InputAction::State* s = act_state(name, p);
+    if (!s) return 0;
+    return which == 0 ? s->down : (which == 1 ? s->down && !s->was : !s->down && s->was);
+}
+extern "C" float engine_player_action_strength(const char* name, int p) { const InputAction::State* s = act_state(name, p); return s ? s->strength : 0.f; }
+extern "C" int engine_action_down(const char* name) { return engine_action_state(name, 0, 0); }
+extern "C" int engine_action_pressed(const char* name) { return engine_action_state(name, 0, 1); }
+extern "C" int engine_action_released(const char* name) { return engine_action_state(name, 0, 2); }
+extern "C" float engine_action_strength(const char* name) { return engine_player_action_strength(name, 0); }
 
 /* The control to show for an action: "Space", "A", "..." while it waits for a new one. */
 extern "C" const char* engine_action_text(const char* name, int pad) {
@@ -317,6 +361,7 @@ extern "C" const char* engine_action_text(const char* name, int pad) {
     const InputAction* a = act_named(name);
     if (!a) return r.c_str();
     if (g_actListen == 1 && a == &g_actions[g_actListenAt] && (pad != 0) == (g_actListenPad == 1)) r = "...";
+    else if (!pad && input_scope() == 3) { if (const int vk = act_right_key(*a)) r = act_key_name(vk); }
     else for (const std::string& t : a->use) if (act_is_pad(t) == (pad != 0)) { r = act_token_name(t, false); break; }
     return r.c_str();
 }

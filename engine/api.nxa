@@ -1248,6 +1248,26 @@ extern "C" int engine_entity_fx_auto(int);
 extern "C" void engine_entity_set_fx_auto(int, int);
 extern "C" int engine_entity_fx_amount(int);
 extern "C" void engine_entity_set_fx_amount(int, int);
+extern "C" int engine_split_count();
+extern "C" int engine_split_player(int);
+extern "C" int engine_split_rect(int, int, int, int);
+extern "C" void engine_r3d_split(int, int, int, int, int);
+extern "C" int engine_entity_player(int);
+extern "C" void engine_entity_set_player(int, int);
+extern "C" int engine_entity_player_of(int);
+extern "C" int engine_player_setting(int);
+extern "C" void engine_player_set_setting(int, int);
+extern "C" int engine_player_in(int);
+extern "C" int engine_player_now(int);
+extern "C" int engine_player_count();
+extern "C" int engine_player_max();
+extern "C" int engine_player_add();
+extern "C" int engine_player_remove(int);
+extern "C" int engine_player_device(int);
+extern "C" int engine_player_set_device(int, int);
+extern "C" int engine_player_camera(int);
+extern "C" int engine_action_state(const char*, int, int);
+extern "C" float engine_player_action_strength(const char*, int);
 extern "C" int engine_entity_fx_scale(int);
 extern "C" void engine_entity_set_fx_scale(int, int);
 extern "C" int engine_fx_preset_count();
@@ -4462,6 +4482,44 @@ fn fx_point_add(slot: int, i: int, c: int, x: int, v: int): int { let r: int = 0
 fn fx_point_remove(slot: int, i: int, c: int, k: int) { inline_cpp! { engine_fx_point_remove(slot, i, c, k); } }
 fn fx_curve_at(slot: int, i: int, c: int, x: int): int { let r: int = 0; inline_cpp! { r = engine_fx_curve_at(slot, i, c, x); } return r; }
 fn fx_curve_reset(slot: int, i: int, c: int) { inline_cpp! { engine_fx_curve_reset(slot, i, c); } }
+
+/* ----- players and split screen ---------------------------------------------
+   Players are 1 to 4. An object with a player number (Details, Player) hears
+   only that player's controls in its script, and a camera with one is that
+   player's part of the screen. */
+/* Whose object this is: 1 to 4, or 0. Objects inside it belong to the same player. */
+fn player_of(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_player_of(slot); } return r; }
+fn set_player(slot: int, player: int) { inline_cpp! { engine_entity_set_player(slot, player); } }
+/* How many are playing, and how many the scene has cameras for. */
+fn player_count(): int { let r: int = 0; inline_cpp! { r = engine_player_count(); } return r; }
+fn player_limit(): int { let r: int = 0; inline_cpp! { r = engine_player_max(); } return r; }
+fn player_in_game(player: int): bool { let r: bool = false; inline_cpp! { r = engine_player_in(player) != 0; } return r; }
+/* True for one frame. */
+fn player_joined(player: int): bool { let r: bool = false; inline_cpp! { r = engine_player_now(player) != 0; } return r; }
+/* Lets the next player in and gives back their number, or 0 when the scene has
+   no more. */
+fn add_player(): int { let r: int = 0; inline_cpp! { r = engine_player_add(); } return r; }
+/* false for the last one, who cannot leave. */
+fn remove_player(player: int): bool { let r: bool = false; inline_cpp! { r = engine_player_remove(player) != 0; } return r; }
+/* What a player plays with: 0 nothing yet, 1 keyboard and mouse, 2 the left
+   side of the keyboard and the mouse, 3 the right side, 4 to 7 gamepads 0 to 3. */
+fn player_device(player: int): int { let r: int = 0; inline_cpp! { r = engine_player_device(player); } return r; }
+fn set_player_device(player: int, device: int): bool { let r: bool = false; inline_cpp! { r = engine_player_set_device(player, device) != 0; } return r; }
+fn player_camera(player: int): int { let r: int = -1; inline_cpp! { r = engine_player_camera(player); } return r; }
+/* An action of one player, wherever it is asked. */
+fn player_action_down(player: int, name: string): bool { let r: bool = false; inline_cpp! { r = engine_action_state(name.c_str(), player, 0) != 0; } return r; }
+fn player_action_pressed(player: int, name: string): bool { let r: bool = false; inline_cpp! { r = engine_action_state(name.c_str(), player, 1) != 0; } return r; }
+fn player_action_released(player: int, name: string): bool { let r: bool = false; inline_cpp! { r = engine_action_state(name.c_str(), player, 2) != 0; } return r; }
+fn player_action_strength(player: int, name: string): float { let r: float = 0.0; inline_cpp! { r = engine_player_action_strength(name.c_str(), player); } return r; }
+fn player_action_axis(player: int, neg: string, pos: string): float { let r: float = 0.0; inline_cpp! { r = engine_player_action_strength(pos.c_str(), player) - engine_player_action_strength(neg.c_str(), player); } return r; }
+/* for the editor and the players */
+fn ent_player(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_player(slot); } return r; }
+fn split_count(): int { let r: int = 1; inline_cpp! { r = engine_split_count(); } return r; }
+fn split_player(i: int): int { let r: int = 0; inline_cpp! { r = engine_split_player(i); } return r; }
+fn split_rect(i: int, which: int, w: int, h: int): int { let r: int = 0; inline_cpp! { r = engine_split_rect(i, which, w, h); } return r; }
+fn r3d_split(n: int, x: int, y: int, w: int, h: int) { inline_cpp! { engine_r3d_split(n, x, y, w, h); } }
+fn player_setting(which: int): int { let r: int = 0; inline_cpp! { r = engine_player_setting(which); } return r; }
+fn set_player_setting(which: int, v: int) { inline_cpp! { engine_player_set_setting(which, v); } }
 
 /* ----- input actions --------------------------------------------------------
    Names such as "Jump" with the keys and gamepad buttons that do them: Project
