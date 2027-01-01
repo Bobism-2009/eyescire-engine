@@ -33,6 +33,8 @@ new generation. A version ending in `-dev` is work toward that release.
   shape, so you can walk into buildings and through doors.
 - Large worlds: you can see four times as far, and models out of view or too small to see
   are not drawn.
+- "Preparing shaders" in a running game has the scene's background color instead of the
+  editor's grey and blue, and no words when the wait is short.
 
 ### Editor
 

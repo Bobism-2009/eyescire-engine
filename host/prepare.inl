@@ -67,9 +67,15 @@ static void prep_start(int programs, int expect) {
 static void prep_paint() {
     Prep& p = g_prep;
     const int x = C.sx, y = C.sy, w = T.w, h = T.h;
-    engine_fill_rect(x, y, w, h, 21, 21, 21);
+    /* in a game: on the scene's own background, in greys that show on it, and
+       nothing but the background while the wait is short */
+    const bool game = engine_ui_playing() != 0;
+    const bool light = game && g.clearR * 3 + g.clearG * 6 + g.clearB > 1280;
+    if (game) engine_fill_rect(x, y, w, h, g.clearR, g.clearG, g.clearB);
+    else engine_fill_rect(x, y, w, h, 21, 21, 21);
     if (!p.words && p.built == 0 && prep_secs(p.since) > 1.5) p.words = true;
     if (!p.words || w < 220 || h < 90) return;
+    if (game && prep_secs(p.since) < 0.8) return;
 
     int programs, ms;
     prep_status(programs, ms);
@@ -90,12 +96,27 @@ static void prep_paint() {
     const char* title = "Preparing shaders";
     const char* note = "The first time takes a moment";
     splash_use_face("Segoe UI", 20);
-    engine_text(cx - engine_text_width(title) / 2, cy - 42, title, 225, 225, 225);
-    const int bw = std::min(280, w - 60), bh = 4;
-    engine_fill_rect(cx - bw / 2, cy, bw, bh, 56, 56, 56);
-    engine_fill_rect(cx - bw / 2, cy, std::max(2, (int)(bw * p.bar)), bh, 0, 112, 224);
+    /* a grey so far from the background toward white, or toward black on a light one */
+    auto grey = [&](int part, int& r, int& gr, int& b) {
+        const int to = light ? 0 : 255;
+        r = g.clearR + (to - g.clearR) * part / 100;
+        gr = g.clearG + (to - g.clearG) * part / 100;
+        b = g.clearB + (to - g.clearB) * part / 100;
+    };
+    int r = 225, gr = 225, b = 225;
+    if (game) grey(75, r, gr, b);
+    engine_text(cx - engine_text_width(title) / 2, cy - 42, title, r, gr, b);
+    const int bw = std::min(280, w - 60), bh = game ? 2 : 4;
+    r = gr = b = 56;
+    if (game) grey(15, r, gr, b);
+    engine_fill_rect(cx - bw / 2, cy, bw, bh, r, gr, b);
+    r = 0; gr = 112; b = 224;
+    if (game) grey(75, r, gr, b);
+    engine_fill_rect(cx - bw / 2, cy, std::max(2, (int)(bw * p.bar)), bh, r, gr, b);
     splash_use_face("Segoe UI", 14);
-    engine_text(cx - engine_text_width(note) / 2, cy + 18, note, 140, 140, 140);
+    r = gr = b = 140;
+    if (game) grey(45, r, gr, b);
+    engine_text(cx - engine_text_width(note) / 2, cy + 18, note, r, gr, b);
     splash_restore_face(face, size, bold);
 }
 

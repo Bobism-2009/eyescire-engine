@@ -86,6 +86,7 @@
   then shows "Preparing shaders" with a progress bar, and the rest of the
   editor keeps working. A running game, also an exported one, stands still
   behind the same screen, so nothing happens before the player can see it.
+  There it has the scene's Background color, and words only when the wait is long.
   The driver keeps the result, so later starts are quick and skip the screen.
 
 ## Lighter copies of heavy files
