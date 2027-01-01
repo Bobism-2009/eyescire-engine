@@ -6,11 +6,10 @@
 // yellow, and while one is dragged the others step back.
 // =============================================================================
 
+/* The same colors as the X, Y and Z boxes of the Details panel. */
 fn gizmo_col(axis: int): Color {
-    if (axis == 1) return rgb(235, 66, 74);
-    if (axis == 2) return rgb(118, 200, 62);
-    if (axis == 3) return rgb(58, 134, 255);
-    return rgb(232, 232, 232);
+    if (axis >= 1 && axis <= 3) return axis_color(axis - 1);
+    return rgb(235, 235, 235);
 }
 fn gizmo_hot(): Color { return rgb(255, 204, 46); }
 
@@ -24,11 +23,22 @@ fn gizmo_pen(axis: int, hot: int, dragged: int) {
     else if (dragged == 1) giz_a = 80;
 }
 
-/* A line over anything: a thin dark edge keeps it readable on light ground. */
-fn gizmo_stroke(width: float) {
-    shape_stroke(width + 2.0, 0, 0, 0, giz_a * 80 / 255);
-    shape_stroke(width, giz_c.r, giz_c.g, giz_c.b, giz_a);
+/* A straight line with square ends. */
+fn gizmo_line(x0: float, y0: float, x1: float, y1: float, width: float) {
+    let len: float = m3_hypot(x1 - x0, y1 - y0);
+    if (len < 0.5) return;
+    let nx: float = (y0 - y1) / len * width * 0.5;
+    let ny: float = (x1 - x0) / len * width * 0.5;
+    shape_begin();
+    shape_point(x0 + nx, y0 + ny);
+    shape_point(x1 + nx, y1 + ny);
+    shape_point(x1 - nx, y1 - ny);
+    shape_point(x0 - nx, y0 - ny);
+    gizmo_fill(1.0);
 }
+/* The shape's outline, or its area as a see-through sheet. */
+fn gizmo_edge(width: float) { shape_stroke(width, giz_c.r, giz_c.g, giz_c.b, giz_a); }
+fn gizmo_sheet(strong: int) { shape_fill(giz_c.r, giz_c.g, giz_c.b, strong); }
 fn gizmo_fill(shade: float) {
     let r: int = giz_c.r * shade;
     let g: int = giz_c.g * shade;
@@ -38,8 +48,7 @@ fn gizmo_fill(shade: float) {
 
 /* The point everything turns around. */
 fn gizmo_pivot_draw(px: int, py: int) {
-    eng_fill_round_a(px - 5, py - 5, 10, 10, 5, 18, 18, 18, 150);
-    eng_fill_round_a(px - 4, py - 4, 8, 8, 4, 240, 240, 240, 255);
+    eng_fill_round_a(px - 4, py - 4, 8, 8, 4, 245, 245, 245, 255);
 }
 
 /* Nothing is pressed or open, so what is under the mouse may light up. */
@@ -51,14 +60,14 @@ fn gizmo_can_hover(): int {
 }
 
 /* A short value beside the mouse while it drags. */
-fn gizmo_note(text: string) {
+fn gizmo_note(value: int, unit: string) {
     th_font_semi(12);
-    let w: int = eng_text_width(text) + 16;
+    let w: int = eng_text_width("" + value + "o") + 16;      /* ° itself is measured too wide */
     let x: int = eng_mouse_x() + 18;
     let y: int = eng_mouse_y() - 30;
     eng_fill_round_a(x, y, w, 22, 4, 24, 24, 24, 225);
     eng_outline_round_a(x, y, w, 22, 4, 1, 72, 72, 72, 255);
-    draw_text(x + 8, th_text_y(y, 22), text, rgb(236, 236, 236));
+    draw_text(x + 8, th_text_y(y, 22), "" + value + unit, rgb(236, 236, 236));
     th_font(14);
 }
 
@@ -66,10 +75,7 @@ fn gizmo_note(text: string) {
 
 /* The axis last set with axis_place, from the pivot. */
 fn axis_shaft(px: int, py: int, short: float) {
-    shape_begin();
-    shape_point(px + scr_dx * 7.0, py + scr_dy * 7.0);
-    shape_point(axis_tx - scr_dx * short, axis_ty - scr_dy * short);
-    gizmo_stroke(3.0);
+    gizmo_line(px + scr_dx * 7.0, py + scr_dy * 7.0, axis_tx - scr_dx * short, axis_ty - scr_dy * short, 2.6);
 }
 
 fn axis_arrow(px: int, py: int) {
@@ -133,6 +139,25 @@ fn draw_scale_axes_at(px: int, py: int, lenx: float, leny: float, deg: float) {
 
 let ROT2_R: float = 40.0;      /* the ring in 2D, pixels */
 
+/* Part of the 2D band, as an outline. */
+fn gizmo_band2d(px: int, py: int, from: float, sweep: float) {
+    let n: int = sweep / 5.0 + 1.0;
+    shape_begin();
+    let i: int = 0;
+    while (i <= n) {
+        let a: float = from + sweep * i / n;
+        shape_point(px + m3_cos(a) * (ROT2_R + 5.0), py + m3_sin(a) * (ROT2_R + 5.0));
+        i = i + 1;
+    }
+    i = n;
+    while (i >= 0) {
+        let a: float = from + sweep * i / n;
+        shape_point(px + m3_cos(a) * (ROT2_R - 5.0), py + m3_sin(a) * (ROT2_R - 5.0));
+        i = i - 1;
+    }
+}
+
+/* A flat band with a solid piece at the object's angle. */
 fn draw_rotate_gizmo(slot: int) {
     let px: int = ent_pivot_screen_x(slot);
     let py: int = ent_pivot_screen_y(slot);
@@ -142,25 +167,24 @@ fn draw_rotate_gizmo(slot: int) {
     giz_a = 255;
     if (turn == 1 || (gizmo_can_hover() == 1 && rotate_gizmo_hit(eng_mouse_x(), eng_mouse_y(), slot) == 1)) giz_c = gizmo_hot();
     let rot: float = ent_rot(slot);
-    let i: int = 0;
-    shape_begin();
-    while (i <= 72) {
-        shape_point(px + m3_cos(i * 5.0) * ROT2_R, py + m3_sin(i * 5.0) * ROT2_R);
-        i = i + 1;
+    gizmo_band2d(px, py, 0.0, 360.0);
+    gizmo_sheet(90);
+    let side: int = 0;
+    while (side < 2) {
+        let r: float = ROT2_R + 5.0 - side * 10.0;
+        let i: int = 0;
+        shape_begin();
+        while (i <= 72) {
+            shape_point(px + m3_cos(i * 5.0) * r, py + m3_sin(i * 5.0) * r);
+            i = i + 1;
+        }
+        gizmo_edge(1.6);
+        side = side + 1;
     }
-    gizmo_stroke(3.0);
-    let kx: float = px + m3_cos(rot) * ROT2_R;
-    let ky: float = py + m3_sin(rot) * ROT2_R;
-    shape_begin();
-    shape_point(px, py);
-    shape_point(kx, ky);
-    shape_stroke(1.5, giz_c.r, giz_c.g, giz_c.b, 150);
-    shape_begin();
-    shape_point(kx, ky);
-    shape_stroke(13.0, 18, 18, 18, 150);
-    shape_stroke(11.0, giz_c.r, giz_c.g, giz_c.b, 255);
+    gizmo_band2d(px, py, rot - 8.0, 16.0);
+    gizmo_fill(1.0);
     gizmo_pivot_draw(px, py);
-    if (turn == 1) gizmo_note("" + ent_rot(slot) + "°");
+    if (turn == 1) gizmo_note(ent_rot(slot), "°");
 }
 
 // ----- 3D -------------------------------------------------------------------
@@ -200,24 +224,102 @@ fn gizmo_arc(x: float, y: float, z: float, rad: float, from: int, to: int) {
     }
 }
 
-/* The axis from near the pivot to (1 - short) of its length. */
-fn gizmo_shaft3d(px: float, py: float, pz: float, len: float, short: float) {
-    let a: float = len * 0.12;
-    let b: float = len * (1.0 - short);
-    shape_begin();
-    gizmo_point(px + basis_x * a, py + basis_y * a, pz + basis_z * a);
-    gizmo_point(px + basis_x * b, py + basis_y * b, pz + basis_z * b);
-    gizmo_stroke(3.0);
+/* The axis from near the pivot to a part of its length. */
+fn gizmo_shaft3d(px: float, py: float, pz: float, len: float, to: float) {
+    let a: float = len * 0.1;
+    let b: float = len * to;
+    if (r3d_project(px + basis_x * a, py + basis_y * a, pz + basis_z * a) == 0) return;
+    let x: float = r3d_px();
+    let y: float = r3d_py();
+    if (r3d_project(px + basis_x * b, py + basis_y * b, pz + basis_z * b) == 0) return;
+    let ex: float = r3d_px();
+    let ey: float = r3d_py();
+    gizmo_line(x, y, ex, ey, 2.6);
+}
+
+/* The little square between two arrows: dragging it moves along both. Named
+   after the axis it does not move along. Its corners on screen, 4 for each. */
+let gq_x = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+let gq_y = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+let gq_ok = [0, 0, 0];
+fn gizmo_squares_place(slot: int) {
+    let px: float = v3_center_x(slot);
+    let py: float = v3_center_y(slot);
+    let pz: float = v3_center_z(slot);
+    let i: int = 0;
+    while (i < 3) {
+        gizmo_across(slot, i + 1);
+        let ex: float = orb_eye_x() - px;
+        let ey: float = orb_eye_y() - py;
+        let ez: float = orb_eye_z() - pz;
+        let face: float = (ex * basis_x + ey * basis_y + ez * basis_z) / (m3_hypot(m3_hypot(ex, ey), ez) + 0.0001);
+        gq_ok[i] = 1;
+        if (face < 0.12 && face > -0.12) gq_ok[i] = 0;      /* seen from its edge there is nothing to drag on */
+        let k: int = 0;
+        while (k < 4) {
+            let u: float = gz_len * 0.3;
+            let v: float = gz_len * 0.3;
+            if (k == 1 || k == 2) u = gz_len * 0.52;
+            if (k >= 2) v = gz_len * 0.52;
+            if (r3d_project(px + giz_ux * u + giz_vx * v, py + giz_uy * u + giz_vy * v, pz + giz_uz * u + giz_vz * v) == 0) gq_ok[i] = 0;
+            gq_x[i * 4 + k] = r3d_px();
+            gq_y[i * 4 + k] = r3d_py();
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+}
+
+/* 5, 6 or 7 when the mouse is on the square without X, Y or Z. */
+fn gizmo_square_at(mx: int, my: int): int {
+    let i: int = 0;
+    while (i < 3) {
+        if (gq_ok[i] == 1) {
+            let plus: int = 0;
+            let minus: int = 0;
+            let k: int = 0;
+            while (k < 4) {
+                let a: int = i * 4 + k;
+                let b: int = i * 4 + (k + 1) % 4;
+                let side: float = (gq_x[b] - gq_x[a]) * (my - gq_y[a]) - (gq_y[b] - gq_y[a]) * (mx - gq_x[a]);
+                if (side >= 0.0) plus = plus + 1;
+                if (side <= 0.0) minus = minus + 1;
+                k = k + 1;
+            }
+            if (plus == 4 || minus == 4) return i + 5;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn gizmo_squares_draw(hot: int, dragged: int) {
+    let i: int = 0;
+    while (i < 3) {
+        if (gq_ok[i] == 1) {
+            gizmo_pen(i + 1, 0, dragged);
+            let sheet: int = 90;
+            if (dragged == 1) sheet = 30;
+            if (hot == i + 5) { giz_c = gizmo_hot(); giz_a = 255; sheet = 150; }
+            shape_begin();
+            let k: int = 0;
+            while (k < 4) { shape_point(gq_x[i * 4 + k], gq_y[i * 4 + k]); k = k + 1; }
+            gizmo_sheet(sheet);
+            gizmo_line(gq_x[i * 4 + 1], gq_y[i * 4 + 1], gq_x[i * 4 + 2], gq_y[i * 4 + 2], 1.6);
+            gizmo_line(gq_x[i * 4 + 2], gq_y[i * 4 + 2], gq_x[i * 4 + 3], gq_y[i * 4 + 3], 1.6);
+        }
+        i = i + 1;
+    }
 }
 
 fn gizmo_cone3d(px: float, py: float, pz: float, len: float) {
-    let ex: float = px + basis_x * len;
-    let ey: float = py + basis_y * len;
-    let ez: float = pz + basis_z * len;
-    let bx: float = px + basis_x * len * 0.78;
-    let by: float = py + basis_y * len * 0.78;
-    let bz: float = pz + basis_z * len * 0.78;
-    let rad: float = len * 0.095;
+    let ex: float = px + basis_x * len * 1.12;
+    let ey: float = py + basis_y * len * 1.12;
+    let ez: float = pz + basis_z * len * 1.12;
+    let bx: float = px + basis_x * len * 0.82;
+    let by: float = py + basis_y * len * 0.82;
+    let bz: float = pz + basis_z * len * 0.82;
+    let rad: float = len * 0.085;
     shape_begin();
     gizmo_point(ex, ey, ez);
     gizmo_arc(bx, by, bz, rad, 0, 23);
@@ -305,12 +407,13 @@ fn gizmo_axes3d(slot: int, boxes: int, hot: int, dragged: int) {
         done[far] = 1;
         if (gz_ok[far] == 1) {
             gizmo_pen(far + 1, hot, dragged);
+            if (boxes == 0 && dragged == 1 && hot >= 5 && hot != far + 5) { giz_c = gizmo_hot(); giz_a = 255; }   /* both arrows it moves along */
             gizmo_across(slot, far + 1);
             if (boxes == 1) {
-                gizmo_shaft3d(px, py, pz, gz_len, 0.06);
+                gizmo_shaft3d(px, py, pz, gz_len, 1.0);
                 gizmo_cube3d(slot, px + basis_x * gz_len, py + basis_y * gz_len, pz + basis_z * gz_len, gz_len * 0.07);
             } else {
-                gizmo_shaft3d(px, py, pz, gz_len, 0.22);
+                gizmo_shaft3d(px, py, pz, gz_len, 0.84);
                 gizmo_cone3d(px, py, pz, gz_len);
             }
         }
@@ -337,7 +440,9 @@ fn view3d_draw_gizmo() {
         let hot: int = 0;
         let dragged: int = 0;
         if (orb_mode == 6) { hot = mv3_axis; dragged = 1; }
-        else if (over == 1) hot = view3d_gizmo_at(mx, my);
+        gizmo_squares_place(s);
+        if (orb_mode != 6 && over == 1) hot = view3d_gizmo_at(mx, my);
+        gizmo_squares_draw(hot, dragged);
         gizmo_axes3d(s, 0, hot, dragged);
         gizmo_pivot_draw(gz_ox, gz_oy);
     } else {
@@ -348,13 +453,13 @@ fn view3d_draw_gizmo() {
         else if (over == 1) hot = view3d_scale_at(mx, my);
         gizmo_axes3d(s, 1, hot, dragged);
         gizmo_pen(4, hot, 0);
-        gizmo_cube3d(s, v3_center_x(s), v3_center_y(s), v3_center_z(s), gz_len * 0.08);
+        gizmo_cube3d(s, v3_center_x(s), v3_center_y(s), v3_center_z(s), gz_len * 0.07);
         if ((orb_mode == 8 || orb_mode == 9) && mv3_started == 1) {
             let f: float = view3d_scale_factor(mx, my);
             if (f < 0.05) f = 0.05;
             if (f > 6.0) f = 6.0;
             let pct: int = f * 100.0 + 0.5;
-            gizmo_note("" + pct + "%");
+            gizmo_note(pct, "%");
         }
     }
     eng_clear_clip();
@@ -370,75 +475,75 @@ fn gizmo_ring_points(axis: int, from: float, sweep: float, rad: float, px: float
     }
 }
 
-/* Where a ring turns away from the camera: at its outermost points on screen,
-   which perspective puts a little nearer than the middle. */
-let giz_limit: float = 0.0;
-fn gizmo_ring_limit(slot: int, axis: int, rad: float, px: float, py: float, pz: float) {
-    view3d_render_axis(slot, axis);
-    let ex: float = orb_eye_x() - px;
-    let ey: float = orb_eye_y() - py;
-    let ez: float = orb_eye_z() - pz;
-    let up: float = ex * basis_x + ey * basis_y + ez * basis_z;
-    let flat: float = m3_hypot(m3_hypot(ex - basis_x * up, ey - basis_y * up), ez - basis_z * up);
-    let t: float = (flat / rad - 1.0) / 2.0;
-    if (t < 0.0) t = 0.0;
-    if (t > 1.0) t = 1.0;
-    giz_limit = t * rad * rad - m3_hypot(flat, up) * rad * 0.004;
-}
-fn gizmo_ring_back(axis: int, ang: float, rad: float, px: float, py: float, pz: float): int {
-    view3d_ring_project(axis, ang, rad, px, py, pz);
-    let d: float = (ring_wx - px) * (orb_eye_x() - px) + (ring_wy - py) * (orb_eye_y() - py) + (ring_wz - pz) * (orb_eye_z() - pz);
-    if (d < giz_limit) return 1;
-    return 0;
+/* Where the quarter of a ring that faces the camera begins. */
+fn gizmo_quarter(slot: int, axis: int): float {
+    gizmo_across(slot, axis);
+    let ex: float = orb_eye_x() - v3_center_x(slot);
+    let ey: float = orb_eye_y() - v3_center_y(slot);
+    let ez: float = orb_eye_z() - v3_center_z(slot);
+    let u: float = ex * giz_ux + ey * giz_uy + ez * giz_uz;
+    let v: float = ex * giz_vx + ey * giz_vy + ez * giz_vz;
+    if (u >= 0.0 && v >= 0.0) return 0.0;
+    if (v >= 0.0) return 90.0;
+    if (u < 0.0) return 180.0;
+    return 270.0;
 }
 
-/* The near half of each ring is solid, the far half a hint. */
+/* A flat band around an axis: a see-through sheet between two lines. */
+fn gizmo_band3d(axis: int, from: float, sweep: float, sheet: int, edge: float, px: float, py: float, pz: float) {
+    let out: float = view3d_ring_rad();
+    let inn: float = view3d_ring_in();
+    shape_begin();
+    gizmo_ring_points(axis, from, sweep, out, px, py, pz);
+    gizmo_ring_points(axis, from + sweep, 0.0 - sweep, inn, px, py, pz);
+    gizmo_sheet(sheet);
+    shape_begin();
+    gizmo_ring_points(axis, from, sweep, inn, px, py, pz);
+    gizmo_edge(edge * 0.7);
+    shape_begin();
+    gizmo_ring_points(axis, from, sweep, out, px, py, pz);
+    gizmo_edge(edge);
+}
+
+/* A quarter band for each axis, on the side facing the camera. The one being
+   turned is a full circle with a mark every 15 degrees, and alone. */
 fn gizmo_rings3d(slot: int, over: int) {
     let px: float = v3_center_x(slot);
     let py: float = v3_center_y(slot);
     let pz: float = v3_center_z(slot);
     let rad: float = view3d_ring_rad();
-    let hot: int = 0;
-    let dragged: int = 0;
-    if (orb_mode == 7) { hot = rt3_axis; dragged = 1; }
-    else if (over == 1) hot = view3d_rotate_at(eng_mouse_x(), eng_mouse_y());
-    let pass: int = 0;
-    while (pass < 2) {      /* the hot one last, on top */
-        let axis: int = 1;
-        while (axis <= 3) {
-            let now: int = 0;
-            if (hot == axis) now = 1;
-            if (now == pass) {
-                gizmo_pen(axis, hot, dragged);
-                let width: float = 3.0;
-                if (hot == axis) width = 4.0;
-                if (dragged == 1 && hot == axis) {
-                    shape_begin();
-                    gizmo_ring_points(axis, 0.0, 360.0, rad, px, py, pz);
-                    gizmo_stroke(width);
-                } else {
-                    shape_begin();
-                    gizmo_ring_points(axis, 0.0, 360.0, rad, px, py, pz);
-                    shape_stroke(2.0, giz_c.r, giz_c.g, giz_c.b, giz_a * 70 / 255);
-                    /* where the near half begins, and how long it is */
-                    gizmo_ring_limit(slot, axis, rad, px, py, pz);
-                    let k0: int = 0;
-                    while (k0 < 96 && (gizmo_ring_back(axis, k0 * 3.75, rad, px, py, pz) == 1
-                           || gizmo_ring_back(axis, (k0 + 95) * 3.75, rad, px, py, pz) == 0)) k0 = k0 + 1;
-                    let n: int = 0;
-                    if (k0 == 96) { k0 = 0; n = 96; }      /* seen from straight above, all of it is near */
-                    else while (n < 96 && gizmo_ring_back(axis, (k0 + n) * 3.75, rad, px, py, pz) == 0) n = n + 1;
-                    if (n > 0 && n < 96) n = n - 1;
-                    shape_begin();
-                    gizmo_ring_points(axis, k0 * 3.75, n * 3.75, rad, px, py, pz);
-                    gizmo_stroke(width);
-                }
-            }
-            axis = axis + 1;
+    if (orb_mode == 7) {
+        gizmo_pen(rt3_axis, rt3_axis, 1);
+        gizmo_band3d(rt3_axis, 0.0, 360.0, 50, 2.4, px, py, pz);
+        let i: int = 0;
+        while (i < 24) {
+            let len: float = 0.95;
+            if (i % 6 == 0) len = 0.89;
+            shape_begin();
+            gizmo_ring_points(rt3_axis, i * 15.0, 0.0, rad * len, px, py, pz);
+            gizmo_ring_points(rt3_axis, i * 15.0, 0.0, rad, px, py, pz);
+            gizmo_edge(1.4);
+            i = i + 1;
         }
-        pass = pass + 1;
+        if (mv3_started == 1) gizmo_turned(slot, rad, px, py, pz);
+    } else {
+        let hot: int = 0;
+        if (over == 1) hot = view3d_rotate_at(eng_mouse_x(), eng_mouse_y());
+        let pass: int = 0;
+        while (pass < 2) {      /* the hot one last, on top */
+            let axis: int = 1;
+            while (axis <= 3) {
+                let now: int = 0;
+                if (hot == axis) now = 1;
+                if (now == pass) {
+                    gizmo_pen(axis, hot, 0);
+                    gizmo_band3d(axis, gizmo_quarter(slot, axis), 90.0, 70 + now * 60, 2.8, px, py, pz);
+                }
+                axis = axis + 1;
+            }
+            pass = pass + 1;
+        }
     }
-    if (orb_mode == 7 && mv3_started == 1) gizmo_turned(slot, rad, px, py, pz);
     gizmo_pivot_draw(gz_ox, gz_oy);
 }
 
@@ -464,5 +569,5 @@ fn gizmo_turned(slot: int, rad: float, px: float, py: float, pz: float) {
     shape_point(gz_ox, gz_oy);
     gizmo_ring_points(rt3_axis, from + sweep, 0.0, rad, px, py, pz);
     shape_stroke(2.0, c.r, c.g, c.b, 255);
-    gizmo_note("" + rt3_applied + "°");
+    gizmo_note(rt3_applied, "°");
 }

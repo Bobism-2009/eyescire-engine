@@ -20,8 +20,9 @@ new generation. A version ending in `-dev` is work toward that release.
 
 - The export window matches the rest of the editor. It shows what it is doing and how
   long it took, and has a button to play the finished game.
-- New move, rotate and scale handles: smooth, easier to see and grab, and the one under
-  the mouse lights up. Turning shows the angle, scaling shows the percentage.
+- New move, rotate and scale handles in the style of the rest of the editor, and the one
+  under the mouse lights up. Turning shows the angle, scaling shows the percentage.
+- Small squares between the move arrows drag an object along two axes at once.
 - Turning an object with the rings in Local mode works. It used to stay where it was.
 - Scripts can draw smooth lines and filled shapes with `shape_begin`, `shape_point`,
   `shape_stroke` and `shape_fill`.
