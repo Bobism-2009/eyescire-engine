@@ -89,7 +89,11 @@ def main():
         (at / "engine.dll").write_bytes(b"old")
         (at / "_play_snapshot.scene").write_text("x")
         (at / "eyescire_recent.txt").write_text("x")
+        (at / "export/web/scripts").mkdir()
+        for old in ("boot.js", "scripts/player.js"):     # the web player of 1.0
+            (at / "export/web" / old).write_text("x")
         r = run(base)
+        check("old web player is gone", not (at / "export/web/boot.js").exists() and not (at / "export/web/scripts").exists())
         check("updates the copy where it is", r.returncode == 0
               and (at / "engine.dll").read_bytes() == (PAYLOAD / "engine.dll").read_bytes()
               and values(UNINST + "-" + ID)["DisplayVersion"][0] == VERSION)

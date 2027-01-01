@@ -655,6 +655,11 @@ fn run_step(s: string) {
                     }
                 }
                 if (page != P_ERROR) {
+                    /* the web player of 1.0; the folder goes last */
+                    for (name in ["EyescirePlayer.js", "boot.js", "game.html", "planck.min.js", "scripts\\player.js", "scripts"]) {
+                        let old = join(install_dir, "export\\web\\" + name);
+                        if (file.exists(old) == 1) file.remove(old);
+                    }
                     if (!write_named("VERSION", VERSION + "\n")) warn("VERSION could not be written.");
                 }
             }
