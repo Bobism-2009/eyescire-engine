@@ -13,7 +13,7 @@ let bh_b = [0.0, 0.0, 0.0];         /* the box as it is seen */
 let bh_face = [0, 0, 0, 0, 0, 0];   /* sides facing the camera: -x x -y y -z z */
 let bh_x = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 let bh_y = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-let bh_ok = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];   /* 1 has a square, 2 only its line */
+let bh_ok = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];   /* 2 when its middle is behind the camera */
 
 /* The one being dragged, and the object as it was. */
 let bh_id: int = -1;
@@ -175,25 +175,20 @@ fn bh_place() {
     }
     if (hi_x - lo_x < 36 && hi_y - lo_y < 36) return;      /* too small to aim at */
     bh_slot = s;
-    /* squares that would crowd each other or the arrows of the tool */
+    /* a side whose dot would sit on the handles of the tool */
     id = 0;
     while (id < 27) {
         if (bh_ok[id] == 1) {
             let n: int = bh_parts(id);
-            if (n == 2) {
-                let st: int = bh_edge_step(id);
-                if (bh_ok[id - st] == 1 && bh_ok[id + st] == 1 && dist_sq(bh_x[id - st], bh_y[id - st], bh_x[id + st], bh_y[id + st]) < 1600) bh_ok[id] = 2;
-            }
-            if (n < 3) {
+            if (n == 1) {
                 let near: int = 0;
-                if (dist_sq(bh_x[id], bh_y[id], gz_ox, gz_oy) < 400) near = 1;
+                if (dist_sq(bh_x[id], bh_y[id], gz_ox, gz_oy) < 900) near = 1;
                 let i: int = 0;
                 while (i < 3) {
-                    if (gz_ok[i] == 1 && gz_dist_sq(bh_x[id], bh_y[id], gz_ox, gz_oy, gz_x1[i], gz_y1[i]) < 225.0) near = 1;
+                    if (gz_ok[i] == 1 && gz_dist_sq(bh_x[id], bh_y[id], gz_ox, gz_oy, gz_x1[i], gz_y1[i]) < 784.0) near = 1;
                     i = i + 1;
                 }
-                if (near == 1 && n == 1) bh_ok[id] = 0;
-                if (near == 1 && n == 2) bh_ok[id] = 2;      /* its line can still be grabbed */
+                if (near == 1) bh_ok[id] = 0;
             }
         }
         id = id + 1;
@@ -238,13 +233,13 @@ fn bh_edge(id: int, mx: int, my: int, width: float): float {
 }
 
 /* The corner or side under the mouse, or -1. */
-fn bh_square_at(mx: int, my: int): int {
+fn bh_spot_at(mx: int, my: int): int {
     if (bh_slot < 0) return -1;
     let best: int = -1;
     let best_d: int = 101;
     let id: int = 0;
     while (id < 27) {
-        if (bh_ok[id] == 1) {
+        if (bh_ok[id] == 1 && bh_parts(id) != 2) {
             let d: int = dist_sq(mx, my, bh_x[id], bh_y[id]);
             if (bh_parts(id) < 3) d = d + 20;      /* corners first */
             if (d < best_d) { best_d = d; best = id; }
@@ -268,33 +263,76 @@ fn bh_edge_at(mx: int, my: int): int {
     return best;
 }
 
-fn bh_draw_lines(hot: int) {
+/* A corner: a short stroke along each of its edges that shows. */
+fn bh_draw_corner(id: int, px: float) {
+    let a: int = 1;
+    while (a <= 3) {
+        let step: int = bh_sign(id, a);
+        if (a == 2) step = step * 3;
+        if (a == 3) step = step * 9;
+        if (bh_ok[id - step] > 0) {
+            let part: float = px * 2.0 * view3d_px_scale(bh_slot) / (bh_b[a - 1] + 0.001);
+            if (part > 0.5) part = 0.5;      /* a quarter of the edge at most */
+            let x: float = bh_sign(id, 1);
+            let y: float = bh_sign(id, 2);
+            let z: float = bh_sign(id, 3);
+            if (a == 1) x = x * (1.0 - part);
+            if (a == 2) y = y * (1.0 - part);
+            if (a == 3) z = z * (1.0 - part);
+            if (bh_project(bh_slot, x, y, z) == 1) gizmo_line(bh_x[id], bh_y[id], r3d_px(), r3d_py(), 2.4);
+        }
+        a = a + 1;
+    }
+    shape_begin();      /* joins them */
+    shape_point(bh_x[id], bh_y[id]);
+    gizmo_edge(2.4);
+}
+
+/* The four corners of a side, as a shape. 0 when one is behind the camera. */
+fn bh_side_shape(id: int): int {
+    let u: int = 3;
+    let v: int = 9;
+    if (bh_sign(id, 2) != 0) u = 1;
+    if (bh_sign(id, 3) != 0) { u = 1; v = 3; }
+    if (bh_ok[id - u - v] != 1 || bh_ok[id + u - v] != 1 || bh_ok[id + u + v] != 1 || bh_ok[id - u + v] != 1) return 0;
+    shape_begin();
+    shape_point(bh_x[id - u - v], bh_y[id - u - v]);
+    shape_point(bh_x[id + u - v], bh_y[id + u - v]);
+    shape_point(bh_x[id + u + v], bh_y[id + u + v]);
+    shape_point(bh_x[id - u + v], bh_y[id - u + v]);
+    return 1;
+}
+
+/* Marks on the corners, a dot on the sides. The rest stays away until the mouse
+   is on it: an edge is a line then, a side a see-through sheet. */
+fn bh_draw(hot: int, dragged: int) {
     if (bh_slot < 0) return;
+    if (hot >= 0 && hot < 27 && bh_ok[hot] > 0) {
+        giz_c = gizmo_hot();
+        giz_a = 255;
+        if (bh_parts(hot) == 1 && bh_side_shape(hot) == 1) gizmo_sheet(60);
+    }
     let id: int = 0;
     while (id < 27) {
-        if (bh_ok[id] > 0 && bh_parts(id) == 2) {
+        if (bh_ok[id] == 1) {
+            let n: int = bh_parts(id);
             giz_c = col_accent();
             giz_a = 255;
-            let w: float = 1.4;
-            if (id == hot) { giz_c = gizmo_hot(); w = 3.0; }
-            bh_edge(id, 0, 0, w);
+            if (id == hot) giz_c = gizmo_hot();
+            else if (dragged == 1) giz_a = 90;
+            if (n == 3) bh_draw_corner(id, 13.0);
+            if (n == 1 && (id == hot || dragged == 0)) {
+                shape_begin();
+                shape_point(bh_x[id], bh_y[id]);
+                gizmo_edge(7.0);
+            }
         }
         id = id + 1;
     }
-}
-fn bh_draw_squares(hot: int, only: int) {
-    if (bh_slot < 0) return;
-    let id: int = 0;
-    while (id < 27) {
-        if (bh_ok[id] == 1 && (only == 0 || id == hot)) {
-            let r: int = 4;
-            if (bh_parts(id) < 3) r = 3;
-            let c: Color = rgb(245, 245, 245);
-            if (id == hot) c = gizmo_hot();
-            draw_fill_rect(rect(bh_x[id] - r, bh_y[id] - r, r * 2 + 1, r * 2 + 1), col_accent());
-            draw_fill_rect(rect(bh_x[id] - r + 1, bh_y[id] - r + 1, r * 2 - 1, r * 2 - 1), c);
-        }
-        id = id + 1;
+    if (hot >= 0 && hot < 27 && bh_ok[hot] > 0 && bh_parts(hot) == 2) {
+        giz_c = gizmo_hot();
+        giz_a = 255;
+        bh_edge(hot, 0, 0, 2.6);
     }
 }
 

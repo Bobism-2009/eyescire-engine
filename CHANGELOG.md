@@ -23,7 +23,7 @@ new generation. A version ending in `-dev` is work toward that release.
 - New move, rotate and scale handles in the style of the rest of the editor, and the one
   under the mouse lights up. Turning shows the angle, scaling shows the percentage.
 - Small squares between the move arrows drag an object along two axes at once.
-- In 3D, the scale tool shows a box around the object: drag a corner, an edge or a side
+- In 3D, the scale tool marks the corners of the object: drag a corner, an edge or a side
   and the opposite one stays where it is. Ctrl keeps the proportions.
 - Scaling a big object follows the mouse. It used to grow far too fast.
 - Turning an object with the rings in Local mode works. It used to stay where it was.

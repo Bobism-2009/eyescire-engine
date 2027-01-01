@@ -15383,7 +15383,7 @@ fn view3d_scale_at(mx: int, my: int): int {
     if (view3d_axes_place(s) == 0) return 0;
     if (dist_sq(mx, my, gz_ox, gz_oy) <= 100) return 4;
     bh_place();
-    let box: int = bh_square_at(mx, my);
+    let box: int = bh_spot_at(mx, my);
     if (box >= 0) return box + 100;
     let best: int = 0;
     let best_d: float = 196.0;
