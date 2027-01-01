@@ -68,12 +68,13 @@ fn main() {
             running = 0;
         }
 
+        if (export_modal_open > 0) eng_input_hold(1);   /* the editor behind it hears nothing, export_modal_draw lets go */
         let was_compiling: int = compile_active;
         let was_ext_rebuild: int = ext_rebuild_active;
 
         if (edit_target.len() == 0 && typed_keep_for_script() == 0) typed_discard();
 
-        if (compile_active == 1) {
+        if (compile_active == 1 && export_modal_open == 0) {
             compile_frame();
         } else if (ext_rebuild_active == 1) {
             ext_rebuild_overlay_draw();
@@ -86,7 +87,7 @@ fn main() {
         /* if the per-state frame just kicked off a build (Build / Play button),
            overdraw with the compile overlay so the user actually sees it during
            the synchronous NexaC call below. */
-        if (was_compiling == 0 && compile_active == 1) {
+        if (was_compiling == 0 && compile_active == 1 && export_modal_open == 0) {
             compile_frame();
         }
         if (was_ext_rebuild == 0 && ext_rebuild_active == 1) {

@@ -91,17 +91,14 @@ let export_dest: string = ""; /* empty = default dist/<ProjectName>[/web] */
 /* Step Checklist Modal shown while exporting and upon completion. */
 let export_modal_open: int = 0;    /* 0=closed, 1=running, 2=done, 3=failed */
 let export_modal_preset: int = 0;  /* 0=Windows, 1=Web, 2=Linux */
-let export_modal_step: int = 0;    /* 0..4 active step index */
+let export_modal_step: int = 0;    /* 1 scripts, 2 the player, 3 the game files */
 let export_modal_phase: int = 0;   /* deferred frame runner so modal paints before blocking work */
 let export_modal_dest: string = "";
 let export_modal_err: string = "";
-let export_modal_elapsed: float = 0.0;
-let export_modal_step_t: float = 0.0;
-let export_modal_t0: string = "";
-let export_modal_t1: string = "";
-let export_modal_t2: string = "";
-let export_modal_t3: string = "";
-let export_modal_t4: string = "";
+let export_modal_start: float = 0.0;   /* eng_now_ms() when it began, and how long it took */
+let export_modal_took: float = 0.0;
+let export_modal_run: string = "";     /* what the Play button starts, empty when it can't run here */
+let export_modal_size: float = 0.0;    /* bytes written, for the web */
 let export_modal_linux_so: string = "";
 /* Full-screen Extension Builder: language on the left, metadata on the right. */
 let extbuild_open: int = 0;
@@ -2603,14 +2600,24 @@ fn compile_begin(target: string) {
     eng_mcp_set_build_state(1, "");
 }
 
+fn compile_bar(x: int, y: int, w: int) {
+    th_progress(x, y, w, compile_done, compile_total);
+    if (compile_waiting <= 0 || compile_total <= 0) return;
+    /* a light sweeping across the slice of the bar for the scripts in progress */
+    let seg_w: int = w * compile_waiting / compile_total;
+    let seg_x: int = x + w * compile_done / compile_total;
+    let now_i: int = eng_now_ms();
+    let pf: float = now_i % 1200;
+    let sw: int = seg_w / 3;
+    if (sw < 12) sw = 12;
+    let sx: int = seg_x + (seg_w - sw) * (pf / 1200.0);
+    eng_fill_round_a(sx, y, sw, 6, 3, 0, 112, 224, 255);
+}
+
 fn compile_overlay_draw() {
     /* edit_frame already opened the 3D view this frame. Leave it up and present
        keeps a hole there, black, until the next frame after the first script. */
     r3d_dismiss();
-    if (export_modal_open > 0) {
-        export_modal_draw();
-        return;
-    }
     let pw: int = 560;
     let ph: int = 200;
     let px: int = (WIN_W - pw) / 2;
@@ -2641,19 +2648,7 @@ fn compile_overlay_draw() {
     let progress_x: int = px + 28;
     let progress_y: int = py + 112;
     let progress_w: int = pw - 56;
-    th_progress(progress_x, progress_y, progress_w, compile_done, compile_total);
-    if (compile_waiting > 0 && compile_total > 0) {
-        /* a light sweeping across the slice of the bar for the scripts in progress */
-        let seg_w: int = progress_w * compile_waiting / compile_total;
-        let seg_x: int = progress_x + progress_w * compile_done / compile_total;
-        let now_i: int = eng_now_ms();
-        let pf: float = now_i % 1200;
-        let phase: float = pf / 1200.0;
-        let sw: int = seg_w / 3;
-        if (sw < 12) sw = 12;
-        let sx: int = seg_x + (seg_w - sw) * phase;
-        eng_fill_round_a(sx, progress_y, sw, 6, 3, 0, 112, 224, 255);
-    }
+    compile_bar(progress_x, progress_y, progress_w);
 
     th_font_semi(12);
     let count: string = "" + compile_done + " / " + compile_total;
@@ -19455,7 +19450,7 @@ fn do_export_web() {
     eng_log("[web] DONE -> " + proj_path_join(web_dir, "index.html"));
     if (mcp_export_pending == 0 && pref_int("export_open_folder", 1) == 1) open_folder(web_dir);
     export_dest = "";
-    export_modal_done(web_dir);
+    export_modal_done(web_dir, proj_path_join(web_dir, "index.html"));
     mcp_export_finish(1, "exported web build to " + web_dir);
 }
 
@@ -19747,54 +19742,18 @@ fn export_path_label(path: string, max_w: int): string {
     return ell;
 }
 
-fn export_modal_fmt_sec(s: float): string {
-    let tenths: int = s * 10.0;
-    if (tenths < 0) tenths = 0;
-    let whole: int = tenths / 10;
-    let frac: int = tenths - whole * 10;
-    return "" + whole + "." + frac + "s";
-}
-
-fn export_modal_fmt_clock(s: float): string {
-    let sec: int = s;
-    if (sec < 0) sec = 0;
-    let m: int = sec / 60;
-    let r: int = sec - m * 60;
-    let ms: string = "" + m;
-    if (m < 10) ms = "0" + ms;
-    let rs: string = "" + r;
-    if (r < 10) rs = "0" + rs;
-    return ms + ":" + rs;
-}
-
-fn export_modal_record_time(step: int, dt: float) {
-    let label: string = export_modal_fmt_sec(dt);
-    if (step == 0)      export_modal_t0 = label;
-    else if (step == 1) export_modal_t1 = label;
-    else if (step == 2) export_modal_t2 = label;
-    else if (step == 3) export_modal_t3 = label;
-    else if (step == 4) export_modal_t4 = label;
-}
-
 fn export_modal_advance(next_step: int) {
-    if (export_modal_open != 1) return;
-    let dt: float = export_modal_elapsed - export_modal_step_t;
-    if (export_modal_step >= 0 && export_modal_step <= 4 && next_step > export_modal_step) {
-        export_modal_record_time(export_modal_step, dt);
-    }
-    export_modal_step = next_step;
-    export_modal_step_t = export_modal_elapsed;
+    if (export_modal_open == 1) export_modal_step = next_step;
 }
 
-fn export_modal_done(out_dir: string) {
+fn export_modal_done(out_dir: string, run: string) {
     if (export_modal_open != 1) return;
-    let dt: float = export_modal_elapsed - export_modal_step_t;
-    if (export_modal_step >= 0 && export_modal_step <= 4) {
-        export_modal_record_time(export_modal_step, dt);
-    }
-    export_modal_step = 5;
     export_modal_phase = 0;
     export_modal_dest = out_dir;
+    export_modal_run = run;
+    export_modal_size = 0.0;
+    if (export_modal_preset == 1) export_modal_size = eng_fs_tree_size(out_dir);
+    export_modal_took = eng_now_ms() - export_modal_start;
     export_modal_open = 2;
 }
 
@@ -19812,13 +19771,8 @@ fn export_modal_begin(preset: int, dest: string) {
     export_modal_phase = 1;
     export_modal_dest = dest;
     export_modal_err = "";
-    export_modal_elapsed = 0.0;
-    export_modal_step_t = 0.0;
-    export_modal_t0 = "";
-    export_modal_t1 = "";
-    export_modal_t2 = "";
-    export_modal_t3 = "";
-    export_modal_t4 = "";
+    export_modal_start = eng_now_ms();
+    export_modal_run = "";
     export_modal_linux_so = "";
 }
 
@@ -19830,7 +19784,6 @@ fn export_modal_close() {
 
 fn export_modal_tick() {
     if (export_modal_open != 1) return;
-    export_modal_elapsed = export_modal_elapsed + eng_dt_seconds();
     if (export_modal_phase == 1) {
         /* Frame 1 has now painted the modal; advance to step 1 and kick off the build. */
         export_modal_phase = 0;
@@ -19851,154 +19804,151 @@ fn export_modal_tick() {
     }
 }
 
-fn export_modal_step_label(idx: int, preset: int): string {
-    if (idx == 0) return "Prepare output folder";
-    if (idx == 1) {
-        if (preset == 2 && is_linux_host() == 0) return "Compile scripts (.so via WSL)";
-        if (preset == 1) return "Compile scripts for Web";
-        return "Compile project scripts";
-    }
-    if (idx == 2) {
-        if (preset == 1) return "Bundle Web player runtime";
-        return "Copy runtime & engine libraries";
-    }
-    if (idx == 3) return "Pack scenes & referenced assets";
-    if (preset == 2) return "Write run.sh & game.cfg";
-    if (preset == 1) return "Write index.html & manifest";
-    return "Write launcher & game.cfg";
+fn export_modal_target(): string {
+    if (export_modal_preset == 1) return "Web (HTML)";
+    if (export_modal_preset == 2) return "Linux Desktop";
+    return "Windows Desktop";
 }
 
-fn export_modal_step_time(idx: int): string {
-    if (idx == 0) return export_modal_t0;
-    if (idx == 1) return export_modal_t1;
-    if (idx == 2) return export_modal_t2;
-    if (idx == 3) return export_modal_t3;
-    return export_modal_t4;
+fn export_modal_tenths(v: float): string {
+    let t: int = v * 10.0 + 0.5;
+    return "" + t / 10 + "." + t % 10;
 }
 
-fn export_modal_draw() {
-    if (export_modal_open == 0) return;
-
-    /* Dimmed backdrop over the editor. */
-    eng_fill_rect_a(0, 0, WIN_W, WIN_H, 9, 9, 9, 175);
-
-    let mw: int = 460;
-    let mh: int = 312;
-    if (export_modal_open == 3) mh = 220;
-    let mx: int = (WIN_W - mw) / 2;
-    let my: int = (WIN_H - mh) / 2;
-
-    let ac: Color = col_accent();
-    let ok_r: int = 92;  let ok_g: int = 184; let ok_b: int = 116;
-    let er_r: int = 228; let er_g: int = 92;  let er_b: int = 92;
-
-    /* Drop shadow + card body */
-    eng_fill_round_a(mx + 4, my + 8, mw, mh, 4, 5, 5, 5, 150);
-    eng_fill_round_a(mx, my, mw, mh, 4, 29, 29, 29, 255);
-    if (export_modal_open == 2)      eng_outline_round_a(mx, my, mw, mh, 4, 1, ok_r, ok_g, ok_b, 220);
-    else if (export_modal_open == 3) eng_outline_round_a(mx, my, mw, mh, 4, 1, er_r, er_g, er_b, 220);
-    else                             eng_outline_round_a(mx, my, mw, mh, 4, 1, 55, 55, 55, 255);
-
-    let target_name: string = "Windows Desktop";
-    if (export_modal_preset == 1)      target_name = "Web (HTML)";
-    else if (export_modal_preset == 2) target_name = "Linux Desktop";
-
-    /* Header */
-    th_font_semi(17);
-    if (export_modal_open == 2) {
-        draw_text(mx + 24, my + 20, "Export Complete - " + target_name, rgb(ok_r, ok_g, ok_b));
-    } else if (export_modal_open == 3) {
-        draw_text(mx + 24, my + 20, "Export Failed - " + target_name, rgb(er_r, er_g, er_b));
-    } else {
-        draw_text(mx + 24, my + 20, "Exporting " + target_name, col_text_main());
-    }
-    th_font(12);
-    draw_text(mx + mw - 64, my + 24, export_modal_fmt_clock(export_modal_elapsed), col_text_dim());
-
-    if (export_modal_open == 3) {
-        /* Error body */
-        th_font(13);
-        let msg: string = export_modal_err;
-        if (msg.len() == 0) msg = "Export failed. Check the Output Log for details.";
-        eng_text_box(mx + 24, my + 64, mw - 48, 88, msg, 220, 222, 230);
-        eng_fill_rect_a(mx + 1, my + mh - 52, mw - 2, 1, 44, 44, 44, 255);
-        if (ui_button(rect(mx + mw - 104, my + mh - 40, 80, 28), "Close") == 1) export_modal_close();
-        th_font(14);
+/* Starts the finished game: a page in the browser, a program by itself. */
+fn export_modal_play() {
+    let run: string = export_modal_run;
+    if (is_linux_host() == 1) {
+        if (export_modal_preset == 1) eng_launch("xdg-open \"" + run + "\"", "");
+        else                          eng_launch("\"" + run + "\"", export_modal_dest);
         return;
     }
+    run = run.replace("/", "\\");
+    if (export_modal_preset == 1) eng_launch("explorer \"" + run + "\"", "");
+    else                          eng_launch("\"" + run + "\"", export_modal_dest.replace("/", "\\"));
+}
 
-    /* 5-step checklist */
-    let sy: int = my + 60;
-    let i: int = 0;
-    while (i < 5) {
-        let state: int = 0; /* 0=pending, 1=active, 2=done */
-        if (export_modal_open == 2 || i < export_modal_step) state = 2;
-        else if (i == export_modal_step) state = 1;
+/* The same card as the dialogs in guard.nxa. */
+fn export_modal_draw() {
+    if (export_modal_open == 0) return;
+    if (export_modal_open == 3 && guard_kind == 3) { export_modal_close(); return; }   /* that dialog says what is missing */
+    if (guard_up == 0) eng_input_hold(0);
+    cursor_want = 0;
 
-        let cx: int = mx + 32;
-        let cy: int = sy + 9;
-        if (state == 2) {
-            eng_fill_round_a(cx - 7, cy - 7, 14, 14, 7, 30, 54, 38, 255);
-            eng_outline_round_a(cx - 7, cy - 7, 14, 14, 7, 1, ok_r, ok_g, ok_b, 255);
-            eng_line(cx - 3, cy, cx - 1, cy + 3, ok_r, ok_g, ok_b);
-            eng_line(cx - 1, cy + 3, cx + 4, cy - 3, ok_r, ok_g, ok_b);
-        } else if (state == 1) {
-            eng_fill_round_a(cx - 7, cy - 7, 14, 14, 7, 0, 78, 158, 255);
-            eng_outline_round_a(cx - 7, cy - 7, 14, 14, 7, 1, ac.r, ac.g, ac.b, 255);
-            eng_fill_round_a(cx - 3, cy - 3, 6, 6, 3, ac.r, ac.g, ac.b, 255);
-        } else {
-            eng_outline_round_a(cx - 7, cy - 7, 14, 14, 7, 1, 74, 74, 74, 255);
-        }
-
-        th_font(13);
-        let lbl: string = export_modal_step_label(i, export_modal_preset);
-        if (state == 1)      draw_text(mx + 50, sy, lbl, col_text_main());
-        else if (state == 2) draw_text(mx + 50, sy, lbl, rgb(175, 175, 175));
-        else                 draw_text(mx + 50, sy, lbl, col_text_dim());
-
-        th_font(11);
-        let tm: string = export_modal_step_time(i);
-        if (state == 1) tm = "...";
-        if (tm.len() > 0) draw_text(mx + mw - 64, sy + 2, tm, col_text_dim());
-
-        sy = sy + 30;
-        i = i + 1;
-    }
-
-    /* Progress bar */
-    let bar_x: int = mx + 24;
-    let bar_y: int = my + mh - 74;
-    let bar_w: int = mw - 48;
-    eng_fill_round_a(bar_x, bar_y, bar_w, 7, 3, 42, 42, 42, 255);
-    let pct: int = export_modal_step * 20;
-    if (export_modal_open == 1) pct = pct + 10;
-    if (pct > 100) pct = 100;
-    let fill_w: int = bar_w * pct / 100;
-    if (fill_w < 8) fill_w = 8;
-    if (export_modal_open == 2) eng_fill_round_a(bar_x, bar_y, bar_w, 7, 3, ok_r, ok_g, ok_b, 255);
-    else                        eng_fill_round_a(bar_x, bar_y, fill_w, 7, 3, ac.r, ac.g, ac.b, 255);
-
-    /* Footer */
-    eng_fill_rect_a(mx + 1, my + mh - 52, mw - 2, 1, 44, 44, 44, 255);
+    let w: int = GUARD_W;
+    let body: int = GUARD_ROW + 30;
     th_font(12);
+    if (export_modal_open == 3) {
+        body = eng_text_box_height(export_modal_err, w - 72) + 40;
+        if (body > 220) body = 220;
+    }
+    let h: int = 80 + body + 56;
+    let x: int = (WIN_W - w) / 2;
+    let y: int = (WIN_H - h) / 2;
+    eng_fill_rect_a(0, 0, WIN_W, WIN_H, 7, 7, 7, 160);
+    eng_fill_round_a(x - 2, y + 6, w + 4, h + 8, 8, 0, 0, 0, 90);
+    eng_fill_round_a(x, y, w, h, 4, 31, 31, 31, 255);
+    eng_fill_round_a(x + 1, y + h - 56, w - 2, 55, 4, 25, 25, 25, 255);
+    eng_fill_rect_a(x + 1, y + h - 56, w - 2, 1, 255, 255, 255, 12);
+    eng_outline_round_a(x, y, w, h, 4, 1, 66, 66, 66, 255);
+
+    let took: float = export_modal_took;
+    if (export_modal_open == 1) took = eng_now_ms() - export_modal_start;
+    let title: string = "Exporting " + proj_name();
+    let text: string = export_modal_target();
     if (export_modal_open == 2) {
-        let max_pw: int = mw - 236;
-        let shown: string = export_path_label(export_modal_dest, max_pw);
-        eng_set_clip(mx + 24, my + mh - 42, max_pw, 32);
-        th_font(12);
-        draw_text(mx + 24, my + mh - 32, shown, col_text_dim());
-        eng_clear_clip();
-        if (ui_button_primary(rect(mx + mw - 196, my + mh - 40, 100, 28), "Open Folder") == 1) {
-            open_folder(export_modal_dest);
-            export_modal_close();
+        title = "Export finished";
+        text = proj_name() + " for " + text + ", in " + export_modal_tenths(took / 1000.0) + " seconds";
+        if (export_modal_size > 0.0) text = text + ", " + export_modal_tenths(export_modal_size / 1000000.0) + " MB";
+        text = text + ".";
+    } else if (export_modal_open == 3) {
+        title = "Export failed";
+        text = proj_name() + " was not exported for " + text + ".";
+    }
+    th_font_semi(17);
+    draw_text(x + 24, y + 20, fit_text_left(title, w - 48), col_text_main());
+    th_font(13);
+    draw_text(x + 24, y + 50, fit_text_left(text, w - 48), col_text_dim());
+
+    let yy: int = y + 80;
+    let by: int = y + h - 43;
+    let bx: int = x + w - 24;
+    if (export_modal_open == 1) {
+        let what: string = "Starting";
+        let about: string = "Preparing the project";
+        let icon: string = "project";
+        if (export_modal_step == 1) {
+            what = "Building scripts and blueprints";
+            about = "For " + export_modal_target();
+            icon = "build";
+            if (compile_total > 0 && compile_active == 1) about = compile_current + ", " + compile_done + " of " + compile_total + " done";
+        } else if (export_modal_step == 2) {
+            what = "Copying the player";
+            about = "With the scenes and assets";
+            icon = "export";
         }
-        if (ui_button(rect(mx + mw - 88, my + mh - 40, 64, 28), "Done") == 1) export_modal_close();
+        export_modal_row(x + 24, yy, w - 48, icon, what, about);
+        yy = yy + GUARD_ROW + 8;
+        if (compile_active == 1) compile_bar(x + 24, yy, w - 48);
+        else if (export_modal_step >= 2) th_progress(x + 24, yy, w - 48, 9, 10);
+        else th_progress(x + 24, yy, w - 48, 0, 1);
+        let sec: int = took / 1000.0;
+        th_font(12);
+        let clock: string = sec + " seconds";
+        if (sec == 1) clock = "1 second";
+        draw_text(x + 24, th_text_y(by, 30), clock, col_text_dim());
+    } else if (export_modal_open == 2) {
+        let name: string = path_basename(export_modal_dest);
+        let note: string = "The whole folder is the game. Share all of it.";
+        if (export_modal_run.len() > 0) name = path_basename(export_modal_run);
+        if (export_modal_preset == 1) note = "To put it online, zip this folder and upload it, to itch.io for example.";
+        export_modal_row(x + 24, yy, w - 48, "folder", name, export_modal_dest);
+        th_font(12);
+        draw_text(x + 24, yy + GUARD_ROW + 2, note, col_text_dim());
+
+        let shut: int = ui_pill(rect(bx - 84, by, 84, 30), "Close", 0);
+        bx = bx - 84 - 8 - 104;
+        let can_run: int = 0;
+        if (export_modal_run.len() > 0) can_run = 1;
+        let folder: int = ui_pill(rect(bx, by, 104, 30), "Open Folder", 1 - can_run);
+        let run: int = 0;
+        if (can_run == 1) {
+            let label: string = "Play";
+            let lw: int = 84;
+            if (export_modal_preset == 1) { label = "Play in Browser"; lw = 128; }
+            run = ui_pill(rect(bx - 8 - lw, by, lw, 30), label, 1);
+        }
+        if (key_pressed(VK_ESCAPE)) shut = 1;
+        else if (key_pressed(VK_RETURN)) { if (can_run == 1) run = 1; else folder = 1; }
+        if (folder == 1) open_folder(export_modal_dest);
+        if (run == 1) export_modal_play();
+        if (shut == 1) export_modal_close();
     } else {
-        let st_num: int = export_modal_step + 1;
-        if (st_num > 5) st_num = 5;
-        draw_text(mx + 24, my + mh - 32, "Step " + st_num + " of 5", col_text_dim());
+        eng_fill_round_a(x + 24, yy, w - 48, body - 16, 3, 23, 23, 23, 255);
+        th_font(12);
+        eng_set_clip(x + 24, yy, w - 48, body - 16);
+        eng_text_box(x + 36, yy + 11, w - 72, body - 36, export_modal_err, 220, 180, 120);
+        eng_clear_clip();
+        let shut: int = ui_pill(rect(bx - 84, by, 84, 30), "Close", 0);
+        let log: int = ui_pill(rect(bx - 84 - 8 - 92, by, 92, 30), "Show Log", 1);
+        if (key_pressed(VK_ESCAPE)) shut = 1;
+        else if (key_pressed(VK_RETURN)) log = 1;
+        if (log == 1) { dock_tab = "console"; dock_open = 1; console_scroll = 0; }
+        if (shut == 1 || log == 1) export_modal_close();
     }
     th_font(14);
+}
+
+fn export_modal_row(x: int, y: int, w: int, icon: string, name: string, about: string) {
+    eng_fill_round_a(x, y, w, GUARD_ROW - 6, 3, 23, 23, 23, 255);   /* 21 is see-through over the 3D view */
+    icon_draw(icon, x + 12, y + 12, 16, 16, col_text_main());
+    th_font_semi(13);
+    draw_text(x + 40, y + 4, fit_text_left(name, w - 52), col_text_main());
+    th_font(11);
+    if (is_linux_host() == 0) about = about.replace("/", "\\");
+    let shown: string = export_path_label(about, w - 52);
+    th_font(11);
+    draw_text(x + 40, y + 21, shown, col_text_dim());
 }
 
 fn export_run() {
@@ -21376,7 +21326,9 @@ fn do_export_linux() {
         open_folder(dist_dir);
     }
     export_dest = "";
-    export_modal_done(dist_dir);
+    let run: string = "";
+    if (is_linux_host() == 1) run = runtime_dst;
+    export_modal_done(dist_dir, run);
     mcp_export_finish(1, "exported linux build to " + runtime_dst);
 }
 
@@ -21542,7 +21494,7 @@ fn do_export() {
     eng_log("[export] DONE -> " + runtime_dst);
     if (mcp_export_pending == 0 && pref_int("export_open_folder", 1) == 1) open_folder(dist_dir);
     export_dest = "";
-    export_modal_done(dist_dir);
+    export_modal_done(dist_dir, runtime_dst);
     mcp_export_finish(1, "exported desktop build to " + runtime_dst);
 }
 

@@ -9581,6 +9581,18 @@ extern "C" int engine_fs_copy_tree(const char* src, const char* dst) {
     return ec ? 0 : 1;
 }
 
+extern "C" double engine_fs_tree_size(const char* path) {
+    OS_PATH(path);
+    double sum = 0;
+    std::error_code ec;
+    if (!path) return 0;
+    for (fs::recursive_directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code bad;
+        const auto n = it->is_regular_file(bad) ? it->file_size(bad) : 0;
+        if (!bad) sum += (double)n;
+    }
+    return sum;
+}
 extern "C" int engine_fs_remove_tree(const char* path) {
     OS_PATH(path);
     if (ext_block("engine_fs_remove_tree")) return 0;

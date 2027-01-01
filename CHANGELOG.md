@@ -16,6 +16,11 @@ new generation. A version ending in `-dev` is work toward that release.
 - Exporting for the web needs Emscripten. The Export window explains how to get it.
 - A project that was never built before is exported with its scripts.
 
+### Editor
+
+- The export window matches the rest of the editor. It shows what it is doing and how
+  long it took, and has a button to play the finished game.
+
 ## 1.0 (2027-01-01)
 
 Everything since 0.1. Builds along the way were numbered up to 0.16; those

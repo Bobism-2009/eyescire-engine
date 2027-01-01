@@ -788,6 +788,7 @@ EYESCIRE_API const char* engine_fs_list(const char* dir, int i);
 EYESCIRE_API int engine_fs_copy_file(const char* src, const char* dst);
 EYESCIRE_API int engine_fs_copy_tree(const char* src, const char* dst);
 EYESCIRE_API int engine_fs_remove_tree(const char* path);
+EYESCIRE_API double engine_fs_tree_size(const char* path);   /* bytes of every file in it */
 EYESCIRE_API int engine_fs_remove_file(const char* path);
 /* Copy src over dst with short retries (for replacing a just-unloaded DLL). */
 EYESCIRE_API int engine_fs_replace_file(const char* src, const char* dst);
