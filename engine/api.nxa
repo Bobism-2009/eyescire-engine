@@ -1248,6 +1248,20 @@ extern "C" int engine_entity_fx_auto(int);
 extern "C" void engine_entity_set_fx_auto(int, int);
 extern "C" int engine_entity_fx_amount(int);
 extern "C" void engine_entity_set_fx_amount(int, int);
+extern "C" int engine_look_count();
+extern "C" const char* engine_look_name(int);
+extern "C" const char* engine_look_get(int);
+extern "C" void engine_look_set(int, const char*);
+extern "C" int engine_look_strength(int);
+extern "C" void engine_look_set_strength(int, int);
+extern "C" int engine_look_value(int, int, int);
+extern "C" void engine_look_set_value(int, int, int);
+extern "C" int engine_look_changed(int);
+extern "C" int engine_entity_look_fade(int);
+extern "C" void engine_entity_set_look_fade(int, int);
+extern "C" void engine_look_play(const char*, int, float);
+extern "C" const char* engine_look_current();
+extern "C" int engine_look_swatch(int, int);
 extern "C" int engine_split_count();
 extern "C" int engine_split_player(int);
 extern "C" int engine_split_rect(int, int, int, int);
@@ -4482,6 +4496,33 @@ fn fx_point_add(slot: int, i: int, c: int, x: int, v: int): int { let r: int = 0
 fn fx_point_remove(slot: int, i: int, c: int, k: int) { inline_cpp! { engine_fx_point_remove(slot, i, c, k); } }
 fn fx_curve_at(slot: int, i: int, c: int, x: int): int { let r: int = 0; inline_cpp! { r = engine_fx_curve_at(slot, i, c, x); } return r; }
 fn fx_curve_reset(slot: int, i: int, c: int) { inline_cpp! { engine_fx_curve_reset(slot, i, c); } }
+
+/* ----- looks: the colors of the whole 3D picture ----------------------------
+   Film, Blockbuster, Black and White, Old Film, Horror, Night, Gritty, Noir,
+   Dream, Golden Hour, Vivid, Pastel, Cold Winter, Desert Heat, Toxic, Neon. */
+/* Fades the scene to a look. strength is 0 to 100. "" goes back to plain
+   colors. Lasts until Play stops or another scene loads; Look Zones still win. */
+fn set_look(name: string, strength: int, seconds: float) { inline_cpp! { engine_look_play(name.c_str(), strength, seconds); } }
+/* The name of the look on the screen, or "". */
+fn look_now(): string { let r: string = ""; inline_cpp! { r = engine_look_current(); } return r; }
+fn look_count(): int { let r: int = 0; inline_cpp! { r = engine_look_count(); } return r; }
+fn look_name(i: int): string { let r: string = ""; inline_cpp! { r = engine_look_name(i); } return r; }
+/* What a Look Zone (or with -1 the scene) is set to. */
+fn look_of(slot: int): string { let r: string = ""; inline_cpp! { r = engine_look_get(slot); } return r; }
+fn set_look_of(slot: int, name: string) { inline_cpp! { engine_look_set(slot, name.c_str()); } }
+fn look_strength_of(slot: int): int { let r: int = 0; inline_cpp! { r = engine_look_strength(slot); } return r; }
+fn set_look_strength_of(slot: int, v: int) { inline_cpp! { engine_look_set_strength(slot, v); } }
+/* One slider: 0 brightness, 1 contrast, 2 color, 3 warmth, 4 green to pink,
+   5 and 6 hue and tint of the dark parts, 7 and 8 of the light parts, 9 faded,
+   10 dark edges, 11 grain, 12 soft glow. which: 0 its value, 1 the lowest,
+   2 the highest, 3 what the look comes with. */
+fn look_value(slot: int, k: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_look_value(slot, k, which); } return r; }
+fn set_look_value(slot: int, k: int, v: int) { inline_cpp! { engine_look_set_value(slot, k, v); } }
+fn look_changed(slot: int): int { let r: int = 0; inline_cpp! { r = engine_look_changed(slot); } return r; }
+/* How long a Look Zone fades in and out, in tenths of a second. */
+fn ent_look_fade(slot: int): int { let r: int = 0; inline_cpp! { r = engine_entity_look_fade(slot); } return r; }
+fn ent_set_look_fade(slot: int, v: int) { inline_cpp! { engine_entity_set_look_fade(slot, v); } }
+fn look_swatch(i: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_look_swatch(i, which); } return r; }
 
 /* ----- players and split screen ---------------------------------------------
    Players are 1 to 4. An object with a player number (Details, Player) hears

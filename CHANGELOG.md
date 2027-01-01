@@ -17,6 +17,9 @@ The engine is now under the MIT License.
   of anti-aliasing. The default also smooths leaves and far grass.
 - Glowing materials, sky and screen-space reflections, reflection probes and
   mirrors.
+- Sixteen one-click looks for the whole picture, such as Film, Horror, Noir and
+  Dream, with a strength, sliders and film grain. Each scene has its own, Look
+  Zones give places theirs, and scripts and blueprints can fade to another.
 - Soft sun shadows, lamp shadows and contact shadows.
 - Shadow edges are smooth instead of wavy, most of all behind a character.
 - A "Preparing shaders" screen with a progress bar the first time a scene is

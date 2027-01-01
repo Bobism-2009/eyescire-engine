@@ -113,6 +113,8 @@ const BpKindInfo kBpKinds[] = {
     { BP_INZONE, "What Is In Zone", BC_PHYSICS, "How many objects are in a Trigger Zone, whether one of them is Object, and the first of them. Unwired, both are this object.", "trigger area inside count overlap" },
 
     { BP_PLAYFX, "Play Effect", BC_LOOK, "Plays a particle effect once where an object is, in 3D: a ready-made one such as Explosion, Dust Puff or Pickup Sparkle, or the name of a Particles object of yours. Size 1 is as it was made.", "particles fx spawn explosion smoke fire sparks burst emit" },
+    { BP_SETLOOK, "Set Look", BC_LOOK, "Fades the colors of the whole 3D picture to a look: Film, Blockbuster, Black and White, Old Film, Horror, Night, Gritty, Noir, Dream, Golden Hour, Vivid, Pastel, Cold Winter, Desert Heat, Toxic or Neon. Strength is 0 to 100. With no name the colors are plain again. Look Zones still win.", "color grading filter mood film horror dream screen" },
+    { BP_LOOKNOW, "Look Now", BC_LOOK, "The name of the look on the screen, from a Look Zone, Set Look or World Settings. Empty when there is none.", "color grading filter mood" },
     { BP_FXSTART, "Start Particles", BC_LOOK, "Starts a Particles object, from its beginning. With nothing wired in: this object.", "emitter effect fx play on emit" },
     { BP_FXSTOP, "Stop Particles", BC_LOOK, "Stops a Particles object. What is already in the air lives out its time. With nothing wired in: this object.", "emitter effect fx off end" },
     { BP_VISIBLE, "Show / Hide", BC_LOOK, "Shows or hides this object.", "visible invisible appear disappear" },

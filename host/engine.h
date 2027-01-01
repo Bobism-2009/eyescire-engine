@@ -1244,6 +1244,22 @@ EYESCIRE_API int engine_player_now(int p);
 EYESCIRE_API int engine_player_count();
 EYESCIRE_API int engine_player_max();
 EYESCIRE_API int engine_player_add();
+
+/* Looks (looks.inl). s: a Look Zone, or -1 for the scene. */
+EYESCIRE_API int engine_look_count();
+EYESCIRE_API const char* engine_look_name(int i);
+EYESCIRE_API const char* engine_look_get(int s);
+EYESCIRE_API void engine_look_set(int s, const char* name);
+EYESCIRE_API int engine_look_strength(int s);
+EYESCIRE_API void engine_look_set_strength(int s, int v);
+EYESCIRE_API int engine_look_value(int s, int k, int which);   /* which: 0 value, 1 lowest, 2 highest, 3 the preset's */
+EYESCIRE_API void engine_look_set_value(int s, int k, int v);
+EYESCIRE_API int engine_look_changed(int s);
+EYESCIRE_API int engine_entity_look_fade(int s);               /* tenths of a second */
+EYESCIRE_API void engine_entity_set_look_fade(int s, int v);
+EYESCIRE_API void engine_look_play(const char* name, int strength, float secs);
+EYESCIRE_API const char* engine_look_current();
+EYESCIRE_API int engine_look_swatch(int i, int which);         /* 0xRRGGBB */
 EYESCIRE_API int engine_player_remove(int p);
 EYESCIRE_API int engine_player_device(int p);
 EYESCIRE_API int engine_player_set_device(int p, int dev);

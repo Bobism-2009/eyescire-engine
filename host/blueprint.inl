@@ -173,7 +173,9 @@ enum BpKind {
     BP_DROPPLAYER = 119,
     BP_SETPLAYER = 120,
     BP_PLAYEROF = 121,
-    BP_LAST = 121
+    BP_SETLOOK = 122,
+    BP_LOOKNOW = 123,
+    BP_LAST = 123
 };
 
 /* Kinds that keep their unwired input defaults as lines of text. */
@@ -719,6 +721,16 @@ PinSet pins_for(int kind) {
         { 0, BP_FLOAT, "size" },
         { 1, BP_EXEC, "then" }
     };
+    static const PinDef setlook[] = {
+        { 0, BP_EXEC, "" },
+        { 0, BP_STRING, "look" },
+        { 0, BP_FLOAT, "strength" },
+        { 0, BP_FLOAT, "seconds" },
+        { 1, BP_EXEC, "then" }
+    };
+    static const PinDef looknow[] = {
+        { 1, BP_STRING, "look" }
+    };
     static const PinDef fxrun[] = {
         { 0, BP_EXEC, "" },
         { 0, BP_ENTITY, "entity" },
@@ -828,6 +840,8 @@ PinSet pins_for(int kind) {
     };
     switch (kind) {
     case BP_PLAYFX: return { playfx, 5 };
+    case BP_SETLOOK: return { setlook, 5 };
+    case BP_LOOKNOW: return { looknow, 1 };
     case BP_FXSTART: return { fxrun, 3 };
     case BP_FXSTOP: return { fxrun, 3 };
     case BP_SAVENUM: return { savenum, 4 };
@@ -2277,6 +2291,7 @@ std::string expr_new_kind(const BpDoc& d, int node, int pin, int depth) {
     case BP_JOINEV: return "bp_pj" + std::to_string(node);
     case BP_PLAYERS: return pin == 0 ? "bp_num(player_count())" : "bp_num(player_limit())";
     case BP_PLAYERIN: return "player_in_game((int)(" + in(0) + "))";
+    case BP_LOOKNOW: return "look_now()";
     case BP_PLAYEROF: return "bp_num(player_of(" + in(0) + "))";
     case BP_INZONE:
         if (pin == 2) return "bp_zcount(" + in(0) + ")";
@@ -2592,6 +2607,11 @@ void emit_node(Emit& e, int node, int ind, int in_pin = 0) {
     } else if (n.kind == BP_PLAYFX) {
         indent_nxa(o, ind);
         o << "play_effect_on(" << expr_in_raw(*e.d, node, 2, 0) << ", " << expr_in_raw(*e.d, node, 1, 0) << ", "
+          << expr_in_raw(*e.d, node, 3, 0) << ");\n";
+        emit_from(e, node, 4, ind);
+    } else if (n.kind == BP_SETLOOK) {
+        indent_nxa(o, ind);
+        o << "set_look(" << expr_in_raw(*e.d, node, 1, 0) << ", (int)(" << expr_in_raw(*e.d, node, 2, 0) << "), "
           << expr_in_raw(*e.d, node, 3, 0) << ");\n";
         emit_from(e, node, 4, ind);
     } else if (n.kind == BP_FXSTART || n.kind == BP_FXSTOP) {
@@ -4172,6 +4192,7 @@ extern "C" int engine_bp_add_node(int kind, int x, int y) {
     if (kind == BP_PLAYERIN || kind == BP_DROPPLAYER) n.text = "2";
     if (kind == BP_SETPLAYER) n.text = "0\n1";
     if (kind == BP_PLAYEROF) n.text = "0";
+    if (kind == BP_SETLOOK) n.text = "Horror\n100\n1";
     if (bp_is_action(kind)) n.name = kind == BP_ACTIONAXIS ? "Left|Right" : "Jump";
     if (kind == BP_AXIS) { n.op = 68; n.a = 65.f; }
     g_bp.nodes.push_back(n);

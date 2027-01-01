@@ -2,6 +2,7 @@
    Filament is an MSVC C++ library, so the two only meet through this DLL.
    On Linux it is libfilament_bridge.so: Filament there uses libc++. */
 #pragma once
+#include "look_math.h"
 
 #ifndef _WIN32
 #define FB_API __attribute__((visibility("default")))
@@ -173,7 +174,8 @@ enum {
     FB_POST_REFL_SKY,         /* 0/1: shiny surfaces reflect the sky (or the clear color) */
     FB_POST_SSR,              /* 0/1: screen-space reflections */
     FB_POST_SSR_DIST,         /* world units an SSR ray travels */
-    FB_POST_COUNT
+    FB_POST_LOOK,             /* from here: the LOOK_* of look_math.h */
+    FB_POST_COUNT = FB_POST_LOOK + LOOK_COUNT
 };
 FB_API void fb_post(const float* v, int n);
 

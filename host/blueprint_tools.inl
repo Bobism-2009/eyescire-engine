@@ -394,6 +394,8 @@ const BpTypeInfo kBpTypes[] = {
     { BP_PLAYEROF, "player_of", "input", "The player an entity (unwired: this one) belongs to, or 0." },
     { BP_INZONE, "zone_info", "physics", "Count of objects in a trigger_zone ('zone', unwired: this one), whether 'object' is inside, and the first one." },
     { BP_PLAYFX, "play_effect", "look", "Plays a particle effect once at an entity (unwired: this one), 3D only. effect: a ready-made one (Explosion, Dust Puff...) or the name of an emitter. size: 1 = as made." },
+    { BP_SETLOOK, "set_look", "look", "Fades the whole 3D picture to a look (Film, Horror, Dream, Noir, Neon...; empty: plain colors). strength 0..100, seconds to fade. Look Zones still win." },
+    { BP_LOOKNOW, "look_now", "look", "Name of the look on the screen, or empty." },
     { BP_FXSTART, "start_particles", "look", "Starts an emitter from its beginning (unwired: this entity)." },
     { BP_FXSTOP, "stop_particles", "look", "Stops an emitter; particles in the air finish." },
     { BP_SAVEGAME, "save_game", "saving", "Writes numbered save 'slot': scene, saved values, and objects with keep_in_save." },

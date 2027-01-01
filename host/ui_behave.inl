@@ -703,6 +703,7 @@ extern "C" void engine_ui_play(int on) {
     save_play_hook(g_uiPlay);
     action_play_hook(g_uiPlay);
     players_play_hook(g_uiPlay);
+    looks_play_hook();
     if (g_uiPlay) ui_behave_begin();
     else ui_behave_reset();
 }

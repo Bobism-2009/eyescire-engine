@@ -121,7 +121,7 @@ static void zone_step_hook() {
     std::vector<Mover> movers;
     for (int s = 0; s < (int)g.entities.size(); ++s) {
         const Entity& e = g.entities[s];
-        if (!e.active || e.kind == "trigger_zone" || e.kind == "nav_area" || e.kind == "waypoint" || e.kind == "fog_volume"
+        if (!e.active || e.kind == "trigger_zone" || e.kind == "look_zone" || e.kind == "nav_area" || e.kind == "waypoint" || e.kind == "fog_volume"
             || e.kind == "light_probe_volume" || e.kind == "terrain" || engine_entity_is_ui(s)) continue;
         movers.push_back({ e.id, zone_box(e), zone_moves(e), e.name });
     }

@@ -190,9 +190,14 @@ struct App {
 
     /* Color grading is costly to build (it bakes a LUT), so it is rebuilt
        only when its inputs change. nullptr is Filament's default look. */
-    ColorGrading* grading = nullptr;
-    float gradeKey[4] = { -1, -1, -1, -1 };
-    int gradeBuilt = 0;
+    ColorGrading* grading[4] = {};   /* one for each part of the screen: looks can differ */
+    float gradeKey[4][4 + LOOK_COUNT] = {};
+    int gradeBuilt[4] = {};     /* 1 the full table, 2 the quick one */
+    int gradeStill[4] = {};     /* frames since the numbers last changed */
+    /* film grain over each part, drawn under the interface */
+    struct Grain { float x0, y0, x1, y1, amount, cells[2]; };
+    std::vector<Grain> grain;
+    Material* grainMat = nullptr;
 
     /* Reflections. Layers: 1 scene, 2 editor gizmos, 4 mirror glass. Mirror
        and probe views see layer 1 only, so they never show gizmos or glass. */
@@ -1072,8 +1077,9 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
                    bool depthWrite, bool depthCull, VertexDomain domain,
                    bool uv, bool sampler, const char* code,
                    const char* vcode = nullptr, bool objVary = false,
-                   backend::CullingMode cull = backend::CullingMode::NONE) {
+                   backend::CullingMode cull = backend::CullingMode::NONE, bool grain = false) {
     filamat::MaterialBuilder b;
+    if (grain) b.parameter("grain", filamat::MaterialBuilder::UniformType::FLOAT2);
     b.name(name)
         .shading(shading)
         .blending(blend)
@@ -2315,6 +2321,46 @@ void flush_lines() {
     A->lines.clear();
 }
 
+/* The film grain of every part, over the 3D picture and under the interface. */
+void draw_grain() {
+    if (A->grain.empty() || !A->grainMat || !A->uiScene) { A->grain.clear(); return; }
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float t = (float)std::fmod(std::floor(secs * 24.0), 997.0);
+    for (const App::Grain& g : A->grain) {
+        struct V { float p[3]; float u, v; };
+        auto* heap = new std::vector<unsigned char>(6 * sizeof(V));
+        auto* v = reinterpret_cast<V*>(heap->data());
+        static const int at[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+        for (int i = 0; i < 6; ++i)
+            v[i] = { { at[i][0] ? g.x1 : g.x0, at[i][1] ? g.y1 : g.y0, 0.f }, at[i][0] * g.cells[0], at[i][1] * g.cells[1] };
+        VertexBuffer* vb = VertexBuffer::Builder()
+            .vertexCount(6).bufferCount(1)
+            .attribute(VertexAttribute::POSITION, 0, VertexBuffer::AttributeType::FLOAT3, 0, sizeof(V))
+            .attribute(VertexAttribute::UV0, 0, VertexBuffer::AttributeType::FLOAT2, 12, sizeof(V))
+            .build(*A->engine);
+        IndexBuffer* ib = make_ib(6);
+        vb->setBufferAt(*A->engine, 0, VertexBuffer::BufferDescriptor(heap->data(), heap->size(), free_buf, heap));
+        MaterialInstance* mi = A->grainMat->createInstance();
+        mi->setParameter("grain", float2{ t, g.amount * 0.34f });
+        auto& em = utils::EntityManager::get();
+        utils::Entity e = em.create();
+        A->engine->getTransformManager().create(e, {}, mat4f());
+        RenderableManager::Builder(1)
+            .boundingBox({ { -1, -1, -1 }, { 1, 1, 1 } })
+            .material(0, mi)
+            .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, vb, ib, 0, 6)
+            .culling(false).castShadows(false).receiveShadows(false)
+            .priority(0)
+            .build(*A->engine, e);
+        A->uiScene->addEntity(e);
+        A->uiEnts.push_back(e);
+        A->mats.push_back(mi);
+        A->dynVb.push_back(vb);
+        A->dynIb.push_back(ib);
+    }
+    A->grain.clear();
+}
+
 void draw_overlay() {
     if (!A->haveOverlay || !A->ovTex || !A->overlayMat) return;
     float pos[18] = {
@@ -2913,7 +2959,7 @@ static void part_view(int i) {
         v->setPostProcessingEnabled(true);
         v->setShadowingEnabled(true);
         v->setVisibleLayers(0xFF, 0xF | kLayerEye);
-        if (A->grading) v->setColorGrading(A->grading);
+        if (A->grading[i]) v->setColorGrading(A->grading[i]);
     }
     A->view = v;
 }
@@ -3121,6 +3167,28 @@ extern "C" int fb_init(void* hwnd) {
         A->spriteBatch = make_mat("EyescireSpriteBatch", Shading::UNLIT, BlendingMode::TRANSPARENT, false, true, VertexDomain::OBJECT, true, true, batchCode);
         A->sprite = make_mat("EyescireSprite", Shading::UNLIT, BlendingMode::TRANSPARENT, false, true, VertexDomain::OBJECT, true, true, spriteCode);
         A->overlayMat = make_mat("EyescireOverlay", Shading::UNLIT, BlendingMode::TRANSPARENT, false, false, VertexDomain::DEVICE, true, true, overCode);
+        /* Optional: a speck of light or dark for every cell, new ones 24 times a second. */
+        const char* grainCode =
+            "float speck(vec2 c, float t) {"
+            "  vec3 p = fract(vec3(c.xyx) * 0.1031 + t * 0.0973);"
+            "  p += dot(p, p.yzx + 33.33);"
+            "  return fract((p.x + p.y) * p.z);"
+            "}"
+            "void material(inout MaterialInputs material) {"
+            "  prepareMaterial(material);"
+            "  vec2 c = getUV0();"
+            "  float t = materialParams.grain.x;"
+            "  vec2 f = fract(c); vec2 i = floor(c);"
+            "  float fine = speck(i, t);"
+            "  float soft = mix(mix(fine, speck(i + vec2(1.0, 0.0), t), f.x),"
+            "                   mix(speck(i + vec2(0.0, 1.0), t), speck(i + vec2(1.0, 1.0), t), f.x), f.y);"
+            "  float n = (soft + speck(i + 57.0, t)) - 1.0;"
+            "  float a = min(abs(n) * materialParams.grain.y, 1.0);"
+            "  if (n > 0.0) a *= 0.7;"
+            "  material.baseColor = vec4(vec3(n > 0.0 ? a : 0.0), a);"
+            "}";
+        A->grainMat = make_mat("EyescireGrain", Shading::UNLIT, BlendingMode::TRANSPARENT, false, false, VertexDomain::DEVICE, true, false, grainCode,
+                               nullptr, false, backend::CullingMode::NONE, true);
         /* Optional: without it mirrors fall back to shiny metal. */
         A->mirrorMat = make_mat("EyescireMirror", Shading::UNLIT, BlendingMode::OPAQUE, true, true, VertexDomain::OBJECT, false, true, mirrorCode);
         if (!A->lit || !A->litFade || !A->tex || !A->texFade || !A->unlit || !A->unlitFront || !A->hull || !A->sprite || !A->overlayMat) {
@@ -3275,14 +3343,14 @@ extern "C" void fb_shutdown(void) {
         if (A->skyTex) { A->engine->destroy(A->skyTex); A->skyTex = nullptr; }
         if (A->ibl) { A->scene->setIndirectLight(nullptr); A->engine->destroy(A->ibl); A->ibl = nullptr; }
         if (A->ovTex) { A->engine->destroy(A->ovTex); A->ovTex = nullptr; }
-        Material* ms[] = { A->lit, A->litFade, A->tex, A->texFade, A->unlit, A->unlitFront, A->hull, A->sprite, A->spriteBatch, A->overlayMat };
+        Material* ms[] = { A->lit, A->litFade, A->tex, A->texFade, A->unlit, A->unlitFront, A->hull, A->sprite, A->spriteBatch, A->overlayMat, A->grainMat };
         for (Material* m : ms) if (m) A->engine->destroy(m);
         if (A->mirrorMat) A->engine->destroy(A->mirrorMat);
         if (A->waterMat) A->engine->destroy(A->waterMat);
         water_textures_free();
         Texture* ts[] = { A->white, A->flatN, A->black, nullptr };
         for (int i = 0; ts[i]; ++i) A->engine->destroy(ts[i]);
-        if (A->grading) { A->engine->destroy(A->grading); A->grading = nullptr; }
+        for (ColorGrading*& cg : A->grading) if (cg) { A->engine->destroy(cg); cg = nullptr; }
         if (A->uiCamera) A->engine->destroyCameraComponent(A->uiCameraEntity);
         utils::EntityManager::get().destroy(A->uiCameraEntity);
         if (A->uiView) A->engine->destroy(A->uiView);
@@ -3327,6 +3395,7 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     A->nextPart = App::Part{};
     part_view(A->part.i);
     if (A->part.i == 0) {
+        A->grain.clear();
         ++A->frameNo;
         tris_gc();
         scatter_gc();
@@ -3415,8 +3484,13 @@ float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : 
 /* Builds the grading for a tone mapper and grade, or returns nullptr for
    Filament's default look (ACES legacy, no grade), which the view already
    uses with no ColorGrading set. */
-ColorGrading* build_grading(int tone, float exposure, float contrast, float saturation) {
-    bool plain = tone == 0 && std::fabs(exposure) < 1e-3f &&
+/* The look's colors go last, over the picture as the screen shows it. quick: a
+   small table, a sixth of the time and a little rough in smooth skies. */
+ColorGrading* build_grading(int tone, float exposure, float contrast, float saturation, const float* look, bool quick) {
+    bool colors = false;
+    for (int i = LOOK_CONTRAST; i <= LOOK_FADE; ++i) colors = colors || std::fabs(look[i]) > 1e-4f;
+    exposure = clampf(exposure + look[LOOK_EXPOSURE], -6.f, 6.f);
+    bool plain = !colors && tone == 0 && std::fabs(exposure) < 1e-3f &&
                  std::fabs(contrast - 1.f) < 1e-3f && std::fabs(saturation - 1.f) < 1e-3f;
     if (plain) return nullptr;
     ToneMapper* tm = nullptr;
@@ -3429,12 +3503,20 @@ ColorGrading* build_grading(int tone, float exposure, float contrast, float satu
     default: tm = new ACESLegacyToneMapper(); break;
     }
     /* The tone mapper only has to live until build(), which bakes it into a LUT. */
-    ColorGrading* cg = ColorGrading::Builder()
-        .toneMapper(tm)
-        .exposure(exposure)
-        .contrast(contrast)
-        .saturation(saturation)
-        .build(*A->engine);
+    ColorGrading::Builder b;
+    b.toneMapper(tm).exposure(exposure).contrast(contrast).saturation(saturation);
+    if (quick) b.dimensions(16);
+    if (colors) {
+        const int N = quick ? 16 : 24;
+        utils::FixedCapacityVector<float3> lut(N * N * N);
+        for (int i = 0; i < N * N * N; ++i) {
+            float c[3] = { (i % N) / (N - 1.f), (i / N % N) / (N - 1.f), (i / (N * N)) / (N - 1.f) };
+            look_apply(look, c);
+            lut[i] = { c[0], c[1], c[2] };
+        }
+        b.customLut(std::move(lut), (uint8_t)N);
+    }
+    ColorGrading* cg = b.build(*A->engine);
     delete tm;
     return cg;
 }
@@ -3444,11 +3526,22 @@ ColorGrading* build_grading(int tone, float exposure, float contrast, float satu
 extern "C" void fb_post(const float* v, int n) {
     if (!A || !A->engine || !A->view) return;
     float p[FB_POST_COUNT] = { 0, 0.10f, 0, 0.5f, 1.f, 0, 0, 1.f, 1.f, 0, 0, 0, 0, 10.f };
+    const float* look = p + FB_POST_LOOK;
     if (v) for (int i = 0; i < n && i < FB_POST_COUNT; ++i) p[i] = v[i];
 
     BloomOptions bo;
-    bo.enabled = p[FB_POST_BLOOM] > 0.5f;
-    bo.strength = clampf(p[FB_POST_BLOOM_STRENGTH], 0.f, 1.f);
+    bo.strength = p[FB_POST_BLOOM] > 0.5f ? clampf(p[FB_POST_BLOOM_STRENGTH], 0.f, 1.f) : 0.f;
+    /* A look's soft glow is the whole picture blurred over itself, the
+       project's bloom is light around bright things. Filament does one of them,
+       so on the way into a look bloom goes down first, then the glow comes up. */
+    const float glow = clampf(look[LOOK_GLOW], 0.f, 1.f);
+    const float give = bo.strength > 0.f ? 0.03f : 0.f;
+    if (glow > give) {
+        bo.strength = (glow - give) * 0.9f;
+        bo.blendMode = BloomOptions::BlendMode::INTERPOLATE;
+        bo.threshold = false;
+    } else if (give > 0.f) bo.strength *= 1.f - glow / give;
+    bo.enabled = p[FB_POST_BLOOM] > 0.5f || bo.strength > 0.001f;
     bo.quality = QualityLevel::MEDIUM;
     A->view->setBloomOptions(bo);
 
@@ -3464,7 +3557,7 @@ extern "C" void fb_post(const float* v, int n) {
 
     /* Strength pulls the dark edge in from the corners. Full strength is
        Filament's default vignette; past that it swallows the picture. */
-    float vig = clampf(p[FB_POST_VIGNETTE], 0.f, 1.f);
+    float vig = 1.f - (1.f - clampf(p[FB_POST_VIGNETTE], 0.f, 1.f)) * (1.f - clampf(look[LOOK_VIGNETTE], 0.f, 1.f));
     VignetteOptions vo;
     vo.enabled = vig > 0.001f;
     vo.midPoint = 1.f - 0.5f * vig;
@@ -3499,19 +3592,33 @@ extern "C" void fb_post(const float* v, int n) {
     A->view->setScreenSpaceReflectionsOptions(ssr);
 
     int tone = (int)std::lround(clampf(p[FB_POST_TONE], 0.f, 5.f));
-    float key[4] = { (float)tone,
+    const int part = std::clamp(A->part.i, 0, 3);
+    float key[4 + LOOK_COUNT] = { (float)tone,
                      clampf(p[FB_POST_EXPOSURE], -3.f, 3.f),
                      clampf(p[FB_POST_CONTRAST], 0.f, 2.f),
                      clampf(p[FB_POST_SATURATION], 0.f, 2.f) };
-    if (!A->gradeBuilt || std::memcmp(key, A->gradeKey, sizeof key) != 0) {
-        ColorGrading* old = A->grading;
+    for (int i = 0; i <= LOOK_FADE; ++i) key[4 + i] = look[i];   /* the rest is not in the table */
+    /* While a look fades every frame needs another table: quick ones, and the
+       full one when it has come to rest. */
+    const bool moved = std::memcmp(key, A->gradeKey[part], sizeof key) != 0;
+    A->gradeStill[part] = moved ? 0 : A->gradeStill[part] + 1;
+    if (!A->gradeBuilt[part] || moved || (A->gradeBuilt[part] == 2 && A->gradeStill[part] >= 3)) {
+        const bool quick = moved && A->gradeBuilt[part];
+        ColorGrading* old = A->grading[part];
         ColorGrading* cg = nullptr;
-        try { cg = build_grading(tone, key[1], key[2], key[3]); } catch (...) { cg = nullptr; }
-        for (View* v : A->views) if (v) v->setColorGrading(cg);
+        try { cg = build_grading(tone, key[1], key[2], key[3], key + 4, quick); } catch (...) { cg = nullptr; }
+        A->view->setColorGrading(cg);
         if (old) A->engine->destroy(old);
-        A->grading = cg;
-        std::memcpy(A->gradeKey, key, sizeof key);
-        A->gradeBuilt = 1;
+        A->grading[part] = cg;
+        std::memcpy(A->gradeKey[part], key, sizeof key);
+        A->gradeBuilt[part] = quick ? 2 : 1;
+    }
+    if (look[LOOK_GRAIN] > 0.002f) {
+        const float W = (float)std::max(1, A->part.W), H = (float)std::max(1, A->part.H);
+        const float cell = std::max(1.f, H / 760.f);   /* as coarse on a big screen as on a small one */
+        A->grain.push_back({ A->part.x / W * 2.f - 1.f, 1.f - (A->part.y + A->height) / H * 2.f,
+                             (A->part.x + A->width) / W * 2.f - 1.f, 1.f - A->part.y / H * 2.f,
+                             clampf(look[LOOK_GRAIN], 0.f, 1.f), { A->width / cell, A->height / cell } });
     }
 }
 
@@ -4750,6 +4857,7 @@ extern "C" void fb_part_done(void) {
 
 extern "C" int fb_draw(int capture) {
     if (!A || !A->renderer || !A->swap) return 0;
+    draw_grain();
     draw_overlay();
     part_draw();
     if (A->uiView && !A->uiEnts.empty()) A->renderer->render(A->uiView);

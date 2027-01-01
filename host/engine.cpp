@@ -788,6 +788,11 @@ struct Entity {
        whether it works a single time. Scene fields 288..292. */
     std::string zoneWho, zoneTo, zoneIn = "open", zoneOut = "close";
     int         zoneOnce      = 0;
+    /* Look Zone (kind "look_zone", looks.inl; zoneWho says who it goes by):
+       its look as text and how long it takes to fade, in tenths of a second.
+       Scene fields 298 and 299. */
+    std::string look;
+    int         lookFade      = 10;
     /* Play only, not saved: how far the centre was below the water last
        step (scene px, -1e9 = no water under it), and time since its last
        wake ring. */
@@ -2055,6 +2060,13 @@ static void players_settings_reset();
 static void players_settings_save(std::ostream& f);
 static bool players_settings_line(const std::string& line);
 static int split_list(int* who);
+/* host/looks.inl */
+#include "look_math.h"
+static void looks_play_hook();
+static void looks_settings_reset();
+static void looks_settings_save(std::ostream& f);
+static bool looks_settings_line(const std::string& line);
+static const float* look_now(int part, float ex, float ey, float ez);
 static void action_load();
 static void action_reset();
 static void action_play_hook(bool on);
@@ -8705,6 +8717,7 @@ static void scene_settings_write(std::ostream& f) {
     } else f << "SKY day\n";
     env_save_header(f);
     players_settings_save(f);
+    looks_settings_save(f);
 }
 
 static void scene_settings_reset() {
@@ -8717,12 +8730,14 @@ static void scene_settings_reset() {
     for (int i = 0; i < 6; ++i) g.skyFace[i].clear();
     env_reset();
     players_settings_reset();
+    looks_settings_reset();
 }
 
 /* 1 when the line was a scene setting (and is now applied). */
 static int scene_settings_line(const std::string& line) {
     if (env_try_load_line(line)) return 1;
     if (players_settings_line(line)) return 1;
+    if (looks_settings_line(line)) return 1;
     if (line.rfind("GRAVITY ", 0) == 0) {
         std::istringstream gs(line.substr(8));
         gs >> g.gravityX >> g.gravityY;
@@ -8895,7 +8910,8 @@ extern "C" int engine_scene_save(const char* path) {
           << e.softOn << "|" << e.softness << "|" << e.softWobble << "|"
           << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "|"
           << e.keepSaved << "|" << pipe_esc(e.zoneWho) << "|" << pipe_esc(e.zoneTo) << "|" << pipe_esc(e.zoneIn) << "|" << pipe_esc(e.zoneOut) << "|" << e.zoneOnce << "|"
-          << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "|" << e.player << "\n";
+          << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "|" << e.player << "|"
+          << pipe_esc(e.look) << "|" << e.lookFade << "\n";
     }
     if (!write_file_safe(path, f.str())) return 0;
     gi_save_sidecar(path);
@@ -9320,6 +9336,8 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(295, e.fxAmount, 0, 1000);
                     ival(296, e.fxScale, 5, 2000);
                     ival(297, e.player, 0, 4);
+                    if (parts.size() > 298) e.look = parts[298];
+                    ival(299, e.lookFade, 0, 100);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then
@@ -12307,7 +12325,8 @@ extern "C" int engine_project_save_prefab(const char* name, int slot) {
       << e.softOn << "|" << e.softness << "|" << e.softWobble << "|"
       << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "|"
       << e.keepSaved << "|" << pipe_esc(e.zoneWho) << "|" << pipe_esc(e.zoneTo) << "|" << pipe_esc(e.zoneIn) << "|" << pipe_esc(e.zoneOut) << "|" << e.zoneOnce << "|"
-          << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "|" << e.player << "\n";
+          << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "|" << e.player << "|"
+          << pipe_esc(e.look) << "|" << e.lookFade << "\n";
     if (!write_file_safe(full, f.str())) return 0;
 
     auto it = std::find(g.projPrefabs.begin(), g.projPrefabs.end(), fname);
@@ -12441,6 +12460,7 @@ extern "C" int engine_project_spawn_prefab(int i, int x, int y) {
                         try { engine_entity_set_fx_scale(slot, std::stoi(parts[57])); } catch (...) {}
                     }
                     if (parts.size() > 58) { try { engine_entity_set_player(slot, std::stoi(parts[58])); } catch (...) {} }
+                    if (parts.size() > 60) { g.entities[slot].look = parts[59]; engine_entity_set_look_fade(slot, std::atoi(parts[60].c_str())); }
                 }
             }
             return slot;
@@ -15718,6 +15738,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "save.inl"
 #include "actions.inl"
 #include "players.inl"
+#include "looks.inl"
 #include "senses.inl"
 #include "ui_layout.inl"
 #include "ui_style.inl"

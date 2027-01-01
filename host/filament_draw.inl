@@ -1093,7 +1093,7 @@ static void water_waves_send(const Entity& e);   /* water_waves.inl */
 static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, int ob) {
     if (!p_fb_prim || !p_fb_model || !p_fb_tris) return;
     if (e.kind == "light_probe_volume" || e.kind == "fog_volume" || e.kind == "trail3d"
-        || e.kind == "nav_area" || e.kind == "trigger_zone" || e.kind == "waypoint") return;   /* the editor draws a marker */
+        || e.kind == "nav_area" || e.kind == "trigger_zone" || e.kind == "look_zone" || e.kind == "waypoint") return;   /* the editor draws a marker */
     if (e.kind == "tree") { if (!outline) fil_tree(e); return; }
     if (e.kind == "terrain") {
         if (!outline) {
@@ -1691,7 +1691,8 @@ static void fil_sky_live() {
 static void fil_post() {
     if (!p_fb_post) return;
     const int grade = g_ppGrade != 0;
-    const float v[] = {
+    constexpr int kLookAt = 14;   /* FB_POST_LOOK */
+    float v[kLookAt + LOOK_COUNT] = {
         g_ppBloom ? 1.f : 0.f,
         g_ppBloomStr / 100.f,
         g_ppAo ? 1.f : 0.f,
@@ -1707,6 +1708,9 @@ static void fil_post() {
         g_reflSsr ? 1.f : 0.f,
         (float)g_reflSsrDist,
     };
+    /* the scene's look, or that of the Look Zone this view is in */
+    const float* look = look_now(g_split.n > 1 ? g_split.at : 0, C.eye.x / kUnit, C.eye.y / kUnit, C.eye.z / kUnit);
+    std::copy(look, look + LOOK_COUNT, v + kLookAt);
     p_fb_post(v, (int)(sizeof(v) / sizeof(v[0])));
 }
 

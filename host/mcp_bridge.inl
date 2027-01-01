@@ -329,6 +329,26 @@ static int resolve_slot(const std::string& req) {
     return -1;
 }
 
+/* the sliders of a look, in the order of looks.inl */
+static const char* kLookKeys[] = { "look_brightness", "look_contrast", "look_color", "look_warmth", "look_tint",
+                                   "look_dark_hue", "look_dark_tint", "look_light_hue", "look_light_tint",
+                                   "look_faded", "look_edges", "look_grain", "look_glow" };
+/* s: a Look Zone, or -1 for the scene */
+static std::string look_json(int s) {
+    std::string o = ",\"look\":" + jesc(engine_look_get(s));
+    if (!*engine_look_get(s)) return o;
+    o += ",\"look_strength\":" + std::to_string(engine_look_strength(s));
+    for (int k = 0; k < 13; ++k) o += ",\"" + std::string(kLookKeys[k]) + "\":" + std::to_string(engine_look_value(s, k, 0));
+    return o;
+}
+static void look_from_json(int s, const std::string& req) {
+    std::string sv;
+    int iv = 0;
+    if (jget_str(req, "look", sv)) engine_look_set(s, sv.c_str());
+    if (jget_int(req, "look_strength", iv)) engine_look_set_strength(s, iv);
+    for (int k = 0; k < 13; ++k) if (jget_int(req, kLookKeys[k], iv)) engine_look_set_value(s, k, iv);
+}
+
 static std::string entity_to_json(int s, bool full = false) {
     const Entity& e = g.entities[s];
     char buf[768];
@@ -446,6 +466,9 @@ static std::string entity_to_json(int s, bool full = false) {
         o += buf;
     }
     if (e.keepSaved) o += ",\"keep_in_save\":1";
+    if (e.kind == "look_zone") {
+        o += ",\"zone_who\":" + jesc(e.zoneWho) + ",\"look_fade\":" + std::to_string(e.lookFade) + look_json(s);
+    }
     if (e.kind == "trigger_zone") {
         o += ",\"zone_who\":" + jesc(e.zoneWho) + ",\"zone_to\":" + jesc(e.zoneTo) + ",\"zone_enter\":" + jesc(e.zoneIn)
            + ",\"zone_leave\":" + jesc(e.zoneOut) + ",\"zone_once\":" + std::to_string(e.zoneOnce) + ",\"zone_inside\":[";
@@ -894,6 +917,10 @@ static void apply_entity_props(int s, const std::string& req) {
     if (jget_int(req, "effect_amount", iv))  engine_entity_set_fx_amount(s, iv);
     if (jget_int(req, "effect_size", iv))    engine_entity_set_fx_scale(s, iv);
     if (jget_int(req, "player", iv))         engine_entity_set_player(s, iv);
+    if (g.entities[s].kind == "look_zone") {
+        look_from_json(s, req);
+        if (jget_int(req, "look_fade", iv)) engine_entity_set_look_fade(s, iv);
+    }
     /* Animation & rendering */
     if (jget_int(req, "anim_play", iv))      engine_entity_set_anim3d(s, 0, iv);
     if (jget_int(req, "anim_rate", iv))      engine_entity_set_anim3d(s, 1, iv);
@@ -1827,6 +1854,7 @@ static std::string handle_request(const std::string& req) {
         for (int i = 0; i < 12; ++i) o += ",\"" + std::string(kVf[i]) + "\":" + std::to_string(engine_vfog(i));
         static const char* kSh[] = { "shadow_soft", "shadow_dist", "shadow_contact", "shadow_contact_reach" };
         for (int i = 0; i < 4; ++i) o += ",\"" + std::string(kSh[i]) + "\":" + std::to_string(engine_shadow_get(i));
+        o += look_json(-1);
         o += ",\"players_join\":" + std::to_string(engine_player_setting(0)) + ",\"players_stacked\":" + std::to_string(engine_player_setting(1))
            + ",\"players_share_keyboard\":" + std::to_string(engine_player_setting(2));
         o += ",\"bounce_light\":" + std::to_string(engine_bounce_get(0)) + ",\"bounce_strength\":" + std::to_string(engine_bounce_get(1));
@@ -1897,6 +1925,7 @@ static std::string handle_request(const std::string& req) {
             for (int i = 0; i < 12; ++i) if (jget_int(req, kVf[i], iv)) engine_set_vfog(i, iv);
             static const char* kSh[] = { "shadow_soft", "shadow_dist", "shadow_contact", "shadow_contact_reach" };
             for (int i = 0; i < 4; ++i) if (jget_int(req, kSh[i], iv)) engine_shadow_set(i, iv);
+            look_from_json(-1, req);
             static const char* kPl[] = { "players_join", "players_stacked", "players_share_keyboard" };
             for (int i = 0; i < 3; ++i) if (jget_int(req, kPl[i], iv)) engine_player_set_setting(i, iv);
             if (jget_int(req, "bounce_light", iv)) engine_bounce_set(0, iv);

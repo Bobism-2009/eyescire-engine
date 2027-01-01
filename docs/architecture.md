@@ -51,6 +51,7 @@ host/                       native engine (C++17)
   zones.inl                 trigger zones
   actions.inl               input actions and changing controls
   players.inl               players on one PC: split screen, devices, joining
+  looks.inl                 looks: the colors of the whole 3D picture, Look Zones (math in look_math.h)
   fbx_model.inl             loads .fbx models (with ufbx)
   gltf_model.inl            loads .gltf and .glb models (with cgltf)
   rig.inl                   skeletons, clips, clips from other files

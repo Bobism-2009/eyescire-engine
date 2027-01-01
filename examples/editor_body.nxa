@@ -279,7 +279,7 @@ let move_from_x: int = 0; /* position of the drag root when the drag started */
 let move_from_y: int = 0;
 let move_axis: int = 0;   /* 0=free, 1=x only, 2=y only */
 
-let insp_mods: string = ",xf,uilay,d3,light,terrain,water,tree,trail,cloth,fogv,navarea,zone,cam,look,mat,btn,ctrl,part,scr,body,w_render,w_bounce,w_phys,w_day,w_sky,"; /* inspector modules that are open */
+let insp_mods: string = ",xf,uilay,d3,light,terrain,water,tree,trail,cloth,fogv,lookz,navarea,zone,cam,look,mat,btn,ctrl,part,scr,body,w_render,w_look,w_bounce,w_phys,w_day,w_sky,"; /* inspector modules that are open */
 let insp_mod_open: int = 1;
 
 let resize_active: int = 0;
@@ -3447,6 +3447,15 @@ fn inspector_draw_world() {
     }
 
     if (is3d == 1) {
+        yy = insp_module(x, yy, w, "w_look", "Look");
+        if (insp_mod_open == 1) {
+            yy = insp_look_rows(-1, x, yy, w);
+            if (look_dirty == 1 && look_slider_held("look_w") == 0) {
+                look_dirty = 0;
+                save_active_scene();
+            }
+            yy = nav_hint(x, yy, "Add > World > Look Zone gives a place its own.") + 10;
+        }
         yy = insp_module(x, yy, w, "w_split", "Split Screen");
         if (insp_mod_open == 1) {
             let sp0: int = player_setting(0);
@@ -7346,7 +7355,7 @@ fn insp_waypoint(s: int, x: int, yy: int, w: int): int {
 /* Things that can be agents: objects in the world, not helpers. */
 fn nav_can_walk(s: int): int {
     let k: string = ent_kind(s);
-    if (k == "nav_area" || k == "trigger_zone" || k == "waypoint" || k == "terrain" || k == "water") return 0;
+    if (k == "nav_area" || k == "trigger_zone" || k == "look_zone" || k == "waypoint" || k == "terrain" || k == "water") return 0;
     if (k == "light_probe_volume" || k == "fog_volume" || k == "trail3d" || k == "emitter") return 0;
     if (k == "mirror" || k == "reflection_probe" || k == "empty") return 0;
     if (ent_is_ui(s) == 1 || ent_is_light(s) == 1 || ent_is_camera_ent(s) == 1) return 0;
@@ -7642,6 +7651,139 @@ fn insp_zone_row(s: int, id: string, label: string, which: int, x: int, yy: int,
         if (which == 3) ent_set_zone_leave(s, got);
     }
     return yy + 28;
+}
+
+/* ---- looks ---- */
+
+let look_show_sliders: int = 0;
+
+/* One button for a look: its name over a strip of what it does to sky, skin,
+   grass and shade. 1 when it was clicked. */
+fn look_button(r: Rect, name: string, i: int, on: int): int {
+    let over: int = 0;
+    if (settings_block_ui == 0 && mouse_hover_held(r) >= 1) over = 1;
+    let bg: Color = col_ui_panel_hi();
+    if (over == 1) bg = rgb(70, 70, 70);
+    draw_fill_rect(r, bg);
+    let c: int = 0;
+    let cw: int = (r.w - 2) / 4;
+    while (c < 4) {
+        let v: int = look_swatch(i, c);
+        let bw: int = cw;
+        if (c == 3) bw = r.w - 2 - cw * 3;
+        draw_fill_rect(rect(r.x + 1 + c * cw, r.y + 1, bw, 16), rgb((v / 65536) % 256, (v / 256) % 256, v % 256));
+        c = c + 1;
+    }
+    th_font(11);
+    let tc: Color = col_text_main();
+    if (on == 1) tc = th_white();
+    let shown: string = ui_field_fit_text(name, r.w - 6);
+    draw_text(r.x + (r.w - eng_text_width(shown)) / 2, th_text_y(r.y + 17, r.h - 17), shown, tc);
+    th_font(14);
+    if (on == 1) draw_outline_rect(r, 2, col_accent());
+    if (over == 1 && mouse_pressed(MOUSE_LEFT)) return 1;
+    return 0;
+}
+
+/* The look of the scene (s = -1) or of a Look Zone. look_dirty is 1 after a
+   change that the scene has to save. */
+let look_dirty: int = 0;
+fn insp_look_rows(s: int, x: int, yy: int, w: int): int {
+    let cur: string = look_of(s);
+    let cols: int = 3;
+    if (w > 420) cols = 4;
+    if (w > 620) cols = 6;
+    let gap: int = 5;
+    let bw: int = (w - gap * (cols - 1)) / cols;
+    let i: int = -1;
+    while (i < look_count()) {
+        let at: int = i + 1;
+        let name: string = "None";
+        if (i >= 0) name = look_name(i);
+        let on: int = 0;
+        if (cur == name || (i < 0 && cur.len() == 0)) on = 1;
+        let r: Rect = rect(x + (at % cols) * (bw + gap), yy + (at / cols) * 43, bw, 38);
+        if (look_button(r, name, i, on) == 1 && on == 0) {
+            if (s >= 0) undo_save_modify(s);
+            if (i < 0) set_look_of(s, "");
+            else set_look_of(s, name);
+            look_dirty = 1;
+        }
+        i = i + 1;
+    }
+    yy = yy + ((look_count() + cols) / cols) * 43 + 6;
+    cur = look_of(s);
+    if (cur.len() == 0) return yy;
+    let pre: string = "look_w";
+    if (s >= 0) pre = "look_z";
+    let st: int = look_strength_of(s);
+    let held: int = ui_hslider_held(pre + "s");
+    let nst: int = insp_plain_row(pre + "s", "Strength", x, yy, w, st, 0, 100, 100, "%");
+    if (nst != st) {
+        if (s >= 0 && held == 0) undo_save_modify(s);
+        set_look_strength_of(s, nst);
+        look_dirty = 1;
+    }
+    yy = yy + 28;
+    if (insp_tick_row(x, yy, "Fine-tune", look_show_sliders) == 1) look_show_sliders = 1 - look_show_sliders;
+    if (look_changed(s) == 1) {
+        if (insp_reset(x + INSP_LW + 28, yy, "Put " + cur + " back as it was") == 1) {
+            if (s >= 0) undo_save_modify(s);
+            set_look_of(s, cur);
+            look_dirty = 1;
+        }
+    }
+    yy = yy + 28;
+    if (look_show_sliders == 0) return yy;
+    let names = ["Brightness", "Contrast", "Color", "Warmth", "Green to pink", "Dark parts hue", "Dark parts tint", "Light parts hue", "Light parts tint", "Faded", "Dark edges", "Grain", "Soft glow"];
+    let k: int = 0;
+    while (k < 13) {
+        let id: string = pre + k;
+        let v: int = look_value(s, k, 0);
+        let unit: string = "";
+        if (k == 5 || k == 7) unit = " deg";
+        if (k == 6 || k >= 8) unit = "%";
+        let kheld: int = ui_hslider_held(id);
+        let nv: int = insp_plain_row(id, names[k], x, yy, w, v, look_value(s, k, 1), look_value(s, k, 2), look_value(s, k, 3), unit);
+        if (nv != v) {
+            if (s >= 0 && kheld == 0) undo_save_modify(s);
+            set_look_value(s, k, nv);
+            look_dirty = 1;
+        }
+        yy = yy + 28;
+        k = k + 1;
+    }
+    return yy;
+}
+
+fn look_slider_held(pre: string): int {
+    if (ui_hslider_held(pre + "s") == 1) return 1;
+    let k: int = 0;
+    while (k < 13) {
+        if (ui_hslider_held(pre + k) == 1) return 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+/* A Look Zone. */
+fn insp_look(s: int, x: int, yy: int, w: int): int {
+    yy = insp_look_rows(s, x, yy, w);
+    look_dirty = 0;
+    let f: int = ent_look_fade(s);
+    let held: int = ui_hslider_held("look_fade");
+    let nf: int = insp_plain_row("look_fade", "Fade", x, yy, w, f, 0, 100, 10, "");
+    if (nf != f) {
+        if (held == 0) undo_save_modify(s);
+        ent_set_look_fade(s, nf);
+    }
+    yy = yy + 26;
+    yy = nav_hint(x, yy, "Tenths of a second, 10 is one second.") + 4;
+    yy = insp_zone_row(s, "lookz_who", "Who", 0, x, yy, w);
+    yy = nav_hint(x, yy, "Empty: whenever the camera is inside.");
+    yy = nav_hint(x, yy, "Or the start of names, such as Player.");
+    yy = nav_hint(x, yy, "Fly into the box to see it here.");
+    return yy;
 }
 
 fn insp_zone(s: int, x: int, yy: int, w: int): int {
@@ -10752,6 +10894,14 @@ fn inspector_draw_one(s: int) {
         }
     }
 
+    if (ent_kind(s) == "look_zone") {
+        yy = insp_module(x, yy, w, "lookz", "Look");
+        if (insp_mod_open == 1) {
+            yy = insp_look(s, x, yy, w);
+            yy = yy + 8;
+        }
+    }
+
     if (ent_kind(s) == "trigger_zone") {
         yy = insp_module(x, yy, w, "zone", "Trigger Zone");
         if (insp_mod_open == 1) {
@@ -11153,7 +11303,7 @@ fn inspector_draw_one(s: int) {
     yy = yy + 8;
     }
 
-    if (ent_kind(s) == "cloth" || ent_kind(s) == "trigger_zone") insp_mod_open = 0;   /* its own section has all it needs */
+    if (ent_kind(s) == "cloth" || ent_kind(s) == "trigger_zone" || ent_kind(s) == "look_zone") insp_mod_open = 0;   /* its own section has all it needs */
     else yy = insp_module(x, yy, w, "body", "Physics");
     if (insp_mod_open == 1) {
     let can_soft: int = ent_can_soften(s);
@@ -12395,7 +12545,7 @@ fn viewport_hit_at(mx: int, my: int): int {
             if (ent_is_empty(s) == 1) {
                 let gr: Rect = empty_gizmo_screen(s);
                 if (point_in_rect(mx, my, gr)) hit = 1;
-            } else if (ent_kind(s) == "nav_area" || ent_kind(s) == "trigger_zone") {
+            } else if (ent_kind(s) == "nav_area" || ent_kind(s) == "trigger_zone" || ent_kind(s) == "look_zone") {
                 let ar: Rect = rect(world_to_screen_x(ent_x(s)), world_to_screen_y(ent_y(s)), world_len(ent_w(s)), world_len(ent_h(s)));
                 let outer: Rect = rect(ar.x - 6, ar.y - 6, ar.w + 12, ar.h + 12);
                 let inner: Rect = rect(ar.x + 6, ar.y + 6, ar.w - 12, ar.h - 12);
@@ -12889,7 +13039,7 @@ fn camera_icon_draw(slot: int, cx: int, cy: int) {
 fn draw_entity_body(slot: int, sx: int, sy: int, sw: int, sh: int) {
     let kind: string = ent_kind(slot);
     let rot: int = ent_rot(slot);
-    if (kind == "trigger_zone") {
+    if (kind == "trigger_zone" || kind == "look_zone") {
         if (viewport_mode != "play") zone_draw2d(slot, sx, sy, sw, sh);
         return;
     }
@@ -14191,7 +14341,7 @@ fn ent_is_mesh3d(slot: int): int {
     if (ent_kind(slot) == "light_probe_volume") return 0;
     if (ent_kind(slot) == "fog_volume") return 0;
     if (ent_kind(slot) == "trail3d") return 0;
-    if (ent_kind(slot) == "nav_area" || ent_kind(slot) == "trigger_zone") return 0;
+    if (ent_kind(slot) == "nav_area" || ent_kind(slot) == "trigger_zone" || ent_kind(slot) == "look_zone") return 0;
     if (ent_is_ui(slot) == 1) return 0;
     if (ent_is_camera_ent(slot) == 1) return 0;
     if (ent_is_light(slot) == 1) return 0;
@@ -14375,7 +14525,7 @@ fn view3d_draw_meshes(show_cameras: int) {
         /* the probe's chrome ball is an editor marker, gone in Play */
         if (ent_kind(i) == "reflection_probe" && ent_shown(i) == 1 && viewport_mode != "play") r3d_entity(i);
         /* a light probe volume's box and probes, also only while editing */
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area" || ent_kind(i) == "trigger_zone") && ent_shown(i) == 1 && viewport_mode != "play") r3d_gi_marker(i);
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area" || ent_kind(i) == "trigger_zone" || ent_kind(i) == "look_zone") && ent_shown(i) == 1 && viewport_mode != "play") r3d_gi_marker(i);
         i = ent_iter_next(i + 1);
     }
     /* navigation: the green walkable area while editing, agents' paths in Play */
@@ -14582,7 +14732,7 @@ fn view3d_gi_at(mx: int, my: int): int {
     if (viewport_mode == "play") return -1;
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area" || ent_kind(i) == "trigger_zone") && ent_shown(i) == 1) {
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area" || ent_kind(i) == "trigger_zone" || ent_kind(i) == "look_zone") && ent_shown(i) == 1) {
             if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
                 let gpx: int = r3d_px();
                 let gpy: int = r3d_py();
@@ -14600,7 +14750,7 @@ fn view3d_draw_gi_icons() {
     eng_set_clip(v.x, v.y, v.w, v.h);
     let i: int = ent_iter_next(0);
     while (i >= 0) {
-        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area" || ent_kind(i) == "trigger_zone") && ent_shown(i) == 1) {
+        if ((ent_kind(i) == "light_probe_volume" || ent_kind(i) == "fog_volume" || ent_kind(i) == "trail3d" || ent_kind(i) == "nav_area" || ent_kind(i) == "trigger_zone" || ent_kind(i) == "look_zone") && ent_shown(i) == 1) {
             if (r3d_project(v3_center_x(i), v3_center_y(i), v3_center_z(i)) == 1) {
                 let px: int = r3d_px();
                 let py: int = r3d_py();
@@ -14608,7 +14758,7 @@ fn view3d_draw_gi_icons() {
                 if (ent_kind(i) == "fog_volume") c = rgb(190, 205, 225);
                 if (ent_kind(i) == "trail3d") c = rgb(150, 210, 255);
                 if (ent_kind(i) == "nav_area") c = rgb(96, 220, 128);
-                if (ent_kind(i) == "trigger_zone") c = rgb(ent_r(i), ent_g(i), ent_b(i));
+                if (ent_kind(i) == "trigger_zone" || ent_kind(i) == "look_zone") c = rgb(ent_r(i), ent_g(i), ent_b(i));
                 if (ent_selected(i) == 1) c = col_accent();
                 eng_line(px - 7, py, px, py - 7, c.r, c.g, c.b);
                 eng_line(px, py - 7, px + 7, py, c.r, c.g, c.b);
@@ -15548,7 +15698,7 @@ fn m3_hypot(x: float, y: float): float {
    lights, the fog, the walkable area. */
 fn ent_is_volume3d(slot: int): int {
     let k: string = ent_kind(slot);
-    if (k == "light_probe_volume" || k == "fog_volume" || k == "nav_area" || k == "trigger_zone") return 1;
+    if (k == "light_probe_volume" || k == "fog_volume" || k == "nav_area" || k == "trigger_zone" || k == "look_zone") return 1;
     return 0;
 }
 
@@ -17039,9 +17189,10 @@ fn cm_group_item(group: string, i: int): string {
         if (i == 0) return "Terrain";
         if (i == 1) return "Water";
         if (i == 2) return "Fog Volume";
-        if (i == 3) return "Tree";
-        if (i == 4) return "Bush";
-        if (i == 5) return "Fern";
+        if (i == 3) return "Look Zone";
+        if (i == 4) return "Tree";
+        if (i == 5) return "Bush";
+        if (i == 6) return "Fern";
     } else if (group == "create_fx") {
         return fx_preset_name(i);
     } else if (group == "create_nav") {
@@ -17056,7 +17207,7 @@ fn cm_group_item(group: string, i: int): string {
 fn cm_group_split(group: string, i: int): int {
     if (group == "create_3d" && i == 6) return 1;
     if (group == "create_light" && i == 4) return 1;
-    if (group == "create_world" && i == 3) return 1;
+    if (group == "create_world" && i == 4) return 1;
     if (group == "create_fx" && i > 0 && fx_preset_group(i) != fx_preset_group(i - 1)) return 1;
     return 0;
 }
@@ -17083,6 +17234,7 @@ fn cm_group_spawn(what: string, cx: int, cy: int): int {
     if (what == "Terrain") return spawn_terrain_at(cx, cy);
     if (what == "Water") return spawn_water_at(cx, cy);
     if (what == "Fog Volume") return spawn_fog_volume_at(cx, cy);
+    if (what == "Look Zone") return spawn_look_zone_at(cx, cy);
     if (what == "Tree") return spawn_tree_at(cx, cy, 0);
     if (what == "Bush") return spawn_tree_at(cx, cy, 3);
     if (what == "Fern") return spawn_tree_at(cx, cy, 4);
@@ -18690,6 +18842,25 @@ fn spawn_fog_volume_at(x_screen: int, y_screen: int): int {
     let sz: int = spawn_wz - ew / 2;
     if (view3d_active() == 1) ent_set_z(s, sz);
     if (scene_render3d() == 0) eng_log("[3d] tip: fog volumes only show in 3D scenes (World Settings > Rendering)");
+    return s;
+}
+
+/* A box with its own look: 8 m wide and 4 m tall, standing on what is under
+   the cursor. */
+fn spawn_look_zone_at(x_screen: int, y_screen: int): int {
+    spawn_locate(x_screen, y_screen);
+    let m: float = phys_ppm();
+    let ew: int = m * 8.0;
+    let eh: int = m * 4.0;
+    let wx: int = spawn_wx - ew / 2;
+    let wy: int = spawn_wy - eh;
+    let s: int = ent_create("look_zone", "Look Zone", wx, wy, ew, eh, 214, 130, 235);
+    if (s < 0) return s;
+    ent_set_depth(s, ew);
+    let sz: int = spawn_wz - ew / 2;
+    if (view3d_active() == 1) ent_set_z(s, sz);
+    set_look_of(s, "Dream");
+    if (scene_render3d() == 0) eng_log("[3d] tip: looks only show in 3D scenes (World Settings > Rendering)");
     return s;
 }
 
