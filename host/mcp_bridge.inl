@@ -1113,6 +1113,7 @@ static void edit_complete(const std::string& json) {
 }
 
 static std::string handle_request(const std::string& req) {
+    g_recTouched = true;   /* it may change the scene */
     std::string cmd;
     if (!jget_str(req, "cmd", cmd)) {
         return "{\"ok\":false,\"error\":\"missing cmd\"}";

@@ -179,6 +179,11 @@ The engine is now under the MIT License.
   Text with both texts typed in.
 - Duplicate copies every setting of an object. It used to lose some, such as
   materials and physics.
+- Crash recovery: after a crash, the editor offers to restore the scene, script or
+  blueprint you had not saved.
+- Closing the editor or a project with an unsaved script or blueprint asks first.
+  Before, closing the editor lost the changes without a word.
+- Play and Build save the open script first, whichever tab is showing.
 
 ### Blueprints
 

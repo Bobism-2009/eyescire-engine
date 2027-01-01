@@ -1552,6 +1552,15 @@ static void release_fonts() {
 }
 
 #endif
+/* The editor asks about unsaved work before it closes (recover.inl). */
+bool g_closeHold = false, g_closeAsked = false;
+bool g_inputHeld = false;              /* a dialog has the mouse and keys */
+void (*g_lastChance)() = nullptr;      /* keeps unsaved work when the system shuts down */
+void ask_to_close() {
+    if (g_closeHold) g_closeAsked = true;
+    else g.quit = true;
+}
+
 void log_push(std::string msg) {
     if (g.log.size() >= (size_t)kLogCap) {
         g.log.erase(g.log.begin());
@@ -1779,8 +1788,13 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             break;
 
         case WM_CLOSE:
+            ask_to_close();
+            return 0;
         case WM_DESTROY:
             g.quit = true;
+            return 0;
+        case WM_ENDSESSION:   /* Windows is shutting down and will not wait */
+            if (wp && g_lastChance) g_lastChance();
             return 0;
 
         case WM_MOVE:
@@ -1847,7 +1861,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g.keyDown[vk] = true;
             }
             if (vk == VK_F4 && (lp & (1 << 29))) {
-                g.quit = true;
+                ask_to_close();
             }
             return 0;
         }
@@ -2511,7 +2525,7 @@ static int   g_mouseLockDx = 0, g_mouseLockDy = 0;
 
 extern "C" void engine_mouse_lock(int on) {
     const bool want = on != 0;
-    if (want == g_mouseLocked) return;
+    if (want == g_mouseLocked || (want && g_inputHeld)) return;
     g_mouseLocked = want;
     g_mouseLockDx = g_mouseLockDy = 0;
     g_rawDx = g_rawDy = 0;
@@ -8799,9 +8813,13 @@ static void scene_settings_apply(const std::string& text) {
     if (mark != std::string::npos) ui_theme_apply_text(text.substr(mark + strlen(kUndoThemesMark)));
 }
 
-extern "C" int engine_scene_save(const char* path) {
-    OS_PATH(path);
-    if (!path) return 0;
+static void recover_scene_saved(const char* path, const std::string& text);
+static void recover_scene_loaded(const char* path);
+/* Set while a scene is read from a copy: the file whose baked light it uses. */
+static std::string g_sceneLightFrom;
+
+/* The whole scene as its file has it. */
+static std::string scene_text() {
     std::ostringstream f;
     f << "EYESCIRE_SCENE 9\n";
     f << "NEXT_ID " << g.nextEntityId << "\n";
@@ -8913,7 +8931,15 @@ extern "C" int engine_scene_save(const char* path) {
           << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "|" << e.player << "|"
           << pipe_esc(e.look) << "|" << e.lookFade << "\n";
     }
-    if (!write_file_safe(path, f.str())) return 0;
+    return f.str();
+}
+
+extern "C" int engine_scene_save(const char* path) {
+    OS_PATH(path);
+    if (!path) return 0;
+    const std::string text = scene_text();
+    if (!write_file_safe(path, text)) return 0;
+    recover_scene_saved(path, text);
     gi_save_sidecar(path);
     return 1;
 }
@@ -8943,7 +8969,8 @@ extern "C" int engine_scene_load(const char* path) {
     glass_on_scene_load();
     ++g_probeSerial;
     ++g_giSerial;
-    gi_load_sidecar(path);
+    gi_load_sidecar(g_sceneLightFrom.empty() ? std::string(path) : g_sceneLightFrom);
+    recover_scene_loaded(path);
     std::string line;
     int header_ok = 0;
     int scene_ver = 0;
@@ -15739,6 +15766,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "actions.inl"
 #include "players.inl"
 #include "looks.inl"
+#include "recover.inl"
 #include "senses.inl"
 #include "ui_layout.inl"
 #include "ui_style.inl"

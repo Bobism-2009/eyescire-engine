@@ -1,0 +1,293 @@
+// =============================================================================
+// Unsaved work: asks before it is lost, and brings it back after a crash.
+//
+//   guard_begin()  start of a frame, before anything looks at the mouse or keys
+//   guard_draw()   end of a frame, on top of everything
+//
+// The copies themselves are kept by the engine (host/recover.inl). Included by
+// editor_body.nxa.
+// =============================================================================
+
+let guard_kind: int = 0;      /* 0 nothing, 1 unsaved changes, 2 found after a crash */
+let guard_up: int = 0;        /* shown this frame */
+let guard_next: string = "";  /* what goes on after 1: "quit" or "close" the project */
+let guard_error: string = "";
+let guard_sure: int = 0;      /* Discard was pressed once */
+let guard_locked: int = 0;    /* the game had the mouse */
+let guard_quiet: int = 0;     /* do not look for leftovers now */
+
+let GUARD_W: int = 500;
+let GUARD_ROW: int = 46;
+
+/* The scene saves itself; what the script view holds does not. */
+fn guard_dirty(): int {
+    if (bp_is_open() == 1 && bp_dirty() == 1) return 1;
+    if (te_dirty() == 1 && te_path().len() > 0) return 1;
+    return 0;
+}
+
+/* 1 when nothing is unsaved any more */
+fn guard_save(): int {
+    if (bp_is_open() == 1 && bp_dirty() == 1) bp_save();
+    if (te_dirty() == 1 && te_path().len() > 0) te_save();
+    if (guard_dirty() == 1) return 0;
+    return 1;
+}
+
+fn guard_drop() {
+    if (bp_is_open() == 1) {
+        bp_close();
+        bp_ui_reset();
+    }
+    te_clear();
+}
+
+fn guard_open(kind: int) {
+    guard_kind = kind;
+    guard_error = "";
+    guard_sure = 0;
+    guard_locked = eng_mouse_locked();
+}
+
+fn guard_close() {
+    guard_kind = 0;
+    guard_up = 0;
+}
+
+/* File > Close Project */
+fn guard_close_project() {
+    if (guard_dirty() == 0) {
+        close_active_project();
+        return;
+    }
+    guard_next = "close";
+    guard_open(1);
+}
+
+fn guard_go_on() {
+    let next: string = guard_next;
+    guard_close();
+    if (next == "close") close_active_project();
+    else want_quit = 1;
+}
+
+/* Called when a project was opened, and with "" when the editor starts. */
+fn guard_offer(root: string) {
+    if (guard_quiet == 1) return;
+    if (guard_kind == 2) guard_close();
+    if (eng_recover_find(root) == 1) guard_open(2);
+}
+
+/* The scene's place in the project; one the project lost is added again. */
+fn guard_scene_index(path: string): int {
+    let i: int = 0;
+    while (i < proj_scene_count()) {
+        if (paths_same(proj_scene_abs(i), path) == 1) return i;
+        i = i + 1;
+    }
+    let root: string = proj_root();
+    if (path.len() <= root.len() + 1) return -1;
+    if (paths_same(path.substring(0, root.len()), root) == 0) return -1;
+    proj_add_scene(path.substring(root.len() + 1, path.len() - root.len() - 1));
+    i = proj_scene_count() - 1;
+    if (i >= 0 && paths_same(proj_scene_abs(i), path) == 1) return i;
+    return -1;
+}
+
+fn guard_restore() {
+    guard_close();
+    let root: string = eng_recover_root();
+    if (app_state == "welcome") {
+        guard_quiet = 1;
+        let opened: int = project_open_path(root);
+        guard_quiet = 0;
+        if (opened == 0) { eng_recover_done(1); return; }
+    }
+    let ok: int = 1;
+    if (eng_recover_kind(0).len() > 0) {
+        let at: int = guard_scene_index(eng_recover_path(0));
+        if (at >= 0 && at != proj_active_scene()) switch_active_scene(at);
+        if (at < 0 || eng_recover_take(0) == 0) ok = 0;
+        else eng_log("[recovery] restored " + path_basename(eng_recover_path(0)));
+        sel_clear();
+        undo_clear();
+    }
+    if (eng_recover_kind(1).len() > 0) {
+        guard_save();
+        if (eng_recover_take(1) == 0) ok = 0;
+        else {
+            bp_ui_reset();
+            viewport_show("script");
+            eng_log("[recovery] restored " + path_basename(eng_recover_path(1)) + "; it is not saved yet");
+        }
+    }
+    edit_target = "";
+    /* this editor has its own copy before the old one goes */
+    eng_recover_tick(1, 1);
+    if (ok == 0) eng_log("[recovery] not everything could be restored; the copy is kept");
+    eng_recover_done(1 - ok);
+}
+
+fn guard_begin() {
+    if (eng_close_asked() == 1) want_quit = 1;
+    if (guard_kind == 1 && guard_dirty() == 0) guard_close();
+    if (want_quit == 1) {
+        if (guard_kind == 2) {   /* asked again at the next start */
+            eng_recover_done(1);
+            guard_close();
+        }
+        if (guard_dirty() == 1) {
+            want_quit = 0;
+            if (guard_kind == 0) guard_open(1);
+            guard_next = "quit";
+        }
+    }
+    guard_up = 0;
+    if (guard_kind == 0) return;
+    if (guard_kind == 2 && (app_state == "play" || compile_active == 1)) return;
+    guard_up = 1;
+    eng_mouse_lock(0);
+    eng_input_hold(1);
+}
+
+/* A file's folder, without the part every file of the project shares. */
+fn guard_folder(path: string): string {
+    let dir: string = path_dirname(path);
+    let n: int = proj_root().len();
+    if (dir.len() > n + 1 && paths_same(dir.substring(0, n), proj_root()) == 1) return dir.substring(n + 1, dir.len() - n - 1);
+    return dir;
+}
+
+/* One file: its picture, name, and a line about it. */
+fn guard_row(x: int, y: int, w: int, kind: string, path: string, about: string, warn: int) {
+    eng_fill_round_a(x, y, w, GUARD_ROW - 6, 3, 23, 23, 23, 255);   /* 21 is see-through over the 3D view */
+    icon_draw(kind, x + 12, y + 12, 16, 16, col_text_main());
+    th_font_semi(13);
+    draw_text(x + 40, y + 4, fit_text_left(path_basename(path), w - 52), col_text_main());
+    th_font(11);
+    let c: Color = col_text_dim();
+    if (warn == 1) c = col_warn();
+    draw_text(x + 40, y + 21, fit_text_left(about, w - 52), c);
+}
+
+fn guard_recover_about(which: int): string {
+    let s: string = "Unsaved changes from " + eng_recover_time(which) + ".";
+    let t: string = eng_recover_file_time(which);
+    if (t.len() == 0) return s + " The file itself is gone.";
+    if (eng_recover_file_newer(which) == 1) return s + " The file was saved later, " + t + ".";
+    return s + " The file was last saved " + t + ".";
+}
+
+fn guard_draw() {
+    eng_input_hold(0);
+    if (guard_up == 0) return;
+    cursor_want = 0;
+
+    let rows: int = 1;
+    if (guard_kind == 2) {
+        rows = 0;
+        if (eng_recover_kind(0).len() > 0) rows = rows + 1;
+        if (eng_recover_kind(1).len() > 0) rows = rows + 1;
+    }
+    let w: int = GUARD_W;
+    let h: int = 88 + rows * GUARD_ROW + 30 + 56;
+    let x: int = (WIN_W - w) / 2;
+    let y: int = (WIN_H - h) / 2;
+
+    eng_fill_rect_a(0, 0, WIN_W, WIN_H, 7, 7, 7, 160);
+    eng_fill_round_a(x - 2, y + 6, w + 4, h + 8, 8, 0, 0, 0, 90);
+    eng_fill_round_a(x, y, w, h, 4, 31, 31, 31, 255);
+    eng_fill_round_a(x + 1, y + h - 56, w - 2, 55, 4, 25, 25, 25, 255);
+    eng_fill_rect_a(x + 1, y + h - 56, w - 2, 1, 255, 255, 255, 12);
+    eng_outline_round_a(x, y, w, h, 4, 1, 66, 66, 66, 255);
+
+    let title: string = "Save your changes?";
+    let text: string = "This has changes that are not saved yet.";
+    let note: string = "The scene is saved by itself.";
+    if (app_state == "play") note = "This also stops the game. The scene is saved already.";
+    if (guard_kind == 2) {
+        title = "Restore unsaved work?";
+        text = "Eyescire closed unexpectedly while you worked on " + eng_recover_project() + ".";
+        note = "Restoring changes no file until you save.";
+        if (eng_recover_kind(0).len() > 0) note = "The files as they are now are kept too. The Output Log says where.";
+    }
+    th_font_semi(17);
+    draw_text(x + 24, y + 20, title, col_text_main());
+    th_font(13);
+    draw_text(x + 24, y + 50, fit_text_left(text, w - 48), col_text_dim());
+
+    let yy: int = y + 80;
+    if (guard_kind == 1) {
+        let kind: string = "script";
+        let about: string = "Script";
+        if (bp_is_open() == 1) { kind = "blueprint"; about = "Blueprint"; }
+        guard_row(x + 24, yy, w - 48, kind, bp_tab_path(), about + " in " + guard_folder(bp_tab_path()), 0);
+        yy = yy + GUARD_ROW;
+    } else {
+        let i: int = 0;
+        while (i < 2) {
+            if (eng_recover_kind(i).len() > 0) {
+                guard_row(x + 24, yy, w - 48, eng_recover_kind(i), eng_recover_path(i), guard_recover_about(i), eng_recover_file_newer(i));
+                yy = yy + GUARD_ROW;
+            }
+            i = i + 1;
+        }
+    }
+    th_font(12);
+    if (guard_error.len() > 0) draw_text(x + 24, yy + 2, guard_error, col_warn());
+    else                       draw_text(x + 24, yy + 2, note, col_text_dim());
+
+    let by: int = y + h - 43;
+    let bx: int = x + w - 24;
+    if (guard_kind == 1) {
+        let cancel: int = ui_pill(rect(bx - 84, by, 84, 30), "Cancel", 0);
+        let drop: int = ui_pill(rect(bx - 84 - 8 - 104, by, 104, 30), "Don't Save", 0);
+        let save: int = ui_pill(rect(bx - 84 - 8 - 104 - 8 - 84, by, 84, 30), "Save", 1);
+        if (key_pressed(VK_ESCAPE)) cancel = 1;
+        else if (key_pressed(VK_RETURN)) save = 1;
+        if (cancel == 1) {
+            let relock: int = guard_locked;
+            guard_close();
+            if (app_state == "play" && relock == 1) eng_mouse_lock(1);
+        } else if (save == 1) {
+            if (guard_save() == 1) guard_go_on();
+            else guard_error = "It could not be saved. The Output Log says why.";
+        } else if (drop == 1) {
+            guard_drop();
+            guard_go_on();
+        }
+    } else {
+        let label: string = "Restore";
+        let lw: int = 92;
+        if (app_state == "welcome") { label = "Open and Restore"; lw = 148; }
+        let discard_label: string = "Discard";
+        if (guard_sure == 1) discard_label = "Discard for good";
+        let later: int = ui_pill(rect(bx - 84, by, 84, 30), "Later", 0);
+        let take: int = ui_pill(rect(bx - 84 - 8 - lw, by, lw, 30), label, 1);
+        let discard: int = ui_pill(rect(x + 24, by, 136, 30), discard_label, 0);
+        if (key_pressed(VK_ESCAPE)) later = 1;
+        else if (key_pressed(VK_RETURN)) take = 1;
+        if (later == 1) {
+            eng_recover_done(1);
+            guard_close();
+        } else if (take == 1) {
+            guard_restore();
+        } else if (discard == 1) {
+            if (guard_sure == 0) guard_sure = 1;
+            else {
+                eng_recover_done(0);
+                guard_close();
+            }
+        }
+    }
+    th_font(14);
+}
+
+/* Once a frame: the engine keeps copies of what is not saved yet. */
+fn guard_keep() {
+    if (proj_loaded() == 0) return;
+    let mode: int = 1;
+    if (app_state == "play") mode = 0;
+    else if (hold_showing() == 1) mode = 2;
+    eng_recover_tick(mode, 0);
+}

@@ -207,7 +207,10 @@ extern "C" int engine_pump() {
         action_tick();
         return g.quit ? 0 : 1;
     }
-    if (!eyescire_linux::poll()) g.quit = true;
+    if (!eyescire_linux::poll()) {
+        g_lx.closed = false;
+        ask_to_close();
+    }
     if (g.clientW != g_lx.width || g.clientH != g_lx.height) { g_shownOk = false; release_front_buffer(); }
     if (g_lx.exposed) { g_lx.exposed = false; g_shownOk = false; }
     g.fullscreen = g_lx.fullscreen;
@@ -327,7 +330,7 @@ extern "C" int engine_resize(int w, int h) {
 }
 
 extern "C" void engine_mouse_lock(int on) {
-    if ((on != 0) == g_mouseLocked) return;
+    if ((on != 0) == g_mouseLocked || (on && g_inputHeld)) return;
     g_mouseLocked = on != 0;
     g_mouseLockDx = g_mouseLockDy = 0;
     eyescire_linux::lock_mouse(g_mouseLocked);

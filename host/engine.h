@@ -1956,6 +1956,24 @@ EYESCIRE_API void engine_tilemap_noise_replace(int from_id, int to_id,
 EYESCIRE_API int  engine_tilemap_save(const char* path);
 EYESCIRE_API int  engine_tilemap_load(const char* path);
 
+/* crash recovery and closing with unsaved work (recover.inl); for the editor */
+EYESCIRE_API void engine_recover_start(const char* data);
+EYESCIRE_API void engine_recover_tick(int scene, int now);
+EYESCIRE_API void engine_recover_clear();
+EYESCIRE_API int engine_recover_find(const char* root);
+EYESCIRE_API const char* engine_recover_root();
+EYESCIRE_API const char* engine_recover_project();
+EYESCIRE_API const char* engine_recover_kind(int which);
+EYESCIRE_API const char* engine_recover_path(int which);
+EYESCIRE_API const char* engine_recover_time(int which);
+EYESCIRE_API const char* engine_recover_file_time(int which);
+EYESCIRE_API int engine_recover_file_newer(int which);
+EYESCIRE_API int engine_recover_take(int which);
+EYESCIRE_API void engine_recover_done(int keep);
+EYESCIRE_API void engine_close_hold(int on);
+EYESCIRE_API int engine_close_asked();
+EYESCIRE_API void engine_input_hold(int on);
+
 #ifdef __cplusplus
 }
 #endif

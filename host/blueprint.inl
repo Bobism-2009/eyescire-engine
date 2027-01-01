@@ -1791,8 +1791,8 @@ bool read_links_into(Rdr& r, std::vector<BpNode>& nodes, std::vector<BpLink>& li
 const uint32_t kBpTailMark = 0x32504245u; /* "EBP2" */
 void bp_cache_drop(const std::string& path);
 
-bool save_doc(BpDoc& d) {
-    if (d.path.empty()) return 0;
+/* The blueprint as its file has it. */
+std::string doc_file(BpDoc& d) {
     flush_active(d);
     std::ostringstream o;
     o.write("EBP1", 4);
@@ -1823,7 +1823,12 @@ bool save_doc(BpDoc& d) {
     w_u32(o, d.start_each ? 1u : 0u);
     w_u32(o, (uint32_t)d.vars.size());
     for (const BpVar& v : d.vars) w_u32(o, v.shown ? 1u : 0u);
-    if (!write_file_safe(d.path, o.str())) return 0;
+    return o.str();
+}
+
+bool save_doc(BpDoc& d) {
+    if (d.path.empty()) return 0;
+    if (!write_file_safe(d.path, doc_file(d))) return 0;
     bp_cache_drop(d.path);
     d.dirty = false;
     return 1;
@@ -1903,8 +1908,9 @@ void sync_var_nodes(BpDoc& d, std::vector<BpNode>& nodes, std::vector<BpLink>& l
     if (changed) prune_bad_links(nodes, links);
 }
 
-bool load_into(BpDoc& d, const std::string& path) {
-    std::string bytes = read_bin(path);
+bool load_bytes(BpDoc& d, const std::string& bytes, const std::string& path);
+bool load_into(BpDoc& d, const std::string& path) { return load_bytes(d, read_bin(path), path); }
+bool load_bytes(BpDoc& d, const std::string& bytes, const std::string& path) {
     if (bytes.size() < 16) return false;
     if (bytes.compare(0, 4, "EBP1") != 0) return false;
     Rdr r;

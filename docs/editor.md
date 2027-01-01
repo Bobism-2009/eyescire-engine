@@ -24,6 +24,17 @@
 - **Safe saving:** scenes, scripts, blueprints, prefabs and project files are
   written to a temporary file and swapped in whole, so a crash or a full disk
   keeps the last good copy. A save that fails says why in the Output Log.
+- **Crash recovery:** while you work, the editor keeps a copy of everything that
+  is not saved yet: the scene and the open script or blueprint. It is at most a
+  few seconds old. After a crash or a power cut, the next start (or opening that
+  project) asks whether to restore it. **Restore** brings the work back into the
+  editor, **Later** asks again the next time the project is opened, and
+  **Discard** deletes the copy. What the files held before a restore is kept for
+  30 days; the Output Log says where. The copies are in the editor's own data
+  folder, under `recovery`, not in your project.
+- **Closing with unsaved changes:** closing the window or the project while the
+  open script or blueprint has unsaved changes asks whether to save them. The
+  scene is saved by itself when you close.
 - **Content Browser:** scenes, scripts, blueprints, assets and prefabs, in
   folders. Double-click to open one, or drag it onto an object or into the
   scene. **Output Log**, **Find in Scripts** and **Keyframes** are the tabs

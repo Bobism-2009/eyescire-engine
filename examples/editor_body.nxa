@@ -420,6 +420,7 @@ let tip_dwell_ms: float = 0.0;
 #include "effects.nxa"
 #include "placing.nxa"
 #include "model_view.nxa"
+#include "guard.nxa"
 
 // =============================================================================
 // Layout / colour helpers
@@ -1271,6 +1272,8 @@ fn ensure_project_bin() {
 
 fn project_open_path(path: string): int {
     bp_leave_project();
+    if (te_dirty() == 1 && te_path().len() > 0) te_save();
+    let was_root: string = proj_root();
     let ok: int = proj_open(path);
     if (ok == 0) {
         eng_log("[project] failed to open " + path);
@@ -1288,6 +1291,11 @@ fn project_open_path(path: string): int {
     eng_log("[project] opened " + path);
     app_state = "edit";
     edit_target = "";   /* a field of the project browser may still have had the keys */
+    if (te_path().len() > 0 && te_dirty() == 0 && paths_same(was_root, proj_root()) == 0) {   /* a script of the last project */
+        te_clear();
+        if (viewport_mode == "script") viewport_show("scene");
+    }
+    guard_offer(proj_root());
     return 1;
 }
 
@@ -2510,6 +2518,7 @@ let play_in_window: int = 0;   /* 1: this Play runs EyescirePlayer3D.exe instead
 
 fn compile_begin(target: string) {
     if (proj_loaded() == 0) return;
+    if (te_dirty() == 1 && te_path().len() > 0) te_save();   /* builds what you see, whichever tab is open */
     bp_prepare_build();
     proj_rescan_scripts();
     let n: int = proj_script_count();
@@ -18174,7 +18183,7 @@ fn menu_dropdown_file(rx: int, ry: int) {
     if (menu_item(rx + 2, yy, dw - 4, "Previous Scene",  "Ctrl+PgUp") == 1) { menu_open = ""; cycle_scene(-1); }
     yy = yy + 22;
     menu_separator(rx, yy + 4, dw); yy = yy + 8;
-    if (menu_item(rx + 2, yy, dw - 4, "Close Project",   "")          == 1) { menu_open = ""; close_active_project(); }
+    if (menu_item(rx + 2, yy, dw - 4, "Close Project",   "")          == 1) { menu_open = ""; guard_close_project(); }
     yy = yy + 22;
     if (menu_item(rx + 2, yy, dw - 4, "Quit",            "")          == 1) { menu_open = ""; want_quit = 1; }
 }
@@ -19300,6 +19309,8 @@ fn delete_selection() {
 fn close_active_project() {
     save_active_scene();
     bp_leave_project();
+    if (te_dirty() == 1 && te_path().len() > 0) te_save();
+    eng_recover_clear();
     proj_close();
     ent_clear_all();
     sel_clear();
@@ -23891,7 +23902,6 @@ fn edit_frame() {
         want_play = 0;
         if (app_state != "play") {
             save_active_scene();
-            if (viewport_mode == "script" && te_dirty() == 1) te_save();
             am_flush();
             compile_begin("play");
         }

@@ -1248,6 +1248,22 @@ extern "C" int engine_entity_fx_auto(int);
 extern "C" void engine_entity_set_fx_auto(int, int);
 extern "C" int engine_entity_fx_amount(int);
 extern "C" void engine_entity_set_fx_amount(int, int);
+extern "C" void engine_recover_start(const char*);
+extern "C" void engine_recover_tick(int, int);
+extern "C" void engine_recover_clear();
+extern "C" int engine_recover_find(const char*);
+extern "C" const char* engine_recover_root();
+extern "C" const char* engine_recover_project();
+extern "C" const char* engine_recover_kind(int);
+extern "C" const char* engine_recover_path(int);
+extern "C" const char* engine_recover_time(int);
+extern "C" const char* engine_recover_file_time(int);
+extern "C" int engine_recover_file_newer(int);
+extern "C" int engine_recover_take(int);
+extern "C" void engine_recover_done(int);
+extern "C" void engine_close_hold(int);
+extern "C" int engine_close_asked();
+extern "C" void engine_input_hold(int);
 extern "C" int engine_look_count();
 extern "C" const char* engine_look_name(int);
 extern "C" const char* engine_look_get(int);
@@ -4878,3 +4894,22 @@ fn tilemap_load(path: string): int {
     inline_cpp! { r = engine_tilemap_load(path.c_str()); }
     return r;
 }
+
+/* crash recovery and closing with unsaved work; for the editor */
+fn eng_recover_start(data: string) { inline_cpp! { engine_recover_start(data.c_str()); } }
+fn eng_recover_tick(scene: int, now: int) { inline_cpp! { engine_recover_tick(scene, now); } }
+fn eng_recover_clear() { inline_cpp! { engine_recover_clear(); } }
+fn eng_recover_find(root: string): int { let r: int = 0; inline_cpp! { r = engine_recover_find(root.c_str()); } return r; }
+fn eng_recover_root(): string { let r: string = ""; inline_cpp! { r = engine_recover_root(); } return r; }
+fn eng_recover_project(): string { let r: string = ""; inline_cpp! { r = engine_recover_project(); } return r; }
+fn eng_recover_kind(which: int): string { let r: string = ""; inline_cpp! { r = engine_recover_kind(which); } return r; }
+fn eng_recover_path(which: int): string { let r: string = ""; inline_cpp! { r = engine_recover_path(which); } return r; }
+fn eng_recover_time(which: int): string { let r: string = ""; inline_cpp! { r = engine_recover_time(which); } return r; }
+fn eng_recover_file_time(which: int): string { let r: string = ""; inline_cpp! { r = engine_recover_file_time(which); } return r; }
+fn eng_recover_file_newer(which: int): int { let r: int = 0; inline_cpp! { r = engine_recover_file_newer(which); } return r; }
+fn eng_recover_take(which: int): int { let r: int = 0; inline_cpp! { r = engine_recover_take(which); } return r; }
+fn eng_recover_done(keep: int) { inline_cpp! { engine_recover_done(keep); } }
+fn eng_close_hold(on: int) { inline_cpp! { engine_close_hold(on); } }
+fn eng_close_asked(): int { let r: int = 0; inline_cpp! { r = engine_close_asked(); } return r; }
+fn eng_input_hold(on: int) { inline_cpp! { engine_input_hold(on); } }
+fn eng_mouse_locked(): int { let r: int = 0; inline_cpp! { r = engine_mouse_locked(); } return r; }
