@@ -418,6 +418,7 @@ let tip_dwell_ms: float = 0.0;
 #include "placing.nxa"
 #include "model_view.nxa"
 #include "guard.nxa"
+#include "gizmos.nxa"
 
 // =============================================================================
 // Layout / colour helpers
@@ -12635,9 +12636,6 @@ fn gizmo_rot(slot: int): float {
 }
 
 /* Screen direction of an axis. 1 is the object's right, 2 is its up. */
-fn gizmo_col_x(): Color { return rgb(240, 52, 79); }
-fn gizmo_col_y(): Color { return rgb(82, 196, 140); }
-
 fn axis_place(px: int, py: int, len: float, deg: float, which: int) {
     let c: float = m3_cos(deg);
     let s: float = m3_sin(deg);
@@ -12651,81 +12649,10 @@ fn axis_place(px: int, py: int, len: float, deg: float, which: int) {
     axis_ty = py + scr_dy * len;
 }
 
-/* Thick shaft: three parallel strokes for a solid ~3px bar. */
-fn axis_thick_line(x0: int, y0: int, x1: int, y1: int, col: Color) {
-    eng_line(x0, y0, x1, y1, col.r, col.g, col.b);
-    let ox: int = 0 - scr_dy;
-    let oy: int = scr_dx;
-    if (ox == 0 && oy == 0) { ox = 1; oy = 0; }
-    eng_line(x0 + ox, y0 + oy, x1 + ox, y1 + oy, col.r, col.g, col.b);
-    eng_line(x0 - ox, y0 - oy, x1 - ox, y1 - oy, col.r, col.g, col.b);
-}
-
-/* Filled triangular arrow tip (matches the 3D cone read). */
-fn axis_arrow_head(col: Color) {
-    let tipx: int = axis_tx;
-    let tipy: int = axis_ty;
-    let basex: int = tipx - scr_dx * 12.0;
-    let basey: int = tipy - scr_dy * 12.0;
-    let i: int = 0;
-    while (i <= 12) {
-        let u: float = i;
-        u = u / 12.0;
-        let cx: float = tipx + (basex - tipx) * u;
-        let cy: float = tipy + (basey - tipy) * u;
-        let hw: float = 6.0 * u;
-        let lx: int = cx - scr_dy * hw;
-        let ly: int = cy + scr_dx * hw;
-        let rx: int = cx + scr_dy * hw;
-        let ry: int = cy - scr_dx * hw;
-        eng_line(lx, ly, rx, ry, col.r, col.g, col.b);
-        i = i + 1;
-    }
-}
-
-fn axis_draw(px: int, py: int, col: Color) {
-    let basex: int = axis_tx - scr_dx * 11.0;
-    let basey: int = axis_ty - scr_dy * 11.0;
-    axis_thick_line(px, py, basex, basey, col);
-    axis_arrow_head(col);
-}
-
 fn axis_hit(mx: int, my: int, px: int, py: int): int {
     if (dist_sq(mx, my, axis_tx, axis_ty) <= 256) return 1;
     if (gz_dist_sq(mx, my, px, py, axis_tx, axis_ty) <= 121.0) return 1;
     return 0;
-}
-
-fn gizmo_pivot_draw(px: int, py: int) {
-    eng_fill_round_a(px - 5, py - 5, 10, 10, 5, 22, 22, 22, 220);
-    eng_fill_round_a(px - 4, py - 4, 8, 8, 4, 236, 236, 236, 255);
-}
-
-fn draw_move_gizmo_at(px: int, py: int, deg: float) {
-    let len: float = 42.0;
-    axis_place(px, py, len, deg, 1);
-    axis_draw(px, py, gizmo_col_x());
-    axis_place(px, py, len, deg, 2);
-    axis_draw(px, py, gizmo_col_y());
-    gizmo_pivot_draw(px, py);
-}
-
-fn draw_move_gizmo(slot: int) {
-    draw_move_gizmo_at(ent_pivot_screen_x(slot), ent_pivot_screen_y(slot), gizmo_rot(slot));
-}
-
-fn draw_scale_axes_at(px: int, py: int, lenx: float, leny: float, deg: float) {
-    let cx: Color = gizmo_col_x();
-    let cy: Color = gizmo_col_y();
-    axis_place(px, py, lenx, deg, 1);
-    axis_thick_line(px, py, axis_tx, axis_ty, cx);
-    eng_fill_round_a(axis_tx - 5, axis_ty - 5, 10, 10, 3, cx.r, cx.g, cx.b, 255);
-    eng_outline_round_a(axis_tx - 5, axis_ty - 5, 10, 10, 3, 1, 236, 236, 236, 180);
-    axis_place(px, py, leny, deg, 2);
-    axis_thick_line(px, py, axis_tx, axis_ty, cy);
-    eng_fill_round_a(axis_tx - 5, axis_ty - 5, 10, 10, 3, cy.r, cy.g, cy.b, 255);
-    eng_outline_round_a(axis_tx - 5, axis_ty - 5, 10, 10, 3, 1, 236, 236, 236, 180);
-    gizmo_pivot_draw(px, py);
 }
 
 /* 0 none, 1 x, 2 y, 3 center */
@@ -12769,20 +12696,8 @@ fn move_gizmo_pick_selection(mx: int, my: int): int {
 fn rotate_gizmo_hit(mx: int, my: int, slot: int): int {
     let px: int = ent_pivot_screen_x(slot);
     let py: int = ent_pivot_screen_y(slot);
-    let ring_r: int = 28;
-    let ds: int = dist_sq(px, py, mx, my);
-    /* ring around the pivot (between inner/outer radius) */
-    if (ds >= 121 && ds <= 2209) return 1;
-    /* knob at the end of the radius line */
-    let rot: int = ent_rot(slot);
-    let hx: int = px + ring_r;
-    let hy: int = py;
-    inline_cpp! {
-        double ha = (double)rot * 0.01745329252;
-        hx = px + (int)(cos(ha) * (double)(ring_r + 8));
-        hy = py + (int)(sin(ha) * (double)(ring_r + 8));
-    }
-    if (dist_sq(hx, hy, mx, my) <= 196) return 1;
+    let d: float = dist_world(px, py, mx, my);
+    if (d > ROT2_R - 9.0 && d < ROT2_R + 9.0) return 1;
     return 0;
 }
 
@@ -13225,15 +13140,16 @@ fn resize_handle_hit_rect(inset: Rect, handle: int): Rect {
 }
 
 fn draw_resize_handles(inset: Rect, col: Color) {
-    let h: int = 8;
-    draw_fill_rect(rect(inset.x - h / 2,                inset.y - h / 2,                h, h), col);
-    draw_fill_rect(rect(inset.x + inset.w - h / 2 - 1,  inset.y - h / 2,                h, h), col);
-    draw_fill_rect(rect(inset.x - h / 2,                inset.y + inset.h - h / 2 - 1,  h, h), col);
-    draw_fill_rect(rect(inset.x + inset.w - h / 2 - 1,  inset.y + inset.h - h / 2 - 1,  h, h), col);
-    draw_fill_rect(rect(inset.x + inset.w / 2 - h / 2,  inset.y - h / 2,                h, h), col);
-    draw_fill_rect(rect(inset.x + inset.w - h / 2 - 1,  inset.y + inset.h / 2 - h / 2,  h, h), col);
-    draw_fill_rect(rect(inset.x + inset.w / 2 - h / 2,  inset.y + inset.h - h / 2 - 1,  h, h), col);
-    draw_fill_rect(rect(inset.x - h / 2,                inset.y + inset.h / 2 - h / 2,  h, h), col);
+    let i: int = 0;
+    while (i < 9) {
+        if (i != 4) {
+            let x: int = inset.x + (inset.w - 1) * (i % 3) / 2;
+            let y: int = inset.y + (inset.h - 1) * (i / 3) / 2;
+            eng_fill_round_a(x - 5, y - 5, 10, 10, 2, col.r, col.g, col.b, 255);
+            eng_fill_round_a(x - 3, y - 3, 6, 6, 1, 240, 240, 240, 255);
+        }
+        i = i + 1;
+    }
 }
 
 fn resize_handle_at(mx: int, my: int): int {
@@ -13380,24 +13296,6 @@ fn resize_apply(mx: int, my: int) {
     }
     resize_box_to(screen_to_world_x(mx), screen_to_world_y(my), 4);
     resize_store();
-}
-
-fn draw_rotate_gizmo(slot: int) {
-    let px: int = ent_pivot_screen_x(slot);
-    let py: int = ent_pivot_screen_y(slot);
-    let ac: Color = col_accent();
-    let rad: int = 28;
-    draw_outline_rect(rect(px - rad, py - rad, rad * 2, rad * 2), 1, ac);
-    let rot: int = ent_rot(slot);
-    let hx: int = px + rad;
-    let hy: int = py;
-    inline_cpp! {
-        double ha = (double)rot * 0.01745329252;
-        hx = px + (int)(cos(ha) * (double)(rad + 8));
-        hy = py + (int)(sin(ha) * (double)(rad + 8));
-    }
-    eng_line(px, py, hx, hy, ac.r, ac.g, ac.b);
-    draw_fill_rect(rect(hx - 5, hy - 5, 10, 10), ac);
 }
 
 fn hitbox_rot_x(lx: float, ly: float, deg: float): float {
@@ -14912,8 +14810,6 @@ fn viewport3d_submit() {
     terr_brush_ring();
     view3d_draw_hitboxes();
     view3d_draw_light_beams();
-    view3d_draw_gizmo_heads();
-    view3d_draw_rotate_fill();
     view3d_draw_box_fill();
     kf_path_draw();
     let ac: Color = col_accent();
@@ -15299,129 +15195,6 @@ fn view3d_gizmo_at(mx: int, my: int): int {
     return best;
 }
 
-/* Shaded wedge of the angle turned so far. Drawn into the 3D picture so it can be translucent. */
-fn view3d_draw_rotate_fill() {
-    if (edit_tool != "rotate") return;
-    if (orb_mode != 7 || mv3_started == 0) return;
-    let s: int = sel_view3d_slot();
-    if (s < 0) return;
-    if (view3d_use_local(s) == 1) return;
-    if (view3d_axes_place(s) == 0) return;
-    let px: float = v3_center_x(s);
-    let py: float = v3_center_y(s);
-    let pz: float = v3_center_z(s);
-    let now: float = view3d_spin_angle(s, rt3_axis, eng_mouse_x(), eng_mouse_y());
-    let sweep: float = view3d_angle_delta(now, rt3_grab);
-    let a0: float = rt3_grab;
-    if (rt3_axis == 3) {
-        sweep = 0.0 - sweep;
-        a0 = 0.0 - rt3_grab;
-    }
-    let r: int = 255;
-    let g: int = 70;
-    let b: int = 70;
-    if (rt3_axis == 2) { r = 70; g = 220; b = 120; }
-    if (rt3_axis == 3) { r = 90; g = 160; b = 255; }
-    r3d_sector(px, py, pz, rt3_axis, a0, sweep, view3d_ring_rad(), r, g, b, 90);
-}
-
-/* Solid cone + shaft on each axis, in the 3D picture, before the frame is shown.
-   Shafts are drawn in world space (no depth) so they share the entity center with
-   the cones. A 2D overlay shaft can drift off-center under Filament. */
-fn view3d_draw_gizmo_heads() {
-    if (edit_tool != "move") return;
-    let s: int = sel_view3d_slot();
-    if (s < 0) return;
-    let px: float = v3_center_x(s);
-    let py: float = v3_center_y(s);
-    let pz: float = v3_center_z(s);
-    let len: float = 70.0 * view3d_px_scale(s) * V3_UNIT;
-    let head: float = len * 0.22;
-    let rad: float = head * 0.46;
-    let cr = [240, 52, 79];
-    let cg = [82, 196, 140];
-    let cb = [79, 120, 255];
-    let i: int = 0;
-    while (i < 3) {
-        view3d_render_axis(s, i + 1);
-        let ex: float = px + basis_x * len;
-        let ey: float = py + basis_y * len;
-        let ez: float = pz + basis_z * len;
-        let bx: float = ex - basis_x * head;
-        let by: float = ey - basis_y * head;
-        let bz: float = ez - basis_z * head;
-        let r: int = cr[i];
-        let g: int = cg[i];
-        let b: int = cb[i];
-        if (orb_mode == 6 && mv3_axis == i + 1) { r = 255; g = 255; b = 255; }
-        r3d_line_over(px, py, pz, bx, by, bz, r, g, b, 255);
-        r3d_cone(bx, by, bz, ex, ey, ez, rad, r, g, b);
-        i = i + 1;
-    }
-}
-
-fn view3d_draw_gizmo() {
-    if (edit_tool == "rotate") { view3d_draw_rotate(); return; }
-    if (edit_tool == "scale") { view3d_draw_scale(); return; }
-    gz_on = 0;
-    if (edit_tool != "move") return;
-    let s: int = sel_view3d_slot();
-    if (s < 0) return;
-    let px: float = v3_center_x(s);
-    let py: float = v3_center_y(s);
-    let pz: float = v3_center_z(s);
-    if (r3d_project(px, py, pz) == 0) return;
-    gz_ox = r3d_px();
-    gz_oy = r3d_py();
-    gz_len = 70.0 * view3d_px_scale(s) * V3_UNIT;     /* about 70 px long at any distance */
-    let v: Rect = game_view_rect();
-    eng_set_clip(v.x, v.y, v.w, v.h);
-    /* Filament already drew shafts in view3d_draw_gizmo_heads. OpenGL/Vulkan
-       still need the 2D overlay shafts; Filament's overlay can sit off the mesh. */
-    let draw2d: int = 1;
-    if (r3d_backend() == 4) draw2d = 0;
-    let cr = [240, 52, 79];
-    let cg = [82, 196, 140];
-    let cb = [79, 120, 255];
-    let i: int = 0;
-    while (i < 3) {
-        view3d_render_axis(s, i + 1);
-        let ex: float = px + basis_x * gz_len;
-        let ey: float = py + basis_y * gz_len;
-        let ez: float = pz + basis_z * gz_len;
-        gz_ok[i] = r3d_project(ex, ey, ez);
-        if (gz_ok[i] == 1) {
-            let tx: int = r3d_px();
-            let ty: int = r3d_py();
-            gz_x1[i] = tx;
-            gz_y1[i] = ty;
-            if (draw2d == 1) {
-                let r: int = cr[i];
-                let g: int = cg[i];
-                let b: int = cb[i];
-                if (orb_mode == 6 && mv3_axis == i + 1) { r = 255; g = 255; b = 255; }
-                let head: float = gz_len * 0.22;
-                let bx: float = ex - basis_x * head;
-                let by: float = ey - basis_y * head;
-                let bz: float = ez - basis_z * head;
-                let lx: int = tx;
-                let ly: int = ty;
-                if (r3d_project(bx, by, bz) == 1) {
-                    lx = r3d_px();
-                    ly = r3d_py();
-                }
-                eng_line(gz_ox, gz_oy, lx, ly, r, g, b);
-                eng_line(gz_ox + 1, gz_oy, lx + 1, ly, r, g, b);
-                eng_line(gz_ox, gz_oy + 1, lx, ly + 1, r, g, b);
-            }
-        }
-        i = i + 1;
-    }
-    gizmo_pivot_draw(gz_ox, gz_oy);
-    eng_clear_clip();
-    gz_on = 1;
-}
-
 fn view3d_use_local(slot: int): int {
     if (xform_local == 0) return 0;
     if (slot < 0) return 0;
@@ -15501,7 +15274,7 @@ fn view3d_cursor_angle(slot: int, mx: int, my: int): float {
 }
 
 /* Ring radius in world units. Larger than the move arrows so it reads at a glance. */
-fn view3d_ring_rad(): float { return gz_len * 1.7; }
+fn view3d_ring_rad(): float { return gz_len * 1.45; }
 
 /* A point on the ring around one world axis. 1 when it lands on screen. */
 fn view3d_ring_project(axis: int, ang: float, rad: float, px: float, py: float, pz: float): int {
@@ -15538,101 +15311,6 @@ fn view3d_cam_depth(wx: float, wy: float, wz: float): float {
     return (orb_eye_x() - wx) * sy * cp + (orb_eye_y() - wy) * sp + (orb_eye_z() - wz) * cyw * cp;
 }
 
-/* Two-pixel line. The extra pixel follows the segment so the circle stays smooth. */
-fn view3d_line2(x0: int, y0: int, x1: int, y1: int, r: int, g: int, b: int) {
-    eng_line(x0, y0, x1, y1, r, g, b);
-    let dx: int = x1 - x0;
-    let dy: int = y1 - y0;
-    if (dx < 0) dx = 0 - dx;
-    if (dy < 0) dy = 0 - dy;
-    if (dx >= dy) eng_line(x0, y0 + 1, x1, y1 + 1, r, g, b);
-    else          eng_line(x0 + 1, y0, x1 + 1, y1, r, g, b);
-}
-
-fn view3d_ring_tick(slot: int, axis: int): float {
-    if (axis == 1) return ent_rot_x(slot);
-    if (axis == 2) return ent_rot_y(slot);
-    return 0.0 - ent_rot(slot);
-}
-
-fn view3d_draw_rotate() {
-    gz_on = 0;
-    let s: int = sel_view3d_slot();
-    if (s < 0) return;
-    if (view3d_axes_place(s) == 0) return;
-    let px: float = v3_center_x(s);
-    let py: float = v3_center_y(s);
-    let pz: float = v3_center_z(s);
-    let rad: float = view3d_ring_rad();
-    let v: Rect = viewport_rect();
-    eng_set_clip(v.x, v.y, v.w, v.h);
-    let depth0: float = view3d_cam_depth(px, py, pz);
-    let axis: int = 1;
-    while (axis <= 3) {
-        let r: int = 255;
-        let g: int = 64;
-        let b: int = 64;
-        if (axis == 2) { r = 64; g = 230; b = 110; }
-        if (axis == 3) { r = 90; g = 160; b = 255; }
-        if (orb_mode == 7 && rt3_axis == axis) { r = 255; g = 255; b = 255; }
-        let prev_ok: int = 0;
-        let prev_x: int = 0;
-        let prev_y: int = 0;
-        let prev_back: int = 0;
-        let i: int = 0;
-        while (i <= 72) {
-            let ang: float = i * 5.0;
-            let ok: int = view3d_ring_project(axis, ang, rad, px, py, pz);
-            let back: int = 0;
-            if (view3d_cam_depth(ring_wx, ring_wy, ring_wz) > depth0) back = 1;
-            if (ok == 1 && prev_ok == 1) {
-                let x: int = r3d_px();
-                let y: int = r3d_py();
-                let rr: int = r;
-                let gg: int = g;
-                let bb: int = b;
-                if (back == 1 && prev_back == 1) {
-                    rr = r * 3 / 5;
-                    gg = g * 3 / 5;
-                    bb = b * 3 / 5;
-                }
-                view3d_line2(prev_x, prev_y, x, y, rr, gg, bb);
-                prev_x = x;
-                prev_y = y;
-            } else if (ok == 1) {
-                prev_x = r3d_px();
-                prev_y = r3d_py();
-            }
-            prev_ok = ok;
-            prev_back = back;
-            i = i + 1;
-        }
-        if (orb_mode == 7 && mv3_started == 1 && rt3_axis == axis) {
-            let now: float = view3d_spin_angle(s, axis, eng_mouse_x(), eng_mouse_y());
-            let sweep: float = view3d_angle_delta(now, rt3_grab);
-            let a0: float = rt3_grab;
-            if (axis == 3) {
-                sweep = 0.0 - sweep;
-                a0 = 0.0 - rt3_grab;
-            }
-            if (view3d_ring_project(axis, a0, rad, px, py, pz) == 1) {
-                let x0: int = r3d_px();
-                let y0: int = r3d_py();
-                view3d_line2(gz_ox, gz_oy, x0, y0, r, g, b);
-            }
-            if (view3d_ring_project(axis, a0 + sweep, rad, px, py, pz) == 1) {
-                let x1: int = r3d_px();
-                let y1: int = r3d_py();
-                view3d_line2(gz_ox, gz_oy, x1, y1, r, g, b);
-            }
-        }
-        axis = axis + 1;
-    }
-    eng_fill_round_a(gz_ox - 3, gz_oy - 3, 6, 6, 3, 236, 236, 236, 255);
-    eng_clear_clip();
-    gz_on = 1;
-}
-
 /* 1, 2, or 3 when the mouse is on that ring. 0 otherwise. */
 fn view3d_rotate_at(mx: int, my: int): int {
     let s: int = sel_first();
@@ -15643,7 +15321,8 @@ fn view3d_rotate_at(mx: int, my: int): int {
     let pz: float = v3_center_z(s);
     let rad: float = view3d_ring_rad();
     let best: int = 0;
-    let best_d: float = 400.0;
+    let best_d: float = 144.0;
+    let depth0: float = view3d_cam_depth(px, py, pz) + rad * 0.06;
     let axis: int = 1;
     while (axis <= 3) {
         let prev_ok: int = 0;
@@ -15657,6 +15336,7 @@ fn view3d_rotate_at(mx: int, my: int): int {
                 let x: int = r3d_px();
                 let y: int = r3d_py();
                 let d: float = gz_dist_sq(mx, my, prev_x, prev_y, x, y);
+                if (view3d_cam_depth(ring_wx, ring_wy, ring_wz) > depth0) d = d * 4.0 + 50.0;   /* the near half wins */
                 if (d < best_d && dist_sq(mx, my, gz_ox, gz_oy) > 64) {
                     best_d = d;
                     best = axis;
@@ -15673,40 +15353,6 @@ fn view3d_rotate_at(mx: int, my: int): int {
         axis = axis + 1;
     }
     return best;
-}
-
-fn view3d_draw_scale() {
-    gz_on = 0;
-    let s: int = sel_view3d_slot();
-    if (s < 0) return;
-    if (view3d_axes_place(s) == 0) return;
-    let v: Rect = viewport_rect();
-    eng_set_clip(v.x, v.y, v.w, v.h);
-    let cr = [240, 52, 79];
-    let cg = [82, 196, 140];
-    let cb = [79, 120, 255];
-    let i: int = 0;
-    while (i < 3) {
-        if (gz_ok[i] == 1) {
-            let r: int = cr[i];
-            let g: int = cg[i];
-            let b: int = cb[i];
-            if (orb_mode == 8 && mv3_axis == i + 1) { r = 255; g = 255; b = 255; }
-            let tx: int = gz_x1[i];
-            let ty: int = gz_y1[i];
-            eng_line(gz_ox, gz_oy, tx, ty, r, g, b);
-            eng_line(gz_ox + 1, gz_oy, tx + 1, ty, r, g, b);
-            eng_fill_rect(tx - 5, ty - 5, 10, 10, r, g, b);
-        }
-        i = i + 1;
-    }
-    let cr0: int = 235;
-    let cg0: int = 236;
-    let cb0: int = 240;
-    if (orb_mode == 9) { cr0 = 255; cg0 = 255; cb0 = 255; }
-    eng_fill_rect(gz_ox - 5, gz_oy - 5, 10, 10, cr0, cg0, cb0);
-    eng_clear_clip();
-    gz_on = 1;
 }
 
 /* 1..3 an axis handle, 4 the center (scale all), 0 none. */
@@ -15862,7 +15508,9 @@ fn view3d_apply_camera_rotate(slot: int, delta: int) {
 fn view3d_apply_rotate(mx: int, my: int) {
     let s0: int = sel_first();
     if (s0 < 0) return;
-    let want: int = m3_round(view3d_angle_delta(view3d_spin_angle(s0, rt3_axis, mx, my), rt3_grab));
+    let turned: float = view3d_angle_delta(view3d_spin_angle(s0, rt3_axis, mx, my), rt3_grab);
+    if (view3d_use_local(s0) == 1) turned = turned + rt3_applied;   /* measured from a ring that has turned this far already */
+    let want: int = m3_round(turned);
     if (want == rt3_applied) return;
     if (ent_is_camera_ent(s0) == 1) {
         if (rt3_axis == 3) return;

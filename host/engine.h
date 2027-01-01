@@ -149,6 +149,12 @@ EYESCIRE_API void engine_picker_hue(int x, int y, int w, int h);
 EYESCIRE_API void engine_picker_alpha(int x, int y, int w, int h, int r, int g, int b);
 EYESCIRE_API void engine_outline_rect(int x, int y, int w, int h, int thickness, int r, int g, int b);
 EYESCIRE_API void engine_line(int x0, int y0, int x1, int y1, int r, int g, int b);
+/* Smooth shapes from points (shapes.inl): begin, add points, then stroke or fill. */
+EYESCIRE_API void engine_shape_begin();
+EYESCIRE_API void engine_shape_point(double x, double y);
+EYESCIRE_API void engine_shape_hull();      /* keeps only the outline around all points */
+EYESCIRE_API void engine_shape_stroke(double width, int r, int g, int b, int a);
+EYESCIRE_API void engine_shape_fill(int r, int g, int b, int a);
 EYESCIRE_API void engine_pixel(int x, int y, int r, int g, int b);
 EYESCIRE_API void engine_text(int x, int y, const char* s, int r, int g, int b);
 /* Current font, wrapped from the top-left of the rect. Callers clip. */

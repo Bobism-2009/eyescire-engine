@@ -112,6 +112,11 @@ extern "C" void   engine_picker_hue(int, int, int, int);
 extern "C" void   engine_picker_alpha(int, int, int, int, int, int, int);
 extern "C" void   engine_outline_rect(int, int, int, int, int, int, int, int);
 extern "C" void   engine_line(int, int, int, int, int, int, int);
+extern "C" void engine_shape_begin();
+extern "C" void engine_shape_point(double, double);
+extern "C" void engine_shape_hull();
+extern "C" void engine_shape_stroke(double, int, int, int, int);
+extern "C" void engine_shape_fill(int, int, int, int);
 extern "C" void   engine_pixel(int, int, int, int, int);
 extern "C" void   engine_text(int, int, const char*, int, int, int);
 extern "C" void   engine_text_box(int, int, int, int, const char*, int, int, int);
@@ -1689,6 +1694,12 @@ fn eng_picker_alpha(x: int, y: int, w: int, h: int, r: int, g: int, b: int) {
 fn eng_outline_rect(x: int, y: int, w: int, h: int, t: int, r: int, g: int, b: int) {
     inline_cpp! { engine_outline_rect(x, y, w, h, t, r, g, b); }
 }
+/* A smooth shape: shape_begin, shape_point for each point, then stroke or fill. */
+fn shape_begin() { inline_cpp! { engine_shape_begin(); } }
+fn shape_point(x: float, y: float) { inline_cpp! { engine_shape_point(x, y); } }
+fn shape_hull() { inline_cpp! { engine_shape_hull(); } }
+fn shape_stroke(width: float, r: int, g: int, b: int, a: int) { inline_cpp! { engine_shape_stroke(width, r, g, b, a); } }
+fn shape_fill(r: int, g: int, b: int, a: int) { inline_cpp! { engine_shape_fill(r, g, b, a); } }
 fn eng_line(x0: int, ay: int, x1: int, by: int, r: int, g: int, b: int) {
     inline_cpp! { engine_line(x0, ay, x1, by, r, g, b); }
 }
