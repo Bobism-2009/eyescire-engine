@@ -419,6 +419,7 @@ let tip_dwell_ms: float = 0.0;
 #include "model_view.nxa"
 #include "guard.nxa"
 #include "gizmos.nxa"
+#include "resize3d.nxa"
 
 // =============================================================================
 // Layout / colour helpers
@@ -14259,6 +14260,7 @@ let rt3_axis: int = 3;              /* ring being turned: 1 x, 2 y, 3 z */
 let rt3_base: int = 0;              /* camera angle when this drag started */
 let sc3_axis: int = 0;              /* 0 uniform, 1 x, 2 y, 3 z */
 let sc3_dist_grab: float = 16.0;
+let sc3_half: float = 0.0;          /* from its middle to its edge on screen when the drag started */
 let sc3_px: int = 0;                /* screen center frozen when the scale drag started */
 let sc3_py: int = 0;
 /* game camera, filled by gamecam_compute */
@@ -15211,7 +15213,7 @@ fn view3d_gizmo_at(mx: int, my: int): int {
 }
 
 fn view3d_use_local(slot: int): int {
-    if (xform_local == 0) return 0;
+    if (xform_local == 0 && edit_tool != "scale") return 0;      /* sizes are always along its own axes */
     if (slot < 0) return 0;
     if (ent_is_camera_ent(slot) == 1) return 0;
     return 1;
@@ -15248,7 +15250,14 @@ fn view3d_axes_place(slot: int): int {
     if (r3d_project(px, py, pz) == 0) return 0;
     gz_ox = r3d_px();
     gz_oy = r3d_py();
-    gz_len = 78.0 * view3d_px_scale(slot) * V3_UNIT;
+    /* the same size on screen near and far, less on an object that is small there */
+    let size: float = 64.0;
+    if (bh_can(slot) == 1) {
+        size = bh_longest(slot) / view3d_px_scale(slot) * 0.5;
+        if (size < 42.0) size = 42.0;
+        if (size > 64.0) size = 64.0;
+    }
+    gz_len = size * view3d_px_scale(slot) * V3_UNIT;
     let i: int = 0;
     while (i < 3) {
         view3d_render_axis(slot, i + 1);
@@ -15289,8 +15298,8 @@ fn view3d_cursor_angle(slot: int, mx: int, my: int): float {
 }
 
 /* Ring radius in world units. Larger than the move arrows so it reads at a glance. */
-fn view3d_ring_rad(): float { return gz_len * 1.3; }      /* the bands' outer and inner edge */
-fn view3d_ring_in(): float { return gz_len * 1.03; }
+fn view3d_ring_rad(): float { return gz_len * 1.15; }      /* the bands' outer and inner edge */
+fn view3d_ring_in(): float { return gz_len * 0.91; }
 
 /* A point on the ring around one world axis. 1 when it lands on screen. */
 fn view3d_ring_project(axis: int, ang: float, rad: float, px: float, py: float, pz: float): int {
@@ -15367,12 +15376,15 @@ fn view3d_rotate_at(mx: int, my: int): int {
     return best;
 }
 
-/* 1..3 an axis handle, 4 the center (scale all), 0 none. */
+/* 1..3 an axis handle, 4 the center (scale all), 100 and up a part of the box, 0 none. */
 fn view3d_scale_at(mx: int, my: int): int {
     let s: int = sel_first();
     if (s < 0) return 0;
     if (view3d_axes_place(s) == 0) return 0;
     if (dist_sq(mx, my, gz_ox, gz_oy) <= 100) return 4;
+    bh_place();
+    let box: int = bh_square_at(mx, my);
+    if (box >= 0) return box + 100;
     let best: int = 0;
     let best_d: float = 196.0;
     let i: int = 0;
@@ -15393,6 +15405,10 @@ fn view3d_scale_at(mx: int, my: int): int {
             }
         }
         i = i + 1;
+    }
+    if (best == 0) {
+        box = bh_edge_at(mx, my);
+        if (box >= 0) return box + 100;
     }
     return best;
 }
@@ -15472,18 +15488,31 @@ fn view3d_spin_angle(slot: int, axis: int, mx: int, my: int): float {
     return a2;
 }
 
-/* Factor from the frozen grab. 80 screen px along a handle doubles the size. */
+/* Factor from the frozen grab. */
 fn view3d_scale_factor(mx: int, my: int): float {
+    let ref: float = sc3_half;
+    if (ref < 80.0) ref = 80.0;
     if (sc3_axis == 0) {
+        if (sc3_dist_grab < 18.0) return 1.0 + ((mx - orb_ax) - (my - orb_ay)) / ref;      /* the middle: right and up is bigger */
         let dist: float = dist_world(sc3_px, sc3_py, mx, my);
-        let ref: float = sc3_dist_grab;
+        ref = sc3_dist_grab;
         if (ref < 64.0) ref = 64.0;
         return 1.0 + (dist - sc3_dist_grab) / ref;
     }
     let len: float = m3_hypot(gz_sx, gz_sy);
     if (len < 12.0) return 1.0;
     let along: float = ((mx - orb_ax) * gz_sx + (my - orb_ay) * gz_sy) / len;
-    return 1.0 + along / 80.0;
+    return 1.0 + along / ref;
+}
+
+/* How far its edge is from its middle on screen: pulling that far doubles it,
+   so the edge keeps up with the mouse however big it is. */
+fn view3d_scale_half() {
+    sc3_half = 0.0;
+    let s: int = sel_first();
+    if (bh_can(s) == 0) return;
+    sc3_half = bh_longest(s) / 2.0 / view3d_px_scale(s);
+    if (sc3_axis >= 1 && sc3_axis <= 3) sc3_half = bh_b[sc3_axis - 1] * V3_UNIT / 2.0 / gz_len * m3_hypot(gz_sx, gz_sy);
 }
 
 fn view3d_scale_apply(factor: float) {
@@ -15566,6 +15595,11 @@ fn view3d_tool_press(mx: int, my: int): int {
         if (axis != 0) {
             sc3_axis = 0;
             mv3_axis = 0;
+            if (axis >= 100) {
+                bh_id = axis - 100;
+                orb_mode = 10;
+                return 1;
+            }
             orb_mode = 9;
             if (axis >= 1 && axis <= 3) {
                 sc3_axis = axis;
@@ -15774,7 +15808,7 @@ fn viewport3d_input() {
         return;
     }
 
-    if (orb_mode == 3 || orb_mode == 6 || orb_mode == 7 || orb_mode == 8 || orb_mode == 9) {
+    if (orb_mode == 3 || orb_mode == 6 || orb_mode == 7 || orb_mode == 8 || orb_mode == 9 || orb_mode == 10) {
         if (mouse_down(MOUSE_LEFT)) {
             if (mv3_started == 0) {
                 /* a click is not a drag: nothing changes until the mouse has
@@ -15799,6 +15833,8 @@ fn viewport3d_input() {
                             }
                         }
                         view3d_rotate_capture();
+                    } else if (orb_mode == 10) {
+                        bh_grab(orb_ax, orb_ay);
                     } else if (orb_mode == 8 || orb_mode == 9) {
                         orb_ax = mx;
                         orb_ay = my;
@@ -15810,6 +15846,7 @@ fn viewport3d_input() {
                             gz_sx = gz_x1[mv3_axis - 1] - gz_ox;
                             gz_sy = gz_y1[mv3_axis - 1] - gz_oy;
                         }
+                        view3d_scale_half();
                         if (orb_mode == 9) sc3_dist_grab = dist_world(sc3_px, sc3_py, mx, my);
                         view3d_scale_capture();
                     } else {
@@ -15843,6 +15880,8 @@ fn viewport3d_input() {
             } else if (orb_mode == 6) {
                 if (mv3_axis >= 5) view3d_apply_move(mx, my);
                 else               view3d_apply_axis(mx, my);
+            } else if (orb_mode == 10) {
+                bh_apply(mx, my);
             } else if (orb_mode == 7) {
                 view3d_apply_rotate(mx, my);
             } else {

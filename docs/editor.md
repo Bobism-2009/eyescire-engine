@@ -11,7 +11,9 @@
   parent/child tree. Search it by name. Supports multi-select (Ctrl+click) and
   box select.
 - **Viewport:** 2D, or 3D with gizmos. Play runs in its own tab, so you can
-  switch back to the scene view.
+  switch back to the scene view. The scale tool (R) puts a box around the
+  object: drag a corner, an edge or a side, and hold Ctrl to keep the
+  proportions. Models and spheres always keep theirs.
 - **Details:** what is selected: place, turn and size, physics, lights,
   materials, audio, particles, UI styling, and a script's public variables.
   Drag the letter in front of a number to change it, or click to type. The

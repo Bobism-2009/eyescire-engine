@@ -89,6 +89,7 @@ examples/
   editor_body.nxa           the editor itself
   blueprint.nxa             blueprint editor
   gizmos.nxa                move, rotate and scale handles
+  resize3d.nxa              corners, edges and sides to resize in 3D
   runtime.nxa               2D player -> EyescirePlayer.dll
   player_launcher.nxa       EyescirePlayer.exe (loads the player DLL)
   player3d.nxa              EyescirePlayer3D.exe (std/gfx3d)

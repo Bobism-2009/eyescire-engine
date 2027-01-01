@@ -1,0 +1,459 @@
+// =============================================================================
+// The box around an object in the 3D view, with the scale tool: drag a corner,
+// an edge or a side and that part follows the mouse while the opposite one stays.
+//
+// A handle is named by which way it lies from the middle: -1, 0 or 1 along each
+// of the object's own axes, packed as (x+1) + (y+1)*3 + (z+1)*9. Three
+// directions make a corner, two an edge, one a side. Ctrl keeps the proportions.
+// Sizes are in scene pixels, like the Details panel.
+// =============================================================================
+
+let bh_slot: int = -1;              /* the object with the box, -1 none */
+let bh_b = [0.0, 0.0, 0.0];         /* the box as it is seen */
+let bh_face = [0, 0, 0, 0, 0, 0];   /* sides facing the camera: -x x -y y -z z */
+let bh_x = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+let bh_y = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+let bh_ok = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];   /* 1 has a square, 2 only its line */
+
+/* The one being dragged, and the object as it was. */
+let bh_id: int = -1;
+let bh_plane: int = 0;              /* the mouse moves it on the plane across this axis */
+let bh_o = [0, 0, 0];
+let bh_ob = [0.0, 0.0, 0.0];
+let bh_pos = [0, 0, 0];
+let bh_gx: float = 0.0;
+let bh_gy: float = 0.0;
+let bh_gz: float = 0.0;
+let bh_grabbed: int = 0;
+
+/* -1, 0 or 1: where the handle lies along an axis (1 x, 2 y, 3 z). */
+fn bh_sign(id: int, axis: int): int {
+    if (axis == 1) return id % 3 - 1;
+    if (axis == 2) return id / 3 % 3 - 1;
+    return id / 9 - 1;
+}
+fn bh_parts(id: int): int {
+    let n: int = 0;
+    let a: int = 1;
+    while (a <= 3) { if (bh_sign(id, a) != 0) n = n + 1; a = a + 1; }
+    return n;
+}
+
+fn bh_can(slot: int): int {
+    if (slot < 0 || ent_is_ui(slot) == 1 || ent_shown(slot) == 0) return 0;
+    if (ent_is_mesh3d(slot) == 1 || ent_is_volume3d(slot) == 1) return 1;
+    return 0;
+}
+
+/* Models and spheres have one size: their longest side. */
+fn bh_even(slot: int): int {
+    let k: string = ent_kind(slot);
+    if (k == "model" || k == "sphere") return 1;
+    return 0;
+}
+
+/* How big it is along its own axes, as drawn. */
+fn bh_measure(slot: int) {
+    let w: float = ent_w(slot);
+    let h: float = ent_h(slot);
+    let d: float = ent_depth3d(slot);
+    if (ent_kind(slot) == "sphere") {
+        if (h > w) w = h;
+        if (d > w) w = d;
+        h = w;
+        d = w;
+    }
+    bh_b[0] = w;
+    bh_b[1] = h;
+    bh_b[2] = d;
+}
+fn bh_longest(slot: int): float {
+    bh_measure(slot);
+    let m: float = bh_b[0];
+    if (bh_b[1] > m) m = bh_b[1];
+    if (bh_b[2] > m) m = bh_b[2];
+    return m;
+}
+
+/* A point of the box on screen, each part -1 to 1 from the middle. */
+fn bh_project(slot: int, a: float, b: float, c: float): int {
+    let x: float = v3_center_x(slot);
+    let y: float = v3_center_y(slot);
+    let z: float = v3_center_z(slot);
+    let i: int = 1;
+    while (i <= 3) {
+        let k: float = a;
+        if (i == 2) k = b;
+        if (i == 3) k = c;
+        k = k * bh_b[i - 1] * V3_UNIT / 2.0;
+        view3d_render_axis(slot, i);
+        x = x + basis_x * k;
+        y = y + basis_y * k;
+        z = z + basis_z * k;
+        i = i + 1;
+    }
+    return r3d_project(x, y, z);
+}
+
+/* How squarely a side faces the camera, seen from a handle. Above 0 it shows. */
+fn bh_facing(slot: int, id: int, axis: int, side: int): float {
+    let x: float = orb_eye_x() - v3_center_x(slot);
+    let y: float = orb_eye_y() - v3_center_y(slot);
+    let z: float = orb_eye_z() - v3_center_z(slot);
+    let i: int = 1;
+    while (i <= 3) {
+        view3d_render_axis(slot, i);
+        let k: float = bh_sign(id, i) * bh_b[i - 1] * V3_UNIT / 2.0;
+        x = x - basis_x * k;
+        y = y - basis_y * k;
+        z = z - basis_z * k;
+        i = i + 1;
+    }
+    view3d_render_axis(slot, axis);
+    return (x * basis_x + y * basis_y + z * basis_z) * side / (m3_hypot(m3_hypot(x, y), z) + 0.0001);
+}
+
+fn bh_shows(id: int): int {
+    let a: int = 1;
+    while (a <= 3) {
+        let s: int = bh_sign(id, a);
+        if (s != 0 && bh_face[(a - 1) * 2 + (s + 1) / 2] == 1) return 1;
+        a = a + 1;
+    }
+    return 0;
+}
+
+/* The two ends of an edge: it runs along the axis it has no part in. */
+fn bh_edge_step(id: int): int {
+    if (bh_sign(id, 1) == 0) return 1;
+    if (bh_sign(id, 2) == 0) return 3;
+    return 9;
+}
+
+fn bh_place() {
+    bh_slot = -1;
+    if (edit_tool != "scale" || sel_count() != 1) return;
+    let s: int = sel_first();
+    if (bh_can(s) == 0) return;
+    bh_measure(s);
+    let a: int = 1;
+    while (a <= 3) {
+        let side: int = -1;
+        while (side <= 1) {
+            let mid: int = 13 + side;
+            if (a == 2) mid = 13 + side * 3;
+            if (a == 3) mid = 13 + side * 9;
+            bh_face[(a - 1) * 2 + (side + 1) / 2] = 0;
+            if (bh_facing(s, mid, a, side) > 0.0) bh_face[(a - 1) * 2 + (side + 1) / 2] = 1;
+            side = side + 2;
+        }
+        a = a + 1;
+    }
+    let lo_x: int = 1000000;
+    let lo_y: int = 1000000;
+    let hi_x: int = -1000000;
+    let hi_y: int = -1000000;
+    let id: int = 0;
+    while (id < 27) {
+        bh_ok[id] = 0;
+        if (id != 13 && bh_shows(id) == 1) {
+            bh_ok[id] = 2;
+            if (bh_project(s, bh_sign(id, 1), bh_sign(id, 2), bh_sign(id, 3)) == 1) {
+                bh_ok[id] = 1;
+                bh_x[id] = r3d_px();
+                bh_y[id] = r3d_py();
+                if (bh_x[id] < lo_x) lo_x = bh_x[id];
+                if (bh_x[id] > hi_x) hi_x = bh_x[id];
+                if (bh_y[id] < lo_y) lo_y = bh_y[id];
+                if (bh_y[id] > hi_y) hi_y = bh_y[id];
+            } else if (bh_parts(id) == 3) {      /* a corner behind the camera: the box is big */
+                lo_x = -1000000;
+                hi_x = 1000000;
+            }
+        }
+        id = id + 1;
+    }
+    if (hi_x - lo_x < 36 && hi_y - lo_y < 36) return;      /* too small to aim at */
+    bh_slot = s;
+    /* squares that would crowd each other or the arrows of the tool */
+    id = 0;
+    while (id < 27) {
+        if (bh_ok[id] == 1) {
+            let n: int = bh_parts(id);
+            if (n == 2) {
+                let st: int = bh_edge_step(id);
+                if (bh_ok[id - st] == 1 && bh_ok[id + st] == 1 && dist_sq(bh_x[id - st], bh_y[id - st], bh_x[id + st], bh_y[id + st]) < 1600) bh_ok[id] = 2;
+            }
+            if (n < 3) {
+                let near: int = 0;
+                if (dist_sq(bh_x[id], bh_y[id], gz_ox, gz_oy) < 400) near = 1;
+                let i: int = 0;
+                while (i < 3) {
+                    if (gz_ok[i] == 1 && gz_dist_sq(bh_x[id], bh_y[id], gz_ox, gz_oy, gz_x1[i], gz_y1[i]) < 225.0) near = 1;
+                    i = i + 1;
+                }
+                if (near == 1 && n == 1) bh_ok[id] = 0;
+                if (near == 1 && n == 2) bh_ok[id] = 2;      /* its line can still be grabbed */
+            }
+        }
+        id = id + 1;
+    }
+}
+
+/* The edge in pieces, so one that runs behind the camera still shows where it
+   can be seen. Draws it, or returns the distance to the mouse, squared. */
+fn bh_edge(id: int, mx: int, my: int, width: float): float {
+    let st: int = bh_edge_step(id);
+    let n: int = 1;
+    if (bh_ok[id - st] != 1 || bh_ok[id + st] != 1) n = 24;
+    let best: float = 1000000.0;
+    let had: int = 0;
+    let px: int = 0;
+    let py: int = 0;
+    let i: int = 0;
+    while (i <= n) {
+        let t: float = i * 2.0 / n - 1.0;
+        let a: float = bh_sign(id, 1);
+        let b: float = bh_sign(id, 2);
+        let c: float = bh_sign(id, 3);
+        if (st == 1) a = t;
+        else if (st == 3) b = t;
+        else c = t;
+        let ok: int = bh_project(bh_slot, a, b, c);
+        let x: int = r3d_px();
+        let y: int = r3d_py();
+        if (ok == 1 && had == 1) {
+            if (width > 0.0) gizmo_line(px, py, x, y, width);
+            else {
+                let d: float = gz_dist_sq(mx, my, px, py, x, y);
+                if (d < best) best = d;
+            }
+        }
+        had = ok;
+        px = x;
+        py = y;
+        i = i + 1;
+    }
+    return best;
+}
+
+/* The corner or side under the mouse, or -1. */
+fn bh_square_at(mx: int, my: int): int {
+    if (bh_slot < 0) return -1;
+    let best: int = -1;
+    let best_d: int = 101;
+    let id: int = 0;
+    while (id < 27) {
+        if (bh_ok[id] == 1) {
+            let d: int = dist_sq(mx, my, bh_x[id], bh_y[id]);
+            if (bh_parts(id) < 3) d = d + 20;      /* corners first */
+            if (d < best_d) { best_d = d; best = id; }
+        }
+        id = id + 1;
+    }
+    return best;
+}
+fn bh_edge_at(mx: int, my: int): int {
+    if (bh_slot < 0) return -1;
+    let best: int = -1;
+    let best_d: float = 37.0;
+    let id: int = 0;
+    while (id < 27) {
+        if (bh_ok[id] > 0 && bh_parts(id) == 2) {
+            let d: float = bh_edge(id, mx, my, 0.0);
+            if (d < best_d) { best_d = d; best = id; }
+        }
+        id = id + 1;
+    }
+    return best;
+}
+
+fn bh_draw_lines(hot: int) {
+    if (bh_slot < 0) return;
+    let id: int = 0;
+    while (id < 27) {
+        if (bh_ok[id] > 0 && bh_parts(id) == 2) {
+            giz_c = col_accent();
+            giz_a = 255;
+            let w: float = 1.4;
+            if (id == hot) { giz_c = gizmo_hot(); w = 3.0; }
+            bh_edge(id, 0, 0, w);
+        }
+        id = id + 1;
+    }
+}
+fn bh_draw_squares(hot: int, only: int) {
+    if (bh_slot < 0) return;
+    let id: int = 0;
+    while (id < 27) {
+        if (bh_ok[id] == 1 && (only == 0 || id == hot)) {
+            let r: int = 4;
+            if (bh_parts(id) < 3) r = 3;
+            let c: Color = rgb(245, 245, 245);
+            if (id == hot) c = gizmo_hot();
+            draw_fill_rect(rect(bh_x[id] - r, bh_y[id] - r, r * 2 + 1, r * 2 + 1), col_accent());
+            draw_fill_rect(rect(bh_x[id] - r + 1, bh_y[id] - r + 1, r * 2 - 1, r * 2 - 1), c);
+        }
+        id = id + 1;
+    }
+}
+
+// ----- dragging -------------------------------------------------------------
+
+/* Where the mouse is on the handle's plane, or along its axis for a side. */
+fn bh_hit(mx: int, my: int): int {
+    if (view3d_mouse_ray(mx, my) == 0) return 0;
+    if (bh_parts(bh_id) > 1) {
+        mv3_axis = bh_plane + 4;
+        return view3d_square_hit();
+    }
+    mv3_axis = bh_plane;
+    let t: float = view3d_axis_t();
+    if (axis_ok == 0) return 0;
+    hit_x = mv3_cx + basis_x * t;
+    hit_y = mv3_cy + basis_y * t;
+    hit_z = mv3_cz + basis_z * t;
+    return 1;
+}
+
+/* Starts at the point that was pressed, so the handle stays under the mouse. */
+fn bh_grab(mx: int, my: int) {
+    let s: int = sel_first();
+    bh_grabbed = 0;
+    if (s < 0) return;
+    bh_measure(s);
+    bh_o[0] = ent_w(s);
+    bh_o[1] = ent_h(s);
+    bh_o[2] = ent_depth3d(s);
+    bh_pos[0] = ent_x(s);
+    bh_pos[1] = ent_y(s);
+    bh_pos[2] = ent_z(s);
+    mv3_cx = ent_x(s) + ent_w(s) / 2.0;
+    mv3_cy = ent_y(s) + ent_h(s) / 2.0;
+    mv3_cz = ent_z(s) + ent_depth3d(s) / 2.0;
+    let best: float = -1000.0;
+    let i: int = 1;
+    while (i <= 3) {
+        bh_ob[i - 1] = bh_b[i - 1];
+        let side: int = bh_sign(bh_id, i);
+        if (side != 0) {
+            /* it slides on the side of the box that fills most of the view:
+               a corner of flat ground changes width and depth, not height */
+            let f: float = bh_facing(s, bh_id, i, side) / (bh_b[i - 1] + 1.0);
+            if (f > best) { best = f; bh_plane = i; }
+            mv3_axis = i;
+            view3d_scene_axis();
+            let k: float = side * bh_b[i - 1] / 2.0;
+            mv3_cx = mv3_cx + basis_x * k;
+            mv3_cy = mv3_cy + basis_y * k;
+            mv3_cz = mv3_cz + basis_z * k;
+        }
+        i = i + 1;
+    }
+    if (bh_hit(mx, my) == 0) return;
+    bh_gx = hit_x;
+    bh_gy = hit_y;
+    bh_gz = hit_z;
+    bh_grabbed = 1;
+}
+
+/* Sizes that change together: 1 all of them, 2 width and depth (round things). */
+fn bh_linked(slot: int): int {
+    if (ctrl_held() || bh_even(slot) == 1) return 1;
+    let k: string = ent_kind(slot);
+    if (k == "cylinder" || k == "capsule") return 2;
+    return 0;
+}
+
+fn bh_apply(mx: int, my: int) {
+    let s: int = sel_first();
+    if (s < 0 || bh_grabbed == 0) return;
+    if (bh_hit(mx, my) == 0) return;
+    let dx: float = hit_x - bh_gx;
+    let dy: float = hit_y - bh_gy;
+    let dz: float = hit_z - bh_gz;
+    let many: int = bh_parts(bh_id);
+    let moved = [0, 0, 0];
+    let want = [0.0, 0.0, 0.0];      /* the box it would be */
+    let f = [1.0, 1.0, 1.0];
+    let i: int = 0;
+    while (i < 3) {
+        let side: int = bh_sign(bh_id, i + 1);
+        want[i] = bh_ob[i];
+        if (side != 0 && (many == 1 || i + 1 != bh_plane)) {
+            mv3_axis = i + 1;
+            view3d_scene_axis();
+            want[i] = bh_ob[i] + (dx * basis_x + dy * basis_y + dz * basis_z) * side;
+            if (want[i] < 1.0) want[i] = 1.0;
+            moved[i] = 1;
+            f[i] = want[i] / bh_ob[i];
+        }
+        i = i + 1;
+    }
+    let link: int = bh_linked(s);
+    if (link > 0) {
+        let over: float = 0.0;
+        let under: float = 0.0;
+        i = 0;
+        while (i < 3) {
+            if (moved[i] == 1 && (link == 1 || i != 1)) {
+                over = over + want[i] * bh_ob[i];
+                under = under + bh_ob[i] * bh_ob[i];
+            }
+            i = i + 1;
+        }
+        if (under > 0.0) {
+            i = 0;
+            while (i < 3) {
+                if (link == 1 || i != 1) f[i] = over / under;
+                i = i + 1;
+            }
+        }
+    }
+    /* new sizes, then the middle moves so the opposite side stays */
+    let n = [0, 0, 0];
+    let cx: float = bh_pos[0] + bh_o[0] / 2.0;
+    let cy: float = bh_pos[1] + bh_o[1] / 2.0;
+    let cz: float = bh_pos[2] + bh_o[2] / 2.0;
+    let same: int = 1;
+    i = 0;
+    while (i < 3) {
+        n[i] = m3_round(bh_o[i] * f[i]);
+        let least: int = 4;
+        if (bh_o[i] < 4) least = bh_o[i];      /* one that is thinner already keeps its size */
+        if (least < 1) least = 1;
+        if (n[i] < least) n[i] = least;
+        if (n[i] > 100000) n[i] = 100000;
+        if (n[i] != bh_o[i]) same = 0;
+        let side: int = bh_sign(bh_id, i + 1);
+        if (side != 0 && moved[i] == 1 && bh_o[i] > 0) {
+            mv3_axis = i + 1;
+            view3d_scene_axis();
+            let k: float = bh_ob[i] * (n[i] - bh_o[i]) / bh_o[i] / 2.0 * side;
+            cx = cx + basis_x * k;
+            cy = cy + basis_y * k;
+            cz = cz + basis_z * k;
+        }
+        i = i + 1;
+    }
+    if (same == 1 && mv3_recorded == 0) return;
+    view3d_undo_record();
+    ent_set_w(s, n[0]);
+    ent_set_h(s, n[1]);
+    ent_set_depth(s, n[2]);
+    ent_set_x(s, m3_round(cx - n[0] / 2.0));
+    ent_set_y(s, m3_round(cy - n[1] / 2.0));
+    ent_set_z(s, m3_round(cz - n[2] / 2.0));
+}
+
+/* The sizes that are changing, beside the mouse. */
+fn bh_note() {
+    let s: int = sel_first();
+    if (s < 0) return;
+    let t: string = "";
+    if (ent_w(s) != bh_o[0]) t = "W " + ent_w(s);
+    if (ent_h(s) != bh_o[1]) { if (t.len() > 0) t = t + "   "; t = t + "H " + ent_h(s); }
+    if (ent_depth3d(s) != bh_o[2]) { if (t.len() > 0) t = t + "   "; t = t + "D " + ent_depth3d(s); }
+    if (t.len() == 0) return;
+    gizmo_text(t, t);
+}
