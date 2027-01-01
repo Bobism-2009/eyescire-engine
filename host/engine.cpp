@@ -153,7 +153,7 @@ static void raw_mouse_take(int& dx, int& dy) {
 namespace {
 
 constexpr const char* kClassName = "EyescireEngineWindow";
-constexpr int         kEntityMax  = 256;
+constexpr int         kEntityMax  = 1024;
 constexpr int         kLogCap     = 512;
 constexpr int         kTypedCap   = 64;
 
@@ -6506,6 +6506,23 @@ extern "C" int engine_entity_iter_next(int from) {
     return -1;
 }
 
+/* Next object in paint order, -1 to start: lower depth first, equal depths in
+   creation order. A walk sorts once at its start. */
+extern "C" int engine_entity_next_by_depth(int after) {
+    static std::vector<std::pair<int, int>> order;   /* depth, slot */
+    if (after < 0) {
+        order.clear();
+        for (int s = 0; s < (int)g.entities.size(); ++s)
+            if (g.entities[s].active) order.emplace_back(g.entities[s].z, s);
+        std::sort(order.begin(), order.end());
+    }
+    auto it = after < 0 || after >= (int)g.entities.size() ? order.begin()
+            : std::upper_bound(order.begin(), order.end(), std::make_pair(g.entities[after].z, after));
+    for (; it != order.end(); ++it)
+        if (active_slot(it->second)) return it->second;
+    return -1;
+}
+
 extern "C" int engine_entity_parent(int slot) {
     if (!active_slot(slot)) return -1;
     return g.entities[slot].parentSlot;
@@ -6556,26 +6573,31 @@ extern "C" int engine_entity_child(int slot, int index) {
 static std::vector<int> g_hierSlots;
 static std::vector<int> g_hierDepths;
 
+static std::vector<int> g_hierKid, g_hierNext;   /* first child and next sibling, by slot */
+
 static void hier_visit(int slot, int depth) {
-    if (!active_slot(slot)) return;
     g_hierSlots.push_back(slot);
     g_hierDepths.push_back(depth);
     if (!g.entities[slot].hierExpanded) return;
-    for (int c = 0; c < (int)g.entities.size(); ++c) {
-        if (active_slot(c) && g.entities[c].parentSlot == slot)
-            hier_visit(c, depth + 1);
-    }
+    for (int c = g_hierKid[slot]; c >= 0; c = g_hierNext[c]) hier_visit(c, depth + 1);
 }
 
+/* One pass over the objects: the panel asks for this on every row it draws. */
 static void hier_rebuild() {
     g_hierSlots.clear();
     g_hierDepths.clear();
-
-    for (int s = 0; s < (int)g.entities.size(); ++s) {
+    const int n = (int)g.entities.size();
+    g_hierKid.assign(n, -1);
+    g_hierNext.assign(n, -1);
+    int root = -1;
+    for (int s = n - 1; s >= 0; --s) {   /* from the back, so each list ends up in slot order */
         if (!active_slot(s)) continue;
         int p = g.entities[s].parentSlot;
-        if (p < 0 || !active_slot(p)) hier_visit(s, 0);
+        int& head = p < 0 || !active_slot(p) ? root : g_hierKid[p];
+        g_hierNext[s] = head;
+        head = s;
     }
+    for (int s = root; s >= 0; s = g_hierNext[s]) hier_visit(s, 0);
 }
 
 extern "C" int engine_entity_hier_count() {
@@ -7185,6 +7207,7 @@ struct HitCache {
     int h = 0;
     std::string model;
     std::vector<HitPiece> pieces;
+    bool solid3d = false;    /* a still thing in a 3D scene: its real triangles */
     std::vector<float> skin; /* 9 floats per triangle, model space, the cover */
 };
 std::unordered_map<int, HitCache> g_hitCache;
@@ -7277,10 +7300,12 @@ bool model_local(const Entity& e, std::vector<float>& xyz, std::vector<int>& tri
 const HitCache& hitbox_cache(const Entity& e) {
     static const HitCache none;
     if (e.hitbox <= 0 || e.kind != "model") return none;
+    const bool solid3d = g.render3d && e.bodyType == 0;
     auto found = g_hitCache.find(e.id);
     if (found != g_hitCache.end()) {
         const HitCache& c = found->second;
-        if (c.id == e.id && c.acc == e.hitbox && c.w == e.w && c.h == e.h && c.model == e.model)
+        if (c.id == e.id && c.acc == e.hitbox && c.w == e.w && c.h == e.h && c.model == e.model
+            && c.solid3d == solid3d)
             return c;
     }
     HitCache built;
@@ -7289,6 +7314,7 @@ const HitCache& hitbox_cache(const Entity& e) {
     built.w = e.w;
     built.h = e.h;
     built.model = e.model;
+    built.solid3d = solid3d;
     std::vector<float> xyz;
     std::vector<int> tris;
     if (model_local(e, xyz, tris)) {
@@ -7307,7 +7333,7 @@ const HitCache& hitbox_cache(const Entity& e) {
         /* A hall is long into the screen. Flattening it stacks the whole
            length into one slab and the player is pushed out through the floor.
            Those meshes are solved in 3D from the real triangles. */
-        bool walk3d = (bmaxz - bminz) > (bmaxy - bminy) * 1.25f;
+        bool walk3d = solid3d || (bmaxz - bminz) > (bmaxy - bminy) * 1.25f;
         float cross = std::min(bmaxx - bminx, std::min(bmaxy - bminy, bmaxz - bminz)) * size;
         if (cross < 8.f) cross = 8.f;
         float thick = cross / (float)n;

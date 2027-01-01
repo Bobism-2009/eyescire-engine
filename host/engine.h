@@ -509,6 +509,7 @@ EYESCIRE_API void engine_entity_clear_all();
 EYESCIRE_API int engine_entity_find_by_name(const char* name);
 EYESCIRE_API int engine_entity_find_by_id(int id);
 EYESCIRE_API int engine_entity_iter_next(int from);  /* >= from active slot, or -1 */
+EYESCIRE_API int engine_entity_next_by_depth(int after);  /* next in paint order, -1 starts and ends */
 
 EYESCIRE_API int engine_entity_parent(int slot);
 EYESCIRE_API int engine_entity_set_parent(int slot, int parent_slot);

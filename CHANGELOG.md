@@ -27,9 +27,17 @@ new generation. A version ending in `-dev` is work toward that release.
 - A terrain follows when its height is changed. It used to keep its old shape on screen.
 - Terrain that a script sculpts, moves or replaces during play is solid in its new shape.
 - Bounce light lights up terrain. It only reached other objects before.
+- Objects keep their own picture. In a scene with several pictures of the same size, some
+  objects could show another object's.
+- Mesh hitboxes of still models in a 3D scene are the model's own triangles, whatever its
+  shape, so you can walk into buildings and through doors.
+- Large worlds: you can see four times as far, and models out of view or too small to see
+  are not drawn.
 
 ### Editor
 
+- A scene holds up to 1024 objects. It was 256.
+- Scenes with hundreds of objects run several times faster in the editor.
 - Lighter copies of heavy files: importing a picture over 2048 pixels or a model with more
   than 100,000 triangles offers to make a smaller one, with a before and after preview.
   Right-click a picture or model in the Content Browser and choose Make Lighter Copy for

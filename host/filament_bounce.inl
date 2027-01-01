@@ -497,7 +497,7 @@ struct BkState {
     std::vector<BkSun> suns;
     float3 ambient{ 0.f };
     std::unordered_map<uint64_t, std::shared_ptr<BkMesh>> meshes;
-    std::unordered_map<const void*, float3> texAvg;
+    std::unordered_map<uint64_t, float3> texAvg;   /* by what is in the picture */
     std::unordered_map<int, BkGrass> grass;  /* by object id */
 };
 BkState g_bk;
@@ -528,14 +528,15 @@ float3 bk_lin3(const unsigned char* p) {
 /* A picture's average color, from a few thousand of its pixels. */
 float3 bk_average(const unsigned char* rgb, int w, int h) {
     if (!rgb || w < 1 || h < 1) return float3{ 1.f };
-    auto it = g_bk.texAvg.find(rgb);
+    const uint64_t key = pic_print(rgb, (size_t)w * h * 3) ^ ((uint64_t)w << 32) ^ (uint64_t)h;
+    auto it = g_bk.texAvg.find(key);
     if (it != g_bk.texAvg.end()) return it->second;
     float3 sum{ 0.f };
     int n = 0, sx = std::max(1, w / 64), sy = std::max(1, h / 64);
     for (int y = sy / 2; y < h; y += sy)
         for (int x = sx / 2; x < w; x += sx, ++n) sum += bk_lin3(rgb + ((size_t)y * w + x) * 3);
     if (g_bk.texAvg.size() > 4096) g_bk.texAvg.clear();
-    return g_bk.texAvg[rgb] = sum / (float)std::max(n, 1);
+    return g_bk.texAvg[key] = sum / (float)std::max(n, 1);
 }
 
 struct TerrRec;

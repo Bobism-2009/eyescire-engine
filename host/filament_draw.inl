@@ -1108,6 +1108,12 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
     int kind = 1;
     const Model* model = nullptr;
     if (!fil_shape(e, shape, &kind, &model)) return;
+    if (!outline && C.valid && !(e.emisLight) && (kind == 5 || e.kind == "cube" || e.kind == "cylinder" || e.kind == "sphere" || e.kind == "capsule")) {
+        /* too far away to cover two pixels: a big world has many of these */
+        const V3 gap = C.eye - v3(shape[12], shape[13], shape[14]);
+        const float across = (float)std::max({ e.w, e.h, e.depth }) * kUnit * C.f;
+        if (across * across < 4.f * dot(gap, gap)) return;
+    }
     int r = outline ? or_ : e.r;
     int g = outline ? og : e.g;
     int b = outline ? ob : e.b;

@@ -760,6 +760,7 @@ extern "C" void   engine_entity_clear_all();
 extern "C" int    engine_entity_find_by_name(const char*);
 extern "C" int    engine_entity_find_by_id(int);
 extern "C" int    engine_entity_iter_next(int);
+extern "C" int    engine_entity_next_by_depth(int);
 extern "C" int    engine_entity_parent(int);
 extern "C" int    engine_entity_set_parent(int, int);
 extern "C" int    engine_entity_child_count(int);

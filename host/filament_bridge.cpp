@@ -131,7 +131,22 @@ struct GpuMesh {
 struct TexRec {
     Texture* tex = nullptr;
     int w = 0, h = 0;
+    uint64_t print = 0;
 };
+
+/* A few hundred bytes from all over a picture, as one number. Pictures are
+   found by the address of their pixels; once one is freed, another of the same
+   size can land on that address, and this tells the two apart. */
+uint64_t pic_print(const unsigned char* px, size_t n) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    if (!px || !n) return h;
+    constexpr size_t kTaps = 256;
+    for (size_t i = 0; i < kTaps; ++i) {
+        size_t at = n <= kTaps ? i % n : (size_t)((uint64_t)(n - 1) * i / (kTaps - 1));
+        h = (h ^ px[at]) * 0x100000001B3ull;
+    }
+    return h;
+}
 
 struct LineRec {
     float a[3], b[3];
@@ -350,7 +365,7 @@ struct App {
     float4 contactParam{ 0, 0, 0, 0 };   /* kContactShader's materialParams.contact */
     int aa = 1;
     float camNear = 0.05f;
-    float camFar = 4000.f;
+    float camFar = 16000.f;
     int width = 16, height = 16;
     float clearR = 0, clearG = 0, clearB = 0;
     void* hwnd = nullptr;
@@ -2471,27 +2486,30 @@ Texture* upload_rgb(const unsigned char* rgb, int w, int h, bool srgb, bool bott
 
 Texture* cached_rgb(const void* key, const unsigned char* rgb, int w, int h, bool srgb) {
     if (!key || !rgb) return nullptr;
+    const uint64_t print = pic_print(rgb, (size_t)w * h * 3);
     auto it = A->textures.find(key);
-    if (it != A->textures.end() && it->second.w == w && it->second.h == h) return it->second.tex;
+    if (it != A->textures.end() && it->second.w == w && it->second.h == h && it->second.print == print) return it->second.tex;
     Texture* t = upload_rgb(rgb, w, h, srgb, true);
     if (!t) return nullptr;
-    if (it != A->textures.end() && it->second.tex) A->engine->destroy(it->second.tex);
-    A->textures[key] = TexRec{ t, w, h };
+    /* something drawn earlier this frame may still show the old one */
+    if (it != A->textures.end() && it->second.tex) A->junkTex.push_back(it->second.tex);
+    A->textures[key] = TexRec{ t, w, h, print };
     return t;
 }
 
 /* Roughness (R) and metallic (G) in one texture: the textured material
    would otherwise be over the 8 samplers it may have. A missing one is
    white, so its scalar factor is what you get. */
-struct RmRec { Texture* tex; int w, h; };
+struct RmRec { Texture* tex; int w, h; uint64_t print; };
 std::map<std::pair<const void*, const void*>, RmRec> g_rmTex;
 
 Texture* cached_rough_metal(const unsigned char* rough, int rw, int rh,
                             const unsigned char* metal, int mw, int mh) {
     auto key = std::make_pair((const void*)rough, (const void*)metal);
     int w = rough ? rw : mw, h = rough ? rh : mh;
+    const uint64_t print = pic_print(rough, (size_t)rw * rh * 3) * 31 + pic_print(metal, (size_t)mw * mh * 3);
     auto it = g_rmTex.find(key);
-    if (it != g_rmTex.end() && it->second.w == w && it->second.h == h) return it->second.tex;
+    if (it != g_rmTex.end() && it->second.w == w && it->second.h == h && it->second.print == print) return it->second.tex;
     std::vector<unsigned char> rgb((size_t)w * h * 3);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
@@ -2505,8 +2523,8 @@ Texture* cached_rough_metal(const unsigned char* rough, int rw, int rh,
         }
     Texture* t = upload_rgb(rgb.data(), w, h, false, true);
     if (!t) return nullptr;
-    if (it != g_rmTex.end() && it->second.tex) A->engine->destroy(it->second.tex);
-    g_rmTex[key] = RmRec{ t, w, h };
+    if (it != g_rmTex.end() && it->second.tex) A->junkTex.push_back(it->second.tex);
+    g_rmTex[key] = RmRec{ t, w, h, print };
     return t;
 }
 
@@ -3994,7 +4012,7 @@ extern "C" void fb_begin(float ex, float ey, float ez,
        the editor's colors were authored for. f/16 left the view nearly black. */
     A->camera->setExposure(8.0f, 1.0f / 125.0f, 100.0f);
     A->camNear = 0.05f;
-    A->camFar = 4000.f;
+    A->camFar = 16000.f;
     A->camera->setProjection(fov_deg, aspect, (double)A->camNear, (double)A->camFar, Camera::Fov::VERTICAL);
     A->camera->lookAt(eye, target, up);
     A->fov = fov_deg;
@@ -4930,6 +4948,9 @@ extern "C" void fb_model(const void* key,
     if (g_gi.following && !skin)
         bk_note(5, xform, mesh.lo, mesh.hi, r, g, b, a, cast != 0, float3{ 1.f },
                 bk_mesh((uint64_t)(uintptr_t)key, pos, nrm, uv, count, mapped ? albedo : nullptr, aw, ah, std::max(g_matTile, 0.25f)));
+    /* a model standing still has known bounds; a posed one may reach outside them */
+    const Box box{ (mesh.lo + mesh.hi) * 0.5f, (mesh.hi - mesh.lo) * 0.5f + 0.01f };
+    if (!skin) g_meshBox = &box;
     add_mesh(mesh.vb, mesh.ib, mesh.count, mat_from(xform), mi, cast, a < 250 ? 5 : 4, true, A->drawLayer, skin);
 }
 
@@ -5087,8 +5108,9 @@ extern "C" void fb_sprite_add(float add, float gain) {
 
 /* The picture behind a sprite key, uploaded once. */
 static Texture* sprite_tex(const void* key, const unsigned char* rgba, int tw, int th) {
+    const uint64_t print = pic_print(rgba, (size_t)tw * th * 4);
     auto it = A->textures.find(key);
-    if (it != A->textures.end() && it->second.w == tw && it->second.h == th) return it->second.tex;
+    if (it != A->textures.end() && it->second.w == tw && it->second.h == th && it->second.print == print) return it->second.tex;
     auto* bytes = new std::vector<unsigned char>(rgba, rgba + (size_t)tw * th * 4);
     Texture* tex = Texture::Builder()
         .width((uint32_t)tw).height((uint32_t)th).levels(1)
@@ -5098,8 +5120,8 @@ static Texture* sprite_tex(const void* key, const unsigned char* rgba, int tw, i
     if (!tex) { delete bytes; return nullptr; }
     tex->setImage(*A->engine, 0, Texture::PixelBufferDescriptor(
         bytes->data(), bytes->size(), Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, bytes));
-    if (it != A->textures.end() && it->second.tex) A->engine->destroy(it->second.tex);
-    A->textures[key] = TexRec{ tex, tw, th };
+    if (it != A->textures.end() && it->second.tex) A->junkTex.push_back(it->second.tex);
+    A->textures[key] = TexRec{ tex, tw, th, print };
     return tex;
 }
 
@@ -5160,8 +5182,9 @@ extern "C" void fb_sprite(const void* key, const unsigned char* rgba, int tw, in
                           int r, int g, int b, int a) {
     if (!A || !A->engine || !key || !rgba || !pos || !uv || tw < 1 || th < 1 || a < 1) return;
     Texture* tex = nullptr;
+    const uint64_t print = pic_print(rgba, (size_t)tw * th * 4);
     auto it = A->textures.find(key);
-    if (it != A->textures.end() && it->second.w == tw && it->second.h == th) tex = it->second.tex;
+    if (it != A->textures.end() && it->second.w == tw && it->second.h == th && it->second.print == print) tex = it->second.tex;
     else {
         auto* bytes = new std::vector<unsigned char>(rgba, rgba + (size_t)tw * th * 4);
         tex = Texture::Builder()
@@ -5173,8 +5196,8 @@ extern "C" void fb_sprite(const void* key, const unsigned char* rgba, int tw, in
         tex->setImage(*A->engine, 0, Texture::PixelBufferDescriptor(
             bytes->data(), bytes->size(),
             Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, bytes));
-        if (it != A->textures.end() && it->second.tex) A->engine->destroy(it->second.tex);
-        A->textures[key] = TexRec{ tex, tw, th };
+        if (it != A->textures.end() && it->second.tex) A->junkTex.push_back(it->second.tex);
+        A->textures[key] = TexRec{ tex, tw, th, print };
     }
     float triP[18], triU[12];
     int order[6] = { 0, 1, 2, 0, 2, 3 };
