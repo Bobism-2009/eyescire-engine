@@ -37,9 +37,17 @@ the games you make are yours.
 
 ## Getting the engine
 
-The next release is **1.0**, and it has no download yet. Until then, build the
-engine from source: see [Building from source](docs/building.md) for what you
-need on Windows and Linux.
+Download **1.0** for Windows or Linux from
+[Releases](https://github.com/Bobism-2009/eyescire-engine/releases/latest).
+
+- **Windows 10 or 11:** run `EyescireSetup.exe`. Leave **Install NexaC** ticked: it
+  builds your scripts. Setup is not signed yet, so Windows may show a blue warning;
+  choose **More info > Run anyway**.
+- **Linux (64-bit, Ubuntu 24.04 or as new):** unpack the download and run
+  `./install.sh`. Scripts also need
+  [NexaC](https://github.com/Bobism-2009/Nexa-Lang/releases/latest).
+
+To build it yourself, see [Building from source](docs/building.md).
 
 The editor and your games run on Windows and Linux with the same look, 3D
 included. Only Windows games can be exported with content protection, and each

@@ -18,7 +18,7 @@
 #include <std/file>
 #include <std/ui>
 
-let VERSION = "1.0-dev";
+let VERSION = "1.0";
 let NEXA_RELEASES = "https://github.com/Bobism-2009/Nexa-Lang/releases";
 let NEXIUM_RELEASES = "https://github.com/Bobism-2009/Nexium/releases";
 
