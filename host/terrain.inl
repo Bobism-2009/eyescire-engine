@@ -313,6 +313,143 @@ static void terr_resample(Entity& e, int detail) {
     terr_touch(e, true);
 }
 
+/* ---- height map pictures ---- */
+
+/* A gray picture of the land: white high, black low, 16-bit values. */
+struct TerrMap {
+    int w = 0, h = 0;
+    bool coarse = false;   /* only 256 steps of height */
+    std::vector<uint16_t> px;
+};
+
+/* Reads a picture file, or the square .raw / .r16 / .r8 files terrain
+   programs write (no header, 16-bit low byte first, or 8-bit). "" when it
+   went well, else what was wrong. */
+static std::string terr_map_read(const std::vector<uint8_t>& file, const std::string& ext, TerrMap& m) {
+    if (file.empty()) return "the file is missing or empty";
+    if (ext == ".raw" || ext == ".r16" || ext == ".r8") {
+        size_t n = file.size();
+        auto side = [](size_t k) { size_t s = (size_t)std::llround(std::sqrt((double)k)); return s * s == k ? s : (size_t)0; };
+        size_t wide = n % 2 == 0 ? side(n / 2) : 0, s = wide ? wide : side(n);
+        if (s < 2 || s > 16384) return "a .raw height map has to be square, with 8 or 16 bits a point and no header";
+        m.w = m.h = (int)s;
+        m.coarse = !wide;
+        m.px.resize(s * s);
+        for (size_t k = 0; k < s * s; ++k)
+            m.px[k] = wide ? (uint16_t)(file[k * 2] | (file[k * 2 + 1] << 8)) : (uint16_t)(file[k] * 257);
+        return "";
+    }
+    int w = 0, h = 0, n = 0;
+    if (file.size() > 0x7fffffff || !stbi_info_from_memory(file.data(), (int)file.size(), &w, &h, &n))
+        return "this kind of file can not be read (use PNG, JPG, BMP, TGA, or a square .raw / .r16)";
+    if (w < 2 || h < 2 || w > 16384 || h > 16384) return "the picture has to be 2 to 16384 pixels a side";
+    stbi_us* px = stbi_load_16_from_memory(file.data(), (int)file.size(), &w, &h, &n, 1);
+    if (!px) return "the picture is damaged";
+    m.w = w; m.h = h;
+    m.px.assign(px, px + (size_t)w * h);
+    stbi_image_free(px);
+    /* a 16-bit file can still hold only 8-bit heights */
+    bool same = true, low0 = true;
+    for (uint16_t v : m.px) {
+        if ((v >> 8) != (v & 255)) same = false;
+        if (v & 255) low0 = false;
+        if (!same && !low0) break;
+    }
+    m.coarse = same || low0;
+    return "";
+}
+
+/* One line of n values onto N points, corner to corner. Shrinking averages
+   everything a point covers; growing draws a smooth curve through. */
+struct TerrTap { int at; float k; };
+static std::vector<std::vector<TerrTap>> terr_taps(int n, int N) {
+    std::vector<std::vector<TerrTap>> out((size_t)N);
+    double step = (double)(n - 1) / (N - 1);
+    for (int i = 0; i < N; ++i) {
+        double c = i * step;
+        auto& t = out[(size_t)i];
+        if (step > 1.0) {
+            double sum = 0;
+            for (int p = std::max(0, (int)std::ceil(c - step)); p <= std::min(n - 1, (int)std::floor(c + step)); ++p) {
+                double k = 1.0 - std::fabs(p - c) / step;
+                if (k > 0) { t.push_back({ p, (float)k }); sum += k; }
+            }
+            for (TerrTap& q : t) q.k = (float)(q.k / sum);
+        } else {
+            int p = std::min((int)c, n - 2);
+            float f = (float)(c - p), f2 = f * f, f3 = f2 * f;
+            const float k[4] = { -0.5f * f3 + f2 - 0.5f * f, 1.5f * f3 - 2.5f * f2 + 1.f,
+                                 -1.5f * f3 + 2.f * f2 + 0.5f * f, 0.5f * f3 - 0.5f * f2 };
+            for (int q = 0; q < 4; ++q) t.push_back({ std::clamp(p - 1 + q, 0, n - 1), k[q] });
+        }
+    }
+    return out;
+}
+
+/* A little blur over the grid, `passes` times. With hold > 0 no point moves
+   further than that from where it started. */
+static void terr_soften(std::vector<float>& h, int N, int passes, float hold) {
+    std::vector<float> was, t(h.size());
+    if (hold > 0.f) was = h;
+    for (int p = 0; p < passes; ++p) {
+        for (int j = 0; j < N; ++j) {
+            const float* a = &h[(size_t)j * N];
+            float* o = &t[(size_t)j * N];
+            o[0] = a[0]; o[N - 1] = a[N - 1];
+            for (int i = 1; i < N - 1; ++i) o[i] = (a[i - 1] + 2.f * a[i] + a[i + 1]) * 0.25f;
+        }
+        for (int j = 0; j < N; ++j) {
+            const float* b = &t[(size_t)j * N];
+            const float* a = j > 0 ? b - N : b;
+            const float* c = j < N - 1 ? b + N : b;
+            float* o = &h[(size_t)j * N];
+            if (j == 0 || j == N - 1) std::copy(b, b + N, o);
+            else for (int i = 0; i < N; ++i) o[i] = (a[i] + 2.f * b[i] + c[i]) * 0.25f;
+        }
+        if (hold > 0.f)
+            for (size_t k = 0; k < h.size(); ++k) h[k] = std::clamp(h[k], was[k] - hold, was[k] + hold);
+    }
+}
+
+/* The hills become the picture's: its top edge is the far side, its left
+   edge the left. full stretches the heights so the darkest point is the
+   bottom of the box and the brightest the top; smooth 0..20 rounds the
+   ground. The grid gets finer when the picture holds more than it can show.
+   Clears the paint. */
+static void terr_from_map(Entity& e, const TerrMap& m, bool full, int smooth) {
+    int side = std::max(m.w, m.h), d = std::clamp(e.terrDetail, 0, 3);
+    while (d < 3 && terr_res_for(d) < side && side >= terr_res_for(d + 1) * 3 / 4) ++d;
+    e.terrDetail = d;
+    int N = e.terrN = terr_res_for(d);
+    auto tx = terr_taps(m.w, N), ty = terr_taps(m.h, N);
+    std::vector<float> rows((size_t)m.h * N), h((size_t)N * N);
+    for (int y = 0; y < m.h; ++y) {
+        const uint16_t* src = &m.px[(size_t)y * m.w];
+        for (int i = 0; i < N; ++i) {
+            float v = 0.f;
+            for (const TerrTap& t : tx[(size_t)i]) v += src[t.at] * t.k;
+            rows[(size_t)y * N + i] = v * (1.f / 65535.f);
+        }
+    }
+    for (int j = 0; j < N; ++j) {
+        float* o = &h[(size_t)(N - 1 - j) * N];
+        for (const TerrTap& t : ty[(size_t)j])
+            for (int i = 0; i < N; ++i) o[i] += rows[(size_t)t.at * N + i] * t.k;
+    }
+    /* 256 heights make a staircase of a gentle slope: round it off without
+       moving any point by more than half a step */
+    if (m.coarse) terr_soften(h, N, 120, 0.5f / 255.f);
+    terr_soften(h, N, std::clamp(smooth, 0, 20), 0.f);
+    if (full) {
+        auto r = std::minmax_element(h.begin(), h.end());
+        float lo = *r.first, span = *r.second - lo;
+        for (float& v : h) v = span > 1e-5f ? (v - lo) / span : 0.f;
+    }
+    terr_from_floats(e, h);
+    e.terrPaint.assign((size_t)N * N * kTerrLayers, 0);
+    terr_touch(e, true);
+}
+
 /* ---- what the ground is made of ---- */
 
 /* Final weights of the five layers at every grid point, 0..255 each, as
@@ -612,17 +749,20 @@ static void terr_decode_paint(Entity& e, const std::string& s) {
 }
 
 /* The layer weights of a terrain, worked out once per change. */
-struct TerrSplatCache { int rev = -1; int n = 0; std::vector<uint8_t> data; };
+struct TerrSplatCache { int rev = -1; int n = 0; int w = 0, h = 0, depth = 0; std::vector<uint8_t> data; };
 static std::unordered_map<int, TerrSplatCache> g_terrSplat;
 static const std::vector<uint8_t>& terr_splat_cached(const Entity& e) {
     TerrSplatCache& c = g_terrSplat[e.id];
-    if (c.rev != e.terrSplatRev || c.n != e.terrN) {
+    bool sized = c.w != e.w || c.h != e.h || c.depth != e.depth;   /* other slopes, so rock elsewhere */
+    if (c.rev != e.terrSplatRev || c.n != e.terrN || sized) {
         TerrDirty& d = g_terrDirty[e.id];
+        if (sized) d.all = true;
         if (!d.all && c.n == e.terrN && c.rev >= 0 && d.i1 >= d.i0 && d.rev == e.terrSplatRev) terr_splat(e, c.data, d.i0, d.j0, d.i1, d.j1);
         else terr_splat(e, c.data);
         d.all = false; d.i0 = 0; d.i1 = -1;   /* clean */
         c.rev = e.terrSplatRev;
         c.n = e.terrN;
+        c.w = e.w; c.h = e.h; c.depth = e.depth;
     }
     return c.data;
 }

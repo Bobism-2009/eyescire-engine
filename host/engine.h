@@ -1619,7 +1619,10 @@ EYESCIRE_API int   engine_nav_wander(int slot, float radius_m);
    (100 = none), 9 dirt patches, 10 layer picture size in meters. Layers:
    0 grass, 1 dirt, 2 rock, 3 sand, 4 snow; a texture path replaces the
    built-in look of a layer ("" = built in). generate makes new hills and
-   clears the paint. height_at gives the ground's scene y under scene x, z
+   clears the paint. load_heightmap makes them from a picture (white high,
+   black low; PNG, 16-bit too, JPG, BMP, TGA or a square .raw / .r16): full 1
+   stretches it over the whole height of the box, smooth 0..20 rounds the
+   ground; 1 when it worked. height_at gives the ground's scene y under scene x, z
    (-1e9 off the terrain); find gives the first terrain there. brush_at is
    one dab at scene x, z (radius px, strength 0..100), tool 0 raise, 1 lower,
    2 smooth, 3 flatten, 4 noise, 5 erode, 6 path, 10..14 paint a layer,
@@ -1631,6 +1634,7 @@ EYESCIRE_API void engine_entity_set_terrain(int slot, int which, int v);
 EYESCIRE_API const char* engine_entity_terrain_tex(int slot, int layer);
 EYESCIRE_API void engine_entity_set_terrain_tex(int slot, int layer, const char* path);
 EYESCIRE_API void engine_terrain_generate(int slot);
+EYESCIRE_API int  engine_terrain_load_heightmap(int slot, const char* path, int full, int smooth);
 EYESCIRE_API double engine_terrain_height_at(int slot, double x, double z);
 EYESCIRE_API int  engine_terrain_find(double x, double z, double* y);
 EYESCIRE_API void engine_terrain_stroke(int slot);

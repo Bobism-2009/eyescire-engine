@@ -704,6 +704,7 @@ extern "C" void   engine_entity_set_terrain(int, int, int);
 extern "C" const char* engine_entity_terrain_tex(int, int);
 extern "C" void   engine_entity_set_terrain_tex(int, int, const char*);
 extern "C" void   engine_terrain_generate(int);
+extern "C" int    engine_terrain_load_heightmap(int, const char*, int, int);
 extern "C" double engine_terrain_height_at(int, double, double);
 extern "C" int    engine_terrain_find(double, double, double*);
 extern "C" void   engine_terrain_stroke(int);
@@ -2802,6 +2803,14 @@ fn ent_terrain_tex(slot: int, layer: int): string { let s: string = ""; inline_c
 fn ent_set_terrain_tex(slot: int, layer: int, path: string) { inline_cpp! { engine_entity_set_terrain_tex(slot, layer, path.c_str()); } }
 /* New hills from the settings above (clears paint). */
 fn terrain_generate(slot: int) { inline_cpp! { engine_terrain_generate(slot); } }
+/* Hills from a height map picture (white high, black low): PNG (16-bit too),
+   JPG, BMP, TGA, or a square .raw / .r16. full_height 1 stretches it over the
+   terrain's whole height, 0 keeps its own grays; smooth 0..20 rounds the
+   ground. Clears the paint. 1 when it worked; else the log says why. */
+fn terrain_load_heightmap(slot: int, path: string, full_height: int, smooth: int): int {
+    let r: int = 0; inline_cpp! { r = engine_terrain_load_heightmap(slot, path.c_str(), full_height, smooth); } return r;
+}
+fn terrain_load_heightmap(slot: int, path: string): int { return terrain_load_heightmap(slot, path, 1, 0); }
 /* Ground y (scene px) under x, z on this terrain; -1000000000 off it. */
 fn terrain_height_at(slot: int, x: float, z: float): float { let r: float = 0.0; inline_cpp! { r = engine_terrain_height_at(slot, x, z); } return r; }
 /* The first terrain under x, z (-1 = none); terrain_height_at gives its ground. */

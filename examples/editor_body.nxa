@@ -5498,7 +5498,76 @@ fn terr_pick_row(x: int, yy: int, w: int, group: int, first: int, n: int, cur: i
     return hit;
 }
 
-/* Inspector > Terrain: generate, sculpt, paint, ground rules, pictures. */
+let terr_map_path: string = "";     /* the height map chosen last */
+let terr_map_bad: int = 0;          /* 1 = it could not be used */
+let terr_map_full: int = 1;
+let terr_map_smooth: int = 0;
+
+fn terr_map_apply(s: int) {
+    terr_map_bad = 0;
+    let keep: int = undo_depth();
+    undo_save_modify(s);
+    if (terrain_load_heightmap(s, terr_map_path, terr_map_full, terr_map_smooth) == 0) {
+        undo_trim(keep);
+        terr_map_bad = 1;
+    }
+}
+
+/* Inspector > Terrain > Height map: hills from a picture, and how tall. */
+fn insp_terr_map(s: int, x: int, top: int, w: int): int {
+    let yy: int = top;
+    chrome_field_label(x, yy, "HEIGHT MAP");
+    yy = yy + 18;
+    let tall: int = (ent_h(s) + 16) / 32;
+    insp_label(x, yy, 24, "Tallest point");
+    let tw: int = w - INSP_LW;
+    if (tw < 40) tw = 40;
+    let held: int = ui_hslider_held("tr_tall");
+    let nt: int = ui_hslider("tr_tall", x + INSP_LW, yy, tw, tall, 1, 300, 20, 1);
+    if (nt != tall) {
+        if (held == 0) undo_save_modify(s);
+        ent_set_y(s, ent_y(s) + ent_h(s) - nt * 32);
+        ent_set_h(s, nt * 32);
+        tall = nt;
+    }
+    insp_value(x + w, yy, "" + tall + " m");
+    yy = yy + 28;
+    terr_map_smooth = insp_plain_row("tr_msmooth", "Smooth", x, yy, w, terr_map_smooth, 0, 20, 0, "");
+    yy = yy + 28;
+    if (insp_tick_row(x, yy, "Full height", terr_map_full) == 1) terr_map_full = 1 - terr_map_full;
+    yy = yy + 28;
+    let bw: int = w;
+    if (terr_map_path.len() > 0) bw = (w - 8) / 2;
+    if (ui_button_kind(rect(x, yy, bw, 24), "Choose picture...", "primary") == 1) {
+        let initial: string = "";
+        if (proj_loaded() == 1) initial = proj_path_join(proj_root(), "assets");
+        let chosen: string = eng_open_file_dialog("Choose a height map", "Height maps|*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.raw;*.r16;*.r8|All files|*.*", initial);
+        if (chosen.len() > 0) {
+            terr_map_path = chosen;
+            terr_map_apply(s);
+        }
+    }
+    if (bw < w) {
+        if (ui_button(rect(x + w - bw, yy, bw, 24), "Load again") == 1) terr_map_apply(s);
+    }
+    yy = yy + 28;
+    th_font(11);
+    if (terr_map_path.len() > 0) {
+        draw_text(x, yy - 2, path_basename(terr_map_path), col_text_dim());
+        yy = yy + 16;
+        if (terr_map_bad == 1) {
+            draw_text(x, yy - 2, "Could not be used. The Output Log says why.", col_danger());
+            yy = yy + 16;
+        }
+    }
+    draw_text(x, yy - 2, "White is high, black is low. Replaces the hills", col_text_dim());
+    yy = yy + 16;
+    draw_text(x, yy - 2, "and clears paint.", col_text_dim());
+    th_font(14);
+    return yy + 20;
+}
+
+/* Inspector > Terrain: height map, generate, sculpt, paint, ground rules, pictures. */
 fn insp_terrain(s: int, x: int, yy: int, w: int): int {
     chrome_field_label(x, yy, "GENERATE");
     yy = yy + 18;
@@ -5533,6 +5602,7 @@ fn insp_terrain(s: int, x: int, yy: int, w: int): int {
     draw_text(x, yy - 2, "Generate replaces the hills and clears paint.", col_text_dim());
     th_font(14);
     yy = yy + 20;
+    yy = insp_terr_map(s, x, yy, w);
 
     chrome_field_label(x, yy, "SCULPT & PAINT");
     yy = yy + 18;

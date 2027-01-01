@@ -5927,6 +5927,31 @@ extern "C" void engine_terrain_generate(int s) {
     if (!active_slot(s) || g.entities[s].kind != "terrain") return;
     terr_generate(g.entities[s]);
 }
+/* Hills from a height map picture; 1 when it worked, 0 (and a log line) when
+   the file could not be used, which leaves the terrain as it was. */
+extern "C" int engine_terrain_load_heightmap(int s, const char* path, int full, int smooth) {
+    if (!active_slot(s) || g.entities[s].kind != "terrain" || !path || !*path) return 0;
+    Entity& e = g.entities[s];
+    std::string ext = fs::path(path).extension().string();
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    TerrMap m;
+    std::string bad = terr_map_read(content_read_bytes(asset_resolve(path)), ext, m);
+    if (!bad.empty()) {
+        log_push("[terrain] height map " + std::string(path) + ": " + bad);
+        return 0;
+    }
+    terr_from_map(e, m, full != 0, smooth);
+    std::string say = "[terrain] " + e.name + ": " + std::to_string(m.w) + " x " + std::to_string(m.h)
+                    + " height map, " + std::to_string(e.terrN) + " points a side";
+    float want = (float)m.h / m.w, have = (float)terr_depth(e) / std::max(e.w, 1);
+    if (want > have * 1.05f || want < have / 1.05f) {
+        char b[96];
+        std::snprintf(b, sizeof b, ". To keep the picture's shape, make its depth %.0f m", e.w * want / 32.f);
+        say += b;
+    }
+    log_push(say);
+    return 1;
+}
 /* Surface y (scene px) under scene x, z; -1e9 when outside the terrain. */
 extern "C" double engine_terrain_height_at(int s, double x, double z) {
     float y;

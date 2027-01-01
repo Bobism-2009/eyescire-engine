@@ -425,7 +425,9 @@ void terr_fill_chunk(TerrRec& r, int ci, int cj) {
                 const float3 out[4] = { { 0, 0, 1 }, { 1, 0, 0 }, { 0, 0, -1 }, { -1, 0, 0 } };
                 n = out[side - 1];
             } else if (low) {
-                yy = y - drop;   /* hides cracks next to a coarser chunk: shaded as ground */
+                /* hides cracks next to a coarser chunk: shaded as ground,
+                   and never below the base, where it would show */
+                yy = std::max(y - drop, -0.02f);
             }
         }
         float3 t = std::fabs(n.x) > 0.9f ? float3{ 0.f, 0.f, -n.x } : normalize(float3{ 1.f, dx, 0.f });

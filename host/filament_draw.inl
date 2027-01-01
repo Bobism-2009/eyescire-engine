@@ -674,7 +674,7 @@ static void fil_scatter(const Entity& e) {
 
 /* A terrain: its heights (world units above the base), layer weights and
    layer images, to the renderer. */
-struct FilTerrHeights { int rev = -1; std::vector<float> h; };
+struct FilTerrHeights { int rev = -1, tall = 0; std::vector<float> h; };
 static std::unordered_map<int, FilTerrHeights> g_filTerrH;
 struct FilTerrTex { MapImg img; int tries = 0; };
 static std::unordered_map<std::string, FilTerrTex> g_filTerrTex;
@@ -683,8 +683,9 @@ static void fil_terrain(const Entity& e) {
     if (!p_fb_terrain || !terr_ok(e)) return;
     int N = e.terrN;
     FilTerrHeights& H = g_filTerrH[e.id];
-    if (H.rev != e.terrRev || H.h.size() != (size_t)N * N) {
+    if (H.rev != e.terrRev || H.tall != e.h || H.h.size() != (size_t)N * N) {
         H.rev = e.terrRev;
+        H.tall = e.h;
         H.h.resize((size_t)N * N);
         float k = e.h * kUnit / 65535.f;
         for (size_t i = 0; i < H.h.size(); ++i) H.h[i] = e.terrH[i] * k;

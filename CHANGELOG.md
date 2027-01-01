@@ -21,6 +21,11 @@ new generation. A version ending in `-dev` is work toward that release.
 - Vertex lighting, for games in an older style: World Settings > Vertex Lighting lights
   a 3D scene at the corners of triangles instead of at every pixel. Grid size sets how
   rough it looks. Scripts can switch it with `set_vertex_lighting`.
+- Terrain from height maps: Details > Terrain > Height map makes the land from a grayscale
+  picture, where white is high and black is low. It reads 8 and 16-bit pictures and the
+  `.raw` and `.r16` files of terrain programs. Scripts can use `terrain_load_heightmap`.
+- A terrain follows when its height is changed. It used to keep its old shape on screen.
+- Terrain that a script sculpts, moves or replaces during play is solid in its new shape.
 - Bounce light lights up terrain. It only reached other objects before.
 
 ### Editor

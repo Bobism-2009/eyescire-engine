@@ -222,7 +222,7 @@ fn insp_words(id: string): string {
     if (id == "uibeh") return "animation time easing screen dialog disabled tooltip on click focus appear hide";
     if (id == "d3") return "model file mesh smooth edges anti-aliasing fbx glb obj";
     if (id == "light") return "intensity range tilt cone angle shadows softness color";
-    if (id == "terrain") return "generate hill erosion seed sculpt paint brush rock sand snow dirt pictures detail";
+    if (id == "terrain") return "height map heightmap tallest generate hill erosion seed sculpt paint brush rock sand snow dirt pictures detail";
     if (id == "scatter") return "grass flowers rocks trees bushes density height size forest paint";
     if (id == "tree") return "species look leaves season";
     if (id == "water") return "clarity waves ocean wind flow caustics foam splashes ripples deep color";

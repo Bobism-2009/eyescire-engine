@@ -315,8 +315,12 @@ static ShapeRefC jolt_make_shape(const Entity& e, float ppm) {
 }
 
 static uint32_t g_forestBody = kJoltInvalid;   /* all forest trunks while playing */
-struct JoltTerrain { uint32_t body; int slot; };
+struct JoltTerrain { uint32_t body; int slot; std::array<int, 8> made; };   /* made: what it was built from */
 static std::vector<JoltTerrain> g_terrBodies;   /* one static height field per terrain */
+
+static std::array<int, 8> terr_solid_key(const Entity& e) {
+    return { e.id, e.terrRev, e.x, e.y, e.z, e.w, e.h, terr_depth(e) };
+}
 
 /* A terrain's ground as a Jolt height field (rows flipped so +z runs the
    way Jolt expects and the surface faces up). */
@@ -336,7 +340,31 @@ static void jolt_add_terrain(const Entity& e, float ppm) {
     BodyCreationSettings bs(r.Get(), RVec3::sZero(), Quat::sIdentity(), EMotionType::Static, jolt_layer(0));
     bs.mFriction = 0.8f;
     BodyID id = g_jolt.system->GetBodyInterface().CreateAndAddBody(bs, EActivation::DontActivate);
-    if (!id.IsInvalid()) g_terrBodies.push_back({ id.GetIndexAndSequenceNumber(), (int)(&e - g.entities.data()) });
+    if (!id.IsInvalid()) g_terrBodies.push_back({ id.GetIndexAndSequenceNumber(), (int)(&e - g.entities.data()), terr_solid_key(e) });
+}
+
+/* The ground stays what you see when a script sculpts a terrain, loads a
+   height map, moves, resizes, makes or deletes one while playing. */
+static void jolt_sync_terrains(float ppm) {
+    BodyInterface& bi = g_jolt.system->GetBodyInterface();
+    for (size_t k = 0; k < g_terrBodies.size();) {
+        const JoltTerrain t = g_terrBodies[k];
+        if (active_slot(t.slot) && terr_ok(g.entities[t.slot]) && terr_solid_key(g.entities[t.slot]) == t.made) { ++k; continue; }
+        BodyID id(t.body);
+        AABox was = bi.GetTransformedShape(id).GetWorldSpaceBounds();
+        bi.RemoveBody(id);
+        bi.DestroyBody(id);
+        g_terrBodies.erase(g_terrBodies.begin() + k);
+        was.ExpandBy(Vec3::sReplicate(0.5f));
+        bi.ActivateBodiesInAABox(was, BroadPhaseLayerFilter(), ObjectLayerFilter());   /* whatever slept on it */
+    }
+    for (int s = 0; s < (int)g.entities.size(); ++s) {
+        const Entity& e = g.entities[s];
+        if (!e.active || !terr_ok(e)) continue;
+        bool have = false;
+        for (const JoltTerrain& t : g_terrBodies) have = have || t.slot == s;
+        if (!have) jolt_add_terrain(e, ppm);
+    }
 }
 
 /* render3d.inl: the water surface under scene x, z and how the water moves. */
@@ -686,6 +714,7 @@ static void jolt_step(float dt) {
     cloth_sync();
     const float scenePpm = g.pixelsPerMeter < 1.f ? 50.f : g.pixelsPerMeter;
     BodyInterface& sbi = g_jolt.system->GetBodyInterface();
+    jolt_sync_terrains(scenePpm);
 
     /* A force acts for the length of the frame it was applied in: keep it as
        a push and spread that over the next steps. */

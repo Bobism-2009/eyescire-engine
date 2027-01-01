@@ -885,6 +885,12 @@ static void apply_entity_props(int s, const std::string& req) {
             if (jget_str(req, ("terrain_tex" + std::to_string(l)).c_str(), sv)) engine_entity_set_terrain_tex(s, l, sv.c_str());
         if (jget_int(req, "terrain_generate", iv) && iv) engine_terrain_generate(s);
         if (jget_int(req, "terrain_detail", iv)) engine_entity_set_terrain(s, 0, iv);
+        if (jget_str(req, "terrain_heightmap", sv) && !sv.empty()) {
+            int full = 1, smooth = 0;
+            jget_int(req, "terrain_heightmap_full", full);
+            jget_int(req, "terrain_heightmap_smooth", smooth);
+            engine_terrain_load_heightmap(s, sv.c_str(), full, smooth);
+        }
         if (jget_int(req, "terrain_fill", iv)) engine_terrain_fill(s, iv);
         /* "tool,x,z,radius,strength;..." in scene px; one stroke */
         if (jget_str(req, "terrain_brush", sv) && !sv.empty()) {
