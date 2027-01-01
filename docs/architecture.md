@@ -33,6 +33,7 @@ host/                       native engine (C++17)
   render3d_vk.inl           Vulkan path
   filament_bridge.cpp/.h    Filament renderer, built separately with MSVC
   filament_draw.inl, filament_load.inl
+  filament_vertex.inl       vertex lighting, the look of older 3D games
   physics_jolt.inl          Jolt Physics for 3D scenes
   softbody.inl              soft bodies (jelly) in 3D scenes
   cloth.inl                 cloth in 3D scenes: flags, capes, curtains

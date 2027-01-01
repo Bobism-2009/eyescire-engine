@@ -84,7 +84,11 @@ vec3 tTri(float layer, vec3 p, vec3 n, vec3 dx, vec3 dy) {
 
 void material(inout MaterialInputs material) {
     vec3 p = variable_tp.xyz;
+#ifdef ES_VERTEX
+    vec3 gn = normalize(getWorldGeometricNormalVector());
+#else
     vec3 gn = normalize(variable_tn.xyz);
+#endif
     vec2 q = p.xz;
     vec3 pdx = dFdx(p);
     vec3 pdy = dFdy(p);
@@ -102,9 +106,14 @@ void material(inout MaterialInputs material) {
         material.baseColor = vec4(soil, 1.0);
         material.roughness = 0.95;
         material.metallic = 0.0;
+#ifdef ES_VERTEX
+        esWaterApply(material);
+        esVertexApply(material);
+#else
         material.reflectance = 0.3;
         if (ES_GI) giApply(material);
         esWaterApply(material);
+#endif
         return;
     }
     float N = materialParams.info.x;
@@ -198,10 +207,16 @@ void material(inout MaterialInputs material) {
     material.baseColor = vec4(base, 1.0);
     material.roughness = r;
     material.metallic = 0.0;
+#ifdef ES_VERTEX
+    material.baseColor.rgb *= mix(0.75, 1.0, smoothstep(0.0, 0.25, b0 + 0.1));
+    esWaterApply(material);
+    esVertexApply(material);
+#else
     material.reflectance = mix(0.3, 0.5, b[4]);
     material.ambientOcclusion = mix(0.75, 1.0, smoothstep(0.0, 0.25, b0 + 0.1));
     if (ES_GI) giApply(material);
     esWaterApply(material);
+#endif
 }
 )GLSL";
 
@@ -211,10 +226,22 @@ const char* kTerrVert =
     "  material.tn = vec4(material.worldNormal, 0.0);"
     "}";
 
-Material* terr_make_mat() {
-    std::string f = std::string(kGiShader) + kCloudShader + kContactShader + kLawnShader + kLawnDetail + kTerrFrag;
+Material* terr_make_mat(bool corners = false) {   /* corners: for vertex lighting */
+    const std::string v = !corners ? std::string(kTerrVert) : std::string("#define ES_VROUGH 0.9\n") + kGiLight + kVertexLight +
+        "void materialVertex(inout MaterialVertexInputs material) {"
+        "  material.tp = vec4(getPosition().xyz, mesh_uv0.x);"
+        "  esVertexLight(material.worldPosition.xyz, material.worldNormal, material.vl0, material.vl1, material.vl2, material.vl3);"
+        "}";
+    std::string f = (corners ? std::string("#define ES_VERTEX\n") : kGiShader) + kCloudShader + kContactShader + kLawnShader + kLawnDetail + kTerrFrag;
     filamat::MaterialBuilder b;
-    b.name("EyescireTerrain")
+    using Var = filamat::MaterialBuilder::Variable;
+    if (corners) {
+        b.variable(Var::CUSTOM1, "vl0").variable(Var::CUSTOM2, "vl1").variable(Var::CUSTOM3, "vl2").variable(Var::CUSTOM4, "vl3");
+        vtx_params(b);
+    } else {
+        b.variable(Var::CUSTOM1, "tn").reflectionMode(filamat::MaterialBuilder::ReflectionMode::SCREEN_SPACE);
+    }
+    b.name(corners ? "EyescireVertexTerrain" : "EyescireTerrain")
         .shading(Shading::LIT)
         .blending(BlendingMode::OPAQUE)
         .culling(backend::CullingMode::BACK)
@@ -226,13 +253,11 @@ Material* terr_make_mat() {
         .shadowFarAttenuation(true)
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
         .optimization(kMatOptimize)
-        .reflectionMode(filamat::MaterialBuilder::ReflectionMode::SCREEN_SPACE)
         .specularAmbientOcclusion(filamat::MaterialBuilder::SpecularAmbientOcclusion::SIMPLE)
         .customSurfaceShading(true)
         .require(VertexAttribute::TANGENTS)
         .require(VertexAttribute::UV0)
         .variable(filamat::MaterialBuilder::Variable::CUSTOM0, "tp")
-        .variable(filamat::MaterialBuilder::Variable::CUSTOM1, "tn")
         .parameter("gi", backend::SamplerType::SAMPLER_3D)
         .parameter("giVol", 80, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("giCount", backend::UniformType::FLOAT)
@@ -251,12 +276,12 @@ Material* terr_make_mat() {
         .parameter("size", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("texOn", backend::UniformType::FLOAT4)
         .parameter("info", backend::UniformType::FLOAT4)
-        .materialVertex(kTerrVert)
+        .materialVertex(v.c_str())
         .material(f.c_str());
     part_param(b, "ES_GI", "bounce");
     part_param(b, "ES_CONTACT", "contactOn");
     cloud_parts(b);
-    return build_package(b, "EyescireTerrain");
+    return build_package(b, corners ? "EyescireVertexTerrain" : "EyescireTerrain");
 }
 
 /* Shared index buffers: the chunk grid at each step, then the skirt. */
@@ -650,7 +675,10 @@ void terrain_submit(int id, const float* xform, const float* heights, int N, int
         }
         bk_note(5, xform, float3{ 0.f, 0.f, -D }, float3{ W, std::max(H, 0.1f), 0.f }, 255, 255, 255, 255, true, float3{ 1.f }, r.bounce);
     }
-    MaterialInstance* mi = part_mi(g_terr.mat);
+    if (g_vtx.on && !g_vtx.terrain) g_vtx.terrain = terr_make_mat(true);
+    const bool corners = g_vtx.on && g_vtx.terrain;
+    MaterialInstance* mi = part_mi(corners ? g_vtx.terrain : g_terr.mat);
+    if (corners) vtx_add(mi);
     A->mats.push_back(mi);
     mi->setParameter("splat", r.splat ? r.splat : A->white, A->sampSprite);
     /* the grass on it, from the frame before (scatter_draw comes after) */

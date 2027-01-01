@@ -3438,6 +3438,7 @@ let wind_dirty: int = 0;
 let season_dirty: int = 0;
 let vfog_dirty: int = 0;
 let shadow_dirty: int = 0;
+let vertex_dirty: int = 0;      /* the vertex lighting grid moved: save when let go */
 let cloud_dirty: int = 0;
 let wx_dirty: int = 0;
 let noent_scroll: int = 0;   /* scene panel (nothing selected) scroll, px */
@@ -3501,6 +3502,37 @@ fn inspector_draw_world() {
     }
 
     if (is3d == 1) {
+        yy = insp_module(x, yy, w, "w_vertex", "Vertex Lighting");
+        if (insp_mod_open == 1) {
+        th_font(11);
+        draw_text(x, yy, "Light per corner instead of per pixel: older games.", col_text_dim());
+        th_font(14);
+        yy = yy + 18;
+        insp_label(x, yy, 24, "Vertex lighting");
+        if (insp_tick(x + INSP_LW, yy, vertex_lighting()) == 1) {
+            set_vertex_lighting(1 - vertex_lighting());
+            save_active_scene();
+        }
+        yy = yy + 28;
+        if (vertex_lighting() == 1) {
+            let vg0: int = vertex_lighting_grid();
+            let vg1: int = insp_plain_row("env_vtx_grid", "Grid size", x, yy, w, vg0, 25, 1000, 200, " cm");
+            if (vg1 != vg0) { set_vertex_lighting_grid(vg1); vertex_dirty = 1; }
+            yy = yy + 28;
+            th_font(11);
+            draw_text(x, yy + 1, "How far apart boxes and cylinders are lit.", col_text_dim());
+            yy = yy + 16;
+            draw_text(x, yy + 1, "Bigger is rougher. Models use their own corners.", col_text_dim());
+            th_font(14);
+            yy = yy + 22;
+            if (vertex_dirty == 1 && ui_hslider_held("env_vtx_grid") == 0) {
+                vertex_dirty = 0;
+                save_active_scene();
+            }
+        }
+        yy = yy + 6;
+        }
+
         yy = insp_module(x, yy, w, "w_look", "Look");
         if (insp_mod_open == 1) {
             yy = insp_look_rows(-1, x, yy, w);

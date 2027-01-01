@@ -945,6 +945,7 @@ float esContactShadow() {
    would otherwise pick up the sun's contact shadow. */
 bool esFirstLight = true;
 
+#ifndef ES_VERTEX
 vec3 surfaceShading(const MaterialInputs materialInputs, const ShadingData sd, const LightData light) {
     bool first = esFirstLight;
     esFirstLight = false;
@@ -970,6 +971,62 @@ vec3 surfaceShading(const MaterialInputs materialInputs, const ShadingData sd, c
     }
     return c;
 }
+#else
+/* Vertex lighting: see filament_vertex.inl. */
+vec3 esVColor = vec3(0.0);
+vec3 esVShine = vec3(0.0);
+int esVUsed = 0;
+
+vec3 surfaceShading(const MaterialInputs materialInputs, const ShadingData sd, const LightData light) {
+    bool first = esFirstLight;
+    esFirstLight = false;
+    float vis = light.visibility;
+    if (first && dot(light.l, frameUniforms.lightDirection) > 0.999) {
+        vec3 I = light.colorIntensity.rgb * light.colorIntensity.w;
+        if (vis > 0.0 && variable_vl0.w > 0.0) {
+            if (ES_CONTACT) vis *= esContactShadow();
+            if (ES_CLOUDS) vis *= esCloudShadow();
+        }
+        vec3 c = (esVColor * (variable_vl0.w * 0.31830989) + esVShine * variable_vl1.w) * I * vis;
+        if (ES_POOLS) {
+            c *= esWSun / max(esWAmb, vec3(1e-3));
+            if (esWBounce > 0.0) c += esVColor * I * (esWBounce * esCloudShadow());
+        }
+        return c;
+    }
+    /* a lamp: it is in already, so take off what its shadow hides */
+    if (vis >= 1.0) return vec3(0.0);
+    highp vec3 at = (getUserWorldFromWorldMatrix() * vec4(light.worldPosition, 1.0)).xyz;
+    int casting = int(materialParams.vtxInfo.y + 0.5);
+    for (int i = 0; i < 6; ++i) {
+        if (i >= casting) break;
+        if ((esVUsed & (1 << i)) != 0) continue;
+        highp vec3 gap = materialParams.vtxLamps[i * 3].xyz - at;
+        if (dot(gap, gap) > 1e-4) continue;
+        esVUsed |= 1 << i;
+        float k = i < 4 ? variable_vl2[i] : variable_vl3[i - 4];
+        return esVColor * materialParams.vtxLamps[i * 3 + 1].rgb * (k * (vis - 1.0));
+    }
+    return vec3(0.0);
+}
+
+/* The light from the corners, put in as glow; then nothing is left of the
+   surface for Filament's sky light and reflections. Metal has no reflections
+   here, so it keeps some color of its own. */
+void esVertexApply(inout MaterialInputs material) {
+    vec3 c = material.baseColor.rgb;
+    esVColor = c * (1.0 - 0.5 * material.metallic);
+    esVShine = mix(vec3(0.1), c, material.metallic) * (1.0 - 0.6 * material.roughness);
+    vec3 lit = esVColor * variable_vl0.rgb + esVShine * variable_vl1.rgb;
+#if defined(BLEND_MODE_TRANSPARENT)
+    lit /= max(material.baseColor.a, 1e-2);
+#endif
+    material.emissive = vec4(material.emissive.rgb + lit, 0.0);
+    material.baseColor.rgb = vec3(0.0);
+    material.metallic = 0.0;
+    material.specularFactor = 0.0;
+}
+#endif
 )GLSL";
 
 /* The pools kCloudShader's esWaterAt reads: last frame's water, nearest
@@ -1486,12 +1543,23 @@ static std::string pkg_key_hash(const char* s) {
     return buf;
 }
 
+void vtx_params(filamat::MaterialBuilder& b);   /* filament_vertex.inl */
+Material* vtx_mat(bool textured, bool fade);
+void vtx_add(MaterialInstance* mi);
+
 Material* make_mat(const char* name, Shading shading, BlendingMode blend,
                    bool depthWrite, bool depthCull, VertexDomain domain,
                    bool uv, bool sampler, const char* code,
                    const char* vcode = nullptr, bool objVary = false,
-                   backend::CullingMode cull = backend::CullingMode::NONE, bool grain = false) {
+                   backend::CullingMode cull = backend::CullingMode::NONE, bool grain = false, bool corners = false) {
     filamat::MaterialBuilder b;
+    if (corners) {   /* vertex lighting */
+        b.variable(filamat::MaterialBuilder::Variable::CUSTOM0, "vl0");
+        b.variable(filamat::MaterialBuilder::Variable::CUSTOM1, "vl1");
+        b.variable(filamat::MaterialBuilder::Variable::CUSTOM2, "vl2");
+        b.variable(filamat::MaterialBuilder::Variable::CUSTOM3, "vl3");
+        vtx_params(b);
+    }
     if (grain) b.parameter("grain", filamat::MaterialBuilder::UniformType::FLOAT2);
     b.name(name)
         .shading(shading)
@@ -1515,7 +1583,7 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
     if (vcode) b.materialVertex(vcode);
     /* Lit surfaces take screen-space reflections when the view has them on,
        and fall back to the sky or probe where a ray misses. */
-    if (shading == Shading::LIT) b.reflectionMode(filamat::MaterialBuilder::ReflectionMode::SCREEN_SPACE);
+    if (shading == Shading::LIT && !corners) b.reflectionMode(filamat::MaterialBuilder::ReflectionMode::SCREEN_SPACE);
     /* Bounce light: the probe grids, and sky light that indoor openness can
        dim (ambient occlusion also dims the sky's reflections). */
     if (shading == Shading::LIT) {
@@ -2323,7 +2391,10 @@ void cloud_bind(MaterialInstance* mi);   /* filament_sky.inl */
 MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
     bool fade = a < 250;
     Material* mat = textured ? (fade ? A->texFade : A->tex) : (fade ? A->litFade : A->lit);
+    Material* corners = vtx_mat(textured != 0, fade);
+    if (corners) mat = corners;
     MaterialInstance* mi = part_mi(mat, g_skin.n > 0);
+    if (corners) vtx_add(mi);
     float4 c{ r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f };
     mi->setParameter("baseColor", RgbaType::sRGB, c);
     bool own = textured || g_matSet;
@@ -2572,18 +2643,20 @@ void push8(std::vector<float>& v, float x, float y, float z, float nx, float ny,
     v.insert(v.end(), s, s + 8);
 }
 
+static const float kBoxFace[6][4][3] = {
+    { { .5f,-.5f,-.5f},{ .5f, .5f,-.5f},{ .5f, .5f, .5f},{ .5f,-.5f, .5f} },
+    { {-.5f,-.5f, .5f},{-.5f, .5f, .5f},{-.5f, .5f,-.5f},{-.5f,-.5f,-.5f} },
+    { {-.5f, .5f,-.5f},{-.5f, .5f, .5f},{ .5f, .5f, .5f},{ .5f, .5f,-.5f} },
+    { {-.5f,-.5f, .5f},{-.5f,-.5f,-.5f},{ .5f,-.5f,-.5f},{ .5f,-.5f, .5f} },
+    { {-.5f,-.5f, .5f},{ .5f,-.5f, .5f},{ .5f, .5f, .5f},{-.5f, .5f, .5f} },
+    { { .5f,-.5f,-.5f},{-.5f,-.5f,-.5f},{-.5f, .5f,-.5f},{ .5f, .5f,-.5f} },
+};
+static const float kBoxNormal[6][3] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
+static const float kBoxUv[4][2] = { {0,0},{0,1},{1,1},{1,0} };
+constexpr int kCylSides = 40;
+
 void build_units() {
     std::vector<float> box, sphere, cyl;
-    static const float F[6][4][3] = {
-        { { .5f,-.5f,-.5f},{ .5f, .5f,-.5f},{ .5f, .5f, .5f},{ .5f,-.5f, .5f} },
-        { {-.5f,-.5f, .5f},{-.5f, .5f, .5f},{-.5f, .5f,-.5f},{-.5f,-.5f,-.5f} },
-        { {-.5f, .5f,-.5f},{-.5f, .5f, .5f},{ .5f, .5f, .5f},{ .5f, .5f,-.5f} },
-        { {-.5f,-.5f, .5f},{-.5f,-.5f,-.5f},{ .5f,-.5f,-.5f},{ .5f,-.5f, .5f} },
-        { {-.5f,-.5f, .5f},{ .5f,-.5f, .5f},{ .5f, .5f, .5f},{-.5f, .5f, .5f} },
-        { { .5f,-.5f,-.5f},{-.5f,-.5f,-.5f},{-.5f, .5f,-.5f},{ .5f, .5f,-.5f} },
-    };
-    static const float N[6][3] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
-    static const float UV[4][2] = { {0,0},{0,1},{1,1},{1,0} };
     auto tri = [&](std::vector<float>& dst, const float* a, const float* b, const float* c) {
         push8(dst, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
         push8(dst, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
@@ -2592,12 +2665,12 @@ void build_units() {
     for (int f = 0; f < 6; ++f) {
         float q[4][8];
         for (int i = 0; i < 4; ++i) {
-            q[i][0] = F[f][i][0]; q[i][1] = F[f][i][1]; q[i][2] = F[f][i][2];
-            q[i][3] = N[f][0]; q[i][4] = N[f][1]; q[i][5] = N[f][2];
+            q[i][0] = kBoxFace[f][i][0]; q[i][1] = kBoxFace[f][i][1]; q[i][2] = kBoxFace[f][i][2];
+            q[i][3] = kBoxNormal[f][0]; q[i][4] = kBoxNormal[f][1]; q[i][5] = kBoxNormal[f][2];
             /* the +Z and -Z faces run their first edge along x, so swap
                u and v there: every side face then has v up */
-            q[i][6] = f >= 4 ? UV[i][1] : UV[i][0];
-            q[i][7] = f >= 4 ? UV[i][0] : UV[i][1];
+            q[i][6] = f >= 4 ? kBoxUv[i][1] : kBoxUv[i][0];
+            q[i][7] = f >= 4 ? kBoxUv[i][0] : kBoxUv[i][1];
         }
         tri(box, q[0], q[1], q[2]);
         tri(box, q[0], q[2], q[3]);
@@ -2644,7 +2717,7 @@ void build_units() {
             tri(sphere, a, c, d);
         }
     }
-    const int CS = 40;
+    const int CS = kCylSides;
     for (int i = 0; i < CS; ++i) {
         float a0 = (float)i / CS * 6.2831853f;
         float a1 = (float)(i + 1) / CS * 6.2831853f;
@@ -3288,6 +3361,7 @@ void refl_shutdown() {
 #include "filament_scatter.inl"
 #include "filament_trees.inl"
 #include "filament_gi.inl"
+#include "filament_vertex.inl"
 #include "filament_vfog.inl"
 #include "filament_bounce.inl"
 #include "filament_trail.inl"
@@ -3646,6 +3720,8 @@ extern "C" int fb_init(void* hwnd) {
             make_tree_mat(true);
             sky_make_mat();
             terr_make_mat();
+            vtx_make();
+            terr_make_mat(true);
             make_fog_mat();
             glass_ready();
             fx_ready();
@@ -3808,6 +3884,7 @@ extern "C" void fb_shutdown(void) {
 #ifdef __EMSCRIPTEN__
         parts_free();
 #endif
+        vtx_shutdown();
         Material* ms[] = { A->lit, A->litFade, A->tex, A->texFade, A->unlit, A->unlitFront, A->hull, A->sprite, A->spriteBatch, A->overlayMat, A->grainMat };
         for (Material* m : ms) if (m) A->engine->destroy(m);
         if (A->mirrorMat) A->engine->destroy(A->mirrorMat);
@@ -3880,6 +3957,7 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     g_fog.on = false;
     g_fog.volCount = 0;
     g_fog.lamps.clear();
+    vtx_frame();
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     if (A->part.n < 2) A->part = App::Part{ 0, 1, 0, 0, w, h };
@@ -4583,6 +4661,13 @@ extern "C" void fb_light_shadow(int cast, float soft) {
     A->nextSoft = std::clamp(soft, 0.f, 8.f);
 }
 
+/* Vertex lighting for this frame's objects: see filament_vertex.inl. cell: the
+   widest gap between corners on boxes and cylinders, in meters. */
+extern "C" void fb_vertex(int on, float cell) {
+    g_vtx.on = on != 0;
+    g_vtx.cell = std::clamp(cell, 0.1f, 100.f);
+}
+
 extern "C" void fb_shadows(const float* v, int n) {
     if (!A || !A->engine || !A->view) return;
     float p[5] = { 1.f, 1.f, 150.f, 1.f, 0.3f };
@@ -4632,6 +4717,7 @@ extern "C" void fb_point(float x, float y, float z, float r, float g, float b, f
     track_entity(e);
     float k = candela > 1.f ? candela : 1.f;
     g_fog.lamps.push_back({ float3{ x, y, z }, float3{ 0, -1, 0 }, float3{ r * k, g * k, b * k }, radius, 1.f, -2.f });
+    vtx_lamp({ float3{ x, y, z }, float3{ 0, -1, 0 }, float3{ r * k, g * k, b * k }, radius, 1.f, -2.f, lamp_cast });
 }
 
 extern "C" void fb_spot(float x, float y, float z, float dx, float dy, float dz,
@@ -4660,6 +4746,8 @@ extern "C" void fb_spot(float x, float y, float z, float dx, float dy, float dz,
     float k = candela > 1.f ? candela : 1.f;
     g_fog.lamps.push_back({ float3{ x, y, z }, norm3(dx, dy, dz), float3{ r * k, g * k, b * k }, radius,
                             std::max(std::cos(inner_rad), std::cos(outer_rad) + 1e-3f), std::cos(outer_rad) });
+    vtx_lamp({ float3{ x, y, z }, norm3(dx, dy, dz), float3{ r * k, g * k, b * k }, radius,
+               std::cos(inner_rad), std::cos(outer_rad), lamp_cast });
 }
 
 extern "C" void fb_ambient(float r, float g, float b) {
@@ -4765,8 +4853,10 @@ extern "C" void fb_prim(int kind, const float xform[16], int r, int g, int b, in
         gi_note_box(xform, float3{ -0.5f }, float3{ 0.5f });
         bk_note(kind, xform, float3{ -0.5f }, float3{ 0.5f }, r, g, b, a, cast != 0, float3{ 1.f });
     }
+    const GpuMesh* fine = mode == 0 ? vtx_shape(kind, mat_from(xform)) : nullptr;
+    const GpuMesh& shape = fine ? *fine : A->unit[kind];
     A->meshCull = true;                      /* unit shapes fill the bounds add_mesh gives */
-    add_mesh(A->unit[kind].vb, A->unit[kind].ib, A->unit[kind].count, mat_from(xform), mi, cast, pri, true,
+    add_mesh(shape.vb, shape.ib, shape.count, mat_from(xform), mi, cast, pri, true,
              mode == 0 ? A->drawLayer : 2);
     A->meshCull = false;
 }
@@ -4803,8 +4893,10 @@ extern "C" void fb_prim_maps(int kind, const float xform[16], int r, int g, int 
     if (a >= 250 && (A->drawLayer & 1)) gi_note_solid(kind, xform);
     gi_note_box(xform, float3{ -0.5f }, float3{ 0.5f });
     if (g_gi.following) bk_note(kind, xform, float3{ -0.5f }, float3{ 0.5f }, r, g, b, a, cast != 0, bk_average(albedo, aw, ah));
+    const GpuMesh* fine = vtx_shape(kind, mat_from(xform));
+    const GpuMesh& shape = fine ? *fine : A->unit[kind];
     A->meshCull = true;
-    add_mesh(A->unit[kind].vb, A->unit[kind].ib, A->unit[kind].count, mat_from(xform), mi, cast,
+    add_mesh(shape.vb, shape.ib, shape.count, mat_from(xform), mi, cast,
              a < 250 ? 5 : 4, true, A->drawLayer);
     A->meshCull = false;
 }
@@ -5309,6 +5401,7 @@ static bool part_draw() {
     if (A->shContact && A->shadows) g_depthWanted = true;
     depth_helper_emit();
     flush_lines();
+    vtx_send();
     mirror_prepare();
     if (first && A->probeOn && A->probeWait > 0 && --A->probeWait == 0) A->probeDue = true;
     /* Each part is a frame for Filament, which hands materials to the graphics

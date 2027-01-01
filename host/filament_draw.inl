@@ -1574,6 +1574,7 @@ static float fil_peak(float r, float g, float b) {
 
 /* Scene shadow settings (Settings > Scene > Shadows) and the quality pref. */
 static void fil_shadows() {
+    if (p_fb_vertex) p_fb_vertex(g_env.vertex[0], g_env.vertex[1] / 100.f);
     if (!p_fb_shadows) return;
     const int* v = g_env.shad;
     float p[5] = { (float)g_shadowQuality, v[0] / 100.f, (float)v[1], (float)v[2], v[3] / 100.f };

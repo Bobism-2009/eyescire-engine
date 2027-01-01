@@ -1862,6 +1862,7 @@ static std::string handle_request(const std::string& req) {
         o += look_json(-1);
         o += ",\"players_join\":" + std::to_string(engine_player_setting(0)) + ",\"players_stacked\":" + std::to_string(engine_player_setting(1))
            + ",\"players_share_keyboard\":" + std::to_string(engine_player_setting(2));
+        o += ",\"vertex_lighting\":" + std::to_string(engine_vertex_light_get(0)) + ",\"vertex_lighting_grid\":" + std::to_string(engine_vertex_light_get(1));
         o += ",\"bounce_light\":" + std::to_string(engine_bounce_get(0)) + ",\"bounce_strength\":" + std::to_string(engine_bounce_get(1));
         static const char* kCl[] = { "cloud_cover", "cloud_density", "cloud_height", "cloud_speed",
                                      "cloud_r", "cloud_g", "cloud_b", "cloud_quality", "cloud_change",
@@ -1933,6 +1934,8 @@ static std::string handle_request(const std::string& req) {
             look_from_json(-1, req);
             static const char* kPl[] = { "players_join", "players_stacked", "players_share_keyboard" };
             for (int i = 0; i < 3; ++i) if (jget_int(req, kPl[i], iv)) engine_player_set_setting(i, iv);
+            if (jget_int(req, "vertex_lighting", iv)) engine_vertex_light_set(0, iv);
+            if (jget_int(req, "vertex_lighting_grid", iv)) engine_vertex_light_set(1, iv);
             if (jget_int(req, "bounce_light", iv)) engine_bounce_set(0, iv);
             if (jget_int(req, "bounce_strength", iv)) engine_bounce_set(1, iv);
             static const char* kCl[] = { "cloud_cover", "cloud_density", "cloud_height", "cloud_speed",

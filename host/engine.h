@@ -1633,6 +1633,11 @@ EYESCIRE_API int  engine_terrain_brush(int slot, int x, int y, int tool, double 
    shadows (0/1), 3 contact reach in cm (5..300). Saved with the scene. */
 EYESCIRE_API int  engine_shadow_get(int which);
 EYESCIRE_API void engine_shadow_set(int which, int v);
+/* Vertex lighting of a 3D scene (Filament), the look of older games: which =
+   0 on, 1 the widest gap between lit corners on boxes and cylinders in cm
+   (25..1000). Saved with the scene. */
+EYESCIRE_API int  engine_vertex_light_get(int which);
+EYESCIRE_API void engine_vertex_light_set(int which, int v);
 /* Bounce light for the whole scene (Filament): 0 on, 1 strength in %. */
 EYESCIRE_API int  engine_bounce_get(int which);
 EYESCIRE_API void engine_bounce_set(int which, int v);

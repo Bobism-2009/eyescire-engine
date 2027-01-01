@@ -261,6 +261,7 @@ fn insp_words(id: string): string {
     if (id == "w_season") return "spring summer autumn winter leaves";
     if (id == "w_sky") return "live fixed clouds cover density moon color";
     if (id == "w_fog") return "haze ground beams patchy reach color";
+    if (id == "w_vertex") return "retro old style ps1 n64 gouraud shading grid size per vertex low poly";
     if (id == "w_shadow") return "softness distance contact";
     return "";
 }
@@ -304,7 +305,7 @@ fn insp_module(x: int, y: int, w: int, id: string, title: string): int {
 /* Every category closed (0) or open (1). */
 fn insp_mods_all(open: int) {
     insp_mods = ",";
-    if (open == 1) insp_mods = ",xf,uilay,uilook,uibeh,d3,light,terrain,scatter,tree,water,trail,cloth,fogv,lookz,navarea,zone,navwp,navagent,senses,gi,refl,cam,player,look,anim,btn,ctrl,mat,glow,glass,snd,part,scr,body,save,act,w_render,w_bounce,w_look,w_split,w_phys,w_day,w_weather,w_wind,w_season,w_sky,w_fog,w_shadow,";
+    if (open == 1) insp_mods = ",xf,uilay,uilook,uibeh,d3,light,terrain,scatter,tree,water,trail,cloth,fogv,lookz,navarea,zone,navwp,navagent,senses,gi,refl,cam,player,look,anim,btn,ctrl,mat,glow,glass,snd,part,scr,body,save,act,w_render,w_bounce,w_vertex,w_look,w_split,w_phys,w_day,w_weather,w_wind,w_season,w_sky,w_fog,w_shadow,";
 }
 
 // ----- the panel ---------------------------------------------------------------------

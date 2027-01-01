@@ -848,15 +848,16 @@ void gi_bind(MaterialInstance* mi) {
    If every probe drops out, fall back to the plain blend. */
 #define GI_STR2(x) #x
 #define GI_STR(x) GI_STR2(x)
-const char* kGiShader =
+/* For either stage: the light that arrives at wp, facing n, and how much of the
+   sky's still does. False where no volume reaches. */
+const char* kGiLight =
     "\n#ifndef ES_GI\n#define ES_GI true\n#endif\n"
-    "void giApply(inout MaterialInputs material) {"
+    "bool giLight(highp vec3 wp, vec3 n, out vec3 Esum, out float sky) {"
+    "  Esum = vec3(0.0);"
+    "  sky = 1.0;"
     "  int nv = int(materialParams.giCount + 0.5);"
-    "  if (nv == 0) return;"
-    "  highp vec3 wp = getUserWorldPosition();"
-    "  vec3 n = normalize(shading_normal);"
+    "  if (nv == 0) return false;"
     "  float left = 1.0;"
-    "  vec3 Esum = vec3(0.0);"
     "  float openSum = 0.0;"
     "  float kSum = 0.0;"
     "  bool cap = getResolution().x < " GI_STR(17) ".0;"   /* a probe capture (kGiFace square) */
@@ -967,9 +968,17 @@ const char* kGiShader =
     "    kSum += wv;"
     "    left -= wv;"
     "  }"
-    "  if (kSum <= 0.0) return;"
-    "  material.emissive.rgb += material.baseColor.rgb * (1.0 - material.metallic) * Esum;"
-    "  material.ambientOcclusion *= (1.0 - kSum) + openSum;"
+    "  if (kSum <= 0.0) return false;"
+    "  sky = (1.0 - kSum) + openSum;"
+    "  return true;"
+    "}";
+const std::string kGiShader = std::string(kGiLight) +
+    "void giApply(inout MaterialInputs material) {"
+    "  vec3 E; float sky;"
+    "  if (!giLight(getUserWorldPosition(), normalize(shading_normal), E, sky)) return;"
+    /* w 0: as bright as it is. Filament starts at 1, dimmed by the camera's exposure to nothing */
+    "  material.emissive = vec4(material.emissive.rgb + material.baseColor.rgb * (1.0 - material.metallic) * E, 0.0);"
+    "  material.ambientOcclusion *= sky;"
     "}";
 static_assert(kGiMaxVol == 16 && kGiAxis == 32 && kGiFace == 16, "kGiShader spells out these numbers");
 

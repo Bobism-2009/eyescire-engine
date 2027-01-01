@@ -57,6 +57,9 @@ FB_API void fb_light_shadow(int cast, float soft);
    v[1] softness (1 = natural), v[2] distance in meters (shadows fade out
    before it), v[3] contact shadows 0/1, v[4] contact reach in meters. */
 FB_API void fb_shadows(const float* v, int n);
+/* Vertex lighting: light at the corners of triangles, as in older games.
+   cell: the widest gap between corners on boxes and cylinders, in meters. */
+FB_API void fb_vertex(int on, float cell);
 FB_API void fb_point(float x, float y, float z, float r, float g, float b, float candela, float radius);
 FB_API void fb_spot(float x, float y, float z, float dx, float dy, float dz,
                     float r, float g, float b, float candela, float radius,

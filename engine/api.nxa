@@ -704,6 +704,8 @@ extern "C" int    engine_terrain_hit(int, int, int);
 extern "C" int    engine_terrain_brush(int, int, int, int, double, int);
 extern "C" int    engine_shadow_get(int);
 extern "C" void   engine_shadow_set(int, int);
+extern "C" int    engine_vertex_light_get(int);
+extern "C" void   engine_vertex_light_set(int, int);
 extern "C" int    engine_bounce_get(int);
 extern "C" void   engine_bounce_set(int, int);
 extern "C" int    engine_cloud_get(int);
@@ -2570,6 +2572,14 @@ fn contact_shadows(): int { let r: int = 0; inline_cpp! { r = engine_shadow_get(
 fn set_contact_shadows(on: int) { inline_cpp! { engine_shadow_set(2, on); } }
 fn contact_shadow_reach(): int { let r: int = 0; inline_cpp! { r = engine_shadow_get(3); } return r; }
 fn set_contact_shadow_reach(cm: int) { inline_cpp! { engine_shadow_set(3, cm); } }
+/* Vertex lighting of a 3D scene (Filament), the look of older games: light is
+   worked out at the corners of triangles and blended between them. Saved with
+   the scene. The grid is the widest gap between lit corners on boxes and
+   cylinders, 25..1000 cm. */
+fn vertex_lighting(): int { let r: int = 0; inline_cpp! { r = engine_vertex_light_get(0); } return r; }
+fn set_vertex_lighting(on: int) { inline_cpp! { engine_vertex_light_set(0, on); } }
+fn vertex_lighting_grid(): int { let r: int = 0; inline_cpp! { r = engine_vertex_light_get(1); } return r; }
+fn set_vertex_lighting_grid(cm: int) { inline_cpp! { engine_vertex_light_set(1, cm); } }
 // Bounce light for the whole scene (Filament): on 0/1, strength in percent.
 fn bounce_light(): int { let r: int = 0; inline_cpp! { r = engine_bounce_get(0); } return r; }
 fn set_bounce_light(on: int) { inline_cpp! { engine_bounce_set(0, on); } }

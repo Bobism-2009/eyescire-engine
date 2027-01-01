@@ -16,6 +16,13 @@ new generation. A version ending in `-dev` is work toward that release.
 - Exporting for the web needs Emscripten. The Export window explains how to get it.
 - A project that was never built before is exported with its scripts.
 
+### 3D
+
+- Vertex lighting, for games in an older style: World Settings > Vertex Lighting lights
+  a 3D scene at the corners of triangles instead of at every pixel. Grid size sets how
+  rough it looks. Scripts can switch it with `set_vertex_lighting`.
+- Bounce light lights up terrain. It only reached other objects before.
+
 ### Editor
 
 - The export window matches the rest of the editor. It shows what it is doing and how
