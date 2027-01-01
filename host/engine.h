@@ -748,6 +748,17 @@ EYESCIRE_API int engine_model_view(const char* path);
 EYESCIRE_API int engine_model_view_info(int what);
 EYESCIRE_API int engine_model_view_picture(int which);
 EYESCIRE_API void engine_model_view_draw(int with_floor, int plain, int wire);
+/* lighter copies of heavy pictures and models (shrink.inl) */
+EYESCIRE_API void engine_shrink_probe(const char* path);
+EYESCIRE_API int engine_shrink_state();
+EYESCIRE_API int engine_shrink_info(int what);
+EYESCIRE_API int engine_shrink_open();
+EYESCIRE_API void engine_shrink_make(int side, int tris, const char* name);
+EYESCIRE_API const char* engine_shrink_text(int what);
+EYESCIRE_API int engine_shrink_view(int w, int h, double x, double y, double zoom, int split);
+EYESCIRE_API void engine_shrink_kept(const char* rel);
+EYESCIRE_API int engine_shrink_swap(const char* from, const char* to, int look);
+EYESCIRE_API void engine_shrink_end();
 EYESCIRE_API void engine_am_view_on(int on);
 EYESCIRE_API int engine_am_view_on_now(void);
 EYESCIRE_API void engine_am_view_show(int clip, int fade_ms);

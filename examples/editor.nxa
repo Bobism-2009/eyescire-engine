@@ -68,6 +68,7 @@ fn main() {
             running = 0;
         }
 
+        if (sh_asking() == 1 && export_modal_open == 0 && compile_active == 0 && ext_rebuild_active == 0) eng_input_hold(1);   /* the same with its question */
         if (export_modal_open > 0) eng_input_hold(1);   /* the editor behind it hears nothing, export_modal_draw lets go */
         let was_compiling: int = compile_active;
         let was_ext_rebuild: int = ext_rebuild_active;
@@ -119,6 +120,7 @@ fn main() {
         eng_recover_tick(1, 1);
     }
     eng_recover_clear();
+    shrink_end();
     eng_shutdown();
 }
 

@@ -1,0 +1,802 @@
+// Lighter copies of pictures and models that are more detailed than a game
+// needs. Importing something heavy asks first; "Make Lighter Copy" in the
+// Content Browser does the same for a file the project already has. The work is
+// done by host/shrink.inl. Included by editor_body.nxa.
+
+let SH_PICTURE: int = 2048;     /* longer sides and more triangles than these are asked about */
+let SH_TRIS: int = 100000;
+
+let sh_queue: string = "";      /* files to look at, one per line: kind, tab, path, tab, folder in Assets */
+let sh_root:  string = "";      /* the project they are for */
+let sh_stage: int = 0;          /* 0 nothing, 1 looking at a file, 2 asking, 3 making a copy without showing it, 4 the tab */
+let sh_kind:  int = 0;          /* 0 being imported, 1 in the project, 2 in the project and asked about */
+let sh_path:  string = "";
+let sh_into:  string = "";
+let sh_same:  int = 0;          /* the tick for the rest of the queue */
+let sh_all:   int = 0;          /* ... and what it said: 1 shrink, 2 keep */
+let sh_new:   int = 0;          /* the question is new: a key that was down before is not an answer */
+let sh_wait:  int = 0;          /* frames to draw before something that takes a moment */
+let sh_side:  int = 0;          /* what is wanted */
+let sh_tris:  int = 0;
+let sh_made_side: int = -1;     /* what the copy was made with */
+let sh_made_tris: int = -1;
+let sh_full:  int = 0;          /* longest side of the pictures a model is drawn with */
+let sh_ready: int = 0;          /* the tab has read the file: 1, could not: -1 */
+let sh_use:   int = 1;          /* objects in the scene take the copy */
+let sh_users: int = 0;
+let sh_after: int = 1;
+let sh_slot:  int = -1;
+let sh_shown: string = "";      /* the model on the stage */
+let sh_anim:  int = 0;
+let sh_look:  int = 0;          /* the camera has been set */
+let sh_scroll: int = 0;
+let sh_side_h: int = 0;
+let sh_x:     float = 0.5;      /* the picture: its middle, pixels on the screen per pixel, the line */
+let sh_y:     float = 0.5;
+let sh_zoom:  float = 0.0;
+let sh_split: float = 0.5;
+let sh_grab:  int = 0;          /* 1 moving the picture, 2 the line */
+let sh_gx:    int = 0;
+let sh_gy:    int = 0;
+let sh_view_id:  int = 0;
+let sh_view_key: string = "";
+
+// ----- helpers --------------------------------------------------------------------
+
+/* Pictures and models a lighter copy can be made of. */
+fn path_can_shrink(p: string): int {
+    if (path_is_model(p) == 1) return 1;
+    if (path_is_image(p) == 1 && path_ends_ci(p, ".gif") == 0) return 1;
+    return 0;
+}
+
+fn sh_is_model(): int { return on_of(shrink_info(0) == 2); }
+
+fn sh_size(kb: int): string {
+    if (kb < 1000) return "" + kb + " KB";
+    let tenths: int = kb * 10 / 1024;
+    return "" + (tenths / 10) + "." + (tenths % 10) + " MB";
+}
+
+/* A side of the picture once its longest is `side`. */
+fn sh_scaled(v: int, side: int): int {
+    let most: int = shrink_info(4);
+    if (most <= side || most < 1) return v;
+    let r: int = 0;
+    inline_cpp! { r = (int)((long long)v * side / most); }
+    if (r < 1) r = 1;
+    return r;
+}
+
+fn sh_dims(w: int, h: int): string { return "" + w + " x " + h; }
+
+/* Space a picture takes in the graphics card. */
+fn sh_memory(w: int, h: int): string {
+    let kb: int = 0;
+    inline_cpp! { kb = (int)((long long)w * h * 4 / 1024); }
+    return sh_size(kb);
+}
+
+/* The slider for triangles: as far from 1,000 to 2,000 as from 100,000 to 200,000. */
+fn sh_tris_at(pos: int): int {
+    let full: int = shrink_info(3);
+    let r: int = full;
+    inline_cpp! {
+        double lo = std::min(100.0, full * 0.5);
+        r = (int)std::lround(lo * std::pow(full / lo, pos / 1000.0));
+        if (pos < 1000 && r > 1000) r = r / 100 * 100;
+    }
+    return r;
+}
+fn sh_tris_pos(tris: int): int {
+    let full: int = shrink_info(3);
+    let r: int = 1000;
+    inline_cpp! {
+        double lo = std::min(100.0, full * 0.5);
+        if (tris < full && lo > 0) r = (int)std::lround(1000.0 * std::log(std::max((double)tris, lo) / lo) / std::log(full / lo));
+    }
+    return r;
+}
+
+fn sh_heavy(): int {
+    if (shrink_info(0) == 1) return on_of(shrink_info(4) > SH_PICTURE);
+    if (shrink_info(0) == 2) return on_of(shrink_info(3) > SH_TRIS || shrink_info(4) > SH_PICTURE);
+    return 0;
+}
+
+/* What the copy is like unless the user says otherwise. */
+fn sh_suggest() {
+    sh_side = SH_PICTURE;
+    sh_tris = 0;
+    if (shrink_info(0) == 1) {
+        if (shrink_info(4) <= SH_PICTURE) sh_side = shrink_info(4) / 2;
+        if (sh_side < 16) sh_side = 16;
+        return;
+    }
+    sh_side = 4096;     /* as the engine shows them; it uses no more */
+    sh_tris = shrink_info(3);
+    if (sh_tris > SH_TRIS) sh_tris = SH_TRIS / 2;
+    else if (sh_kind != 0 && shrink_info(4) <= SH_PICTURE) sh_tris = sh_tris / 2;
+}
+
+/* The name the copy gets. Models other than .obj become a .glb. */
+fn sh_name(): string {
+    let base: string = path_basename(sh_path);
+    let stem: string = file_stem(base);
+    let ext: string = base.substring(stem.len(), base.len() - stem.len());
+    if (path_is_rich_model(base) == 1) ext = ".glb";
+    if (sh_kind == 0) return stem + ext;
+    return stem + "_light" + ext;
+}
+
+// ----- the files waiting ------------------------------------------------------------
+
+fn sh_add(kind: int, path: string, into: string) {
+    if (sh_queue.len() == 0 && sh_stage == 0) sh_root = proj_root();
+    if (sh_queue.len() > 0) sh_queue = sh_queue + "\n";
+    sh_queue = sh_queue + kind + "\t" + path + "\t" + into;
+}
+
+/* Brings a file or folder into Assets. 1 done, 2 it is looked at first, 0 it failed. */
+fn sh_import(src: string, into: string): int {
+    if (pref_int("offer_shrink", 1) == 1 && app_state != "play" && path_can_shrink(src) == 1 && eng_fs_is_dir(src) == 0 && eng_fs_exists(src) == 1) {
+        let n: int = proj_root().len();
+        let ours: int = 0;
+        if (src.len() > n && paths_same(src.substring(0, n), proj_root()) == 1) ours = 1;
+        if (ours == 0) { sh_add(0, src, into); return 2; }
+    }
+    return proj_import_asset_into(src, into);
+}
+
+/* A model that was just brought in for an object: the same question. */
+fn sh_offer(rel: string) {
+    if (pref_int("offer_shrink", 1) == 0 || rel.len() < 8) return;
+    if (rel.substring(0, 7) != "assets/" || path_can_shrink(rel) == 0) return;
+    sh_add(2, proj_path_join(proj_root(), rel), "");
+}
+
+/* "Make Lighter Copy" */
+fn sh_open(path: string) {
+    if (sh_stage > 0) {
+        eng_log("[lighter copy] finish the one you are working on first");
+        if (sh_stage == 4) viewport_show("shrink");
+        return;
+    }
+    sh_add(1, path, "");
+}
+
+fn sh_reset() {
+    if (sh_shown.len() > 0) mv_lent = 1;
+    shrink_end();
+    sh_stage = 0;
+    sh_shown = "";
+    sh_slot = -1;
+    sh_view_id = 0;
+    sh_view_key = "";
+    sh_ready = 0;
+    sh_look = 0;
+    sh_grab = 0;
+    sh_made_side = -1;
+    sh_made_tris = -1;
+    if (viewport_mode == "shrink") viewport_show("scene");
+}
+
+fn sh_next() {
+    sh_reset();
+    if (sh_queue.len() == 0) { sh_all = 0; sh_same = 0; return; }
+    let rows = sh_queue.split("\n");
+    let row: string = rows[0];
+    if (len(rows) == 1) sh_queue = "";
+    else sh_queue = sh_queue.substring(row.len() + 1, sh_queue.len() - row.len() - 1);
+    let part = row.split("\t");
+    sh_kind = 0;
+    if (part[0] == "1") sh_kind = 1;
+    if (part[0] == "2") sh_kind = 2;
+    sh_path = part[1];
+    sh_into = "";
+    if (len(part) > 2) sh_into = part[2];
+    sh_root = proj_root();
+    sh_stage = 1;
+    shrink_probe(sh_path);
+}
+
+/* The file as it is. */
+fn sh_keep() {
+    if (sh_kind == 0) {
+        if (proj_import_asset_into(sh_path, sh_into) == 1) eng_log("[asset] imported " + proj_last_import());
+        else eng_log("[asset] FAILED to import " + sh_path);
+    }
+    sh_next();
+}
+
+/* The copy, which is ready. */
+fn sh_take() {
+    let into: string = sh_into;
+    if (sh_kind > 0) {
+        into = "";
+        let dir: string = path_dirname(sh_path);
+        let base: string = proj_path_join(proj_root(), "assets");
+        if (dir.len() > base.len() + 1) into = dir.substring(base.len() + 1, dir.len() - base.len() - 1);
+    }
+    if (proj_import_asset_into(shrink_text(1), into) == 0) {
+        eng_log("[lighter copy] could not save it in the project");
+        sh_keep();
+        return;
+    }
+    let rel: string = proj_last_import();
+    let said: string = "[lighter copy] " + rel + ": " + sh_size(shrink_info(5)) + " became " + sh_size(shrink_info(15));
+    if (sh_kind > 0) {
+        shrink_kept(rel);
+        if (sh_use == 1) {
+            let n: int = shrink_swap(sh_path, rel, 0);
+            if (n == 1) said = said + ", and 1 object uses it";
+            if (n > 1) said = said + ", and " + n + " objects use it";
+            last_inspector_slot = -1;
+        }
+    }
+    eng_log(said);
+    sh_next();
+}
+
+fn sh_make() {
+    sh_shown = "";
+    sh_view_key = "";
+    sh_made_side = sh_side;
+    sh_made_tris = sh_tris;
+    shrink_make(sh_side, sh_tris, sh_name());
+}
+
+/* Once a frame, on every page of the editor. */
+fn sh_tick() {
+    if (sh_stage == 0 && sh_queue.len() == 0) return;
+    if (sh_root != proj_root()) {
+        sh_queue = "";
+        sh_all = 0;
+        sh_reset();
+        return;
+    }
+    if (sh_stage == 0) { sh_next(); return; }
+    let state: int = shrink_state();
+    if (sh_stage == 1) {
+        if (state != 2) return;
+        let heavy: int = sh_heavy();
+        if (shrink_info(0) == 0 && sh_kind == 1) {
+            eng_log("[lighter copy] " + path_basename(sh_path) + " could not be read");
+            sh_next();
+            return;
+        }
+        if (heavy == 0 && sh_kind != 1) { sh_keep(); return; }
+        sh_suggest();
+        sh_use = 1;
+        sh_users = 0;
+        if (sh_kind > 0) sh_users = shrink_swap(sh_path, "", 1);
+        if (sh_kind == 1) sh_show_tab();
+        else if (sh_all == 1) { sh_stage = 3; sh_wait = 2; }
+        else if (sh_all == 2) sh_keep();
+        else { sh_stage = 2; sh_new = 2; }
+        return;
+    }
+    if (sh_stage == 3) {
+        if (sh_wait > 0) {
+            sh_wait = sh_wait - 1;
+            if (sh_wait == 0) sh_make();
+            return;
+        }
+        if (state == 4) { sh_take(); return; }
+        if (state == 5) {
+            eng_log("[lighter copy] " + path_basename(sh_path) + ": " + shrink_text(2) + " It stays as it is.");
+            sh_keep();
+        }
+        return;
+    }
+    if (sh_stage != 4 || viewport_mode != "shrink") return;
+    if (sh_wait > 0) { sh_wait = sh_wait - 1; return; }
+    if (sh_ready == 0) {
+        sh_ready = 1;
+        if (shrink_open() == 0) { sh_ready = -1; return; }
+        if (sh_tris > shrink_info(3)) sh_tris = shrink_info(3);
+    }
+    if (sh_ready == 1 && state != 3 && mouse_down(MOUSE_LEFT) == false && (sh_side != sh_made_side || sh_tris != sh_made_tris)) sh_make();
+}
+
+fn sh_show_tab() {
+    sh_stage = 4;
+    sh_wait = 2;
+    sh_ready = 0;
+    sh_look = 0;
+    sh_after = 1;
+    sh_scroll = 0;
+    sh_zoom = 0.0;
+    sh_full = 0;
+    sh_split = 0.5;
+    viewport_show("shrink");
+}
+
+/* The tab was closed: an import asks again, anything else is over. */
+fn sh_back() {
+    if (sh_kind == 1) { sh_next(); return; }
+    viewport_show("scene");
+    sh_suggest();
+    sh_stage = 2;
+    sh_new = 2;
+}
+
+// ----- the question -------------------------------------------------------------------
+
+fn sh_asking(): int { return on_of(sh_stage == 2 || sh_stage == 3); }
+
+fn sh_about(): string {
+    let size: string = sh_size(shrink_info(5));
+    if (sh_is_model() == 0) return sh_dims(shrink_info(1), shrink_info(2)) + " pixels, " + size;
+    let s: string = mv_big(shrink_info(3)) + " triangles, " + size;
+    if (shrink_info(4) > 0) s = s + ", pictures up to " + shrink_info(4);
+    return s;
+}
+
+fn sh_ask_draw() {
+    if (sh_asking() == 0) return;
+    if (guard_up == 0) eng_input_hold(0);
+    cursor_want = 0;
+    let more: int = 0;
+    if (sh_queue.len() > 0) more = len(sh_queue.split("\n"));
+
+    let w: int = GUARD_W;
+    let h: int = 80 + GUARD_ROW + 52 + 56;
+    if (more > 0) h = h + 28;
+    let x: int = (WIN_W - w) / 2;
+    let y: int = (WIN_H - h) / 2;
+    eng_fill_rect_a(0, 0, WIN_W, WIN_H, 7, 7, 7, 160);
+    eng_fill_round_a(x - 2, y + 6, w + 4, h + 8, 8, 0, 0, 0, 90);
+    eng_fill_round_a(x, y, w, h, 4, 31, 31, 31, 255);
+    eng_fill_round_a(x + 1, y + h - 56, w - 2, 55, 4, 25, 25, 25, 255);
+    eng_fill_rect_a(x + 1, y + h - 56, w - 2, 1, 255, 255, 255, 12);
+    eng_outline_round_a(x, y, w, h, 4, 1, 66, 66, 66, 255);
+
+    let title: string = "This picture is bigger than most games need";
+    let icon: string = "sprite";
+    let label: string = "Shrink to " + sh_side;
+    let gain: string = "";
+    if (sh_is_model() == 1) {
+        title = "This model is heavier than most games need";
+        icon = "model";
+        label = "Make It Lighter";
+        if (shrink_info(3) > SH_TRIS) gain = "The lighter copy has " + mv_big(sh_tris) + " triangles and looks almost the same.";
+        else gain = "The lighter copy has smaller pictures. In the game it looks the same.";
+    } else {
+        let nw: int = sh_scaled(shrink_info(1), sh_side);
+        let nh: int = sh_scaled(shrink_info(2), sh_side);
+        gain = "At " + sh_dims(nw, nh) + " it needs " + sh_memory(nw, nh) + " of graphics memory instead of " + sh_memory(shrink_info(1), shrink_info(2)) + ".";
+    }
+    th_font_semi(17);
+    draw_text(x + 24, y + 20, title, col_text_main());
+    th_font(13);
+    draw_text(x + 24, y + 50, "A lighter copy makes the game load faster and use less memory.", col_text_dim());
+    let yy: int = y + 80;
+    eng_fill_round_a(x + 24, yy, w - 48, GUARD_ROW - 6, 3, 23, 23, 23, 255);
+    icon_draw(icon, x + 36, yy + 12, 16, 16, col_text_main());
+    th_font_semi(13);
+    draw_text(x + 64, yy + 4, fit_text_left(path_basename(sh_path), w - 100), col_text_main());
+    th_font(11);
+    draw_text(x + 64, yy + 21, fit_text_left(sh_about(), w - 100), col_text_dim());
+    yy = yy + GUARD_ROW + 2;
+    th_font(12);
+    draw_text(x + 24, yy, fit_text_left(gain, w - 48), col_text_main());
+    let note: string = "Your own file is not changed.";
+    if (sh_kind > 0) note = "The heavy one stays in Assets too, until you delete it there.";
+    draw_text(x + 24, yy + 20, note, col_text_dim());
+    yy = yy + 46;
+
+    let by: int = y + h - 43;
+    let bx: int = x + w - 24;
+    if (sh_stage == 3) {
+        th_font(12);
+        draw_text(x + 24, th_text_y(by, 30), "Making the lighter copy...", col_text_main());
+        th_font(14);
+        return;
+    }
+    if (more > 0) {
+        let t: string = "Do the same for the other files of this import";
+        if (insp_tick(x + 24, yy - 4, sh_same) == 1) sh_same = 1 - sh_same;
+        th_font(12);
+        draw_text(x + 50, th_text_y(yy - 4, 24), t, col_text_main());
+    }
+    let lw: int = 124;
+    let keep: int = ui_pill(rect(bx - 116, by, 116, 30), "Keep As It Is", 0);
+    let see: int = ui_pill(rect(bx - 116 - 8 - 92, by, 92, 30), "Preview...", 0);
+    let go: int = ui_pill(rect(bx - 116 - 8 - 92 - 8 - lw, by, lw, 30), label, 1);
+    if (sh_new > 0) sh_new = sh_new - 1;
+    else if (key_pressed(VK_ESCAPE)) keep = 1;
+    else if (key_pressed(VK_RETURN)) go = 1;
+    th_font(14);
+    if (go == 1) {
+        if (sh_same == 1 && more > 0) sh_all = 1;
+        sh_stage = 3;
+        sh_wait = 2;
+    } else if (see == 1) sh_show_tab();
+    else if (keep == 1) {
+        if (sh_same == 1 && more > 0) sh_all = 2;
+        sh_keep();
+    }
+}
+
+// ----- the tab: the stage ----------------------------------------------------------------
+
+fn sh_reset_view() {
+    if (sh_is_model() == 0) { sh_zoom = 0.0; sh_x = 0.5; sh_y = 0.5; return; }
+    rg_px = 0.0;
+    rg_py = 0.0;
+    rg_pz = 0.0;
+    rg_yaw = 28.0 + am_front(sh_slot);
+    rg_pitch = 12.0;
+    let big: int = model_view_info(4);
+    if (model_view_info(5) > big) big = model_view_info(5);
+    if (model_view_info(6) > big) big = model_view_info(6);
+    rg_dist = big * V3_UNIT * 1.9;
+}
+
+fn sh_submit() {
+    rg_ok = 0;
+    if (sh_is_model() == 0 || sh_ready != 1) return;
+    let want: string = shrink_text(0);
+    if (sh_after == 1 && shrink_state() == 4) want = shrink_text(1);
+    if (want != sh_shown) {
+        sh_slot = model_view(want);
+        sh_shown = want;
+        mv_lent = 1;
+        rg_slot = sh_slot;
+        rg_model = "";
+        rg_bone = -1;
+        am_view(sh_slot);
+        if (sh_anim == 1) am_view_show(0, 0);
+        else am_view_show(-2, 0);
+        if (sh_look == 0 && sh_slot >= 0) { sh_look = 1; rg_grab = 0; sh_reset_view(); }
+        if (sh_full == 0 && sh_slot >= 0) {
+            let i: int = 10;
+            while (i < 18) {
+                if (model_view_info(i) > sh_full) sh_full = model_view_info(i);
+                i = i + 1;
+            }
+            if (sh_side > sh_full && sh_full > 0) { sh_side = sh_full; if (sh_made_side > sh_full) sh_made_side = sh_full; }
+        }
+    }
+    if (sh_slot < 0) return;
+    if (sh_anim == 1) am_view_step(eng_dt_seconds());
+    else am_view_step(0.0);
+    let v: Rect = viewport_rect();
+    if (v.w < 40 || v.h < 40) return;
+    r3d_stage(1);
+    r3d_begin(v.x, v.y, v.w, v.h, rg_eye_x(), rg_eye_y(), rg_eye_z(), rg_px, rg_py, rg_pz, 38.0, 44, 47, 54);
+    model_view_draw(rg_floor, mv_plain, mv_wire);
+    r3d_end(-1, 0, 0);
+    if (r3d_backend() == 4) rg_ok = 1;
+}
+
+fn sh_pill(x: int, y: int, label: string, on: int): int {
+    let hit: int = ui_pill(rect(x, y, mv_pill_w(label), 26), label, on);
+    if (hit == 1) { rg_grab = -1; sh_grab = -1; }
+    return hit;
+}
+
+fn sh_busy_draw(v: Rect) {
+    if (shrink_state() != 3) return;
+    th_font(13);
+    let t: string = "Making the lighter copy...";
+    let w: int = eng_text_width(t) + 28;
+    eng_fill_round_a(v.x + (v.w - w) / 2, v.y + v.h - 48, w, 30, 4, 25, 25, 25, 235);
+    draw_text(v.x + (v.w - w) / 2 + 14, th_text_y(v.y + v.h - 48, 30), t, col_text_main());
+    th_font(14);
+}
+
+fn sh_message(head: string, more: string) {
+    let v: Rect = viewport_rect();
+    draw_fill_rect(v, col_viewport());
+    th_font_semi(16);
+    draw_text(v.x + 40, v.y + 60, head, col_text_main());
+    th_font(14);
+    draw_text(v.x + 40, v.y + 92, more, col_text_dim());
+}
+
+fn sh_menus_open(): int { return on_of(menu_open.len() > 0 || context_menu_active == 1 || drag_is_active() || scene_picker_open == 1 || sh_asking() == 1); }
+
+fn sh_model_draw() {
+    let v: Rect = viewport_rect();
+    if (rg_ok == 0) {
+        if (r3d_backend() != 4 && sh_shown.len() > 0) sh_message("The preview needs the Filament renderer", "Choose it under Settings, Graphics. The lighter copy works without it.");
+        else sh_message("Reading the model...", path_basename(sh_path));
+        return;
+    }
+    let x: int = v.x + 10;
+    let y: int = v.y + 10;
+    let on: int = 0;
+    if (sh_after == 1 && shrink_state() == 4) on = 1;
+    if (sh_pill(x, y, "Before", 1 - on) == 1) sh_after = 0;
+    x = x + mv_pill_w("Before") + 2;
+    if (sh_pill(x, y, "After", on) == 1) sh_after = 1;
+    x = x + mv_pill_w("After") + 14;
+    if (sh_pill(x, y, "Wireframe", mv_wire) == 1) mv_wire = 1 - mv_wire;
+    x = x + mv_pill_w("Wireframe") + 6;
+    if (sh_pill(x, y, "Plain", mv_plain) == 1) mv_plain = 1 - mv_plain;
+    x = x + mv_pill_w("Plain") + 6;
+    if (am_count(sh_slot, 0) > 0) {
+        if (sh_pill(x, y, "Animate", sh_anim) == 1) {
+            sh_anim = 1 - sh_anim;
+            if (sh_anim == 1) am_view_show(0, 200);
+            else am_view_show(-2, 200);
+        }
+        x = x + mv_pill_w("Animate") + 6;
+    }
+    x = x + 8;
+    if (sh_pill(x, y, "Reset view", 0) == 1) sh_reset_view();
+    sh_busy_draw(v);
+    if (sh_menus_open() == 1) return;
+    if (rg_grab == -1) { if (mouse_down(MOUSE_LEFT) == false) rg_grab = 0; }
+    else rg_stage_input(v);
+}
+
+fn sh_zoom_by(v: Rect, k: float) {
+    /* what is under the mouse stays there */
+    let dx: float = eng_mouse_x() - v.x - v.w / 2;
+    let dy: float = eng_mouse_y() - v.y - v.h / 2;
+    let was: float = sh_zoom;
+    sh_zoom = sh_zoom * k;
+    if (sh_zoom > 32.0) sh_zoom = 32.0;
+    if (sh_zoom < 0.005) sh_zoom = 0.005;
+    sh_x = sh_x + dx * (1.0 / was - 1.0 / sh_zoom) / shrink_info(1);
+    sh_y = sh_y + dy * (1.0 / was - 1.0 / sh_zoom) / shrink_info(2);
+}
+
+fn sh_tag(x: int, y: int, label: string, right: int) {
+    th_font(13);
+    let w: int = eng_text_width(label) + 20;
+    if (right == 1) x = x - w;
+    eng_fill_round_a(x, y, w, 26, 4, 25, 25, 25, 225);
+    draw_text(x + 10, th_text_y(y, 26), label, col_text_main());
+    th_font(14);
+}
+
+fn sh_picture_draw() {
+    let v: Rect = viewport_rect();
+    if (shrink_state() == 5) { sh_message("There is nothing to show", shrink_text(2)); return; }
+    if (shrink_state() != 4) { sh_message("Making the lighter copy...", path_basename(sh_path)); return; }
+    if (v.w < 40 || v.h < 40) return;
+    let fw: float = shrink_info(1);
+    let fh: float = shrink_info(2);
+    if (sh_zoom <= 0.0) {
+        sh_zoom = (v.w - 60) / fw;
+        if ((v.h - 90) / fh < sh_zoom) sh_zoom = (v.h - 90) / fh;
+        sh_x = 0.5;
+        sh_y = 0.5;
+    }
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    let line: int = v.w * sh_split;
+    let near: int = 0;
+    if (point_in_rect(mx, my, v) && mx > v.x + line - 9 && mx < v.x + line + 9) near = 1;
+    if (sh_menus_open() == 0) {
+        if (point_in_rect(mx, my, v) && sh_grab == 0) {
+            let wh: int = eng_mouse_wheel();
+            while (wh > 0) { sh_zoom_by(v, 1.25); wh = wh - 1; }
+            while (wh < 0) { sh_zoom_by(v, 0.8); wh = wh + 1; }
+            if (mouse_pressed(MOUSE_LEFT) || mouse_pressed(MOUSE_RIGHT) || mouse_pressed(MOUSE_MIDDLE)) {
+                sh_grab = 1;
+                if (near == 1 && mouse_pressed(MOUSE_LEFT)) sh_grab = 2;
+                sh_gx = mx;
+                sh_gy = my;
+            }
+        }
+        if (sh_grab == 1) {
+            sh_x = sh_x - (mx - sh_gx) / (fw * sh_zoom);
+            sh_y = sh_y - (my - sh_gy) / (fh * sh_zoom);
+            sh_gx = mx;
+            sh_gy = my;
+        }
+        if (sh_grab == 2) {
+            let at: float = mx - v.x;
+            sh_split = at / v.w;
+            if (sh_split < 0.02) sh_split = 0.02;
+            if (sh_split > 0.98) sh_split = 0.98;
+            line = v.w * sh_split;
+        }
+        if (mouse_down(MOUSE_LEFT) == false && mouse_down(MOUSE_RIGHT) == false && mouse_down(MOUSE_MIDDLE) == false) sh_grab = 0;
+    }
+    if (near == 1 || sh_grab == 2) cursor_want = 1;
+    if (sh_x < 0.0) sh_x = 0.0;
+    if (sh_x > 1.0) sh_x = 1.0;
+    if (sh_y < 0.0) sh_y = 0.0;
+    if (sh_y > 1.0) sh_y = 1.0;
+    let key: string = "" + v.w + "," + v.h + "," + sh_x + "," + sh_y + "," + sh_zoom + "," + line;
+    if (key != sh_view_key || sh_view_id == 0) {
+        sh_view_id = shrink_view(v.w, v.h, sh_x, sh_y, sh_zoom, line);
+        sh_view_key = key;
+    }
+    if (sh_view_id != 0) eng_image_blit(sh_view_id, v.x, v.y);
+    let c: Color = rgb(225, 225, 225);
+    if (near == 1 || sh_grab == 2) c = col_ui_accent_hot();
+    draw_fill_rect(rect(v.x + line - 1, v.y, 2, v.h), c);
+    th_fill(rect(v.x + line - 5, v.y + v.h / 2 - 20, 10, 40), 4, c);
+    if (line > 200) sh_tag(v.x + line - 12, v.y + 12, "Before  " + sh_dims(shrink_info(1), shrink_info(2)), 1);
+    if (v.w - line > 200) sh_tag(v.x + line + 12, v.y + 12, "After  " + sh_dims(shrink_info(11), shrink_info(12)), 0);
+    let pc: int = sh_zoom * 100.0 + 0.5;
+    if (sh_pill(v.x + 10, v.y + v.h - 36, "Whole picture", 0) == 1) sh_zoom = 0.0;
+    if (sh_pill(v.x + 16 + mv_pill_w("Whole picture"), v.y + v.h - 36, "Every pixel", on_of(pc == 100)) == 1) sh_zoom = 1.0;
+    sh_tag(v.x + v.w - 10, v.y + v.h - 36, "" + pc + "%", 1);
+}
+
+// ----- the tab: right ------------------------------------------------------------------------
+
+fn sh_row(y: int, label: string, before: string, after: string): int {
+    let r: Rect = right_rect();
+    let x: int = r.x + 14;
+    let c1: int = x + 92;
+    let c2: int = c1 + (r.w - 120) / 2;
+    th_font(12);
+    draw_text(x, th_text_y(y, 22), label, col_text_dim());
+    draw_text(c1, th_text_y(y, 22), before, col_text_dim());
+    draw_text(c2, th_text_y(y, 22), after, col_text_main());
+    th_font(14);
+    return y + 23;
+}
+
+/* A row of sizes, halving from `top`, after one called Full when `full` is not 0. */
+fn sh_sizes(y: int, top: int, full: int): int {
+    let r: Rect = right_rect();
+    let n: int = on_of(full > 0);
+    let s: int = top;
+    while (s >= 64 && n < 5) { n = n + 1; s = s / 2; }
+    let w: int = (r.w - 28 - (n - 1) * 4) / n;
+    s = top;
+    let i: int = 0;
+    while (i < n) {
+        let at: Rect = rect(r.x + 14 + i * (w + 4), y, w, 26);
+        if (i == 0 && full > 0) {
+            if (ui_pill(at, "Full", on_of(sh_side == full)) == 1) sh_side = full;
+        } else {
+            if (ui_pill(at, "" + s, on_of(sh_side == s)) == 1) sh_side = s;
+            s = s / 2;
+        }
+        i = i + 1;
+    }
+    return y + 34;
+}
+
+/* The biggest power of two below v. */
+fn sh_below(v: int): int {
+    let s: int = 16;
+    while (s * 2 < v) s = s * 2;
+    return s;
+}
+
+fn sh_side_draw() {
+    let r: Rect = right_rect();
+    chrome_panel(r);
+    chrome_vsep(r.x, r.y, r.h);
+    let strip: Rect = rect(r.x, r.y, r.w, PANEL_TAB_H);
+    draw_fill_rect(strip, col_bg_deep());
+    panel_tab(strip, "scale", "Lighter Copy", 1);
+    let x: int = r.x + 14;
+    let y: int = r.y + PANEL_TAB_H + 10;
+    th_font_semi(14);
+    draw_text(x, th_text_y(y, 22), ui_field_fit_text(path_basename(sh_path), r.w - 28), col_text_main());
+    th_font(14);
+    y = y + 32;
+    let model: int = sh_is_model();
+    let done: int = on_of(shrink_state() == 4);
+    let foot: int = 104;
+    if (sh_kind > 0 && sh_users > 0) foot = 130;
+
+    let area: Rect = rect(r.x, y, r.w, r.y + r.h - y - foot);
+    if (point_in_rect(eng_mouse_x(), eng_mouse_y(), area)) sh_scroll = sh_scroll - eng_mouse_wheel() * 40;
+    if (sh_scroll > sh_side_h - area.h) sh_scroll = sh_side_h - area.h;
+    if (sh_scroll < 0) sh_scroll = 0;
+    eng_set_clip(area.x, area.y, area.w, area.h);
+    let top: int = y - sh_scroll;
+    y = top;
+    if (model == 1) {
+        y = mv_head(y, "Triangles");
+        let full: int = shrink_info(3);
+        th_font(13);
+        draw_text(x, th_text_y(y, 22), mv_big(sh_tris), col_text_main());
+        let pct: int = 0;
+        let now: int = sh_tris;
+        inline_cpp! { if (full > 0) pct = (int)std::lround(100.0 * now / full); }
+        let ptext: string = "" + pct + "% of " + mv_big(full);
+        if (pct == 0) ptext = "under 1% of " + mv_big(full);
+        th_font(12);
+        draw_text(r.x + r.w - 14 - eng_text_width(ptext), th_text_y(y, 22), ptext, col_text_dim());
+        th_font(14);
+        y = y + 24;
+        let at: int = sh_tris_pos(sh_tris);
+        let to: int = ui_hslider("sh_tris", x, y, r.w - 28, at, 0, 1000, 1000, on_of(sh_ready == 1));
+        if (to != at) sh_tris = sh_tris_at(to);
+        y = y + 40;
+        y = mv_head(y, "Pictures");
+        if (path_ends_ci(sh_path, ".obj") == 1) {
+            th_font(12);
+            let note: string = "An .obj keeps its pictures in files of their own. Right-click those in the Content Browser to shrink them.";
+            eng_text_box(x, y + 2, r.w - 28, 60, note, 150, 150, 150);
+            y = y + eng_text_box_height(note, r.w - 28) + 14;
+            th_font(14);
+        } else if (sh_full < 1) {
+            th_font(12);
+            draw_text(x, th_text_y(y, 22), "None", col_text_dim());
+            th_font(14);
+            y = y + 30;
+        } else y = sh_sizes(y + 2, sh_below(sh_full), sh_full);
+    } else {
+        y = mv_head(y, "Longest side");
+        y = sh_sizes(y + 2, sh_below(shrink_info(4)), 0);
+    }
+    y = y + 4;
+    y = mv_head(y, "Result");
+    y = sh_row(y, "", "Before", "After");
+    if (model == 1) {
+        let t2: string = "...";
+        let p2: string = "...";
+        if (done == 1) { t2 = mv_big(shrink_info(13)); p2 = "" + shrink_info(14); }
+        y = sh_row(y, "Triangles", mv_big(shrink_info(3)), t2);
+        let drawn: int = shrink_info(4);     /* several pictures share one bigger sheet */
+        if (sh_full > drawn) drawn = sh_full;
+        if (drawn > 0 && path_ends_ci(sh_path, ".obj") == 0) y = sh_row(y, "Pictures", "" + drawn, p2);
+    } else {
+        let s2: string = "...";
+        let m2: string = "...";
+        if (done == 1) { s2 = sh_dims(shrink_info(11), shrink_info(12)); m2 = sh_memory(shrink_info(11), shrink_info(12)); }
+        y = sh_row(y, "Pixels", sh_dims(shrink_info(1), shrink_info(2)), s2);
+        y = sh_row(y, "Memory", sh_memory(shrink_info(1), shrink_info(2)), m2);
+    }
+    let f2: string = "...";
+    if (done == 1) f2 = sh_size(shrink_info(15));
+    y = sh_row(y, "File", sh_size(shrink_info(5)), f2);
+    let warn: string = "";
+    if (shrink_state() == 5) warn = shrink_text(2);
+    if (sh_ready < 0) warn = "This file could not be read.";
+    if (done == 1 && model == 1 && sh_made_tris < shrink_info(3) && shrink_info(13) > sh_made_tris + sh_made_tris / 4)
+        warn = "It cannot lose more triangles without falling apart.";
+    if (warn.len() > 0) {
+        th_font(12);
+        eng_text_box(x, y + 6, r.w - 28, 60, warn, 224, 184, 72);
+        y = y + eng_text_box_height(warn, r.w - 28) + 12;
+        th_font(14);
+    }
+    sh_side_h = y - top + 10;
+    eng_clear_clip();
+
+    y = r.y + r.h - foot;
+    draw_fill_rect(rect(r.x + 1, y, r.w - 1, 1), col_bg_deep());
+    y = y + 10;
+    if (foot > 104) {
+        let t: string = "Use it for the object in this scene";
+        if (sh_users > 1) t = "Use it for the " + sh_users + " objects in this scene";
+        if (insp_tick(x, y - 2, sh_use) == 1) sh_use = 1 - sh_use;
+        th_font(12);
+        draw_text(x + 26, th_text_y(y - 2, 24), t, col_text_main());
+        th_font(14);
+        y = y + 26;
+    }
+    let name: string = "Save Lighter Copy";
+    let other: string = "Cancel";
+    if (sh_kind == 0) { name = "Import Lighter Copy"; other = "Import As It Is"; }
+    if (sh_kind == 2) other = "Keep As It Is";
+    let settled: int = on_of(done == 1 && sh_side == sh_made_side && sh_tris == sh_made_tris);
+    let go: Rect = rect(x, y, r.w - 28, 30);
+    let take: int = 0;
+    if (settled == 0) ui_pill_disabled(go, name);
+    else take = ui_button_primary(go, name);
+    let no: int = ui_button(rect(x, y + 38, r.w - 28, 30), other);
+    if (take == 1) sh_take();
+    else if (no == 1) sh_keep();
+}
+
+fn sh_draw() {
+    if (sh_is_model() == 1 && sh_ready >= 0) sh_model_draw();
+    else if (sh_ready < 0) sh_message("There is nothing to show", "The file is damaged, or it only holds animations and no shape.");
+    else sh_picture_draw();
+    sh_side_draw();
+}
+
+fn sh_keys() {
+    if (key_pressed(VK_ESCAPE)) { sh_back(); return; }
+    if (ctrl_held()) return;
+    if (key_pressed(VK_F)) sh_reset_view();
+    if (key_pressed(VK_SPACE)) sh_after = 1 - sh_after;
+}

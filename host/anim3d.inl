@@ -155,7 +155,7 @@ static void anim_collect_clips(AnimSet& a) {
             if (k.name.empty()) {
                 /* first time seen */
                 std::string n = c.name;
-                if (anim_plain_name(n) && (from.clips.size() == 1 || !own)) n = fs::path(own ? a.model : file).stem().string();
+                if (anim_plain_name(n) && (from.clips.size() == 1 || !own)) n = model_stem(own ? a.model : file);
                 k.name = anim_name(n, "Animation");
                 k.loop = anim_goes_round(from, c) ? 1 : 0;
             }

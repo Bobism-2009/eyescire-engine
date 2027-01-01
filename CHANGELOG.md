@@ -25,6 +25,11 @@ new generation. A version ending in `-dev` is work toward that release.
 
 ### Editor
 
+- Lighter copies of heavy files: importing a picture over 2048 pixels or a model with more
+  than 100,000 triangles offers to make a smaller one, with a before and after preview.
+  Right-click a picture or model in the Content Browser and choose Make Lighter Copy for
+  one you already have. Bones, animations and pictures stay, and your own file is never
+  changed. Settings > Editor turns the question off.
 - The export window matches the rest of the editor. It shows what it is doing and how
   long it took, and has a button to play the finished game.
 - New move, rotate and scale handles in the style of the rest of the editor, and the one

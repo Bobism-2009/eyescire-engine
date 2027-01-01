@@ -15848,6 +15848,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "render3d.inl"
 #include "anim3d_api.inl"
 #include "model_view.inl"
+#include "shrink.inl"
 #include "nav.inl"
 #include "blueprint_talk.inl"
 #include "zones.inl"

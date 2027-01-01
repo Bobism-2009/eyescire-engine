@@ -87,3 +87,39 @@
   editor keeps working. A running game, also an exported one, stands still
   behind the same screen, so nothing happens before the player can see it.
   The driver keeps the result, so later starts are quick and skip the screen.
+
+## Lighter copies of heavy files
+
+Downloaded pictures and models are often far more detailed than a game needs.
+When you import a picture with a side over 2048 pixels, or a model with more
+than 100,000 triangles or pictures that big, the editor asks first:
+
+- **Shrink** or **Make It Lighter** brings in a lighter copy instead.
+- **Preview...** opens the Lighter Copy tab, where you choose the size.
+- **Keep As It Is** imports the file unchanged.
+
+The file you imported from is never changed. Turn the question off under
+**Settings > Editor > Offer lighter copies**.
+
+For a file that is already in the project, right-click it in the Content
+Browser and choose **Make Lighter Copy...**. The copy is saved beside it with
+`_light` in its name, and the objects of the open scene can switch to it. Other
+scenes keep the heavy one, so delete that only when nothing uses it.
+
+In the tab:
+
+- Pictures show before and after on two sides of a line. Drag the line to
+  compare, drag the picture to move it, and zoom with the wheel.
+- Models switch between before and after with Space. Wireframe shows the
+  triangles, and Animate plays the first animation.
+
+Good to know:
+
+- Pictures (`.png`, `.jpg`, `.bmp`, `.tga`) stay the kind of file they were.
+- An `.obj` stays an `.obj`. Its pictures are files of their own: shrink those
+  one by one.
+- An `.fbx`, `.gltf` or `.glb` becomes one `.glb` with its bones, animations
+  and pictures inside. What the engine does not show, such as see-through
+  materials, is left out.
+- 3D objects never draw a picture larger than 2048 pixels, so shrinking to that
+  size costs them no detail.

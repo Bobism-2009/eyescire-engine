@@ -14,6 +14,7 @@ let mv_turn:   int = 0;
 let mv_scroll: int = 0;
 let mv_side_h: int = 0;
 let mv_seek_row: int = 0;     /* bring the chosen animation into the list */
+let mv_lent:   int = 0;         /* the stage showed something else since (shrink.nxa) */
 let mv_add:    int = 0;         /* frames until it is placed in the scene */
 
 fn mv_clips(): int {
@@ -53,6 +54,8 @@ fn mv_take_stage() {
 }
 
 fn mv_open(path: string, rel: string) {
+    mv_lent = 0;
+    sh_shown = "";
     mv_path = path;
     mv_rel = rel;
     mv_root = proj_root();
@@ -110,6 +113,12 @@ fn mv_stage_rect(): Rect {
 
 fn mv_submit() {
     rg_ok = 0;
+    if (mv_lent == 1) {
+        mv_lent = 0;
+        sh_shown = "";
+        mv_slot = model_view(mv_path);
+        mv_take_stage();
+    }
     if (mv_slot < 0) return;
     if (rg_slot != mv_slot) mv_take_stage();
     let dt: float = 0.0;

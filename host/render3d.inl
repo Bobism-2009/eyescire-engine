@@ -504,6 +504,15 @@ static std::string model_lower(std::string s) {
     return s;
 }
 
+/* The name of a model without its ending. A lighter copy (shrink.inl) goes by
+   the name of the model it came from: pictures and animations are found by it. */
+static std::string model_stem(const std::string& path) {
+    std::string stem = std::filesystem::path(path).stem().string();
+    const size_t cut = stem.rfind("_light");
+    if (cut != std::string::npos && cut > 0 && stem.find_first_not_of("_0123456789", cut + 6) == std::string::npos) stem.resize(cut);
+    return stem;
+}
+
 static std::string model_dir(const std::string& path) {
     size_t p = path.find_last_of("\\/");
     return p == std::string::npos ? std::string() : path.substr(0, p);
@@ -941,7 +950,7 @@ static void model_bind_maps(Model& m, const std::string& objPath, const std::str
     std::string packed;
     std::string nrmPath;
     std::string ao;
-    std::string stem = model_lower(std::filesystem::path(objPath).stem().string());
+    std::string stem = model_lower(model_stem(objPath));
     auto rank = [&](const std::string& path) {
         std::string n = model_lower(std::filesystem::path(path).stem().string());
         if (n == stem || n.rfind(stem + "_", 0) == 0) return 2;

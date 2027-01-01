@@ -496,6 +496,16 @@ extern "C" int engine_model_view(const char* path);
 extern "C" int engine_model_view_info(int what);
 extern "C" int engine_model_view_picture(int which);
 extern "C" void engine_model_view_draw(int with_floor, int plain, int wire);
+extern "C" void engine_shrink_probe(const char* path);
+extern "C" int engine_shrink_state();
+extern "C" int engine_shrink_info(int what);
+extern "C" int engine_shrink_open();
+extern "C" void engine_shrink_make(int side, int tris, const char* name);
+extern "C" const char* engine_shrink_text(int what);
+extern "C" int engine_shrink_view(int w, int h, double x, double y, double zoom, int split);
+extern "C" void engine_shrink_kept(const char* rel);
+extern "C" int engine_shrink_swap(const char* from, const char* to, int look);
+extern "C" void engine_shrink_end();
 extern "C" void engine_am_view_on(int on);
 extern "C" int engine_am_view_on_now();
 extern "C" void engine_am_view_show(int clip, int fade_ms);
@@ -3488,6 +3498,18 @@ fn model_view(path: string): int { let r: int = 0; inline_cpp! { r = engine_mode
 fn model_view_info(what: int): int { let r: int = 0; inline_cpp! { r = engine_model_view_info(what); } return r; }
 fn model_view_picture(which: int): int { let r: int = 0; inline_cpp! { r = engine_model_view_picture(which); } return r; }
 fn model_view_draw(with_floor: int, plain: int, wire: int) { inline_cpp! { engine_model_view_draw(with_floor, plain, wire); } }
+
+/* The editor's lighter copies of heavy files (host/shrink.inl says what the numbers mean). */
+fn shrink_probe(path: string) { inline_cpp! { engine_shrink_probe(path.c_str()); } }
+fn shrink_state(): int { let r: int = 0; inline_cpp! { r = engine_shrink_state(); } return r; }
+fn shrink_info(what: int): int { let r: int = 0; inline_cpp! { r = engine_shrink_info(what); } return r; }
+fn shrink_open(): int { let r: int = 0; inline_cpp! { r = engine_shrink_open(); } return r; }
+fn shrink_make(side: int, tris: int, name: string) { inline_cpp! { engine_shrink_make(side, tris, name.c_str()); } }
+fn shrink_text(what: int): string { let s: string = ""; inline_cpp! { s = engine_shrink_text(what); } return s; }
+fn shrink_view(w: int, h: int, x: float, y: float, zoom: float, split: int): int { let r: int = 0; inline_cpp! { r = engine_shrink_view(w, h, x, y, zoom, split); } return r; }
+fn shrink_kept(rel: string) { inline_cpp! { engine_shrink_kept(rel.c_str()); } }
+fn shrink_swap(from: string, to: string, look: int): int { let r: int = 0; inline_cpp! { r = engine_shrink_swap(from.c_str(), to.c_str(), look); } return r; }
+fn shrink_end() { inline_cpp! { engine_shrink_end(); } }
 fn am_view(s: int) { inline_cpp! { engine_am_view(s); } }
 fn am_view_on(yes: int) { inline_cpp! { engine_am_view_on(yes); } }
 fn am_view_on_now(): int { let r: int = 0; inline_cpp! { r = engine_am_view_on_now(); } return r; }

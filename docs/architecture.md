@@ -55,6 +55,7 @@ host/                       native engine (C++17)
   looks.inl                 looks: the colors of the whole 3D picture, Look Zones (math in look_math.h)
   fbx_model.inl             loads .fbx models (with ufbx)
   gltf_model.inl            loads .gltf and .glb models (with cgltf)
+  shrink.inl                lighter copies of heavy pictures and models (with meshoptimizer)
   rig.inl                   skeletons, clips, clips from other files
   anim3d.inl, anim3d_api.inl
                             playing clips, state graphs, items on bones
@@ -91,6 +92,7 @@ examples/
   editor_body.nxa           the editor itself
   blueprint.nxa             blueprint editor
   gizmos.nxa                move, rotate and scale handles
+  shrink.nxa                the question, preview and panel for lighter copies
   resize3d.nxa              corners, edges and sides to resize in 3D
   view_marker.nxa           the X Y Z marker of the 3D view
   runtime.nxa               2D player -> EyescirePlayer.dll
@@ -107,7 +109,7 @@ test/jolt-demo/             sample 3D project
 templates/                  projects on the New Project screen (Third Person)
 test/check_blueprints.py    builds every blueprint node and example
 test/modern-ui/             UI skin experiments
-third_party/                box2d, jolt, ufbx, cgltf, stb, miniaudio, filament (submodule)
+third_party/                box2d, jolt, ufbx, cgltf, meshopt, stb, miniaudio, filament (submodule)
 backup/                     snapshots from before the UI rework
 build.cmd / build.sh        build for Windows / Linux
 release.cmd                 assemble release\ from build\

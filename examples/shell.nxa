@@ -409,6 +409,14 @@ fn viewport_tabs_draw() {
         xx = xx + w + 1;
     }
 
+    if (sh_stage == 4) {
+        w = vtab_w("Lighter Copy", 1);
+        hit = vtab(xx, w, "scale", "Lighter Copy", vtab_on("shrink"), "win_close");
+        if (hit == 1) viewport_show("shrink");
+        if (hit == 2) sh_back();
+        xx = xx + w + 1;
+    }
+
     let cur_path: string = bp_tab_path();
     if (cur_path.len() > 0) {
         let stitle: string = path_basename(cur_path);
@@ -748,6 +756,10 @@ fn statusbar_draw() {
     if (app_state == "edit" && (viewport_mode == "ui" || (viewport_mode == "scene" && view3d_active() == 0))) help = tool_help_text();
     if (app_state == "edit" && viewport_mode == "scene" && view3d_active() == 1) help = "Hold the right mouse button and use W A S D to fly. The wheel sets the speed.";
     if (viewport_mode == "model") help = "Drag to turn, Shift+drag to move, wheel to zoom. F shows it whole, Esc goes back to the scene.";
+    if (viewport_mode == "shrink") {
+        help = "Drag the line to compare, drag the picture to move it, wheel to zoom. F shows it whole.";
+        if (sh_is_model() == 1) help = "Space switches between before and after. Drag to turn, Shift+drag to move, wheel to zoom.";
+    }
     if (try_slot >= 0) help = "Let go to put the picture on this object. Esc cancels.";
     else if (hold_slot >= 0) help = "Let go to place it here. Esc cancels.";
     if (help.len() > 0 && x + 16 + eng_text_width(help) < rx - 10) {

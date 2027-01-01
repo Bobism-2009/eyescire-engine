@@ -95,6 +95,6 @@ send a pull request.
 
 ## Third-party software
 
-Eyescire Engine includes Box2D, Jolt Physics, ufbx, cgltf, stb_image and
-miniaudio (MIT), Filament and the Roboto font (Apache 2.0). Their license texts are with their code in
+Eyescire Engine includes Box2D, Jolt Physics, ufbx, cgltf, meshoptimizer,
+stb_image, stb_image_write and miniaudio (MIT), Filament and the Roboto font (Apache 2.0). Their license texts are with their code in
 `third_party/` and `fonts/`, or inside the file itself.
