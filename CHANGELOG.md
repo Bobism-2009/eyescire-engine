@@ -25,6 +25,8 @@ new generation. A version ending in `-dev` is work toward that release.
 - Small squares between the move arrows drag an object along two axes at once.
 - In 3D, the scale tool marks the corners of the object: drag a corner, an edge or a side
   and the opposite one stays where it is. Ctrl keeps the proportions.
+- An X Y Z marker at the top right of the 3D view shows which way you look. Click an arm
+  to look from that side, or drag it to turn around the scene.
 - Scaling a big object follows the mouse. It used to grow far too fast.
 - Turning an object with the rings in Local mode works. It used to stay where it was.
 - Scripts can draw smooth lines and filled shapes with `shape_begin`, `shape_point`,

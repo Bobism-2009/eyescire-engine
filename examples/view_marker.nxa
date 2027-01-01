@@ -1,0 +1,137 @@
+// =============================================================================
+// The X Y Z marker at the top right of the 3D view (host/view_marker.inl). It
+// shows which way the camera looks. Click an arm to look from that side, once
+// more to look from the opposite one, or drag it to turn around the scene.
+// =============================================================================
+
+let vm_held: int = 0;               /* pressed on the marker */
+let vm_arm: int = 0;                /* the arm that was pressed */
+let vm_moved: int = 0;
+let vm_glide: float = -1.0;         /* when the camera started to turn, -1 still */
+let vm_yaw0: float = 0.0;
+let vm_pitch0: float = 0.0;
+let vm_yaw1: float = 0.0;
+let vm_pitch1: float = 0.0;
+
+fn vm_x(): int { let v: Rect = viewport_rect(); return v.x + v.w - 60; }
+fn vm_y(): int { let v: Rect = viewport_rect(); return v.y + 60; }
+
+/* Too small a view has no room for it. */
+fn vm_on(): int {
+    let v: Rect = viewport_rect();
+    if (viewport_mode != "scene" || view3d_active() == 0 || v.w < 260 || v.h < 200) return 0;
+    return 1;
+}
+/* The arm under the mouse, or -1 when the mouse is not on the marker. */
+fn vm_at(): int {
+    if (vm_on() == 0) return -1;
+    if (dist_sq(eng_mouse_x(), eng_mouse_y(), vm_x(), vm_y()) > 2304) return -1;
+    return view_marker_at(eng_mouse_x(), eng_mouse_y());
+}
+
+/* The turn that looks from an arm's side. */
+fn vm_look_from(arm: int) {
+    let yaw: float = 0.0;
+    let pitch: float = 0.0;
+    if (arm == 1) yaw = 90.0;
+    if (arm == 4) yaw = -90.0;
+    if (arm == 6) yaw = 180.0;
+    if (arm == 2) pitch = 88.0;
+    if (arm == 5) pitch = -88.0;
+    let by: float = view3d_angle_delta(yaw, orb_yaw);
+    vm_yaw0 = orb_yaw;
+    vm_pitch0 = orb_pitch;
+    vm_yaw1 = orb_yaw + by;
+    vm_pitch1 = pitch;
+    vm_glide = eng_now_ms();
+}
+fn vm_opposite(arm: int): int {
+    if (arm > 3) return arm - 3;
+    return arm + 3;
+}
+/* 1 when the camera already looks from there. */
+fn vm_there(arm: int): int {
+    let yaw: float = orb_yaw;
+    let pitch: float = orb_pitch;
+    vm_look_from(arm);
+    vm_glide = -1.0;
+    let a: float = m3_hypot(vm_yaw1 - yaw, vm_pitch1 - pitch);
+    if (a < 1.0) return 1;
+    return 0;
+}
+
+/* 1 when the marker took the mouse. */
+fn vm_input(): int {
+    let mx: int = eng_mouse_x();
+    let my: int = eng_mouse_y();
+    if (vm_held == 1) {
+        if (mouse_down(MOUSE_LEFT)) {
+            if (vm_moved == 0 && dist_sq(mx, my, orb_ax, orb_ay) > 16) {
+                vm_moved = 1;
+                orb_ax = mx;
+                orb_ay = my;
+            }
+            if (vm_moved == 1) {
+                orb_yaw = orb_s_yaw - (mx - orb_ax) * 0.6;
+                orb_pitch = orb_s_pitch + (my - orb_ay) * 0.6;
+                if (orb_pitch > 88.0) orb_pitch = 88.0;
+                if (orb_pitch < -88.0) orb_pitch = -88.0;
+            }
+        } else {
+            vm_held = 0;
+            if (vm_moved == 0 && vm_arm > 0) {
+                let to: int = vm_arm;
+                if (vm_there(to) == 1) to = vm_opposite(to);
+                vm_look_from(to);
+            }
+        }
+        return 1;
+    }
+    if (vm_glide >= 0.0) {
+        if (orb_mode != 0 || mouse_pressed(MOUSE_RIGHT) || mouse_pressed(MOUSE_MIDDLE)) vm_glide = -1.0;
+        else {
+            let t: float = (eng_now_ms() - vm_glide) / 260.0;
+            if (t >= 1.0) { t = 1.0; vm_glide = -1.0; }
+            let k: float = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+            orb_yaw = vm_yaw0 + (vm_yaw1 - vm_yaw0) * k;
+            orb_pitch = vm_pitch0 + (vm_pitch1 - vm_pitch0) * k;
+        }
+    }
+    if (orb_mode != 0 || box_select_active == 1 || mouse_pressed(MOUSE_LEFT) == false) return 0;
+    let arm: int = vm_at();
+    if (arm < 0) return 0;
+    vm_held = 1;
+    vm_arm = arm;
+    vm_moved = 0;
+    vm_glide = -1.0;
+    orb_ax = mx;
+    orb_ay = my;
+    orb_s_yaw = orb_yaw;
+    orb_s_pitch = orb_pitch;
+    return 1;
+}
+
+fn vm_draw() {
+    if (vm_on() == 0) return;
+    let lit: int = 0;
+    if (vm_held == 1) lit = vm_arm;
+    else if (orb_mode == 0 && gizmo_mouse_free() == 1) lit = vm_at();
+    if (lit < 0) lit = 0;
+    view_marker(vm_x(), vm_y(), orb_yaw, orb_pitch, lit);
+    let i: int = 1;
+    while (i <= 6) {
+        if (view_marker_front(i) == 1) {
+            let t: string = "X";
+            if (i % 3 == 2) t = "Y";
+            if (i % 3 == 0) t = "Z";
+            let px: int = 13;
+            if (i > 3) { t = "-" + t; px = 10; }
+            th_font_semi(px);
+            let c: Color = rgb(255, 255, 255);
+            if (i == lit) c = rgb(30, 26, 10);
+            draw_text(view_marker_x(i) - eng_text_width(t) / 2, th_text_y(view_marker_y(i) - 10, 20), t, c);
+        }
+        i = i + 1;
+    }
+    th_font(14);
+}

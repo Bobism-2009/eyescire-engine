@@ -15857,6 +15857,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "looks.inl"
 #include "recover.inl"
 #include "shapes.inl"
+#include "view_marker.inl"
 #include "build_tools.inl"
 #include "web_export.inl"
 #include "senses.inl"

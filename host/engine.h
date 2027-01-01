@@ -155,6 +155,13 @@ EYESCIRE_API void engine_shape_point(double x, double y);
 EYESCIRE_API void engine_shape_hull();      /* keeps only the outline around all points */
 EYESCIRE_API void engine_shape_stroke(double width, int r, int g, int b, int a);
 EYESCIRE_API void engine_shape_fill(int r, int g, int b, int a);
+
+/* The X Y Z marker of a 3D view (view_marker.inl). Arms 1-3 are X Y Z, 4-6 the opposite ones. */
+EYESCIRE_API void engine_view_marker(int cx, int cy, double yaw, double pitch, int lit);
+EYESCIRE_API int  engine_view_marker_at(int x, int y);
+EYESCIRE_API int  engine_view_marker_x(int arm);
+EYESCIRE_API int  engine_view_marker_y(int arm);
+EYESCIRE_API int  engine_view_marker_front(int arm);
 EYESCIRE_API void engine_pixel(int x, int y, int r, int g, int b);
 EYESCIRE_API void engine_text(int x, int y, const char* s, int r, int g, int b);
 /* Current font, wrapped from the top-left of the rect. Callers clip. */

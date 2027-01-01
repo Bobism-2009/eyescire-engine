@@ -13,7 +13,9 @@
 - **Viewport:** 2D, or 3D with gizmos. Play runs in its own tab, so you can
   switch back to the scene view. The scale tool (R) marks the corners of the
   object: drag a corner, an edge or a side, and hold Ctrl to keep the
-  proportions. Models and spheres always keep theirs.
+  proportions. Models and spheres always keep theirs. The X Y Z marker at
+  the top right shows which way you look: click an arm to look from that side,
+  click it again for the opposite side, or drag it to turn around the scene.
 - **Details:** what is selected: place, turn and size, physics, lights,
   materials, audio, particles, UI styling, and a script's public variables.
   Drag the letter in front of a number to change it, or click to type. The

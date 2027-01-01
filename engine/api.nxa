@@ -117,6 +117,11 @@ extern "C" void engine_shape_point(double, double);
 extern "C" void engine_shape_hull();
 extern "C" void engine_shape_stroke(double, int, int, int, int);
 extern "C" void engine_shape_fill(int, int, int, int);
+extern "C" void engine_view_marker(int, int, double, double, int);
+extern "C" int  engine_view_marker_at(int, int);
+extern "C" int  engine_view_marker_x(int);
+extern "C" int  engine_view_marker_y(int);
+extern "C" int  engine_view_marker_front(int);
 extern "C" void   engine_pixel(int, int, int, int, int);
 extern "C" void   engine_text(int, int, const char*, int, int, int);
 extern "C" void   engine_text_box(int, int, int, int, const char*, int, int, int);
@@ -1700,6 +1705,13 @@ fn shape_point(x: float, y: float) { inline_cpp! { engine_shape_point(x, y); } }
 fn shape_hull() { inline_cpp! { engine_shape_hull(); } }
 fn shape_stroke(width: float, r: int, g: int, b: int, a: int) { inline_cpp! { engine_shape_stroke(width, r, g, b, a); } }
 fn shape_fill(r: int, g: int, b: int, a: int) { inline_cpp! { engine_shape_fill(r, g, b, a); } }
+/* The X Y Z marker of a 3D view, around (x, y). lit: the bright arm, 0 none.
+   Arms 1 to 3 are X Y Z, 4 to 6 the opposite ones. The rest is about the last one drawn. */
+fn view_marker(x: int, y: int, yaw: float, pitch: float, lit: int) { inline_cpp! { engine_view_marker(x, y, yaw, pitch, lit); } }
+fn view_marker_at(x: int, y: int): int { let r: int = 0; inline_cpp! { r = engine_view_marker_at(x, y); } return r; }
+fn view_marker_x(arm: int): int { let r: int = 0; inline_cpp! { r = engine_view_marker_x(arm); } return r; }
+fn view_marker_y(arm: int): int { let r: int = 0; inline_cpp! { r = engine_view_marker_y(arm); } return r; }
+fn view_marker_front(arm: int): int { let r: int = 0; inline_cpp! { r = engine_view_marker_front(arm); } return r; }
 fn eng_line(x0: int, ay: int, x1: int, by: int, r: int, g: int, b: int) {
     inline_cpp! { engine_line(x0, ay, x1, by, r, g, b); }
 }

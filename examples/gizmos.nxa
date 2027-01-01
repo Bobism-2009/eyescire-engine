@@ -53,6 +53,10 @@ fn gizmo_pivot_draw(px: int, py: int) {
 
 /* Nothing is pressed or open, so what is under the mouse may light up. */
 fn gizmo_can_hover(): int {
+    if (vm_held == 1 || vm_at() >= 0) return 0;      /* the marker in the corner is on top */
+    return gizmo_mouse_free();
+}
+fn gizmo_mouse_free(): int {
     if (mouse_hover_held(viewport_rect()) != 1 || mouse_down(MOUSE_RIGHT)) return 0;
     if (menu_open.len() > 0 || context_menu_active == 1 || box_select_active == 1 || drag_is_active()) return 0;
     if (settings_open == 1 || export_modal_open > 0) return 0;

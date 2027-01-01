@@ -420,6 +420,7 @@ let tip_dwell_ms: float = 0.0;
 #include "guard.nxa"
 #include "gizmos.nxa"
 #include "resize3d.nxa"
+#include "view_marker.nxa"
 
 // =============================================================================
 // Layout / colour helpers
@@ -14866,6 +14867,7 @@ fn viewport3d_overlay() {
 
     viewport_draw_ui_overlay();
     viewport_draw_box_select();
+    vm_draw();
     view3d_toggle_draw();
     view3d_speed_hud();
     drag_drop_target_hint();
@@ -15802,6 +15804,8 @@ fn viewport3d_input() {
     let inside: bool = point_in_rect(mx, my, v);
 
     if (view3d_toggle_input() == 1) return;
+
+    if (vm_input() == 1) return;
 
     if (box_select_active == 1) {
         if (mouse_released(MOUSE_LEFT) || mouse_down(MOUSE_LEFT) == 0) view3d_box_select_finish(mx, my);

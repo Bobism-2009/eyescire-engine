@@ -73,6 +73,7 @@ host/                       native engine (C++17)
                             Linux: X11 window, input, clipboard, file dialogs
   sound_linux.c, .h         Linux: miniaudio, which sfx.inl mixes into
   shapes.inl                smooth lines and filled shapes on the 2D layer
+  view_marker.inl           the X Y Z marker of a 3D view, as a lit shape
   platform_web.h, text_web.inl, cairo_web.h
                             web: page, input, text and pixel drawing
   web_export.inl            packs a game for the web and compiles its scripts
@@ -90,6 +91,7 @@ examples/
   blueprint.nxa             blueprint editor
   gizmos.nxa                move, rotate and scale handles
   resize3d.nxa              corners, edges and sides to resize in 3D
+  view_marker.nxa           the X Y Z marker of the 3D view
   runtime.nxa               2D player -> EyescirePlayer.dll
   player_launcher.nxa       EyescirePlayer.exe (loads the player DLL)
   player3d.nxa              EyescirePlayer3D.exe (std/gfx3d)
