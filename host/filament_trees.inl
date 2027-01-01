@@ -28,14 +28,14 @@ struct TreeSpec {
     float leafType;    /* card pattern: 0 oak, 1 needles, 2 fern, 3 birch, 5 bush */
     float stiff;       /* wind sway multiplier */
     float deciduous;   /* 1 drops its leaves in winter */
-    float lod0, lod1, lod2, fade;   /* near / middle / billboard end, crossfade width */
+    float lod0, mid, lod1, lod2, fade;   /* near / middle / rough / billboard end, crossfade width */
 };
 const TreeSpec kTreeSpec[kTreeSpecies] = {
-    { 0.f, 0.f, 0.8f, 1.f, 60.f, 160.f, 1500.f, 10.f },
-    { 1.f, 1.f, 1.0f, 0.f, 60.f, 160.f, 1500.f, 10.f },
-    { 2.f, 3.f, 1.3f, 1.f, 60.f, 160.f, 1500.f, 10.f },
-    { 3.f, 5.f, 0.7f, 1.f, 35.f, 80.f, 260.f, 6.f },
-    { 4.f, 2.f, 0.6f, 0.f, 28.f, 55.f, 130.f, 5.f },
+    { 0.f, 0.f, 0.8f, 1.f, 24.f, 90.f, 160.f, 1500.f, 6.f },
+    { 1.f, 1.f, 1.0f, 0.f, 24.f, 90.f, 160.f, 1500.f, 6.f },
+    { 2.f, 3.f, 1.3f, 1.f, 24.f, 90.f, 160.f, 1500.f, 6.f },
+    { 3.f, 5.f, 0.7f, 1.f, 14.f, 50.f, 80.f, 260.f, 4.f },
+    { 4.f, 2.f, 0.6f, 0.f, 14.f, 28.f, 55.f, 130.f, 4.f },
 };
 
 /* ---- shader ---------------------------------------------------------------- */
@@ -170,23 +170,37 @@ const char* kTreeColorGlsl =
     "  return c;"
     "}";
 
-Material* make_tree_mat() {
+/* pre: writes depth and nothing else, with the same shapes. Leaves lie many
+   layers deep and each costs a soft shadow lookup, so near trees are drawn
+   this way first and then only what is in front gets lit. */
+Material* make_tree_mat(bool pre) {
     std::string v = std::string(kScatterNoise) +
         "void materialVertex(inout MaterialVertexInputs material) {"
         "  vec3 P = getPosition().xyz;"
         "  vec4 c0 = getCustom0(); vec4 c1 = getCustom1();"
         "  vec2 uv = mesh_uv0.xy;"
         /* inst.z: 1 draws for the eye alone, 2 for everything but the eye
-           (shadow maps, reflections), told apart by where the view stands */
+           (shadow maps, reflections), told apart by where the view stands and
+           looks: the sun's maps say they stand where the eye does */
         "  if (materialParams.inst.z > 0.5) {"
         "    highp vec3 eyeW = (getWorldFromModelMatrix() * vec4(materialParams.cam.xyz, 1.0)).xyz;"
-        "    bool eye = distance(eyeW, getWorldCameraPosition()) < 0.002 + 1e-5 * length(eyeW);"
+        "    bool eye = distance(eyeW, getWorldCameraPosition()) < 0.002 + 1e-5 * length(eyeW)"
+        "            && distance(getWorldFromViewMatrix()[2].xyz, vec3(materialParams.fade.zw, materialParams.inst.w)) < 0.0005;"
         "    if (eye == (materialParams.inst.z > 1.5)) {"
         "      material.worldPosition = vec4(0.0, 0.0, 0.0, 1.0);"
         "      material.tv0 = vec4(0.0); material.tv1 = vec4(0.0); material.tv2 = vec4(0.0);"
         "      return;"
         "    }"
         "  }"
+        + std::string(pre ? "" :
+        /* near trees for the eye: make_tree_mat(true) drew their depth */
+        "\n#if defined(VARIANT_DEPTH)\n"
+        "  if (materialParams.inst.z > 0.5 && materialParams.inst.z < 1.5) {"
+        "    material.worldPosition = vec4(0.0, 0.0, 0.0, 1.0);"
+        "    material.tv0 = vec4(0.0); material.tv1 = vec4(0.0); material.tv2 = vec4(0.0);"
+        "    return;"
+        "  }"
+        "\n#endif\n") +
         "  int ii = getInstanceIndex() + int(materialParams.inst.x);"
         "  ivec2 ib = ivec2((ii % " + std::to_string(kTreeRow) + ") * 4, ii / " + std::to_string(kTreeRow) + ");"
         "  vec4 ra = texelFetch(materialParams_data, ib, 0);"
@@ -284,7 +298,7 @@ Material* make_tree_mat() {
         "  material.tv1 = vec4(ao, ltype, wv, 0.0);"
         "  material.tv2 = vec4(barkK, irand, P.y / max(materialParams.shape.x, 0.01), mode);"
         "}";
-    std::string f = std::string(kScatterNoise) + kCloudShader + kTreeThinGlsl + kTreeColorGlsl +
+    std::string f = std::string(kScatterNoise) + (pre ? "" : kCloudShader) + kTreeThinGlsl + kTreeColorGlsl +
         "void material(inout MaterialInputs material) {"
         "  float mode = variable_tv2.w;"
         /* cov: how much of the pixel this covers. It goes out as alpha, which
@@ -383,9 +397,20 @@ Material* make_tree_mat() {
         "  material.subsurfacePower = 5.0;"
         "  material.subsurfaceColor = col * vec3(0.9, 1.1, 0.45) * leafy * (1.0 - snow) * cs * wt;"
         "}";
+    if (pre) {
+        /* the same code up to where the cover is known */
+        auto swap = [&](const std::string& a, const std::string& to) {
+            for (size_t i = 0; (i = f.find(a, i)) != std::string::npos; i += to.size()) f.replace(i, a.size(), to);
+        };
+        f = f.substr(0, f.find("  float snow = materialParams")) + "}";
+        swap("material.normal = ", "vec3 unused = ");
+        swap("prepareMaterial(material);", "prepareMaterial(material); material.baseColor = vec4(0.0, 0.0, 0.0, 0.1 + (cov - 0.5) * 0.0015); return;");
+    }
     filamat::MaterialBuilder b;
-    b.name("EyescireTree")
-        .shading(Shading::SUBSURFACE)
+    b.name(pre ? "EyescireTreeDepth" : "EyescireTree")
+        .shading(pre ? Shading::UNLIT : Shading::SUBSURFACE)
+        /* no colorWrite(false): with it NVIDIA drops the smooth edges, and the
+           lit trees cover the black */
         .blending(BlendingMode::MASKED)
         .maskThreshold(0.1f)
         .culling(backend::CullingMode::NONE)
@@ -417,17 +442,16 @@ Material* make_tree_mat() {
         .parameter("fade", backend::UniformType::FLOAT4)
         .parameter("season", backend::UniformType::FLOAT4)
         .parameter("shape", backend::UniformType::FLOAT4)
-        .parameter("sp", backend::UniformType::FLOAT4)
-        .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("sp", backend::UniformType::FLOAT4);
+    if (!pre) b.parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudN", backend::SamplerType::SAMPLER_2D)
         .parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
-        .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
-        .materialVertex(v.c_str())
-        .material(f.c_str());
-    return build_package(b, "EyescireTree");
+        .parameter("rainOcc", backend::SamplerType::SAMPLER_2D);
+    b.materialVertex(v.c_str()).material(f.c_str());
+    return build_package(b, pre ? "EyescireTreeDepth" : "EyescireTree");
 }
 
 /* ---- CPU side of the leaf shapes (for the billboards) ---------------------- */
@@ -1298,6 +1322,7 @@ struct TreeLook {
 struct TreeState {
     bool tried = false, ok = false;
     Material* mat = nullptr;
+    Material* depthMat = nullptr;   /* depth only, see make_tree_mat */
     TreeLook look[kTreeSpecies][kTreeVariants];
     GpuMesh quad;            /* billboard */
     GpuMesh fall;            /* kTreeFall loose leaves */
@@ -1316,6 +1341,11 @@ struct TreeState {
         bool wait[kTreeSpecies][kTreeVariants] = {};   /* looks still growing */
         int lastFrame = 0;
         int gen = -1;
+        /* near and middle trees in view: their rows, and where each list starts */
+        std::vector<float> nearRows[kTreeSpecies][kTreeVariants][2];
+        std::vector<float> eyeRows;
+        Texture* eye[3] = {};
+        int eyeH[3] = {}, eyeAt = 0;
     };
     std::unordered_map<int, Forest> forests;
     std::future<std::vector<std::vector<uint8_t>>> atlasJob;
@@ -1373,7 +1403,8 @@ bool tree_shared_meshes() {
 bool tree_ready() {
     if (!g_tree.tried) {
         g_tree.tried = true;
-        g_tree.mat = make_tree_mat();
+        g_tree.mat = make_tree_mat(false);
+        g_tree.depthMat = make_tree_mat(true);
         g_tree.atlasJob = std::async(std::launch::async, leaf_atlas_levels);
     }
     if (g_tree.atlasDone) return g_tree.ok;
@@ -1381,7 +1412,7 @@ bool tree_ready() {
         g_tree.atlasJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
     g_tree.atlasDone = true;
     g_tree.leaf = make_leaf_atlas(g_tree.atlasJob.get());
-    g_tree.ok = g_tree.mat && g_tree.leaf && tree_shared_meshes();
+    g_tree.ok = g_tree.mat && g_tree.depthMat && g_tree.leaf && tree_shared_meshes();
     if (!g_tree.ok) note("trees: material or meshes failed");
     return g_tree.ok;
 }
@@ -1444,46 +1475,66 @@ float tree_fall_rate(float s) {
 }
 
 /* One draw: a look in one band (0 near, 1 middle, 2 billboard, 3 falling
-   leaves). fixed >= 0 gives a set crossfade instead of one per instance.
+   leaves, 4 rough: the far part of the middle, for the eye). fixed >= 0
+   gives a set crossfade instead of one per instance.
    who: 0 every view, 1 the eye alone (no shadow), 2 a rougher stand-in for
-   shadow maps and reflections. A tree is drawn once for the eye but nine
-   times for those, where its finest leaves cannot be made out. */
+   shadow maps and reflections, 3 the depth of what 1 draws. The stand-ins
+   are drawn many times a frame, where the finest leaves cannot be made out. */
 void tree_draw_for(int who, TreeLook& L, int sp, int band, Texture* data, int start, int count, const mat4f& model,
                float3 camLocal, float2 windLocal, float leaves, float fixedW, float fixedLower, const Box& box) {
     if (count <= 0) return;
     const TreeSpec& S = kTreeSpec[sp];
-    const GpuMesh& mesh = band <= 1 ? L.lod[who == 2 ? band + 1 : band] : (band == 2 ? g_tree.quad : g_tree.fall);
+    const GpuMesh& mesh = band <= 1 ? L.lod[who == 2 ? band + 1 : band]
+                        : (band == 2 ? g_tree.quad : band == 3 ? g_tree.fall : L.lod[2]);
     if (!mesh.vb) return;
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - A->t0).count();
     float tm = (float)std::fmod(secs, 3600.0);
-    float lo = band == 0 || band == 3 ? 0.f : (band == 1 ? S.lod0 : S.lod1);
-    float hi = band == 0 || band == 3 ? S.lod0 : (band == 1 ? S.lod1 : S.lod2);
+    float lo = band == 0 || band == 3 ? 0.f : (band == 1 ? S.lod0 : (band == 4 ? S.mid : S.lod1));
+    float hi = band == 0 || band == 3 ? S.lod0 : (band == 1 ? (who == 2 ? S.lod1 : S.mid) : (band == 4 ? S.lod1 : S.lod2));
     float fw = band == 2 ? S.fade * 2.5f : S.fade;
-    MaterialInstance* mi = g_tree.mat->createInstance();
+    MaterialInstance* mi = (who == 3 ? g_tree.depthMat : g_tree.mat)->createInstance();
+    if (who == 1) {
+        /* its depth is there already; a hair nearer, so it meets it */
+        mi->setDepthWrite(false);
+        mi->setPolygonOffset(-2.f, -2.f);
+    }
+    const double3 back = A->camera->getModelMatrix()[2].xyz;
     mi->setParameter("data", data, A->sampEdge);
     mi->setParameter("imp0", L.imp0 ? L.imp0 : A->white, A->samp);
     mi->setParameter("imp1", L.imp1 ? L.imp1 : A->white, A->samp);
     mi->setParameter("leaf", g_tree.leaf, A->samp);
-    mi->setParameter("inst", float4{ (float)start, band == 2 ? 1.f : (band == 3 ? 2.f : 0.f), (float)who, 0 });
+    mi->setParameter("inst", float4{ (float)start, band == 2 ? 1.f : (band == 3 ? 2.f : 0.f), (float)(who == 3 ? 1 : who), (float)back.z });
     mi->setParameter("cam", float4{ camLocal.x, camLocal.y, camLocal.z, tm });
     mi->setParameter("wind", float4{ windLocal.x, windLocal.y, A->windStr, (float)A->windRoll });
     mi->setParameter("band", float4{ lo, hi, fw, fixedW >= 0.f ? 1.f : 0.f });
-    mi->setParameter("fade", float4{ std::max(fixedW, 0.f), fixedLower, 0, 0 });
+    mi->setParameter("fade", float4{ std::max(fixedW, 0.f), fixedLower, (float)back.x, (float)back.y });
     mi->setParameter("season", float4{ g_tree.season, g_tree.snow, tree_fall_rate(g_tree.season) * S.deciduous, leaves });
     mi->setParameter("shape", float4{ L.H, L.R, L.crownY, L.crownR });
     mi->setParameter("sp", float4{ S.barkType, S.leafType, S.stiff, S.deciduous });
-    cloud_bind(mi);
-    add_instanced(mesh, model, mi, count, band != 3 && who != 1 && A->shadows != 0, who == 1 ? kLayerEye : 1, box);
+    if (who != 3) cloud_bind(mi);
+    const bool eye = who == 1 || who == 3;
+    add_instanced(mesh, model, mi, count, band != 3 && !eye && A->shadows != 0, eye ? kLayerEye : 1, box,
+                  who == 3 ? 3 : 4, who != 3);
 }
 
+struct EyeList { int start = 0, count = 0; };
+
+/* A look in one band, for every view. eye: the trees the eye can see of it,
+   near (or middle) and rough. */
 void tree_draw(TreeLook& L, int sp, int band, Texture* data, int start, int count, const mat4f& model,
-               float3 camLocal, float2 windLocal, float leaves, float fixedW, float fixedLower, const Box& box) {
-    if (band <= 1) {
-        tree_draw_for(1, L, sp, band, data, start, count, model, camLocal, windLocal, leaves, fixedW, fixedLower, box);
-        tree_draw_for(2, L, sp, band, data, start, count, model, camLocal, windLocal, leaves, fixedW, fixedLower, box);
+               float3 camLocal, float2 windLocal, float leaves, float fixedW, float fixedLower, const Box& box,
+               Texture* eyeData = nullptr, const EyeList* eye = nullptr) {
+    auto draw = [&](int who, int b, Texture* d, int st, int n) {
+        tree_draw_for(who, L, sp, b, d, st, n, model, camLocal, windLocal, leaves, fixedW, fixedLower, box);
+    };
+    if (band > 1) { draw(0, band, data, start, count); return; }
+    if (eye) {
+        for (int k = 0; k < 2; ++k)
+            for (int who : { 3, 1 }) draw(who, k ? 4 : band, eyeData, eye[k].start, eye[k].count);
     } else {
-        tree_draw_for(0, L, sp, band, data, start, count, model, camLocal, windLocal, leaves, fixedW, fixedLower, box);
+        for (int who : { 3, 1 }) draw(who, band, data, start, count);
     }
+    draw(2, band, data, start, count);
 }
 
 /* The data texture: 4 texels a tree, kTreeRow trees a row. */
@@ -1503,6 +1554,7 @@ Texture* tree_data_tex(const std::vector<float>& rows, int n) {
 void forest_free(TreeState::Forest& f) {
     if (f.data) A->engine->destroy(f.data);
     f.data = nullptr;
+    for (Texture*& t : f.eye) { if (t) A->engine->destroy(t); t = nullptr; }
 }
 
 void tree_gc() {
@@ -1529,6 +1581,7 @@ void tree_shutdown() {
     if (g_tree.ident) A->engine->destroy(g_tree.ident);
     if (g_tree.leaf) A->engine->destroy(g_tree.leaf);
     if (g_tree.mat) A->engine->destroy(g_tree.mat);
+    if (g_tree.depthMat) A->engine->destroy(g_tree.depthMat);
     g_tree = TreeState();
 }
 
@@ -1658,6 +1711,11 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev, 
                     /* nearest first, so it hides the ones behind before they are shaded */
                     std::sort(list.begin(), list.end(), [](const Row& a, const Row& b) { return a.d < b.d; });
                     for (const Row& q : list) rows.insert(rows.end(), q.r, q.r + 16);
+                    if (band < 2) {
+                        auto& nr = f.nearRows[sp][var][band];
+                        nr.clear();
+                        for (const Row& q : list) nr.insert(nr.end(), q.r, q.r + 16);
+                    }
                     f.count[sp][var][band] = (int)list.size();
                     total += (int)list.size();
                 }
@@ -1670,6 +1728,62 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev, 
     float wl = std::sqrt(wd.x * wd.x + wd.z * wd.z);
     float2 wind2 = wl > 1e-4f ? float2{ wd.x / wl, wd.z / wl } : float2{ 1, 0 };
     const Box box = Box().set(float3{ -hx - 10, -1, -hy - 10 }, float3{ hx + 10, 40, hy + 10 });
+    /* Near and middle trees the eye can see. The rest still cast shadows and
+       show in reflections. */
+    EyeList eyeList[kTreeSpecies][kTreeVariants][2][2];
+    {
+        float4 pl[6];
+        const Frustum fr = A->camera->getFrustum();
+        for (int i = 0; i < 6; ++i) {
+            float4 w = fr.getNormalizedPlane((Frustum::Plane)i);
+            pl[i] = float4{ dirLocal(w.xyz), w.w + dot(w.xyz, o) };
+        }
+        static std::vector<float> eye;
+        eye.clear();
+        for (int sp = 0; sp < kTreeSpecies; ++sp)
+            for (int var = 0; var < kTreeVariants; ++var)
+                for (int band = 0; band < 2; ++band) {
+                    if (f.count[sp][var][band] <= 0) continue;
+                    const TreeLook& L = g_tree.look[sp][var];
+                    const TreeSpec& S = kTreeSpec[sp];
+                    const std::vector<float>& nr = f.nearRows[sp][var][band];
+                    for (int k = 0; k < (band ? 2 : 1); ++k) {
+                        EyeList& el = eyeList[sp][var][band][k];
+                        el.start = (int)eye.size() / 16;
+                        for (size_t i = 0; i + 16 <= nr.size(); i += 16) {
+                            const float* q = &nr[i];
+                            const float s = q[13];
+                            const float3 c{ q[3], q[7] + 0.5f * L.H * s, q[11] };
+                            if (band) {
+                                const float past = length(cam - c) - S.mid;
+                                if (k ? past < -0.5f * S.fade : past > 0.5f * S.fade) continue;
+                            }
+                            const float rad = (std::sqrt(L.R * L.R + 0.25f * L.H * L.H) + 0.12f * L.H) * s;   /* and its sway */
+                            bool in = true;
+                            for (const float4& e : pl) if (dot(e.xyz, c) + e.w > rad) { in = false; break; }
+                            if (in) eye.insert(eye.end(), q, q + 16);
+                        }
+                        el.count = (int)eye.size() / 16 - el.start;
+                    }
+                }
+        if (!eye.empty() && (eye != f.eyeRows || !f.eye[f.eyeAt])) {   /* the same trees: nothing to send */
+            f.eyeRows = eye;
+            f.eyeAt = (f.eyeAt + 1) % 3;                               /* the last ones may still be drawn from */
+            const int need = ((int)eye.size() / 16 + kTreeRow - 1) / kTreeRow;
+            Texture*& t = f.eye[f.eyeAt];
+            if (t && f.eyeH[f.eyeAt] < need) { A->engine->destroy(t); t = nullptr; }
+            if (!t) {
+                f.eyeH[f.eyeAt] = need + 1;
+                t = Texture::Builder().width(kTreeRow * 4).height((uint32_t)need + 1).levels(1)
+                    .sampler(Texture::Sampler::SAMPLER_2D).format(Texture::InternalFormat::RGBA32F).build(*A->engine);
+            }
+            if (!t) return;
+            auto* bytes = new std::vector<unsigned char>((size_t)need * kTreeRow * 64, 0);
+            std::memcpy(bytes->data(), eye.data(), eye.size() * 4);
+            t->setImage(*A->engine, 0, 0, 0, kTreeRow * 4, (uint32_t)need, Texture::PixelBufferDescriptor(
+                bytes->data(), bytes->size(), Texture::Format::RGBA, Texture::Type::FLOAT, free_buf, bytes));
+        }
+    }
     for (int sp = 0; sp < kTreeSpecies; ++sp)
         for (int var = 0; var < kTreeVariants; ++var) {
             TreeLook* L = nullptr;
@@ -1678,7 +1792,9 @@ void tree_forest(int id, const float* xform, const float* inst, int n, int rev, 
                 if (c <= 0) continue;
                 if (!L) L = tree_look(sp, var);
                 if (!L) break;
-                tree_draw(*L, sp, band, f.data, f.start[sp][var][band], c, F, cam, wind2, 1.f, -1.f, 0.f, box);
+                if (band < 2) tree_draw(*L, sp, band, f.data, f.start[sp][var][band], c, F, cam, wind2, 1.f, -1.f, 0.f, box,
+                                        f.eye[f.eyeAt], eyeList[sp][var][band]);
+                else tree_draw(*L, sp, band, f.data, f.start[sp][var][band], c, F, cam, wind2, 1.f, -1.f, 0.f, box);
                 if (band == 0 && kTreeSpec[sp].deciduous > 0.5f)
                     tree_draw(*L, sp, 3, f.data, f.start[sp][var][band], c, F, cam, wind2, 1.f, -1.f, 0.f, box);
             }

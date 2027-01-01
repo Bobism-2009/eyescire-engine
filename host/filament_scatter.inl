@@ -611,7 +611,7 @@ bool build_rock_meshes() {
 constexpr int kLayerEye = 0x20;
 
 void add_instanced(const GpuMesh& m, const mat4f& xf, MaterialInstance* mi, int instances,
-                   bool castShadow, int layer, const Box& box, int priority = 4) {
+                   bool castShadow, int layer, const Box& box, int priority = 4, bool receive = true) {
     auto& em = utils::EntityManager::get();
     utils::Entity e = em.create();
     A->engine->getTransformManager().create(e, {}, xf);
@@ -622,7 +622,7 @@ void add_instanced(const GpuMesh& m, const mat4f& xf, MaterialInstance* mi, int 
         .instances((size_t)std::clamp(instances, 1, 32767))
         .culling(false)
         .castShadows(castShadow)
-        .receiveShadows(true)
+        .receiveShadows(receive)   /* soft shadows also draw what receives into their maps */
         .priority((uint8_t)priority)
         .layerMask(0xFF, (uint8_t)layer)
         .build(*A->engine, e);
@@ -821,7 +821,8 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
     const Box box = Box().set(float3{ -hx, -0.5f, -hy }, float3{ hx, tall, hy });
     bool haveMask = mask && mw > 0 && mh > 0;
     if (haveMask && (r.rev != rev || r.mw != mw || r.mh != mh || !r.mask)) {
-        if (r.mask) A->engine->destroy(r.mask);
+        /* the ground (terrain_submit) may show it this frame: it goes with the frame */
+        if (r.mask) A->junkTex.push_back(r.mask);
         r.mask = Texture::Builder()
             .width((uint32_t)mw).height((uint32_t)mh).levels(1)
             .sampler(Texture::Sampler::SAMPLER_2D)
@@ -835,7 +836,7 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
         r.mw = mw; r.mh = mh;
         r.maskCopy.assign(mask, mask + (size_t)mw * mh * 2);
     } else if (!haveMask) {
-        if (r.mask) { A->engine->destroy(r.mask); r.mask = nullptr; }
+        if (r.mask) { A->junkTex.push_back(r.mask); r.mask = nullptr; }
         r.maskCopy.clear();
         r.mw = r.mh = 0;
     }

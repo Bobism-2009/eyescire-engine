@@ -2736,6 +2736,9 @@ void mirror_prepare() {
             s.view->setCamera(s.cam);
         }
         view_like_main(s.view);
+        /* ripples hide what shadows do to a reflection, and they cost as much
+           as the whole view's own */
+        if (m.water) s.view->setShadowingEnabled(false);
         s.view->setViewport({ 0, 0, (uint32_t)mw, (uint32_t)mh });
         s.view->setRenderTarget(s.rt);
         s.cam->setExposure(8.0f, 1.0f / 125.0f, 100.0f);
