@@ -231,7 +231,7 @@ Material* make_tree_mat(bool pre) {
         "  vec3 wdir = vec3(wd.x, 0.0, wd.y);"
         "  float ph = dot(o.xz, wd) * 0.3 - materialParams.wind.w;"
         "  float gust = 0.5 + 0.5 * sin(ph) * (0.6 + 0.4 * sin(ph * 0.43 + 2.1));"
-        "  float stiff = materialParams.sp.z;"
+        "  float stiff = materialParams.treeKind.z;"
         "  mat3 NM = getWorldFromModelNormalMatrix();"
         "  mat3 iNM = inverse(NM);"
         "  vec3 lp; vec3 nl;"
@@ -307,9 +307,9 @@ Material* make_tree_mat(bool pre) {
         "  if (cov <= 0.0) discard;"
         "  vec2 fuv = fwidth(variable_tv0.xy);"
         "  float s = materialParams.season.x;"
-        "  float decid = materialParams.sp.w;"
+        "  float decid = materialParams.treeKind.w;"
         "  float drop = max(tDrop(s) * decid, 1.0 - materialParams.season.w);"
-        "  float pal = materialParams.sp.y;"
+        "  float pal = materialParams.treeKind.y;"
         "  float irand = variable_tv2.y;"
         "  vec3 col; float ao = variable_tv1.x; float rough = 0.6; float leafy = 1.0;"
         "  if (mode > 0.5 && mode < 1.5) {"
@@ -332,18 +332,18 @@ Material* make_tree_mat(bool pre) {
         "    prepareMaterial(material);"
         "    ao = a.g;"
         "    if (leaf) col = tLeafColor(pal, s, a.r, 0.7, irand, smoothstep(0.3, 1.5, tx));"
-        "    else { float hg; float rr; col = tBark(materialParams.sp.x, vec2(irand * 9.0, 0.0), 0.5, hg, rr) * 0.9; leafy = 0.0; rough = 0.9; }"
+        "    else { float hg; float rr; col = tBark(materialParams.treeKind.x, vec2(irand * 9.0, 0.0), 0.5, hg, rr) * 0.9; leafy = 0.0; rough = 0.9; }"
         "  } else if (variable_tv0.z < 0.5) {"
         /* bark, with a bump from its pattern */
         "    vec2 buv = vec2(variable_tv0.x * variable_tv2.x, variable_tv0.y * 2.2);"
         "    float h0; float h1; float h2; float rr;"
-        "    vec3 c = tBark(materialParams.sp.x, buv, variable_tv2.z, h0, rr);"
+        "    vec3 c = tBark(materialParams.treeKind.x, buv, variable_tv2.z, h0, rr);"
         "    float px = max(length(fwidth(buv)), 1e-4);"
         "    float bk = 14.0 * (1.0 - smoothstep(0.25, 1.2, px));"
         "    if (bk > 0.0) {"
         "      float r2;"
-        "      tBark(materialParams.sp.x, buv + vec2(0.03, 0.0), variable_tv2.z, h1, r2);"
-        "      tBark(materialParams.sp.x, buv + vec2(0.0, 0.03), variable_tv2.z, h2, r2);"
+        "      tBark(materialParams.treeKind.x, buv + vec2(0.03, 0.0), variable_tv2.z, h1, r2);"
+        "      tBark(materialParams.treeKind.x, buv + vec2(0.0, 0.03), variable_tv2.z, h2, r2);"
         "      material.normal = normalize(vec3((h0 - h2) * bk, (h0 - h1) * bk, 1.0));"
         "    } else material.normal = vec3(0.0, 0.0, 1.0);"
         "    prepareMaterial(material);"
@@ -386,7 +386,7 @@ Material* make_tree_mat(bool pre) {
         "  float snow = materialParams.season.y * smoothstep(0.35, 0.85, shading_normal.y);"
         "  col = mix(col, vec3(0.8, 0.82, 0.85), snow);"
         "  col = esWeatherFlat(col, shading_normal);"
-        "  float cs = esCloudShadow();"
+        "  float cs = 1.0; if (ES_CLOUDS) cs = esCloudShadow();"
         "  vec3 wt = esWaterFlat(shading_normal);"
         /* Filament sharpens alpha by its slope: this scale around the mask
            threshold keeps cov as it is */
@@ -419,10 +419,10 @@ Material* make_tree_mat(bool pre) {
         .depthCulling(true)
         .vertexDomain(VertexDomain::OBJECT)
         .instanced(true)
-        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .platform(kMatPlatform)
         .shadowFarAttenuation(true)   /* shadows fade out before the shadow distance */
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
-        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .optimization(kMatOptimize)
         .require(VertexAttribute::TANGENTS)
         .require(VertexAttribute::UV0)
         .require(VertexAttribute::CUSTOM0)
@@ -442,7 +442,7 @@ Material* make_tree_mat(bool pre) {
         .parameter("fade", backend::UniformType::FLOAT4)
         .parameter("season", backend::UniformType::FLOAT4)
         .parameter("shape", backend::UniformType::FLOAT4)
-        .parameter("sp", backend::UniformType::FLOAT4);
+        .parameter("treeKind", backend::UniformType::FLOAT4);
     if (!pre) b.parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudN", backend::SamplerType::SAMPLER_2D)
@@ -451,6 +451,7 @@ Material* make_tree_mat(bool pre) {
         .parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("rainOcc", backend::SamplerType::SAMPLER_2D);
     b.materialVertex(v.c_str()).material(f.c_str());
+    if (!pre) cloud_parts(b);
     return build_package(b, pre ? "EyescireTreeDepth" : "EyescireTree");
 }
 
@@ -1220,8 +1221,57 @@ Texture* make_mip_tex(const std::vector<std::vector<uint8_t>>& lv) {
    16 variants (columns). Texel: leaf cover, leaf number, vein, any cover. */
 constexpr int kLeafTile = 128, kLeafVar = 16, kLeafTypes = 6;
 
+/* Painting leaves takes a browser half a minute, so web games have these
+   pictures ready made: fb_bake writes them, every channel apart and as steps
+   from one pixel to the next (that packs best), and build.py packs them. */
+using TreeLevels = std::vector<std::vector<uint8_t>>;
+
+void tree_pack(const TreeLevels& lv, int w, std::ofstream& out) {
+    for (const auto& px : lv) {
+        std::vector<char> b(px.size());
+        const size_t n = px.size() / 4;
+        for (size_t c = 0; c < 4; ++c)
+            for (size_t i = 0; i < n; ++i) b[c * n + i] = (char)(px[i * 4 + c] - (i >= (size_t)w ? px[(i - w) * 4 + c] : i ? px[(i - 1) * 4 + c] : 0));
+        out.write(b.data(), (std::streamsize)b.size());
+        w = std::max(1, w / 2);
+    }
+}
+
+#ifdef __EMSCRIPTEN__
+/* Two pictures or one, w x h and levels deep. Empty when there is no file. */
+std::vector<TreeLevels> tree_baked(const std::string& name, int pictures, int w, int h, int levels) {
+    std::ifstream in("/shaders/" + name, std::ios::binary);
+    std::string z((std::istreambuf_iterator<char>(in)), {});
+    int have = 0;
+    uint8_t* d = z.empty() ? nullptr : (uint8_t*)stbi_zlib_decode_malloc(z.data(), (int)z.size(), &have);
+    std::vector<TreeLevels> out;
+    size_t at = 0;
+    for (int p = 0; d && p < pictures; ++p) {
+        TreeLevels lv;
+        for (int l = 0, lw = w, lh = h; l < levels; ++l, lw = std::max(1, lw / 2), lh = std::max(1, lh / 2)) {
+            const size_t n = (size_t)lw * lh;
+            if (at + n * 4 > (size_t)have) { stbi_image_free(d); return {}; }
+            std::vector<uint8_t> px(n * 4);
+            for (size_t c = 0; c < 4; ++c)
+                for (size_t i = 0; i < n; ++i) px[i * 4 + c] = (uint8_t)(d[at + c * n + i] + (i >= (size_t)lw ? px[(i - lw) * 4 + c] : i ? px[(i - 1) * 4 + c] : 0));
+            at += n * 4;
+            lv.push_back(std::move(px));
+        }
+        out.push_back(std::move(lv));
+    }
+    stbi_image_free(d);
+    return out;
+}
+#endif
+
+constexpr int kLeafLevels = 6;   /* 128 .. 4 a tile */
+
 /* The atlas as bytes, level by level (CPU only; runs on a worker thread). */
-std::vector<std::vector<uint8_t>> leaf_atlas_levels() {
+TreeLevels leaf_atlas_levels() {
+#ifdef __EMSCRIPTEN__
+    auto made = tree_baked("leaves.z", 1, kLeafTile * kLeafVar, kLeafTile * kLeafTypes, kLeafLevels);
+    if (!made.empty()) return made[0];
+#endif
     const int W = kLeafTile * kLeafVar, H = kLeafTile * kLeafTypes, S = 3;
     std::vector<float> base((size_t)W * H * 4, 0.f);
     auto rowsFrom = [&](int y0, int y1) {
@@ -1247,11 +1297,11 @@ std::vector<std::vector<uint8_t>> leaf_atlas_levels() {
                 o[3] = any / (S * S);
             }
     };
-    int nt = std::clamp((int)std::thread::hardware_concurrency(), 1, 16);
-    std::vector<std::thread> th;
+    int nt = std::clamp((int)job::cores(), 1, 16);
+    std::vector<job::Thread> th;
     for (int i = 0; i < nt; ++i) th.emplace_back(rowsFrom, H * i / nt, H * (i + 1) / nt);
     for (auto& t : th) t.join();
-    const int levels = 6;   /* 128 .. 4 a tile */
+    const int levels = kLeafLevels;
     std::vector<std::vector<uint8_t>> out;
     std::vector<float> cur = base;
     int w = W, h = H;
@@ -1356,7 +1406,7 @@ TreeState g_tree;
 
 /* Worker slots for look builds: leave one core for the editor. */
 std::counting_semaphore<64>& tree_slots() {
-    static std::counting_semaphore<64> s(std::clamp((int)std::thread::hardware_concurrency() - 1, 1, 64));
+    static std::counting_semaphore<64> s(std::clamp((int)job::cores() - 1, 1, 64));
     return s;
 }
 
@@ -1405,7 +1455,7 @@ bool tree_ready() {
         g_tree.tried = true;
         g_tree.mat = make_tree_mat(false);
         g_tree.depthMat = make_tree_mat(true);
-        g_tree.atlasJob = std::async(std::launch::async, leaf_atlas_levels);
+        g_tree.atlasJob = job::async(std::launch::async, leaf_atlas_levels);
     }
     if (g_tree.atlasDone) return g_tree.ok;
     if (!g_tree.atlasJob.valid() ||
@@ -1437,9 +1487,29 @@ CpuLook build_cpu_look(int sp, int var) {
     c.R = std::max(mxX, mxZ);
     c.crownY = cc.y;
     c.crownR = cr;
+#ifdef __EMSCRIPTEN__
+    auto made = tree_baked("tree_" + std::to_string(sp) + "_" + std::to_string(var) + ".z", 2, kImpW, kImpH, 9);
+    if (made.size() == 2) { c.i0 = std::move(made[0]); c.i1 = std::move(made[1]); }
+    else
+#endif
     draw_impostor(c.m0, c.R, c.H, c.i0, c.i1);
     tree_slots().release();
     return c;
+}
+
+void tree_bake() {
+    const std::string dir = std::string(g_bakeDir) + "/";
+    std::future<CpuLook> job[kTreeSpecies][kTreeVariants];
+    for (int s = 0; s < kTreeSpecies; ++s)
+        for (int v = 0; v < kTreeVariants; ++v) job[s][v] = job::async(std::launch::async, build_cpu_look, s, v);
+    { std::ofstream out(dir + "leaves", std::ios::binary); tree_pack(leaf_atlas_levels(), kLeafTile * kLeafVar, out); }
+    for (int s = 0; s < kTreeSpecies; ++s)
+        for (int v = 0; v < kTreeVariants; ++v) {
+            CpuLook c = job[s][v].get();
+            std::ofstream out(dir + "tree_" + std::to_string(s) + "_" + std::to_string(v), std::ios::binary);
+            tree_pack(c.i0, kImpW, out);
+            tree_pack(c.i1, kImpW, out);
+        }
 }
 
 /* Grown on a worker thread the first time it is asked for; nullptr (not
@@ -1451,7 +1521,7 @@ TreeLook* tree_look(int sp, int var) {
     if (L.ok) return &L;
     if (!L.tried) {
         L.tried = true;
-        L.job = std::async(std::launch::async, build_cpu_look, sp, var);
+        L.job = job::async(std::launch::async, build_cpu_look, sp, var);
         return nullptr;
     }
     if (!L.job.valid() || L.job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return nullptr;
@@ -1492,7 +1562,7 @@ void tree_draw_for(int who, TreeLook& L, int sp, int band, Texture* data, int st
     float lo = band == 0 || band == 3 ? 0.f : (band == 1 ? S.lod0 : (band == 4 ? S.mid : S.lod1));
     float hi = band == 0 || band == 3 ? S.lod0 : (band == 1 ? (who == 2 ? S.lod1 : S.mid) : (band == 4 ? S.lod1 : S.lod2));
     float fw = band == 2 ? S.fade * 2.5f : S.fade;
-    MaterialInstance* mi = (who == 3 ? g_tree.depthMat : g_tree.mat)->createInstance();
+    MaterialInstance* mi = who == 3 ? g_tree.depthMat->createInstance() : part_mi(g_tree.mat);
     if (who == 1) {
         /* its depth is there already; a hair nearer, so it meets it */
         mi->setDepthWrite(false);
@@ -1510,7 +1580,7 @@ void tree_draw_for(int who, TreeLook& L, int sp, int band, Texture* data, int st
     mi->setParameter("fade", float4{ std::max(fixedW, 0.f), fixedLower, (float)back.x, (float)back.y });
     mi->setParameter("season", float4{ g_tree.season, g_tree.snow, tree_fall_rate(g_tree.season) * S.deciduous, leaves });
     mi->setParameter("shape", float4{ L.H, L.R, L.crownY, L.crownR });
-    mi->setParameter("sp", float4{ S.barkType, S.leafType, S.stiff, S.deciduous });
+    mi->setParameter("treeKind", float4{ S.barkType, S.leafType, S.stiff, S.deciduous });
     if (who != 3) cloud_bind(mi);
     const bool eye = who == 1 || who == 3;
     add_instanced(mesh, model, mi, count, band != 3 && !eye && A->shadows != 0, eye ? kLayerEye : 1, box,

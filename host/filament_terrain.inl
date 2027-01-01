@@ -103,7 +103,7 @@ void material(inout MaterialInputs material) {
         material.roughness = 0.95;
         material.metallic = 0.0;
         material.reflectance = 0.3;
-        giApply(material);
+        if (ES_GI) giApply(material);
         esWaterApply(material);
         return;
     }
@@ -200,7 +200,7 @@ void material(inout MaterialInputs material) {
     material.metallic = 0.0;
     material.reflectance = mix(0.3, 0.5, b[4]);
     material.ambientOcclusion = mix(0.75, 1.0, smoothstep(0.0, 0.25, b0 + 0.1));
-    giApply(material);
+    if (ES_GI) giApply(material);
     esWaterApply(material);
 }
 )GLSL";
@@ -222,10 +222,10 @@ Material* terr_make_mat() {
         .depthWrite(true)
         .depthCulling(true)
         .vertexDomain(VertexDomain::OBJECT)
-        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .platform(kMatPlatform)
         .shadowFarAttenuation(true)
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
-        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .optimization(kMatOptimize)
         .reflectionMode(filamat::MaterialBuilder::ReflectionMode::SCREEN_SPACE)
         .specularAmbientOcclusion(filamat::MaterialBuilder::SpecularAmbientOcclusion::SIMPLE)
         .customSurfaceShading(true)
@@ -253,6 +253,9 @@ Material* terr_make_mat() {
         .parameter("info", backend::UniformType::FLOAT4)
         .materialVertex(kTerrVert)
         .material(f.c_str());
+    part_param(b, "ES_GI", "bounce");
+    part_param(b, "ES_CONTACT", "contactOn");
+    cloud_parts(b);
     return build_package(b, "EyescireTerrain");
 }
 
@@ -647,7 +650,7 @@ void terrain_submit(int id, const float* xform, const float* heights, int N, int
         }
         bk_note(5, xform, float3{ 0.f, 0.f, -D }, float3{ W, std::max(H, 0.1f), 0.f }, 255, 255, 255, 255, true, float3{ 1.f }, r.bounce);
     }
-    MaterialInstance* mi = g_terr.mat->createInstance();
+    MaterialInstance* mi = part_mi(g_terr.mat);
     A->mats.push_back(mi);
     mi->setParameter("splat", r.splat ? r.splat : A->white, A->sampSprite);
     /* the grass on it, from the frame before (scatter_draw comes after) */

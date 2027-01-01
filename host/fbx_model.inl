@@ -274,7 +274,7 @@ static void model_lay_out(const std::string& path, Model& m, std::vector<V3>& ra
                 continue;
             }
             if (jobs.count(t->key)) continue;
-            jobs.emplace(t->key, std::async(std::launch::async, [t] {
+            jobs.emplace(t->key, job::async(std::launch::async, [t] {
                 img_slots().acquire();
                 MapImg r;
                 if (!t->file.empty()) r = model_decode_any(t->file);
@@ -360,7 +360,7 @@ static void model_lay_out(const std::string& path, Model& m, std::vector<V3>& ra
         std::vector<std::future<void>> painting;
         for (int c = 0; c < 4; ++c) {
             if (!any[c]) continue;
-            painting.push_back(std::async(std::launch::async, [&, c] {
+            painting.push_back(job::async(std::launch::async, [&, c] {
                 MapImg& sheet = *maps[c];
                 sheet.w = sheetW;
                 sheet.h = sheetH;

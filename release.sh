@@ -17,6 +17,8 @@ FILES=(editor EyescirePlayer3D EyescirePlayer libEyescirePlayer.so libengine.so 
 for f in "${FILES[@]}"; do
   [ -f "build/$f" ] || { echo "build/$f is missing - run ./build.sh first" >&2; exit 1; }
 done
+# the web players are the same from every system, so build/export/web may come from another computer
+[ -f build/export/web/player3d.wasm.js ] || { echo "build/export/web is missing - run python3 export/web/build.py, see docs/building.md" >&2; exit 1; }
 
 echo "== checking the blueprint nodes"
 python3 test/check_blueprints.py | tail -2
@@ -27,7 +29,7 @@ mkdir -p "$D/package" "$D/export"
 for f in "${FILES[@]}"; do install -m 755 "build/$f" "$D/$f"; done
 strip --strip-unneeded "$D/editor" "$D/EyescirePlayer3D" "$D/EyescirePlayer" "$D"/*.so
 cp -r build/icons build/fonts build/templates "$D/"
-cp -r export/web "$D/export/web"
+cp -r build/export/web "$D/export/web"
 cp engine/*.nxa "$D/package/"
 echo "$VER" > "$D/VERSION"   # without a Windows line ending
 cp LICENSE "$D/LICENSE.txt"

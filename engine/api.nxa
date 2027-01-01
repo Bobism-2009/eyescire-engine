@@ -1265,6 +1265,8 @@ extern "C" void engine_close_hold(int);
 extern "C" int engine_close_asked();
 extern "C" void engine_input_hold(int);
 extern "C" const char* engine_build_tools_missing();
+extern "C" const char* engine_web_compiler();
+extern "C" int engine_web_pack(const char*, const char*, const char*, const char*);
 extern "C" int engine_open_web(const char*);
 extern "C" int engine_look_count();
 extern "C" const char* engine_look_name(int);
@@ -4899,6 +4901,9 @@ fn tilemap_load(path: string): int {
 
 /* "" when scripts can be built, else the program that is missing; for the editor */
 fn eng_build_tools_missing(): string { let r: string = ""; inline_cpp! { r = engine_build_tools_missing(); } return r; }
+/* web exports, for the editor: Emscripten's em++ ("" when there is none), and packing a game's files for a page */
+fn eng_web_compiler(): string { let r: string = ""; inline_cpp! { r = engine_web_compiler(); } return r; }
+fn eng_web_pack(from: string, web_dir: string, title: string, player: string): int { let r: int = 0; inline_cpp! { r = engine_web_pack(from.c_str(), web_dir.c_str(), title.c_str(), player.c_str()); } return r; }
 /* opens an https page in the browser */
 fn eng_open_web(url: string): int { let r: int = 0; inline_cpp! { r = engine_open_web(url.c_str()); } return r; }
 

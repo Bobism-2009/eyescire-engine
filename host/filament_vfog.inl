@@ -331,9 +331,9 @@ Material* make_fog_mat() {
         .depthWrite(false)
         .depthCulling(true)
         .vertexDomain(VertexDomain::OBJECT)
-        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .platform(kMatPlatform)
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
-        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .optimization(kMatOptimize)
         .require(VertexAttribute::TANGENTS)
         /* no sky reflection off the fog: occlusion 0 shuts it off */
         .specularAmbientOcclusion(filamat::MaterialBuilder::SpecularAmbientOcclusion::SIMPLE)
@@ -358,6 +358,7 @@ Material* make_fog_mat() {
         .material(kFogFragment);
     if (A->engine->getActiveFeatureLevel() >= backend::FeatureLevel::FEATURE_LEVEL_3)
         b.featureLevel(backend::FeatureLevel::FEATURE_LEVEL_3);   /* GLSL 4.5: fogQuad */
+    part_param(b, "ES_GI", "bounce");
     return build_package(b, "EyescireFog");
 }
 
@@ -405,7 +406,7 @@ void fog_emit() {
     float nearD = std::max(A->camNear * 4.f, 0.25f);
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - A->t0).count();
     float tm = (float)std::fmod(secs, 3600.0);
-    MaterialInstance* mi = g_fog.mat->createInstance();
+    MaterialInstance* mi = part_mi(g_fog.mat);
     mi->setParameter("slab", float4{ nearD, reach, (float)kFogSteps[q], 0.f });
     /* p: 0 haze, 1 floor y, 2 ground fog, 3 ground height, 4..6 color,
        7 light, 8 beams, 9 patchy, 10 ambient, 11 haze added by weather */

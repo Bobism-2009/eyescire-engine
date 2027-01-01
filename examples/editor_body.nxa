@@ -2415,6 +2415,24 @@ fn nexac_command(src: string, target: string): string {
     return cmd;
 }
 
+/* The same for a browser: NexaC writes the C++, Emscripten builds it. */
+fn web_script_command(src: string, target: string): string {
+    let cpp: string = target + ".cpp";
+    let em: string = eng_web_compiler();
+    let nx: string = "NexaC \"" + src + "\" --dll --export-own -p --source \"" + cpp + "\"";
+    let cc: string = " \"" + em + "\" -std=c++20 -O2 -w -fPIC -fwasm-exceptions -msimd128 -fdeclspec -sSIDE_MODULE=1 \"" + cpp + "\" -o \"" + target + "\"";
+    if (is_linux_host() == 1) return nx + " &&" + cc;
+    return "cmd /c " + nx + " && call" + cc;
+}
+
+/* What script i is built into, for the target that is being built. */
+fn compile_out(i: int): string {
+    if (compile_target != "export_web") return proj_script_dll(i);
+    let n: string = proj_script_name(i);
+    if (export_ends_with(n, ".nxa") == 1) n = n.substring(0, n.len() - 4);
+    return proj_path_join(proj_root(), "bin/web/" + n + ".so");
+}
+
 /* Puts the errors of a failed build in the console. Returns the first one. */
 fn build_errors_log(out: string, src: string): string {
     let errs: string = eng_build_errors(out, src);
@@ -2433,6 +2451,7 @@ fn build_errors_log(out: string, src: string): string {
 /* 0, and a dialog, when this computer has nothing to build scripts with. */
 fn build_tools_ready(): int {
     let miss: string = eng_build_tools_missing();
+    if (miss.len() == 0 && compile_target == "export_web" && eng_web_compiler().len() == 0) miss = "Emscripten";
     if (miss.len() == 0) return 1;
     mcp_last_build_error = miss + " was not found. It is needed to build scripts and blueprints.";
     eng_mcp_set_build_state(compile_active, mcp_last_build_error);
@@ -2446,8 +2465,11 @@ fn build_tools_ready(): int {
 fn compile_script_start(i: int): int {
     if (i < 0 || i >= proj_script_count()) return 0;
     let src: string = proj_script_path(i);
-    let dll: string = proj_script_dll(i);
+    let dll: string = compile_out(i);
     let lib: string = eng_engine_lib();
+    let web: int = 0;
+    if (compile_target == "export_web") web = 1;
+    if (web == 1 && pref_int("export_used", 1) == 1 && export_used_has("scripts/" + proj_script_name(i)) == 0) return 1;
     ensure_parent_dir(dll);
 
     /* incremental: skip the NexaC + clang invocation if the DLL is newer than
@@ -2460,13 +2482,14 @@ fn compile_script_start(i: int): int {
         if (dll_mt >= src_mt && dll_mt >= lib_mt) {
             eng_log("[build] up-to-date " + proj_script_name(i));
             eng_build_errors("", src);   /* no errors to show any more */
-            eng_dll_load(dll);
+            if (web == 0) eng_dll_load(dll);
             return 1;
         }
     }
 
     if (build_tools_ready() == 0) return 0;
     let cmd: string = nexac_command(src, dll);
+    if (web == 1) cmd = web_script_command(src, dll);
     eng_log("[build] " + proj_script_name(i));
     compile_last_job = eng_run_command_async(cmd);
     if (compile_last_job > 0) return 2;
@@ -2476,8 +2499,13 @@ fn compile_script_start(i: int): int {
 
 /* NexaC finished script i with exit code code: report and load it. */
 fn compile_script_finish(i: int, code: int): int {
-    let dll: string = proj_script_dll(i);
+    let dll: string = compile_out(i);
     let out: string = eng_last_command_output();
+    let web: int = 0;
+    if (compile_target == "export_web") {
+        web = 1;
+        if (eng_fs_exists(dll + ".cpp") == 1) eng_fs_remove_file(dll + ".cpp");
+    }
     if (code != 0) {
         build_check_remove(dll);
         eng_log("[build] FAILED " + proj_script_name(i));
@@ -2521,13 +2549,17 @@ fn compile_script_finish(i: int, code: int): int {
     }
     eng_log("[build] ok " + proj_script_name(i));
     eng_build_errors("", proj_script_path(i));
-    eng_dll_load(dll);
+    if (web == 0) eng_dll_load(dll);
     return 1;
 }
 
 let play_pending: int = 0;
 let play_in_window: int = 0;   /* 1: this Play runs EyescirePlayer3D.exe instead */
 
+fn compile_exports(): int {
+    if (compile_target.len() >= 6 && compile_target.substring(0, 6) == "export") return 1;
+    return 0;
+}
 fn compile_begin(target: string) {
     if (proj_loaded() == 0) return;
     if (te_dirty() == 1 && te_path().len() > 0) te_save();   /* builds what you see, whichever tab is open */
@@ -2535,6 +2567,7 @@ fn compile_begin(target: string) {
     proj_rescan_scripts();
     let n: int = proj_script_count();
     compile_target = target;
+    if (target == "export_web") export_used_count();   /* finds what the game uses: compile_script_start leaves the rest out */
     mcp_last_build_error = "";
     /* release every script DLL so the linker can overwrite bin/*.dll. */
     eng_dll_unload_all();
@@ -2544,6 +2577,7 @@ fn compile_begin(target: string) {
         if (target == "play") play_pending = 1;
         else if (target == "export") do_export();
         else if (target == "export_linux") do_export_linux();
+        else if (target == "export_web") do_export_web();
         return;
     }
     /* scripts link against engine.lib next to the editor */
@@ -2552,7 +2586,7 @@ fn compile_begin(target: string) {
         eng_mcp_set_build_state(0, mcp_last_build_error);
         eng_log("[build] can't compile scripts: " + mcp_last_build_error);
         dock_tab = "console"; dock_open = 1;
-        if (target == "export" || target == "export_linux") mcp_export_finish(0, mcp_last_build_error);
+        if (compile_exports() == 1) export_fail(mcp_last_build_error);
         return;
     }
     compile_active  = 1;
@@ -2701,11 +2735,12 @@ fn compile_step() {
         if      (compile_target == "play")         play_pending = 1;
         else if (compile_target == "export")       do_export();
         else if (compile_target == "export_linux") do_export_linux();
+        else if (compile_target == "export_web")   do_export_web();
     } else {
         eng_log("[build] one or more scripts failed - nothing was played or exported.");
         dock_tab = "console"; dock_open = 1;
         console_scroll = 0;
-        if (compile_target == "export" || compile_target == "export_linux") mcp_export_finish(0, "script build failed: " + mcp_last_build_error);
+        if (compile_exports() == 1) export_fail("A script did not build. " + mcp_last_build_error);
     }
 }
 
@@ -19337,626 +19372,87 @@ fn close_active_project() {
 // =============================================================================
 // Build Game / Export -- produces a portable dist/<ProjectName>/ folder
 // containing <ProjectName>.exe + engine.dll + project.eye + scenes/ + bin/
-// + assets/. Web export writes dist/<ProjectName>/web/ (HTML + JS + iframe).
+// + assets/. Web export writes dist/<ProjectName>/web/ (a page, and WebAssembly).
 // =============================================================================
 
-/* Splash screens for the web build: the brand card (with the Eyescire logo
-   copied to splash/eyescire.png) and the project's own images, the same
-   list and timings the desktop player reads from splash.cfg. */
-fn web_splash_json(web_dir: string): string {
-    let logo: string = "";
-    let beside: string = eng_exe_dir() + "\\icons\\eyescire.png";
-    let up: string = eng_exe_dir() + "\\..\\icons\\eyescire.png";
-    if (eng_fs_exists(beside) == 1) logo = beside;
-    else if (eng_fs_exists(up) == 1) logo = up;
-    let logo_rel: string = "";
-    if (splash_brand() == 1 && logo.len() > 0) {
-        eng_fs_make_dir(proj_path_join(web_dir, "splash"));
-        if (eng_fs_copy_file(logo, proj_path_join(web_dir, "splash/eyescire.png")) == 1) logo_rel = "splash/eyescire.png";
-    }
-    let out: string = "window.EYESCIRE_SPLASH = {\"brand\":" + splash_brand() + ",\"keys\":" + splash_keys();
-    out = out + ",\"logo\":" + web_json_escape(logo_rel) + ",\"screens\":[";
-    let n: int = splash_count();
-    let i: int = 0;
-    let first: int = 1;
-    while (i < n) {
-        let rel: string = splash_image(i).replace("\\", "/");
-        if (rel.len() > 0) {
-            let dst: string = proj_path_join(web_dir, rel);
-            if (eng_fs_exists(dst) == 0) {
-                let src: string = proj_path_join(proj_root(), rel);
-                if (eng_fs_exists(src) == 1 && eng_fs_copy_file(src, dst) == 0) eng_log("[web] FAILED to copy splash " + rel);
-            }
-            if (first == 0) out = out + ",";
-            out = out + "{\"image\":" + web_json_escape(rel) + ",\"hold\":" + web_json_escape(splash_hold_text(i));
-            out = out + ",\"fade\":" + web_json_escape(splash_fade_text(i)) + "}";
-            first = 0;
-        }
-        i = i + 1;
-    }
-    out = out + "]};\n";
-    return out;
-}
-
-fn web_template_root(): string {
-    let beside: string = eng_exe_dir() + "/export/web";   /* installed copy */
-    if (eng_fs_exists(beside + "/boot.js") == 1) return beside;
-    return eng_exe_dir() + "/../export/web";
-}
-
-fn web_json_escape(s: string): string {
-    let out: string = "\"";
-    let i: int = 0;
-    while (i < s.len()) {
-        let c: string = s.substring(i, 1);
-        if (c == "\\") out = out + "\\\\";
-        else if (c == "\"") out = out + "\\\"";
-        else if (c == "\n") out = out + "\\n";
-        else if (c == "\r") out = out + "\\r";
-        else if (c == "\t") out = out + "\\t";
-        else out = out + c;
-        i = i + 1;
-    }
-    return out + "\"";
-}
-
-fn web_script_js_rel(script_name: string): string {
-    let base: string = script_name.replace(".nxa", ".js");
-    return "scripts/" + base;
-}
-
-fn web_emit_script_file(web_dir: string, script_name: string) {
-    let dst: string = proj_path_join(web_dir, web_script_js_rel(script_name));
-    ensure_parent_dir(dst);
-    let tpl_player: string = proj_path_join(web_template_root(), "scripts/player.js");
-    if (script_name == "player.nxa" && eng_fs_exists(tpl_player) == 1) {
-        eng_fs_copy_file(tpl_player, dst);
-        return;
-    }
-    let stub: string = "window.EYESCIRE_SCRIPTS = window.EYESCIRE_SCRIPTS || {};\n";
-    stub = stub + "window.EYESCIRE_SCRIPTS[" + web_json_escape(script_name) + "] = {\n";
-    stub = stub + "  script_init: function(api) {},\n";
-    stub = stub + "  script_update: function(api) {}\n};\n";
-    file.write(dst, stub);
-}
-
-fn web_scene_sep(): string {
-    let sep: string = "";
-    inline_cpp! { sep.assign(1, '\x1f'); }
-    return sep;
-}
-
-fn web_scene_split_prep(body: string): string {
-    let out: string = "";
-    inline_cpp! {
-        out.reserve(body.size());
-        for (size_t i = 0; i < body.size(); ++i) {
-            char c = body[i];
-            if (c == '\\' && i + 1 < body.size()) {
-                out.push_back(c);
-                out.push_back(body[++i]);
-            } else if (c == '|') {
-                out.push_back('\x1f');
-            } else {
-                out.push_back(c);
-            }
-        }
-    }
-    return out;
-}
-
-fn web_scene_unescape(s: string): string {
-    let out: string = "";
-    inline_cpp! {
-        out.reserve(s.size());
-        for (size_t i = 0; i < s.size(); ++i) {
-            char c = s[i];
-            if (c == '\\' && i + 1 < s.size()) {
-                char n = s[++i];
-                if      (n == '|')  out.push_back('|');
-                else if (n == '\\') out.push_back('\\');
-                else if (n == 'n')  out.push_back('\n');
-                else if (n == 'r')  out.push_back('\r');
-                else { out.push_back('\\'); out.push_back(n); }
-            } else {
-                out.push_back(c);
-            }
-        }
-    }
-    return out;
-}
-
-fn web_entity_json_from_line(line: string, escaped: int): string {
-    if (line.len() < 8) return "";
-    if (line.substring(0, 7) != "ENTITY ") return "";
-    let n: int = line.len();
-    let body: string = line.substring(7, n - 7);
-    let parts = body.split("|");
-    if (escaped == 1) parts = web_scene_split_prep(body).split(web_scene_sep());
-    if (len(parts) < 10) return "";
-
-    let ename: string = parts[1];
-    let ekind: string = parts[2];
-    if (escaped == 1) {
-        ename = web_scene_unescape(ename);
-        ekind = web_scene_unescape(ekind);
-    }
-
-    let sprite: string = "";
-    if (len(parts) >= 11) sprite = parts[10];
-    if (escaped == 1) sprite = web_scene_unescape(sprite);
-    sprite = sprite.replace("\\", "/");
-    let text: string = "";
-    if (len(parts) >= 12) text = parts[11];
-    if (escaped == 1) text = web_scene_unescape(text);
-    let script: string = "";
-    if (len(parts) >= 13) script = parts[12];
-    if (escaped == 1) script = web_scene_unescape(script);
-    let parent_id: int = 0;
-    if (len(parts) >= 14) parent_id = parse_int_or(parts[13], 0);
-    let rot: int = 0;
-    if (len(parts) >= 15) rot = parse_int_or(parts[14], 0);
-    let is_cam: int = 0;
-    if (len(parts) >= 16) is_cam = parse_int_or(parts[15], 0);
-    let has_body: int = 0;
-    if (len(parts) >= 17) has_body = parse_int_or(parts[16], 0);
-    let body_type: int = 1;
-    if (len(parts) >= 18) body_type = parse_int_or(parts[17], 1);
-    let density: string = "1";
-    if (len(parts) >= 19 && parts[18].len() > 0) density = parts[18];
-    let friction: string = "0.3";
-    if (len(parts) >= 20 && parts[19].len() > 0) friction = parts[19];
-    let restitution: string = "0";
-    if (len(parts) >= 21 && parts[20].len() > 0) restitution = parts[20];
-    let grav_scale: string = "1";
-    if (len(parts) >= 22 && parts[21].len() > 0) grav_scale = parts[21];
-    let fixed_rot: int = 0;
-    if (len(parts) >= 23) fixed_rot = parse_int_or(parts[22], 0);
-
-    let js: string = "    {";
-    js = js + "\"id\":" + parse_int_or(parts[0], 0);
-    js = js + ",\"name\":" + web_json_escape(ename);
-    js = js + ",\"kind\":" + web_json_escape(ekind);
-    js = js + ",\"x\":" + parse_int_or(parts[3], 0);
-    js = js + ",\"y\":" + parse_int_or(parts[4], 0);
-    js = js + ",\"w\":" + parse_int_or(parts[5], 0);
-    js = js + ",\"h\":" + parse_int_or(parts[6], 0);
-    js = js + ",\"r\":" + parse_int_or(parts[7], 0);
-    js = js + ",\"g\":" + parse_int_or(parts[8], 0);
-    js = js + ",\"b\":" + parse_int_or(parts[9], 0);
-    js = js + ",\"sprite\":" + web_json_escape(sprite);
-    js = js + ",\"text\":" + web_json_escape(text);
-    js = js + ",\"script\":" + web_json_escape(script);
-    js = js + ",\"parentId\":" + parent_id;
-    js = js + ",\"rot\":" + rot;
-    js = js + ",\"isCamera\":" + is_cam;
-    js = js + ",\"hasBody\":" + has_body;
-    js = js + ",\"bodyType\":" + body_type;
-    js = js + ",\"density\":" + density;
-    js = js + ",\"friction\":" + friction;
-    js = js + ",\"restitution\":" + restitution;
-    js = js + ",\"gravityScale\":" + grav_scale;
-    js = js + ",\"fixedRotation\":" + fixed_rot;
-    let vis: int = 1;
-    if (len(parts) >= 31) vis = parse_int_or(parts[30], 1);
-    js = js + ",\"visible\":" + vis;
-    let nparts: int = len(parts);
-    let btoggle: int = 0;
-    let btoggled: int = 0;
-    let hc: int = 0; let hr: int = 0; let hg: int = 0; let hb: int = 0;
-    let pc: int = 0; let pr: int = 0; let pg: int = 0; let pb: int = 0;
-    let oc: int = 0; let orr: int = 0; let og: int = 0; let ob: int = 0;
-    let ohc: int = 0; let ohr: int = 0; let ohg: int = 0; let ohb: int = 0;
-    if (nparts > 35) hc = parse_int_or(parts[35], 0);
-    if (nparts > 32) hr = parse_int_or(parts[32], 0);
-    if (nparts > 33) hg = parse_int_or(parts[33], 0);
-    if (nparts > 34) hb = parse_int_or(parts[34], 0);
-    if (nparts > 39) pc = parse_int_or(parts[39], 0);
-    if (nparts > 36) pr = parse_int_or(parts[36], 0);
-    if (nparts > 37) pg = parse_int_or(parts[37], 0);
-    if (nparts > 38) pb = parse_int_or(parts[38], 0);
-    if (nparts > 40) btoggle = parse_int_or(parts[40], 0);
-    if (nparts > 41) btoggled = parse_int_or(parts[41], 0);
-    if (nparts > 45) oc = parse_int_or(parts[45], 0);
-    if (nparts > 42) orr = parse_int_or(parts[42], 0);
-    if (nparts > 43) og = parse_int_or(parts[43], 0);
-    if (nparts > 44) ob = parse_int_or(parts[44], 0);
-    if (nparts > 49) ohc = parse_int_or(parts[49], 0);
-    if (nparts > 46) ohr = parse_int_or(parts[46], 0);
-    if (nparts > 47) ohg = parse_int_or(parts[47], 0);
-    if (nparts > 48) ohb = parse_int_or(parts[48], 0);
-    js = js + ",\"btnToggle\":" + btoggle;
-    js = js + ",\"btnToggled\":" + btoggled;
-    js = js + ",\"hoverCustom\":" + hc;
-    js = js + ",\"hoverR\":" + hr;
-    js = js + ",\"hoverG\":" + hg;
-    js = js + ",\"hoverB\":" + hb;
-    js = js + ",\"pressCustom\":" + pc;
-    js = js + ",\"pressR\":" + pr;
-    js = js + ",\"pressG\":" + pg;
-    js = js + ",\"pressB\":" + pb;
-    js = js + ",\"onCustom\":" + oc;
-    js = js + ",\"onR\":" + orr;
-    js = js + ",\"onG\":" + og;
-    js = js + ",\"onB\":" + ob;
-    js = js + ",\"onHoverCustom\":" + ohc;
-    js = js + ",\"onHoverR\":" + ohr;
-    js = js + ",\"onHoverG\":" + ohg;
-    js = js + ",\"onHoverB\":" + ohb;
-    let uival: int = 0;
-    if (nparts > 54) uival = parse_int_or(parts[54], 0);
-    js = js + ",\"uiValue\":" + uival;
-    let ez: int = 0;
-    if (nparts > 23) ez = parse_int_or(parts[23], 0);
-    let esound: string = "";
-    if (nparts > 57) esound = parts[57];
-    esound = esound.replace("\\", "/");
-    let eloop: int = 0;
-    if (nparts > 58) eloop = parse_int_or(parts[58], 0);
-    let erange: int = 800;
-    if (nparts > 59) erange = parse_int_or(parts[59], 800);
-    js = js + ",\"z\":" + ez;
-    js = js + ",\"sound\":" + web_json_escape(esound);
-    js = js + ",\"soundLoop\":" + eloop;
-    js = js + ",\"soundRange\":" + erange;
-    let ealpha: int = 255;
-    if (nparts > 50) ealpha = parse_int_or(parts[50], 255);
-    let emrate: int = 20;
-    if (nparts > 60) emrate = parse_int_or(parts[60], 20);
-    let emlife: int = 900;
-    if (nparts > 61) emlife = parse_int_or(parts[61], 900);
-    let emspeed: int = 80;
-    if (nparts > 62) emspeed = parse_int_or(parts[62], 80);
-    let emspread: int = 40;
-    if (nparts > 63) emspread = parse_int_or(parts[63], 40);
-    let emsize: int = 28;
-    if (nparts > 64) emsize = parse_int_or(parts[64], 28);
-    let emhd: int = 0;
-    if (nparts > 65) emhd = parse_int_or(parts[65], 0);
-    js = js + ",\"a\":" + ealpha;
-    js = js + ",\"emitRate\":" + emrate;
-    js = js + ",\"emitLife\":" + emlife;
-    js = js + ",\"emitSpeed\":" + emspeed;
-    js = js + ",\"emitSpread\":" + emspread;
-    js = js + ",\"emitSize\":" + emsize;
-    js = js + ",\"emitHD\":" + emhd;
-    let efont: int = 0;
-    if (nparts > 78) efont = parse_int_or(parts[78], 0);
-    js = js + ",\"fontPx\":" + efont;
-    let eox: int = 0;
-    if (nparts > 79) eox = parse_int_or(parts[79], 0);
-    let eoy: int = 0;
-    if (nparts > 80) eoy = parse_int_or(parts[80], 0);
-    js = js + ",\"fontOx\":" + eox;
-    js = js + ",\"fontOy\":" + eoy;
-    let erad: int = -1;
-    if (nparts > 81) erad = parse_int_or(parts[81], -1);
-    let ebdr: int = -1;
-    if (nparts > 82) ebdr = parse_int_or(parts[82], -1);
-    let ealign: int = 0;
-    if (nparts > 83) ealign = parse_int_or(parts[83], 0);
-    let eshadow: int = 0;
-    if (nparts > 84) eshadow = parse_int_or(parts[84], 0);
-    let etext: int = -1;
-    if (nparts > 85) etext = parse_int_or(parts[85], -1);
-    js = js + ",\"uiRadius\":" + erad;
-    js = js + ",\"uiBorder\":" + ebdr;
-    js = js + ",\"uiAlign\":" + ealign;
-    js = js + ",\"uiShadow\":" + eshadow;
-    js = js + ",\"uiText\":" + etext;
-    let epix: int = 0;
-    if (nparts > 86) epix = parse_int_or(parts[86], 0);
-    js = js + ",\"pixel\":" + epix;
-    let afps: int = 12;
-    if (nparts > 87) afps = parse_int_or(parts[87], 12);
-    let aloop: int = 1;
-    if (nparts > 88) aloop = parse_int_or(parts[88], 1);
-    let acols: int = 1;
-    if (nparts > 89) acols = parse_int_or(parts[89], 1);
-    let arows: int = 1;
-    if (nparts > 90) arows = parse_int_or(parts[90], 1);
-    let aframes: string = "";
-    if (nparts > 91) aframes = parts[91];
-    aframes = aframes.replace("\\", "/");
-    js = js + ",\"animFps\":" + afps;
-    js = js + ",\"animLoop\":" + aloop;
-    js = js + ",\"animCols\":" + acols;
-    js = js + ",\"animRows\":" + arows;
-    js = js + ",\"animFrames\":" + web_json_escape(aframes);
-    let amot: string = "";
-    if (nparts > 92) amot = parts[92];
-    js = js + ",\"animMotion\":" + web_json_escape(amot);
-    let ahov: string = "";
-    if (nparts > 93) ahov = parts[93];
-    js = js + ",\"animHover\":" + web_json_escape(ahov);
-    /* UI layout: anchors (-1 = from where it sits), panel layout, scroll */
-    let lay_keys: string = "uiAnchorX,uiAnchorY,uiLayout,uiGap,uiPad,uiLayAlign,uiCols,uiFill,uiScroll";
-    let lay_defs: string = "-1,-1,0,8,8,0,3,0,0";
-    let kparts = lay_keys.split(",");
-    let dparts = lay_defs.split(",");
-    let li: int = 0;
-    while (li < 9) {
-        let lv: int = parse_int_or(dparts[li], 0);
-        if (nparts > 218 + li) lv = parse_int_or(parts[218 + li], lv);
-        js = js + ",\"" + kparts[li] + "\":" + lv;
-        li = li + 1;
-    }
-    /* UI looks: nine-slice, gradient, text effects, glow (-1 = theme), theme and font */
-    let look_keys: string = "uiNine,uiNineL,uiNineR,uiNineT,uiNineB,uiGradDir,uiGrad2,uiTxtOutline,uiTxtOutlineC,uiTxtFx,uiTxtFxC,uiTxtFxSize,uiGlow,uiGlowC,uiOwnFill";
-    let look_defs: string = "0,0,0,0,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,0";
-    let lkp = look_keys.split(",");
-    let ldp = look_defs.split(",");
-    let lki: int = 0;
-    while (lki < 15) {
-        let lv2: int = parse_int_or(ldp[lki], 0);
-        if (nparts > 227 + lki) lv2 = parse_int_or(parts[227 + lki], lv2);
-        js = js + ",\"" + lkp[lki] + "\":" + lv2;
-        lki = lki + 1;
-    }
-    let uth: string = "";
-    if (nparts > 242) uth = parts[242];
-    if (escaped == 1) uth = web_scene_unescape(uth);
-    let ufo: string = "";
-    if (nparts > 243) ufo = parts[243];
-    if (escaped == 1) ufo = web_scene_unescape(ufo);
-    ufo = ufo.replace("\\", "/");
-    js = js + ",\"uiTheme\":" + web_json_escape(uth);
-    js = js + ",\"uiFont\":" + web_json_escape(ufo);
-    /* UI behavior: show / hide animations, screen, click action, focus */
-    let beh_keys: string = "uiInFx,uiInMs,uiInEase,uiOutFx,uiOutMs,uiOutEase,uiAnimDist,uiScreen,uiClickAct";
-    let beh_defs: string = "0,250,1,-1,200,5,60,0,0";
-    let bkp = beh_keys.split(",");
-    let bdp = beh_defs.split(",");
-    let bki: int = 0;
-    while (bki < 9) {
-        let bv: int = parse_int_or(bdp[bki], 0);
-        if (nparts > 244 + bki) bv = parse_int_or(parts[244 + bki], bv);
-        js = js + ",\"" + bkp[bki] + "\":" + bv;
-        bki = bki + 1;
-    }
-    let btk_s: string = "uiClickArg,uiFirstFocus,uiNavU,uiNavD,uiNavL,uiNavR";
-    let btk = btk_s.split(",");
-    let bti: int = 0;
-    while (bti < 6) {
-        let bt: string = "";
-        if (nparts > 253 + bti) bt = parts[253 + bti];
-        if (escaped == 1) bt = web_scene_unescape(bt);
-        js = js + ",\"" + btk[bti] + "\":" + web_json_escape(bt);
-        bti = bti + 1;
-    }
-    /* widgets: dialog, disabled, then options, tooltip and pictures */
-    let wdi: int = 0;
-    if (nparts > 259) wdi = parse_int_or(parts[259], 0);
-    js = js + ",\"uiDialog\":" + wdi;
-    wdi = 0;
-    if (nparts > 260) wdi = parse_int_or(parts[260], 0);
-    js = js + ",\"uiDisabled\":" + wdi;
-    let wdk_s: string = "uiOptions,uiTooltip,uiImgHover,uiImgPress,uiImgOff,uiIcon";
-    let wdk = wdk_s.split(",");
-    let wti: int = 0;
-    while (wti < 6) {
-        let wt: string = "";
-        if (nparts > 261 + wti) wt = parts[261 + wti];
-        if (escaped == 1) wt = web_scene_unescape(wt);
-        if (wti >= 2) wt = wt.replace("\\", "/");
-        js = js + ",\"" + wdk[wti] + "\":" + web_json_escape(wt);
-        wti = wti + 1;
-    }
-    /* inventory slots and radial menus: numbers, then item id, picture, name */
-    let sik_s: string = "uiItemCount,uiStackMax,uiRadialKey,uiRadialPad";
-    let sik = sik_s.split(",");
-    let sdf_s: string = "0,99,0,-1";
-    let sdf = sdf_s.split(",");
-    let sii: int = 0;
-    while (sii < 4) {
-        let sv: int = parse_int_or(sdf[sii], 0);
-        if (nparts > 267 + sii) sv = parse_int_or(parts[267 + sii], sv);
-        js = js + ",\"" + sik[sii] + "\":" + sv;
-        sii = sii + 1;
-    }
-    let stk_s: string = "uiItem,uiItemImg,uiItemName";
-    let stk = stk_s.split(",");
-    let sti: int = 0;
-    while (sti < 3) {
-        let st: string = "";
-        if (nparts > 271 + sti) st = parts[271 + sti];
-        if (escaped == 1) st = web_scene_unescape(st);
-        if (sti == 1) st = st.replace("\\", "/");
-        js = js + ",\"" + stk[sti] + "\":" + web_json_escape(st);
-        sti = sti + 1;
-    }
-    js = js + "}";
-    return js;
-}
-
-fn web_write_game_data(web_dir: string): int {
-    if (proj_scene_count() <= 0) return 0;
-    let scene_i: int = proj_active_scene();
-    if (pref_int("export_used", 1) == 1) {
-        let si: int = export_start_index();
-        if (si >= 0 && si < proj_scene_count()) scene_i = si;
-    }
-    let scene_path: string = proj_scene_abs(scene_i);
-    if (eng_fs_exists(scene_path) == 0) return 0;
-
-    let raw: string = file.read(scene_path);
-    let lines = raw.split("\n");
-
-    /* pull scene gravity out of the GRAVITY line (defaults match the engine) */
-    let grav_x: string = "0";
-    let grav_y: string = "980";
-    let gi: int = 0;
-    while (gi < len(lines)) {
-        let gl: string = lines[gi];
-        if (gl.len() >= 8 && gl.substring(0, 8) == "GRAVITY ") {
-            let gbody: string = gl.substring(8, gl.len() - 8);
-            let gparts = gbody.split(" ");
-            if (len(gparts) >= 1 && gparts[0].len() > 0) grav_x = gparts[0];
-            if (len(gparts) >= 2 && gparts[1].len() > 0) grav_y = gparts[1];
-            break;
-        }
-        gi = gi + 1;
-    }
-
-    let out: string = "window.EYESCIRE_SCENE = {\n";
-    out = out + "  \"projectName\": " + web_json_escape(proj_name()) + ",\n";
-    out = out + "  \"gravityX\": " + grav_x + ",\n";
-    out = out + "  \"gravityY\": " + grav_y + ",\n";
-    /* game UI themes (ui_themes.cfg) */
-    out = out + "  \"uiThemes\": [";
-    let thi: int = 0;
-    while (thi < ui_theme_count()) {
-        if (thi > 0) out = out + ",";
-        out = out + "{\"name\":" + web_json_escape(ui_theme_name(thi)) + ",\"v\":[";
-        let tf: int = 0;
-        while (tf < 17) {
-            if (tf > 0) out = out + ",";
-            out = out + ui_theme_get(thi, tf);
-            tf = tf + 1;
-        }
-        out = out + "],\"font\":" + web_json_escape(ui_theme_font(thi).replace("\\", "/")) + "}";
-        thi = thi + 1;
-    }
-    out = out + "],\n";
-    out = out + "  \"entities\": [\n";
-
-    let first: int = 1;
-    let scene_escaped: int = 0;
-    let i: int = 0;
-    let line_count: int = len(lines);
-    while (i < line_count) {
-        let ln: string = lines[i];
-        if (ln.len() >= 15 && ln.substring(0, 15) == "EYESCIRE_SCENE ") {
-            let ver: int = parse_int_or(ln.substring(15, ln.len() - 15), 0);
-            if (ver >= 9) scene_escaped = 1;
-        }
-        let ej: string = web_entity_json_from_line(ln, scene_escaped);
-        if (ej.len() > 0) {
-            if (first == 0) out = out + ",\n";
-            out = out + ej;
-            first = 0;
-        }
-        i = i + 1;
-    }
-    out = out + "\n  ]\n};\n";
-
-    out = out + "window.EYESCIRE_SCRIPT_FILES = [";
-    let sf: int = 1;
-    let si: int = 0;
-    let trim_scripts: int = pref_int("export_used", 1);
-    while (si < proj_script_count()) {
-        let sn: string = proj_script_name(si);
-        if (trim_scripts == 1 && export_used_has("scripts/" + sn) == 0) {
-            si = si + 1;
-            continue;
-        }
-        web_emit_script_file(web_dir, sn);
-        if (sf == 0) out = out + ", ";
-        out = out + web_json_escape(web_script_js_rel(sn));
-        sf = 0;
-        si = si + 1;
-    }
-    out = out + "];\n";
-
-    out = out + "window.EYESCIRE_SFX = " + pref_int("sfx", 100) + ";\n";
-    out = out + web_splash_json(web_dir);
-    let dst: string = proj_path_join(web_dir, "game-data.js");
-    file.write(dst, out);
-    return 1;
+/* A web game is a page, the engine as WebAssembly (made by export/web/build.py,
+   beside the editor) and the game's own files and scripts, packed in data/. */
+fn web_player_dir(): string { return eng_exe_dir() + "/export/web"; }
+fn web_player_name(): string {
+    if (scene_render3d() == 1) return "player3d";
+    return "player2d";
 }
 
 fn build_web_begin() {
     if (proj_loaded() == 0) {
-        eng_log("[web] no project open");
+        export_fail("no project open");
         return;
     }
-    eng_log("[web] note: scripts and blueprints do not run in web games yet");
-    if (scene_render3d() == 1) eng_log("[web] note: web export flattens 3D scenes for now");
+    let player: string = proj_path_join(web_player_dir(), web_player_name() + ".wasm.js");
+    if (eng_fs_exists(player) == 0) {
+        export_fail("The web player is missing: " + player + ". Install Eyescire again, or build it with export/web/build.py.");
+        return;
+    }
     save_active_scene();
-    bp_prepare_build();
-    proj_rescan_scripts();
-    do_export_web();
+    compile_begin("export_web");
 }
 
-/* A web export that stops early: log it, tell MCP, and show it in the export
-   window (otherwise the window waits on its step forever). */
-fn web_export_fail(msg: string) {
-    export_dest = "";
-    export_fail(msg);
+/* What an earlier web export wrote here; anything else in the folder stays. */
+fn web_clear(web_dir: string) {
+    if (eng_fs_exists(proj_path_join(web_dir, "data/game.js")) == 1) eng_fs_remove_tree(proj_path_join(web_dir, "data"));
+    let names = ["player2d.js", "player2d.wasm.js", "player3d.js", "player3d.wasm.js"];
+    for (n in names) {
+        let p: string = proj_path_join(web_dir, n);
+        if (eng_fs_exists(p) == 1) eng_fs_remove_file(p);
+    }
+    /* up to version 1.0 web games were these files */
+    if (eng_fs_exists(proj_path_join(web_dir, "EyescirePlayer.js")) == 0) return;
+    let old = ["EyescirePlayer.js", "boot.js", "game.html", "planck.min.js", "game-data.js", "scripts/player.js"];
+    for (n in old) {
+        let p: string = proj_path_join(web_dir, n);
+        if (eng_fs_exists(p) == 1) eng_fs_remove_file(p);
+    }
 }
 
 fn do_export_web() {
     if (proj_loaded() == 0) return;
-
     let pname: string = proj_name();
     if (pname.len() == 0) pname = "Game";
-    let tpl: string = web_template_root();
-    if (eng_fs_exists(tpl) == 0) {
-        web_export_fail("Web player files are missing at " + tpl + " (expected export/web/ next to the engine).");
-        return;
-    }
-
-    let dist_dir: string = proj_path_join(proj_path_join(proj_root(), "dist"), pname);
-    let web_dir:  string = proj_path_join(dist_dir, "web");
+    let web_dir: string = export_default_dir(1);
     if (export_dest.len() > 0) web_dir = export_dest;
+    let player: string = web_player_name();
 
     eng_log("[web] target: " + web_dir);
-    eng_fs_make_dir(dist_dir);
-    if (eng_fs_exists(web_dir) == 1) eng_fs_remove_tree(web_dir);
+    export_modal_advance(2);
     eng_fs_make_dir(web_dir);
-    eng_fs_make_dir(proj_path_join(web_dir, "scripts"));
     if (eng_fs_is_dir(web_dir) == 0) {
-        web_export_fail("Could not create the export folder " + web_dir + ". If it is open in another program, close it and export again.");
+        export_fail("Could not create the export folder " + web_dir + ".");
         return;
     }
-
-    if (eng_fs_copy_file(proj_path_join(tpl, "index.html"), proj_path_join(web_dir, "index.html")) == 0) {
-        web_export_fail("Could not copy index.html into the export folder. If the folder is open in another program, close it and export again."); return;
-    }
-    if (eng_fs_copy_file(proj_path_join(tpl, "game.html"), proj_path_join(web_dir, "game.html")) == 0) {
-        web_export_fail("Could not copy game.html into the export folder. If the folder is open in another program, close it and export again."); return;
-    }
-    if (eng_fs_copy_file(proj_path_join(tpl, "EyescirePlayer.js"), proj_path_join(web_dir, "EyescirePlayer.js")) == 0) {
-        web_export_fail("Could not copy EyescirePlayer.js into the export folder. If the folder is open in another program, close it and export again."); return;
-    }
-    if (eng_fs_copy_file(proj_path_join(tpl, "boot.js"), proj_path_join(web_dir, "boot.js")) == 0) {
-        web_export_fail("Could not copy boot.js into the export folder. If the folder is open in another program, close it and export again."); return;
-    }
-    if (eng_fs_copy_file(proj_path_join(tpl, "planck.min.js"), proj_path_join(web_dir, "planck.min.js")) == 0) {
-        web_export_fail("Could not copy planck.min.js (physics) into the export folder. If the folder is open in another program, close it and export again."); return;
+    web_clear(web_dir);
+    let names = ["index.html", player + ".js", player + ".wasm.js"];
+    for (n in names) {
+        if (eng_fs_copy_file(proj_path_join(web_player_dir(), n), proj_path_join(web_dir, n)) == 0) {
+            export_fail("Could not copy " + n + " into the export folder. If the folder is open in another program, close it and export again.");
+            return;
+        }
     }
 
-    export_ship_fonts(web_dir);
-
-    let trim: int = pref_int("export_used", 1);
-    let used_n: int = 0;
-    if (trim == 1) used_n = export_used_count();
-
-    if (web_write_game_data(web_dir) == 0) {
-        web_export_fail("Could not write the scene data (game-data.js). Check that the launch scene exists.");
+    /* the game's files as the player finds them, then all of them packed */
+    export_modal_advance(3);
+    let stage: string = proj_path_join(proj_root(), "bin/web/game");
+    eng_fs_remove_tree(stage);
+    eng_fs_make_dir(stage);
+    export_ship_fonts(stage);
+    if (export_ship_game(stage, "bin/web") < 0) { eng_fs_remove_tree(stage); return; }
+    let packed: int = eng_web_pack(stage, web_dir, pname, player);
+    eng_fs_remove_tree(stage);
+    if (packed == 0) {
+        export_fail("Could not write the game's files into " + web_dir + ". Is the disk full?");
         return;
-    }
-
-    if (trim == 1) {
-        let i: int = 0;
-        while (i < used_n) {
-            let rel: string = export_used_rel(i);
-            if (rel.len() >= 7 && rel.substring(0, 7) == "assets/") {
-                let src: string = proj_path_join(proj_root(), rel);
-                let dst: string = proj_path_join(web_dir, rel);
-                if (eng_fs_copy_file(src, dst) == 0) eng_log("[web] FAILED to copy " + rel);
-            }
-            i = i + 1;
-        }
-    } else {
-        let assets_src: string = proj_path_join(proj_root(), "assets");
-        if (eng_fs_exists(assets_src) == 1) {
-            eng_fs_copy_tree(assets_src, proj_path_join(web_dir, "assets"));
-        }
     }
 
     eng_log("[web] DONE -> " + proj_path_join(web_dir, "index.html"));
-    eng_log("[web] Tip: run a local server in the web folder (e.g. npx serve .)");
     if (mcp_export_pending == 0 && pref_int("export_open_folder", 1) == 1) open_folder(web_dir);
     export_dest = "";
     export_modal_done(web_dir);
@@ -20545,7 +20041,7 @@ fn export_draw() {
     draw_text(nav.x + 24, nav.y + 58, "Presets", col_text_dim());
     th_font(14);
     export_preset_row(nav.x + 12, nav.y + 84, nav.w - 24, 0, "Windows Desktop", "Standalone .exe");
-    export_preset_row(nav.x + 12, nav.y + 144, nav.w - 24, 1, "Web (HTML)", "Browser player");
+    export_preset_row(nav.x + 12, nav.y + 144, nav.w - 24, 1, "Web (HTML)", "Runs in a browser");
     export_preset_row(nav.x + 12, nav.y + 204, nav.w - 24, 2, "Linux Desktop", "Standalone x86_64 ELF");
 
     let x: int = body.x + 48;
@@ -20576,7 +20072,7 @@ fn export_draw() {
     }
     y = y + 44;
     th_font(12);
-    if (export_preset == 1)      draw_text(x, y, "Writes index.html and game files into this folder.", col_text_dim());
+    if (export_preset == 1)      draw_text(x, y, "Writes index.html, the engine as WebAssembly and the game files into this folder.", col_text_dim());
     else if (export_preset == 2) draw_text(x, y, "Writes the Linux executable, libengine.so, run.sh, and game files.", col_text_dim());
     else                         draw_text(x, y, "Writes the game .exe and bundled files into this folder.", col_text_dim());
     th_font(14);
@@ -20623,8 +20119,8 @@ fn export_draw() {
     y = y + 40;
     if (export_preset == 1) {
         th_font(12);
-        draw_text(x, y, "Scripts and blueprints do not run in web games yet.", col_text_dim());
-        if (scene_render3d() == 1) draw_text(x, y + 20, "3D scenes are shown in 2D for now.", col_text_dim());
+        draw_text(x, y, "Open index.html to play. For itch.io and the like, zip the folder and upload it.", col_text_dim());
+        if (eng_web_compiler().len() == 0) draw_text(x, y + 20, "Scripts and blueprints need Emscripten, a free download from emscripten.org.", col_warn());
         th_font(14);
     }
     if (export_preset == 2) {
@@ -21691,6 +21187,141 @@ fn export_ship_cfg(root: string, dist_dir: string, file: string, enc: int) {
     if (eng_fs_exists(src) == 1) eng_content_ship_file(src, proj_path_join(dist_dir, file), enc);
 }
 
+/* Scripts built for another system than this one are in a folder of their own:
+   bin/web/<name>.so goes into the game as bin/<name>.so. */
+fn export_so_from(root: string, so_dir: string, rel: string): string {
+    if (rel.len() > 4 && rel.substring(0, 4) == "bin/") return proj_path_join(root, so_dir + rel.substring(3, rel.len() - 3));
+    return proj_path_join(root, rel);
+}
+
+/* The project's own files and scripts for a Linux or a web game. How many
+   scripts went along, or -1 when it failed (and was reported). */
+fn export_ship_game(dist_dir: string, so_dir: string): int {
+    let root: string = proj_root();
+    if (eng_content_ship_file(proj_path_join(root, "project.eye"), proj_path_join(dist_dir, "project.eye"), 0) == 0) {
+        export_fail("FAILED to copy project.eye"); return -1;
+    }
+
+    let so_shipped: int = 0;
+    let trim: int = pref_int("export_used", 1);
+    if (trim == 1) {
+        let n: int = export_used_count();
+        let i: int = 0;
+        while (i < n) {
+            let rel: string = export_used_rel(i);
+            if (rel == "editor.cfg") { i = i + 1; continue; }
+            if (export_is_source(rel) == 1) {
+                if (rel.len() > 12 && rel.substring(0, 8) == "scripts/" && export_ends_with(rel, ".nxa") == 1) {
+                    let stem: string = rel.substring(8, rel.len() - 12);
+                    let so_rel: string = "bin/" + stem + ".so";
+                    let so_src: string = export_so_from(root, so_dir, so_rel);
+                    let so_dst: string = proj_path_join(dist_dir, so_rel);
+                    if (eng_fs_exists(so_src) == 1 && eng_fs_exists(so_dst) == 0) {
+                        if (eng_content_ship_file(so_src, so_dst, 0) == 1)
+                            so_shipped = so_shipped + 1;
+                    }
+                }
+                i = i + 1;
+                continue;
+            }
+            if (export_ends_with(rel, ".dll") == 1) {
+                let so_rel: string = rel.substring(0, rel.len() - 4) + ".so";
+                let so_src: string = export_so_from(root, so_dir, so_rel);
+                let so_dst: string = proj_path_join(dist_dir, so_rel);
+                if (eng_fs_exists(so_src) == 1 && eng_fs_exists(so_dst) == 0) {
+                    if (eng_content_ship_file(so_src, so_dst, 0) == 1)
+                        so_shipped = so_shipped + 1;
+                }
+                i = i + 1;
+                continue;
+            }
+            if (export_ends_with(rel, ".so") == 1) {
+                let src_so: string = export_so_from(root, so_dir, rel);
+                let dst_so: string = proj_path_join(dist_dir, rel);
+                if (eng_fs_exists(src_so) == 1 && eng_fs_exists(dst_so) == 0) {
+                    if (eng_content_ship_file(src_so, dst_so, 0) == 1) so_shipped = so_shipped + 1;
+                }
+                i = i + 1;
+                continue;
+            }
+            let src: string = proj_path_join(root, rel);
+            let dst: string = proj_path_join(dist_dir, rel);
+            if (eng_content_ship_file(src, dst, 0) == 0) eng_log("[export] FAILED to copy " + rel);
+            i = i + 1;
+        }
+        /* Ensure every referenced script's bin/<stem>.so is shipped even if no Windows .dll exists. */
+        let si2: int = 0;
+        let sc2: int = proj_script_count();
+        while (si2 < sc2) {
+            let sn2: string = proj_script_name(si2);
+            if (export_used_has("scripts/" + sn2) == 1) {
+                let stem2: string = sn2;
+                if (export_ends_with(sn2, ".nxa") == 1) stem2 = sn2.substring(0, sn2.len() - 4);
+                let so_rel2: string = "bin/" + stem2 + ".so";
+                let so_src2: string = export_so_from(root, so_dir, so_rel2);
+                let so_dst2: string = proj_path_join(dist_dir, so_rel2);
+                if (eng_fs_exists(so_src2) == 1 && eng_fs_exists(so_dst2) == 0) {
+                    if (eng_content_ship_file(so_src2, so_dst2, 0) == 1) so_shipped = so_shipped + 1;
+                }
+            }
+            si2 = si2 + 1;
+        }
+    } else {
+        let scenes_src: string = proj_path_join(root, "scenes");
+        if (eng_fs_exists(scenes_src) == 1) eng_content_ship_tree(scenes_src, proj_path_join(dist_dir, "scenes"), 0);
+
+        let assets_src: string = proj_path_join(root, "assets");
+        if (eng_fs_exists(assets_src) == 1) eng_content_ship_tree(assets_src, proj_path_join(dist_dir, "assets"), 0);
+
+        let prefabs_src: string = proj_path_join(root, "prefabs");
+        if (eng_fs_exists(prefabs_src) == 1) eng_content_ship_tree(prefabs_src, proj_path_join(dist_dir, "prefabs"), 0);
+
+        let splash_src: string = proj_path_join(root, "splash.cfg");
+        if (eng_fs_exists(splash_src) == 1) eng_content_ship_file(splash_src, proj_path_join(dist_dir, "splash.cfg"), 0);
+        export_ship_cfg(root, dist_dir, "ui_themes.cfg", 0);
+        export_ship_cfg(root, dist_dir, "input.cfg", 0);
+
+        /* Ship the compiled script modules (<so_dir>/*.so) without copying Windows .dll/.lib */
+        let bin_src: string = proj_path_join(root, so_dir);
+        let bin_dst: string = proj_path_join(dist_dir, "bin");
+        if (eng_fs_exists(bin_src) == 1) {
+            let si: int = 0;
+            let sc: int = proj_script_count();
+            while (si < sc) {
+                let sn: string = proj_script_name(si);
+                let stem: string = sn;
+                if (export_ends_with(sn, ".nxa") == 1) stem = sn.substring(0, sn.len() - 4);
+                let so_p: string = proj_path_join(bin_src, stem + ".so");
+                if (eng_fs_exists(so_p) == 1) {
+                    eng_fs_make_dir(bin_dst);
+                    if (eng_content_ship_file(so_p, proj_path_join(bin_dst, stem + ".so"), 0) == 1)
+                        so_shipped = so_shipped + 1;
+                }
+                si = si + 1;
+            }
+        }
+    }
+
+    if (eng_content_ship_game_cfg(proj_path_join(dist_dir, "game.cfg"), 0) == 0)
+        eng_log("[export] FAILED to write game.cfg");
+
+    let ext_src: string = proj_path_join(root, "extensions");
+    if (so_dir == "bin" && is_linux_host() == 1 && eng_fs_exists(ext_src) == 1) {
+        if (eng_content_ship_extensions(ext_src, proj_path_join(dist_dir, "extensions"), 0) == 0)
+            eng_log("[export] FAILED to ship extensions");
+    }
+    let ext_cfg: string = proj_path_join(root, "extensions.cfg");
+    if (so_dir == "bin" && eng_fs_exists(ext_cfg) == 1) eng_content_ship_file(ext_cfg, proj_path_join(dist_dir, "extensions.cfg"), 0);
+
+    let icons_dst: string = proj_path_join(dist_dir, "icons");
+    eng_fs_make_dir(icons_dst);
+    let logo_src: string = proj_path_join(proj_path_join(eng_exe_dir(), "icons"), "eyescire.png");
+    if (eng_fs_exists(logo_src) == 0)
+        logo_src = proj_path_join(proj_path_join(proj_path_join(eng_exe_dir(), ".."), "icons"), "eyescire.png");
+    if (eng_fs_exists(logo_src) == 1) eng_fs_copy_file(logo_src, proj_path_join(icons_dst, "eyescire.png"));
+    return so_shipped;
+}
+
 fn do_export_linux() {
     if (proj_loaded() == 0) return;
 
@@ -21726,128 +21357,8 @@ fn do_export_linux() {
     }
     export_ship_fonts(dist_dir);
 
-    let root: string = proj_root();
-    if (eng_content_ship_file(proj_path_join(root, "project.eye"), proj_path_join(dist_dir, "project.eye"), 0) == 0) {
-        export_fail("FAILED to copy project.eye"); return;
-    }
-
-    let so_shipped: int = 0;
-    let trim: int = pref_int("export_used", 1);
-    if (trim == 1) {
-        let n: int = export_used_count();
-        let i: int = 0;
-        while (i < n) {
-            let rel: string = export_used_rel(i);
-            if (rel == "editor.cfg") { i = i + 1; continue; }
-            if (export_is_source(rel) == 1) {
-                if (rel.len() > 12 && rel.substring(0, 8) == "scripts/" && export_ends_with(rel, ".nxa") == 1) {
-                    let stem: string = rel.substring(8, rel.len() - 12);
-                    let so_rel: string = "bin/" + stem + ".so";
-                    let so_src: string = proj_path_join(root, so_rel);
-                    let so_dst: string = proj_path_join(dist_dir, so_rel);
-                    if (eng_fs_exists(so_src) == 1 && eng_fs_exists(so_dst) == 0) {
-                        if (eng_content_ship_file(so_src, so_dst, 0) == 1)
-                            so_shipped = so_shipped + 1;
-                    }
-                }
-                i = i + 1;
-                continue;
-            }
-            if (export_ends_with(rel, ".dll") == 1) {
-                let so_rel: string = rel.substring(0, rel.len() - 4) + ".so";
-                let so_src: string = proj_path_join(root, so_rel);
-                let so_dst: string = proj_path_join(dist_dir, so_rel);
-                if (eng_fs_exists(so_src) == 1 && eng_fs_exists(so_dst) == 0) {
-                    if (eng_content_ship_file(so_src, so_dst, 0) == 1)
-                        so_shipped = so_shipped + 1;
-                }
-                i = i + 1;
-                continue;
-            }
-            if (export_ends_with(rel, ".so") == 1) {
-                let src_so: string = proj_path_join(root, rel);
-                let dst_so: string = proj_path_join(dist_dir, rel);
-                if (eng_fs_exists(dst_so) == 0) {
-                    if (eng_content_ship_file(src_so, dst_so, 0) == 1) so_shipped = so_shipped + 1;
-                }
-                i = i + 1;
-                continue;
-            }
-            let src: string = proj_path_join(root, rel);
-            let dst: string = proj_path_join(dist_dir, rel);
-            if (eng_content_ship_file(src, dst, 0) == 0) eng_log("[export] FAILED to copy " + rel);
-            i = i + 1;
-        }
-        /* Ensure every referenced script's bin/<stem>.so is shipped even if no Windows .dll exists. */
-        let si2: int = 0;
-        let sc2: int = proj_script_count();
-        while (si2 < sc2) {
-            let sn2: string = proj_script_name(si2);
-            if (export_used_has("scripts/" + sn2) == 1) {
-                let stem2: string = sn2;
-                if (export_ends_with(sn2, ".nxa") == 1) stem2 = sn2.substring(0, sn2.len() - 4);
-                let so_rel2: string = "bin/" + stem2 + ".so";
-                let so_src2: string = proj_path_join(root, so_rel2);
-                let so_dst2: string = proj_path_join(dist_dir, so_rel2);
-                if (eng_fs_exists(so_src2) == 1 && eng_fs_exists(so_dst2) == 0) {
-                    if (eng_content_ship_file(so_src2, so_dst2, 0) == 1) so_shipped = so_shipped + 1;
-                }
-            }
-            si2 = si2 + 1;
-        }
-    } else {
-        let scenes_src: string = proj_path_join(root, "scenes");
-        if (eng_fs_exists(scenes_src) == 1) eng_content_ship_tree(scenes_src, proj_path_join(dist_dir, "scenes"), 0);
-
-        let assets_src: string = proj_path_join(root, "assets");
-        if (eng_fs_exists(assets_src) == 1) eng_content_ship_tree(assets_src, proj_path_join(dist_dir, "assets"), 0);
-
-        let prefabs_src: string = proj_path_join(root, "prefabs");
-        if (eng_fs_exists(prefabs_src) == 1) eng_content_ship_tree(prefabs_src, proj_path_join(dist_dir, "prefabs"), 0);
-
-        let splash_src: string = proj_path_join(root, "splash.cfg");
-        if (eng_fs_exists(splash_src) == 1) eng_content_ship_file(splash_src, proj_path_join(dist_dir, "splash.cfg"), 0);
-        export_ship_cfg(root, dist_dir, "ui_themes.cfg", 0);
-        export_ship_cfg(root, dist_dir, "input.cfg", 0);
-
-        /* Ship any compiled Linux script modules (bin/*.so) without copying Windows .dll/.lib */
-        let bin_src: string = proj_path_join(root, "bin");
-        let bin_dst: string = proj_path_join(dist_dir, "bin");
-        if (eng_fs_exists(bin_src) == 1) {
-            let si: int = 0;
-            let sc: int = proj_script_count();
-            while (si < sc) {
-                let sn: string = proj_script_name(si);
-                let stem: string = sn;
-                if (export_ends_with(sn, ".nxa") == 1) stem = sn.substring(0, sn.len() - 4);
-                let so_p: string = proj_path_join(bin_src, stem + ".so");
-                if (eng_fs_exists(so_p) == 1) {
-                    eng_fs_make_dir(bin_dst);
-                    if (eng_content_ship_file(so_p, proj_path_join(bin_dst, stem + ".so"), 0) == 1)
-                        so_shipped = so_shipped + 1;
-                }
-                si = si + 1;
-            }
-        }
-    }
-
-    if (eng_content_ship_game_cfg(proj_path_join(dist_dir, "game.cfg"), 0) == 0)
-        eng_log("[export] FAILED to write game.cfg");
-
-    let ext_src: string = proj_path_join(root, "extensions");
-    if (is_linux_host() == 1 && eng_fs_exists(ext_src) == 1) {
-        if (eng_content_ship_extensions(ext_src, proj_path_join(dist_dir, "extensions"), 0) == 0)
-            eng_log("[export] FAILED to ship extensions");
-    }
-    let ext_cfg: string = proj_path_join(root, "extensions.cfg");
-    if (eng_fs_exists(ext_cfg) == 1) eng_content_ship_file(ext_cfg, proj_path_join(dist_dir, "extensions.cfg"), 0);
-
-    let icons_dst: string = proj_path_join(dist_dir, "icons");
-    eng_fs_make_dir(icons_dst);
-    let logo_src: string = proj_path_join(proj_path_join(eng_exe_dir(), "icons"), "eyescire.png");
-    if (eng_fs_exists(logo_src) == 0)
-        logo_src = proj_path_join(proj_path_join(proj_path_join(eng_exe_dir(), ".."), "icons"), "eyescire.png");
-    if (eng_fs_exists(logo_src) == 1) eng_fs_copy_file(logo_src, proj_path_join(icons_dst, "eyescire.png"));
+    let so_shipped: int = export_ship_game(dist_dir, "bin");
+    if (so_shipped < 0) return;
 
     /* Helper launcher script (pure LF line endings) so chmod +x works cleanly even when exported from Windows */
     let run_sh: string = proj_path_join(dist_dir, "run.sh");

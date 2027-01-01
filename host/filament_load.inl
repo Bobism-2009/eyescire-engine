@@ -108,6 +108,8 @@ static int fil_bind() {
     if (used + 22 >= MAX_PATH) return 0;
     wcscpy(path + used, L"filament_bridge.dll");
     g_filMod = LoadLibraryW(path);
+#elif defined(__EMSCRIPTEN__)
+    g_filMod = dlopen(nullptr, RTLD_NOW);   /* the 3D player has the renderer in it, the 2D one does not */
 #else
     Dl_info self{};
     std::string dir = eyescire_linux::exe_dir();

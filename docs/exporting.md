@@ -11,12 +11,34 @@
   `libfilament_bridge.so`. Start the game itself or `run.sh`. On Linux this works
   from the editor directly; on Windows it needs the files of a `build.sh` run
   beside the editor, and WSL to compile the scripts.
-- **Web (HTML):** `export/web/` with planck.js. Early, for showing a scene or a
-  menu: scripts and blueprints do not run in the browser yet, and 3D scenes are
-  flattened to 2D. Splash screens (the "Made with Eyescire Engine" card and the
-  project's own images) play before the game, as on desktop.
+- **Web (HTML):** the real engine and your scripts and blueprints, compiled to
+  WebAssembly, for 2D and 3D games. See [Web games](#web-games).
 
-Export options:
+## Web games
+
+Exporting for the web needs [Emscripten](https://emscripten.org/docs/getting_started/downloads.html)
+once, to compile the game's scripts. Install it in `emsdk` in your user folder, or
+set `EMSDK` to where it is. The Export window says so when it is missing.
+
+- **Try it:** double-click `index.html` in the exported folder. It needs no web server.
+- **Publish it:** upload the whole folder, for example to itch.io as a zip with
+  `index.html` at its top.
+- **Browsers:** current Chrome, Edge and other browsers with WebGL 2 and
+  WebAssembly exceptions. The page says so when a browser can't run it.
+- **Size:** the engine is about 9 MB for 2D games and 21 MB for 3D games, before
+  the web server compresses it. Everything loads before the game starts, so
+  keep music and textures small.
+- **First start:** the browser compiles the 3D shaders behind the "Preparing
+  shaders" screen. That can take 10 to 20 seconds on Windows, where browsers
+  translate them for DirectX. Later visits are faster.
+- **Saves and settings** stay in that browser, for that page.
+- **Sound and holding the mouse** start with the player's first click or key,
+  which is a rule of browsers.
+- Not there: content protection, extensions, and quitting the game. Anti-aliasing and
+  effects are the same as on desktop, but everything runs on one processor core,
+  so big 3D scenes are slower.
+
+## Options
 
 - **Only used files:** ship just the launch scene and what it references.
 - **Console window:** on or off.

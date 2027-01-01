@@ -15,7 +15,9 @@
 #ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
+#ifndef __EMSCRIPTEN__
 #include <linux/joystick.h>
+#endif
 #endif
 
 namespace {
@@ -100,6 +102,25 @@ static void pad_poll_platform() {
         p.ax[3] = pad_dead(-st.Gamepad.sThumbRY / 32767.f, 0.26f);
         p.ax[4] = pad_dead(st.Gamepad.bLeftTrigger / 255.f, 0.12f);
         p.ax[5] = pad_dead(st.Gamepad.bRightTrigger / 255.f, 0.12f);
+    }
+}
+static void pad_shutdown() {}
+#elif defined(__EMSCRIPTEN__)
+static void pad_poll_platform() {
+    const bool any = emscripten_sample_gamepad_data() == EMSCRIPTEN_RESULT_SUCCESS;
+    for (int i = 0; i < kPadMax; ++i) {
+        PadState& p = g_pads[i];
+        EmscriptenGamepadEvent e{};
+        p.on = any && emscripten_get_gamepad_status(i, &e) == EMSCRIPTEN_RESULT_SUCCESS && e.connected;
+        p.down = 0;
+        for (float& a : p.ax) a = 0;
+        if (!p.on) continue;
+        /* the browsers' standard layout: A B X Y LB RB LT RT Back Start LS RS
+           up down left right */
+        static const int map[16] = { 0, 1, 2, 3, 4, 5, -1, -1, 6, 7, 8, 9, 10, 11, 12, 13 };
+        for (int k = 0; k < 16 && k < e.numButtons; ++k) if (map[k] >= 0 && e.digitalButton[k]) p.down |= 1u << map[k];
+        for (int k = 0; k < 4 && k < e.numAxes; ++k) p.ax[k] = pad_dead((float)e.axis[k], k < 2 ? 0.24f : 0.26f);
+        if (e.numButtons > 7) { p.ax[4] = pad_dead((float)e.analogButton[6], 0.12f); p.ax[5] = pad_dead((float)e.analogButton[7], 0.12f); }
     }
 }
 static void pad_shutdown() {}

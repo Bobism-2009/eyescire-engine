@@ -103,9 +103,12 @@ rem New Project copies its small games from here
 xcopy /e /i /q /y build\templates release\templates >nul
 if not exist release\templates\third-person\project.eye (echo FAILED to copy templates - run build.cmd first & exit /b 1)
 
-rem web export copies its player from here
-xcopy /e /i /q /y export\web release\export\web >nul
-if not exist release\export\web\boot.js (echo FAILED to copy export\web & exit /b 1)
+rem web export copies its player from here. This only builds what changed.
+echo == web players
+python export\web\build.py
+if errorlevel 1 (echo FAILED to build the web players, see docs\building.md & exit /b 1)
+xcopy /e /i /q /y build\export\web release\export\web >nul
+if not exist release\export\web\player3d.wasm.js (echo FAILED to copy build\export\web & exit /b 1)
 
 copy /y LICENSE release\LICENSE.txt >nul
 copy /y installer\THIRD_PARTY_LICENSES.txt release\ >nul

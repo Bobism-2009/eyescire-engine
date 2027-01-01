@@ -72,6 +72,10 @@ host/                       native engine (C++17)
   platform_linux.h, win32_compat_linux.h
                             Linux: X11 window, input, clipboard, file dialogs
   sound_linux.c, .h         Linux: miniaudio, which sfx.inl mixes into
+  platform_web.h, text_web.inl, cairo_web.h
+                            web: page, input, text and pixel drawing
+  web_export.inl            packs a game for the web and compiles its scripts
+  jobs.h                    work on several threads, or on one in a browser
   filament_linux/           a header Google's Filament package leaves out
   player_launcher_linux.cpp Linux: starts libEyescirePlayer.so
 engine/                     Nexa engine layer
@@ -89,7 +93,7 @@ examples/
   smoke.nxa, ext_hello.nxa, dll_probe.nxa   samples and probes
 docs/                       guides
 mcp/eyescire_mcp.py         MCP server (stdio) for Cursor, Claude, etc.
-export/web/                 web player template (canvas + planck.js)
+export/web/                 web games: the page (index.html) and build.py, which builds the players
 installer/                  setup.nxa (GUI installer), pack.nxa, test.py, VERSION
 icons/                      editor icons, app icon, icon generators (Python)
 fonts/                      Roboto, the font of the editor and of game UI (Apache License 2.0)

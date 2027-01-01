@@ -92,7 +92,7 @@ Texture* water_make_ripples() {
         }
     };
     {
-        std::vector<std::thread> pool;
+        std::vector<job::Thread> pool;
         for (int k = 0; k < 4; ++k)
             pool.emplace_back([&, k]() { for (int f = k; f < kRipFrames; f += 4) frame(f); });
         for (auto& th : pool) th.join();

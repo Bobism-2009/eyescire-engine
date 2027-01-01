@@ -20,6 +20,7 @@ extern "C" {
    (an X11 window id on Linux).
    The window must not already have a pixel format. */
 FB_API int fb_init(void* hwnd);
+FB_API int fb_bake(const char* dir);   /* the shaders of web games, see export/web/build.py */
 FB_API void fb_shutdown(void);
 FB_API void fb_sprite_add(float add, float gain);
 FB_API void fb_sprite_batch(const void* key, const unsigned char* rgba, int tw, int th,

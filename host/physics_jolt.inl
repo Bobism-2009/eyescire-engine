@@ -6,6 +6,7 @@
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <thread>
 #include <Jolt/Physics/PhysicsSettings.h>
@@ -128,7 +129,7 @@ public:
 struct JoltWorld {
     bool inited = false;
     TempAllocatorImpl* temp = nullptr;
-    JobSystemThreadPool* jobs = nullptr;
+    JobSystem* jobs = nullptr;
     PhysicsSystem* system = nullptr;
     JoltBPLayerInterface bpLayers;
     JoltObjectVsBroadPhaseFilter objVsBp;
@@ -441,11 +442,15 @@ static void jolt_begin() {
     g_jolt.temp = new TempAllocatorImpl(8 * 1024 * 1024);
     /* Extra worker threads (main thread also runs jobs). Cap so small scenes
        do not pay more in scheduling than they gain. */
-    int workers = (int)std::thread::hardware_concurrency();
+    int workers = (int)job::cores();
     if (workers > 1) workers -= 1;
     if (workers < 1) workers = 1;
     if (workers > 6) workers = 6;
+#ifdef __EMSCRIPTEN__
+    g_jolt.jobs = new JobSystemSingleThreaded(cMaxPhysicsJobs);
+#else
     g_jolt.jobs = new JobSystemThreadPool(cMaxPhysicsJobs, cMaxPhysicsBarriers, workers);
+#endif
     g_jolt.system = new PhysicsSystem();
     const uint cMaxBodies = 4096;
     const uint cMaxBodyPairs = 4096;

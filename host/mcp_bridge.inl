@@ -19,7 +19,9 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <errno.h>
+#ifndef __EMSCRIPTEN__
 #include <link.h>
+#endif
 #endif
 
 namespace mcp {
@@ -80,6 +82,8 @@ static bool addr_in_main_exe(void* addr) {
                             (LPCWSTR)addr, &m))
         return false;
     return m != nullptr && m == GetModuleHandleW(nullptr);
+#elif defined(__EMSCRIPTEN__)
+    return true;   /* nothing else is in the page */
 #else
     struct Probe { uintptr_t a; bool hit; } pr{ (uintptr_t)addr, false };
     /* The first object dl_iterate_phdr reports is the main program. */
@@ -2009,6 +2013,9 @@ static std::string handle_request(const std::string& req) {
 static void start() {
     if (g_started) return;
     g_started = true;
+#ifdef __EMSCRIPTEN__
+    return;   /* a page can't be connected to */
+#endif
     const char* envp = std::getenv("EYESCIRE_MCP_PORT");
     if (envp && *envp) {
         int p = std::atoi(envp);

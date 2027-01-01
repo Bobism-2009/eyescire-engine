@@ -422,6 +422,16 @@ struct BkBatch {
             done.fetch_add(1);
         }
     }
+    /* Without other threads: a few ms of it each frame. */
+    void work_some() {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(3);
+        for (int i; std::chrono::steady_clock::now() < until && (i = next.load()) < (int)tasks.size();) {
+            next = i + 1;
+            world->ready();
+            run(tasks[(size_t)i]);
+            done.fetch_add(1);
+        }
+    }
     bool finished() const { return done.load() >= (int)tasks.size(); }
 };
 
@@ -431,11 +441,12 @@ struct BkPool {
     std::mutex m;
     std::condition_variable cv;
     std::shared_ptr<BkBatch> batch;
-    std::vector<std::thread> threads;
+    std::vector<job::Thread> threads;
     bool stop = false;
 
     void start() {
-        int n = std::clamp((int)std::thread::hardware_concurrency() / 2 - 1, 1, 4);
+#ifndef __EMSCRIPTEN__
+        int n = std::clamp((int)job::cores() / 2 - 1, 1, 4);
         for (int i = 0; i < n; ++i) threads.emplace_back([this] {
 #ifdef _WIN32
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -453,6 +464,7 @@ struct BkPool {
                 last->work();
             }
         });
+#endif
     }
     void send(const std::shared_ptr<BkBatch>& b) {
         { std::lock_guard<std::mutex> lock(m); batch = b; }
@@ -461,7 +473,7 @@ struct BkPool {
     void end() {
         { std::lock_guard<std::mutex> lock(m); stop = true; }
         cv.notify_all();
-        for (std::thread& t : threads) t.join();
+        for (job::Thread& t : threads) t.join();
     }
 };
 
@@ -654,6 +666,9 @@ void bk_sun(const float3& dir, float r, float g, float b, float lux, bool shadow
 
 /* Take in a batch that is back and send the next one. */
 void bk_step() {
+#ifdef __EMSCRIPTEN__
+    if (g_bk.batch) g_bk.batch->work_some();
+#endif
     if (g_bk.batch && g_bk.batch->finished()) {
         for (const BkTask& t : g_bk.batch->tasks) {
             for (GiVol& v : g_gi.vols) {

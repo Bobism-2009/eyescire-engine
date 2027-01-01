@@ -60,8 +60,7 @@ It is copied into your project, so you can change anything in it.
 - The character is from the [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html)
   by Quaternius, recolored. It is in the public domain (CC0), so you can use it
   in any game without a license or credit.
-- It needs the Filament renderer to be animated, and does not run on the web:
-  the web export does not run game scripts.
+- It needs the Filament renderer to be animated.
 
 ## Scene format
 

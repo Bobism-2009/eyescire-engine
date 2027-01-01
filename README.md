@@ -52,8 +52,8 @@ To build it yourself, see [Building from source](docs/building.md).
 The editor and your games run on Windows and Linux with the same look, 3D
 included. Only Windows games can be exported with content protection, and each
 system exports its own desktop games (Windows can also make Linux ones, with
-WSL). There is also an early web export: it shows 3D scenes in 2D and does not
-run scripts or blueprints yet.
+WSL). Games also export to the web, 2D and 3D, as WebAssembly with their scripts
+and blueprints.
 
 ## Start with a character
 
@@ -95,6 +95,6 @@ send a pull request.
 
 ## Third-party software
 
-Eyescire Engine includes Box2D, Jolt Physics, ufbx, cgltf, stb_image, miniaudio and
-planck.js (MIT), Filament and the Roboto font (Apache 2.0). Their license texts are with their code in
+Eyescire Engine includes Box2D, Jolt Physics, ufbx, cgltf, stb_image and
+miniaudio (MIT), Filament and the Roboto font (Apache 2.0). Their license texts are with their code in
 `third_party/` and `fonts/`, or inside the file itself.

@@ -421,9 +421,9 @@ Material* sky_make_mat() {
         .depthWrite(false)
         .depthCulling(true)
         .vertexDomain(VertexDomain::DEVICE)
-        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .platform(kMatPlatform)
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
-        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .optimization(kMatOptimize)
         .variable(filamat::MaterialBuilder::Variable::CUSTOM0, "eyeDir")
         .parameter("sky0", backend::UniformType::FLOAT4)
         .parameter("sky1", backend::UniformType::FLOAT4)
@@ -539,6 +539,38 @@ void sky_live_frame(const float* p, int n) {
     g_cloudB = float4{ thr, std::clamp(p[20], 0.f, 1.f) * std::min(1.f, 0.4f + opac * 0.8f) * sunUp, base + thick * 0.35f, (float)inv };
     sky_live_show(true);
 }
+
+#ifdef __EMSCRIPTEN__
+unsigned parts_now(Material* m) {   /* what part_build reads */
+    unsigned mask = 0;
+    gi_ready();
+    if (g_gi.ok) gi_build_rows();
+    if (m->hasParameter("giCount") && g_gi.ok && g_gi.rowsCount > 0) mask |= 1;
+    if (m->hasParameter("contact") && A->contactParam.x > 0.f) mask |= 2;
+    if (m->hasParameter("waterT")) {
+        if (g_cloudB.y > 0.f) mask |= 4;
+        if (g_waterT.y > 0.f) mask |= 8;
+        if (g_wthr[0].x >= 0.003f || g_wthr[0].y >= 0.003f) mask |= 16;
+    }
+    return mask;
+}
+
+MaterialInstance* prog_speck() { return unlit_mi(0, 0, 0, 0, 0); }
+
+/* Compiling makes the material an instance that all others start as copies of.
+   A picture missing in it is reported for every copy, so it gets plain ones. */
+void part_fill(Material* m) {
+    std::vector<Material::ParameterInfo> ps(m->getParameterCount());
+    m->getParameters(ps.data(), ps.size());
+    for (auto& p : ps) {
+        if (!p.isSampler) continue;
+        Texture* t = p.samplerType == backend::SamplerType::SAMPLER_2D ? A->white
+                   : p.samplerType == backend::SamplerType::SAMPLER_3D ? g_gi.none
+                   : p.samplerType == backend::SamplerType::SAMPLER_2D_ARRAY ? g_terr.blank : nullptr;
+        if (t) m->getDefaultInstance()->setParameter(p.name, t, A->sampEdge);
+    }
+}
+#endif
 
 void cloud_bind(MaterialInstance* mi) {
     mi->setParameter("cloudA", g_cloudA);

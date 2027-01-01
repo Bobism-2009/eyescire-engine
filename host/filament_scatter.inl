@@ -94,9 +94,9 @@ Material* make_grass_mat() {
     std::string v = std::string(kScatterNoise) + kLawnShader +
         /* ground height under r (surface frame), bilinear from the terrain's heights */
         "float gH(vec2 r) {"
-        "  if (materialParams.hp.y < 0.5) return 0.0;"
+        "  if (materialParams.grassGround.y < 0.5) return 0.0;"
         "  vec2 q = r / materialParams.area.xy;"
-        "  float N = materialParams.hp.x;"
+        "  float N = materialParams.grassGround.x;"
         "  vec2 g = clamp(vec2(q.x, -q.y) * 0.5 + 0.5, 0.0, 1.0) * (N - 1.0);"
         "  ivec2 i = min(ivec2(floor(g)), ivec2(int(N) - 2));"
         "  vec2 f = g - vec2(i);"
@@ -132,7 +132,7 @@ Material* make_grass_mat() {
         /* c1.w: the blade's place in the order, + 2 when it can flower */
         "  float isH = step(1.5, c1.w); float rank = c1.w - 2.0 * isH;"
         "  float keep = min(1.0, pow(materialParams.band.x / max(db, 0.01), 1.2));"
-        "  float full = keep * materialParams.p.x * m * inside;"
+        "  float full = keep * materialParams.grassLook.x * m * inside;"
         "  if (rank >= full || db >= materialParams.band.y) {"
         "    material.gcol = vec4(0.0);"
         "    material.worldPosition = getWorldFromModelMatrix() * vec4(root.x, gh, root.y, 1.0);"
@@ -140,37 +140,37 @@ Material* make_grass_mat() {
         "  }"
         /* the next to go is already short: nothing pops */
         "  float vis = clamp((full - rank) / (0.18 * full + 1e-4), 0.0, 1.0);"
-        "  float isF = isH * step(c1.z, materialParams.p.z);"
+        "  float isF = isH * step(c1.z, materialParams.grassLook.z);"
         "  float fade = 1.0 - smoothstep(materialParams.band.y * 0.5, materialParams.band.y, db);"
         "  float patchN = sNoise2(root * 0.06);"
-        "  float H = materialParams.p.y * (0.55 + 0.9 * c1.x) * (0.75 + 0.5 * patchN)"
+        "  float H = materialParams.grassLook.y * (0.55 + 0.9 * c1.x) * (0.75 + 0.5 * patchN)"
         "          * mix(0.45, 1.0, m) * fade * vis * (1.0 + 0.4 * isF);"
         "  float pix = 2.0 * db / max(abs(getClipFromViewMatrix()[1][1]) * frameUniforms.resolution.y, 1.0);"
         /* fewer blades are wider ones, and none much thinner than a pixel */
-        "  float W0 = materialParams.p.y * 0.055;"
+        "  float W0 = materialParams.grassLook.y * 0.055;"
         "  float wide = clamp(max(min(pow(keep, -0.5), 2.0), 1.1 * pix / W0), 1.0, 6.0);"
         "  float W = W0 * wide * (0.6 + 0.8 * c1.y) * (1.0 - 0.55 * isF);"
         /* a blade that is not there must be a point: flat but still wide, its
            slivers light up lone pixels far outside the grass. Stubs that are
            fading in or out get thinner too, or they stand there as dots. */
-        "  W *= clamp(H / max(materialParams.p.y * 0.3, 1e-3), 0.0, 1.0);"
+        "  W *= clamp(H / max(materialParams.grassLook.y * 0.3, 1e-3), 0.0, 1.0);"
         /* Dark roots, pale tips, straw and flowers are detail for the near
            field: on a blade of a pixel or two they are only flecks, so far
            grass takes one color, the lawn's. */
-        "  float farK = max(smoothstep(0.1, 0.45, pix / max(materialParams.p.y * 0.11 * wide, 1e-4)), smoothstep(10.0, 48.0, db));"
+        "  float farK = max(smoothstep(0.1, 0.45, pix / max(materialParams.grassLook.y * 0.11 * wide, 1e-4)), smoothstep(10.0, 48.0, db));"
         "  vec2 f = vec2(cos(yaw), sin(yaw));"
         "  vec2 s = vec2(-f.y, f.x);"
         "  float bend = (0.12 + 0.5 * c1.y) * (1.0 - 0.75 * isF);"
         /* Wind: slow gusts roll across the field, each blade flutters a little. */
         "  vec2 wd = materialParams.wind.xy; float ws = materialParams.wind.z;"
-        "  float ph = dot(root, wd) * 0.3 - materialParams.hp.z;"
+        "  float ph = dot(root, wd) * 0.3 - materialParams.grassGround.z;"
         "  float gust = 0.5 + 0.5 * sin(ph) * (0.6 + 0.4 * sin(ph * 0.43 + 2.1));"
-        "  float flut = sin(materialParams.hp.w + r0 * 37.0);"
+        "  float flut = sin(materialParams.grassGround.w + r0 * 37.0);"
         "  vec2 L = f * bend + wd * ws * (0.15 + 0.85 * gust) * 1.1 + s * flut * ws * 0.12;"
         /* Things standing in the grass push it outward and flatten it. */
         "  float flatK = 0.0;"
         "  for (int i = 0; i < 8; ++i) {"
-        "    if (float(i) >= materialParams.nb) break;"
+        "    if (float(i) >= materialParams.benderCount) break;"
         "    vec4 bd = materialParams.benders[i];"
         "    vec2 d = root - bd.xz;"
         "    float dl = length(d);"
@@ -183,7 +183,7 @@ Material* make_grass_mat() {
         "  if (ll > 1.25) { L *= 1.25 / ll; ll = 1.25; }"
         "  H *= 1.0 - 0.5 * flatK;"
         /* on a terrain the ground has open sides: wide far blades stop short of them */
-        "  if (materialParams.hp.y > 0.5) {"
+        "  if (materialParams.grassGround.y > 0.5) {"
         "    float edge = min(materialParams.area.x - abs(root.x), materialParams.area.y - abs(root.y));"
         "    H *= smoothstep(0.0, 0.35 * wide + 0.1, edge);"
         "  }"
@@ -200,7 +200,7 @@ Material* make_grass_mat() {
         "    float a = side * 1.2566 + r0 * 6.283;"
         /* A small cup of petals, tipped toward where its stem leans; flowers
            are tiny, so they shrink away with distance instead of growing. */
-        "    float rad = step(0.5, side) * materialParams.p.y * 0.08 * (0.8 + 0.6 * c1.x) * isF * fade * vis"
+        "    float rad = step(0.5, side) * materialParams.grassLook.y * 0.08 * (0.8 + 0.6 * c1.x) * isF * fade * vis"
         "              * (1.0 - smoothstep(22.0, 38.0, db)) * min(0.85 + 0.15 * wide, 1.3);"
         "    vec2 po = vec2(cos(a), sin(a)) * rad;"
         "    float tip = 0.55 + 0.3 * c1.y;"
@@ -209,7 +209,7 @@ Material* make_grass_mat() {
         "  }"
         /* Colour: dark roots, lighter tips, a little variety per blade and
            across the field, some dry straw and flowers when asked. */
-        "  float dry = step(fract(r0 * 13.37 + c1.x * 7.1), materialParams.p.w);"
+        "  float dry = step(fract(r0 * 13.37 + c1.x * 7.1), materialParams.grassLook.w);"
         "  float hueN = smoothstep(0.2, 0.8, sNoise2(root * 0.13 + 17.0));"
         "  vec3 cRoot = mix(vec3(0.028, 0.045, 0.018), vec3(0.08, 0.065, 0.035), dry);"
         "  vec3 cMid = mix(mix(vec3(0.06, 0.12, 0.04), vec3(0.09, 0.115, 0.04), hueN), vec3(0.27, 0.22, 0.11), dry);"
@@ -222,7 +222,7 @@ Material* make_grass_mat() {
         "  if (kind > 0.5) col = side > 0.5 ? fc : vec3(0.55, 0.40, 0.06);"
         "  else if (isF > 0.5) col = mix(vec3(0.03, 0.06, 0.02), vec3(0.08, 0.15, 0.04), t);"
         "  float ao = kind > 0.5 ? 1.0 : mix(0.3, 1.0, smoothstep(0.0, 0.7, t));"
-        "  vec3 cFar = lawnColor(root, materialParams.p.w, materialParams.p.z) * (0.86 + 0.28 * r0) * mix(0.8, 1.12, t);"
+        "  vec3 cFar = lawnColor(root, materialParams.grassLook.w, materialParams.grassLook.z) * (0.86 + 0.28 * r0) * mix(0.8, 1.12, t);"
         "  col = mix(col, cFar, farK * (kind > 0.5 ? 0.4 : 0.96)); ao = mix(ao, 0.95, farK);"
         "  n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.92 * farK));"
         "  material.gcol = vec4(col, ao);"
@@ -234,7 +234,7 @@ Material* make_grass_mat() {
     std::string f = std::string(kCloudShader) +
         "void material(inout MaterialInputs material) {"
         "  prepareMaterial(material);"
-        "  float cs = esCloudShadow();"
+        "  float cs = 1.0; if (ES_CLOUDS) cs = esCloudShadow();"
         "  vec3 wt = esWaterFlat(vec3(0.0, 1.0, 0.0));"
         "  vec3 gc = esWeatherFlat(variable_gcol.rgb, vec3(0.0, 1.0, 0.0));"
         "  material.baseColor = vec4(gc * (0.5 + 0.5 * cs) * wt, 1.0);"
@@ -254,10 +254,10 @@ Material* make_grass_mat() {
         .depthCulling(true)
         .vertexDomain(VertexDomain::OBJECT)
         .instanced(true)
-        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .platform(kMatPlatform)
         .shadowFarAttenuation(true)   /* shadows fade out before the shadow distance */
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
-        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .optimization(kMatOptimize)
         .require(VertexAttribute::TANGENTS)
         .require(VertexAttribute::CUSTOM0)
         .require(VertexAttribute::CUSTOM1)
@@ -267,15 +267,15 @@ Material* make_grass_mat() {
                    filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("list", backend::SamplerType::SAMPLER_2D, backend::SamplerFormat::FLOAT,
                    filamat::MaterialBuilder::ParameterPrecision::HIGH)
-        .parameter("hp", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("grassGround", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("grid", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cam", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("band", backend::UniformType::FLOAT4)
         .parameter("area", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
-        .parameter("p", backend::UniformType::FLOAT4)
+        .parameter("grassLook", backend::UniformType::FLOAT4)
         .parameter("wind", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("benders", 8, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
-        .parameter("nb", backend::UniformType::FLOAT)
+        .parameter("benderCount", backend::UniformType::FLOAT)
         .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudN", backend::SamplerType::SAMPLER_2D)
@@ -285,6 +285,7 @@ Material* make_grass_mat() {
         .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
         .materialVertex(v.c_str())
         .material(f.c_str());
+    cloud_parts(b);
     return build_package(b, "EyescireGrass");
 }
 
@@ -304,10 +305,10 @@ Material* make_lawn_mat() {
         "  if (materialParams.area.z > 0.5) m *= step(dot(q, q), 1.0);"
         "  float d = length(vec3(r.x, 0.0, r.y) - materialParams.cam.xyz);"
         "  float far = smoothstep(6.0, 50.0, d);"
-        "  float cover = clamp(m * materialParams.p.x * mix(2.2, 3.2, far), 0.0, 1.0) * mix(0.6, 1.0, far);"
+        "  float cover = clamp(m * materialParams.grassLook.x * mix(2.2, 3.2, far), 0.0, 1.0) * mix(0.6, 1.0, far);"
         "  if (cover < 0.004) discard;"
-        "  vec3 c = lawnColor(r, materialParams.p.w, materialParams.p.z) * mix(0.45, 1.0, far) * lawnTufts(r);"
-        "  float cs = esCloudShadow();"
+        "  vec3 c = lawnColor(r, materialParams.grassLook.w, materialParams.grassLook.z) * mix(0.45, 1.0, far) * lawnTufts(r);"
+        "  float cs = 1.0; if (ES_CLOUDS) cs = esCloudShadow();"
         "  vec3 wt = esWaterFlat(vec3(0.0, 1.0, 0.0));"
         "  c = esWeatherFlat(c, vec3(0.0, 1.0, 0.0));"
         "  material.baseColor = vec4(c * (0.5 + 0.5 * cs) * wt * cover, cover);"
@@ -325,16 +326,16 @@ Material* make_lawn_mat() {
         .depthWrite(false)
         .depthCulling(true)
         .vertexDomain(VertexDomain::OBJECT)
-        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .platform(kMatPlatform)
         .shadowFarAttenuation(true)
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
-        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .optimization(kMatOptimize)
         .require(VertexAttribute::TANGENTS)
         .variable(filamat::MaterialBuilder::Variable::CUSTOM0, "lp")
         .parameter("mask", backend::SamplerType::SAMPLER_2D)
         .parameter("cam", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("area", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
-        .parameter("p", backend::UniformType::FLOAT4)
+        .parameter("grassLook", backend::UniformType::FLOAT4)
         .parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("cloudN", backend::SamplerType::SAMPLER_2D)
@@ -344,6 +345,7 @@ Material* make_lawn_mat() {
         .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
         .materialVertex(v)
         .material(f.c_str());
+    cloud_parts(b);
     return build_package(b, "EyescireLawn");
 }
 
@@ -382,7 +384,8 @@ Material* make_rock_mat() {
         "  float moss = smoothstep(0.45, 0.85, variable_rn.y) * smoothstep(0.45, 0.7, sNoise3(p * 1.3 + 7.0)) * 0.7;"
         "  base = mix(base, vec3(0.05, 0.08, 0.02), moss);"
         "  base = esWeatherFlat(base, normalize(variable_rn.xyz));"
-        "  material.baseColor = vec4(base * (0.5 + 0.5 * esCloudShadow()) * esWaterFlat(normalize(variable_rn.xyz)), 1.0);"
+        "  float cs = 1.0; if (ES_CLOUDS) cs = esCloudShadow();"
+        "  material.baseColor = vec4(base * (0.5 + 0.5 * cs) * esWaterFlat(normalize(variable_rn.xyz)), 1.0);"
         "  material.roughness = mix(0.82, 0.95, moss);"
         "  material.metallic = 0.0;"
         "  material.reflectance = 0.35;"
@@ -397,10 +400,10 @@ Material* make_rock_mat() {
         .depthCulling(true)
         .vertexDomain(VertexDomain::OBJECT)
         .instanced(true)
-        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .platform(kMatPlatform)
         .shadowFarAttenuation(true)   /* shadows fade out before the shadow distance */
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
-        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .optimization(kMatOptimize)
         .require(VertexAttribute::TANGENTS)
         .variable(filamat::MaterialBuilder::Variable::CUSTOM0, "rp")
         .variable(filamat::MaterialBuilder::Variable::CUSTOM1, "rn")
@@ -416,6 +419,7 @@ Material* make_rock_mat() {
         .parameter("rainOcc", backend::SamplerType::SAMPLER_2D)
         .materialVertex(v)
         .material(f.c_str());
+    cloud_parts(b);
     return build_package(b, "EyescireRock");
 }
 
@@ -783,11 +787,11 @@ void lawn_draw(App::ScatterRec& r, const mat4f& F, float hx, float hy, const flo
         if (!r.sheetI) return;
         r.sheetI->setBuffer(*A->engine, IndexBuffer::BufferDescriptor(ix, sizeof ix));
     }
-    MaterialInstance* mi = g_lawnMat->createInstance();
+    MaterialInstance* mi = part_mi(g_lawnMat);
     mi->setParameter("mask", r.mask ? r.mask : A->white, A->sampSprite);
     mi->setParameter("cam", float4{ cam, 0.f });
     mi->setParameter("area", float4{ hx, hy, round ? 1.f : 0.f, 0.f });
-    mi->setParameter("p", float4{ p[0], p[1], p[2], p[3] });
+    mi->setParameter("grassLook", float4{ p[0], p[1], p[2], p[3] });
     cloud_bind(mi);
     GpuMesh m;
     m.vb = r.sheetV; m.ib = r.sheetI; m.count = 6;
@@ -860,7 +864,7 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
     if (r.rockData) {
         for (int v = 0; v < kRockVariants; ++v) {
             if (r.rockCount[v] <= 0 || !A->rockMesh[v].vb) continue;
-            MaterialInstance* mi = A->rockMat->createInstance();
+            MaterialInstance* mi = part_mi(A->rockMat);
             mi->setParameter("data", r.rockData, A->sampEdge);
             mi->setParameter("offset", (float)r.rockStart[v]);
             cloud_bind(mi);
@@ -1009,20 +1013,20 @@ void scatter_draw(int id, const float* xform, const unsigned char* mask, int mw,
                 lo = min(lo, float3{ c.x * S - side, c.y0, c.z * S - side });
                 hi = max(hi, float3{ (c.x + 1) * S + side, c.y1 + up, (c.z + 1) * S + side });
             }
-            MaterialInstance* mi = A->grassMat->createInstance();
+            MaterialInstance* mi = part_mi(A->grassMat);
             mi->setParameter("mask", r.mask ? r.mask : A->white, A->sampSprite);
             Texture* hm = terr ? terr_hmap_of(*terr) : nullptr;
             mi->setParameter("hmap", hm ? hm : g_scatterNoH, A->sampEdge);
             mi->setParameter("list", r.list[r.listAt], A->sampEdge);
-            mi->setParameter("hp", float4{ hm ? (float)terr_n_of(*terr) : 2.f, hm ? 1.f : 0.f, (float)A->windRoll, (float)A->windFlut });
+            mi->setParameter("grassGround", float4{ hm ? (float)terr_n_of(*terr) : 2.f, hm ? 1.f : 0.f, (float)A->windRoll, (float)A->windFlut });
             mi->setParameter("grid", float4{ (float)first, S, 0.f, 0.f });
             mi->setParameter("cam", float4{ cam.x, cam.y, cam.z, 0.f });
             mi->setParameter("band", float4{ kGrassFull, kGrassFar, 0.f, round ? 1.f : 0.f });
             mi->setParameter("area", float4{ hx, hy, 0, 0 });
-            mi->setParameter("p", float4{ p[0], p[1], p[2], p[3] });
+            mi->setParameter("grassLook", float4{ p[0], p[1], p[2], p[3] });
             mi->setParameter("wind", float4{ wind2.x, wind2.y, A->windStr, 0.f });
             mi->setParameter("benders", bend, 8);
-            mi->setParameter("nb", (float)nb);
+            mi->setParameter("benderCount", (float)nb);
             cloud_bind(mi);
             add_instanced(mesh, F, mi, n, false, 8, Box().set(lo, hi));
             first += n;

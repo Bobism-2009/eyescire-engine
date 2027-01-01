@@ -6,7 +6,15 @@ new generation. A version ending in `-dev` is work toward that release.
 
 ## 1.1 (not released yet)
 
-Nothing yet.
+### Web games
+
+- Web games are now the real engine, compiled to WebAssembly, instead of a separate
+  player written in JavaScript. Scripts, blueprints, physics, saves, sound, gamepads
+  and the whole 3D renderer work in the browser.
+- 3D scenes are 3D on the web. They used to be flattened to 2D.
+- An exported web game still opens with a double-click on `index.html`.
+- Exporting for the web needs Emscripten. The Export window explains how to get it.
+- A project that was never built before is exported with its scripts.
 
 ## 1.0 (2027-01-01)
 

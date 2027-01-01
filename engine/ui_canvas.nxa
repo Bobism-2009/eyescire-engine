@@ -168,7 +168,7 @@ fn ui_ent_owns_caption(slot: int): int {
 // UI boxes — panels and buttons take NexaC std/ui's "modern" shape: rounded,
 // a soft drop shadow, and a hairline edge on panels. Radii are in canvas units
 // and scale with the game view, so the editor UI tab, play mode, the native
-// player, and the web player (drawUiBox in EyescirePlayer.js) all match.
+// player, and web games all match.
 // -----------------------------------------------------------------------------
 
 fn ui_ent_is_button(slot: int): int {
@@ -271,7 +271,7 @@ fn ent_next_by_depth(after_slot: int): int {
 fn script_bin_ext(): string {
     let ext: string = ".dll";
     inline_cpp! {
-    #if defined(__linux__)
+    #if !defined(_WIN32)
         ext = ".so";
     #endif
     }
@@ -1486,7 +1486,6 @@ fn ui_nav_tick() {
 
 // =============================================================================
 // Widgets: dropdowns, tabs, button pictures and icons, tooltips, dialogs.
-// The web player (export/web/EyescirePlayer.js) mirrors this.
 // =============================================================================
 
 /* Can this element take the mouse right now? Not when it is turned off, when

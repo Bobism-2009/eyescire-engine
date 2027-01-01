@@ -37,7 +37,7 @@ fn arg(i: int): string {
             }
             fclose(f);
         }
-    #else
+    #elif defined(_WIN32)
         if (i < __argc && __argv[i]) s = __argv[i];
     #endif
     }
@@ -301,7 +301,33 @@ fn draw_ui_pass(who: int) {
 
 // ----- problems are shown in the window, not a console -------------------------------
 
+/* 1 in a browser: the page decides when a frame is due, and can't be closed. */
+fn on_web(): int {
+    let r: int = 0;
+    inline_cpp! {
+    #ifdef __EMSCRIPTEN__
+        r = 1;
+    #endif
+    }
+    return r;
+}
+
+inline_cpp! {
+#ifdef __EMSCRIPTEN__
+extern "C" void engine_web_run(void (*start)(), int (*frame)());
+extern "C" void engine_web_error(const char* title, const char* detail);
+#endif
+}
+
 fn show_error(title: string, detail: string) {
+    if (on_web() == 1) {
+        inline_cpp! {
+        #ifdef __EMSCRIPTEN__
+            engine_web_error(title.c_str(), detail.c_str());
+        #endif
+        }
+        return;
+    }
     while (eng_pump() == 1) {
         eng_clear(27, 28, 32);
         eng_text(28, 36, title, 232, 233, 236);
@@ -312,11 +338,12 @@ fn show_error(title: string, detail: string) {
     }
 }
 
-fn main() {
+/* The window, the project and its scene. 1 when all are there. */
+fn player_open(): int {
     /* Exported game: the MCP bridge must never open. Lock it before any
        script or extension DLL is loaded. */
     eng_mcp_lockout();
-    if (eng_init(WIN_W, WIN_H, "Eyescire") == 0) return;
+    if (eng_init(WIN_W, WIN_H, "Eyescire") == 0) return 0;
     let rend: int = pref_int("renderer", 33);
     if (pref_int("filament", 1) == 1) r3d_renderer("Filament");
     else if (rend == 14) r3d_renderer("Vulkan 1.4");
@@ -328,13 +355,13 @@ fn main() {
 
     if (proj_open(root) == 0) {
         show_error("Can't open the project", "No project.eye in " + root);
-        return;
+        return 0;
     }
     let scene_idx: int = proj_active_scene();
     if (scene_arg >= 0 && scene_arg < proj_scene_count()) scene_idx = scene_arg;
     if (proj_scene_count() == 0 || eng_scene_load(proj_scene_abs(scene_idx)) == 0) {
         show_error("Can't load the scene", "The project has no loadable scene.");
-        return;
+        return 0;
     }
 
     let title: string = proj_name();
@@ -343,45 +370,69 @@ fn main() {
     let pw: int = pref_int("play_w", WIN_W);
     let ph: int = pref_int("play_h", WIN_H);
     if (pw != WIN_W || ph != WIN_H) eng_resize(pw, ph);
-    if (pref_int("fullscreen", 0) == 1) eng_set_fullscreen(1);
+    if (pref_int("fullscreen", 0) == 1 && on_web() == 0) eng_set_fullscreen(1);
     set_target_fps(60);
-    if (eng_splash_run() == 0) return;
+    return 1;
+}
 
+fn player_start() {
     sfx_set_live(1);
     eng_ui_play(1);
     init_scripts();
     eng_ext_rescan();
     eng_ext_load_enabled(0);
     phys_begin();
+}
 
-    while (eng_pump() == 1) {
-        frame_begin();
-        eng_fit_buffer(eng_client_w(), eng_client_h());
-        ui_behave_frame();
-        ui_canvas_layout_game_view(rect(0, 0, eng_window_w(), eng_window_h()));
-        eng_anim_pose_begin();
-        ui_react_tick();
-        ui_poll_buttons();
-        eng_ext_update_all();
-        dispatch_scripts();
-        if (eng_take_leave_play() == 1) break;
-        if (eng_key_pressed(VK_ESC) == 1 && scene_has_pause() == 0 && ui_esc_used == 0) break;
-        phys_step(eng_dt_seconds());
+/* One frame of the game; 0 after the last. */
+fn player_frame(): int {
+    if (eng_pump() == 0) return 0;
+    frame_begin();
+    eng_fit_buffer(eng_client_w(), eng_client_h());
+    ui_behave_frame();
+    ui_canvas_layout_game_view(rect(0, 0, eng_window_w(), eng_window_h()));
+    eng_anim_pose_begin();
+    ui_react_tick();
+    ui_poll_buttons();
+    eng_ext_update_all();
+    dispatch_scripts();
+    if (eng_take_leave_play() == 1) return 0;
+    if (eng_key_pressed(VK_ESC) == 1 && scene_has_pause() == 0 && ui_esc_used == 0 && on_web() == 0) return 0;
+    phys_step(eng_dt_seconds());
 
-        /* 28,32,40 is both the 3D clear and the color present punches out,
-           so the interface draws over the picture. */
-        eng_clear(scene_clear_r(), scene_clear_g(), scene_clear_b());
-        draw_view3d();
-        dispatch_draw();
-        draw_ui_layer();
-        eng_anim_pose_end();
-        eng_present();
-        frame_end();
-    }
+    /* 28,32,40 is both the 3D clear and the color present punches out,
+       so the interface draws over the picture. */
+    eng_clear(scene_clear_r(), scene_clear_g(), scene_clear_b());
+    draw_view3d();
+    dispatch_draw();
+    draw_ui_layer();
+    eng_anim_pose_end();
+    eng_present();
+    frame_end();
+    return 1;
+}
+
+fn player_end() {
     eng_mouse_lock(0);
     eng_ext_unload_all();
     sfx_set_live(0);
     phys_end();
     /* unload script DLLs and delete their decrypted temp copies */
     eng_shutdown();
+}
+
+fn main() {
+    if (player_open() == 0) return;
+    if (on_web() == 1) {
+        inline_cpp! {
+        #ifdef __EMSCRIPTEN__
+            engine_web_run(player_start, player_frame);
+        #endif
+        }
+        return;
+    }
+    if (eng_splash_run() == 0) return;
+    player_start();
+    while (player_frame() == 1) { }
+    player_end();
 }

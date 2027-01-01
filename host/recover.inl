@@ -175,7 +175,7 @@ void rec_keep(int which, const char* kind, const std::string& path, const std::s
     std::string text = std::string(kRecMark) + "\n" + g.projRoot + "\n" + engine_project_name() + "\n" + kind + "\n"
                      + path + "\n" + std::to_string((long long)std::time(nullptr)) + "\n";
     text += data;
-    g_recWrite = std::async(std::launch::async, rec_write, s.path, std::move(text));
+    g_recWrite = job::async(std::launch::async, rec_write, s.path, std::move(text));
 }
 
 bool rec_read(const std::string& file, RecCopy& c) {

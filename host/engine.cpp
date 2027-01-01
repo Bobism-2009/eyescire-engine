@@ -87,6 +87,7 @@
 #include <mutex>
 #include <random>
 #include <condition_variable>
+#include "jobs.h"
 
 static void text_cache_clear();   /* labels kept as pixels, below */
 
@@ -1345,12 +1346,12 @@ struct RowPool {
     std::atomic<int> left{ 0 };
 };
 static void par_rows(int n, const std::function<void(int, int)>& f) {
-    static const bool many = std::thread::hardware_concurrency() >= 4;
+    static const bool many = job::cores() >= 4;
     if (n < 3 || !many) { if (n > 0) f(0, n); return; }
     static RowPool* p = nullptr;   /* never freed: its threads outlive static cleanup */
     if (!p) {
         p = new RowPool;
-        for (int k = 1; k < 3; ++k) std::thread([k] {
+        for (int k = 1; k < 3; ++k) job::Thread([k] {
             for (unsigned seen = 0;;) {
                 const std::function<void(int, int)>* f;
                 int n;
@@ -1562,6 +1563,9 @@ void ask_to_close() {
 }
 
 void log_push(std::string msg) {
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ console.log(UTF8ToString($0)); }, msg.c_str());   /* the browser's tools are the only place to read it */
+#endif
     if (g.log.size() >= (size_t)kLogCap) {
         g.log.erase(g.log.begin());
     }
@@ -10221,7 +10225,7 @@ extern "C" int engine_run_command_async(const char* cmd_line) {
     int id = g_asyncNext++;
     g_asyncCmds[id] = job;
     std::string cmd = cmd_line;
-    std::thread([job, cmd] {
+    job::Thread([job, cmd] {
         job->code = run_command_capture(cmd.c_str(), job->out);
         job->done.store(1);
     }).detach();
@@ -11875,96 +11879,169 @@ static void splash_draw_picture(int id, int vw, int vh) {
     engine_image_blit_scaled_rot_a(id, x, y, w, h, 0, 255);
 }
 
-extern "C" int engine_splash_run() {
-    if (!g.hwnd || !g.backDC || !g.projLoaded) return 1;
+/* The splash screens, one frame at a time: a web page can't wait in a loop. */
+struct SplashShow {
     struct Step { int brand; std::string image; int hold; int fade; };
     std::vector<Step> steps;
+    std::vector<int> ids;
+    int savedW = 0, savedH = 0, logoId = 0, index = 0, phase = 0;
+    double acc = 0, arm = 0.3;
+    LARGE_INTEGER freq{}, prev{};
+    bool begin();
+    int frame();   /* 1 goes on, 0 is over, -1 the window was closed */
+    void end();
+};
+
+bool SplashShow::begin() {
+    if (!g.hwnd || !g.backDC || !g.projLoaded) return false;
     if (g_splashBrand) steps.push_back(Step{ 1, "", 2200, 450 });
     for (const SplashItem& s : g_splash) {
         if (!s.image.empty()) steps.push_back(Step{ 0, s.image, s.hold, s.fade });
     }
-    if (steps.empty()) return 1;
+    if (steps.empty()) return false;
 
     view_hole(0, 0, 0, 0, 0);
     /* Fullscreen leaves the game picture at the play size and stretches it.
        Draw the splash at the monitor size, then put the game picture back. */
     update_display_layout();
-    int savedW = g.width;
-    int savedH = g.height;
+    savedW = g.width;
+    savedH = g.height;
     if (g.clientW >= 320 && g.clientH >= 240) engine_fit_buffer(g.clientW, g.clientH);
-    int logoId = 0;
     std::string logo = splash_logo_path();
     if (!logo.empty()) logoId = engine_image_load(logo.c_str());
-    std::vector<int> ids(steps.size(), 0);
+    ids.assign(steps.size(), 0);
     for (int i = 0; i < (int)steps.size(); ++i) {
         if (!steps[i].brand) ids[i] = engine_image_load(steps[i].image.c_str());
     }
 
-    LARGE_INTEGER freq, prev;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&prev);
-    int index = 0;
-    int phase = 0;
-    double acc = 0;
-    double arm = 0.3;
-    int alive = 1;
-    while (alive && index < (int)steps.size()) {
-        if (!engine_pump()) { alive = 0; break; }
-        LARGE_INTEGER now;
-        QueryPerformanceCounter(&now);
-        double dt = freq.QuadPart ? (double)(now.QuadPart - prev.QuadPart) / (double)freq.QuadPart : 0.016;
-        prev = now;
-        if (dt < 0) dt = 0;
-        if (dt > 0.05) dt = 0.05;
-        acc += dt;
-        if (arm > 0) arm -= dt;
-        const Step& st = steps[index];
-        double fade = st.fade / 1000.0;
-        double hold = st.hold / 1000.0;
-        if (arm <= 0 && splash_pressed()) {
-            ++index;
-            phase = 0;
-            acc = 0;
-            continue;
-        }
-        if (phase == 0 && acc >= fade) { phase = 1; acc = 0; }
-        else if (phase == 1 && acc >= hold) { phase = 2; acc = 0; }
-        else if (phase == 2 && acc >= fade) {
-            ++index;
-            phase = 0;
-            acc = 0;
-            continue;
-        }
-        int vis = 255;
-        if (phase == 0) vis = (fade <= 0.0) ? 255 : (int)(acc / fade * 255.0);
-        else if (phase == 2) vis = (fade <= 0.0) ? 0 : (int)((1.0 - acc / fade) * 255.0);
-        if (vis < 0) vis = 0;
-        if (vis > 255) vis = 255;
-        int vw = g.width < 8 ? 8 : g.width;
-        int vh = g.height < 8 ? 8 : g.height;
-        splash_stage(vw, vh);
-        if (st.brand) splash_draw_brand(vw, vh, logoId);
-        else if (ids[index] != 0) splash_draw_picture(ids[index], vw, vh);
-        else {
-            std::string face = g.fontFace;
-            int size = g.fontSize;
-            int bold = g.fontBold;
-            splash_use_face("Segoe UI", 22);
-            int tw = engine_text_width(st.image.c_str());
-            engine_text((vw - tw) / 2, vh / 2 - engine_text_height() / 2, st.image.c_str(), 200, 206, 216);
-            splash_restore_face(face, size, bold);
-        }
-        splash_veil(vw, vh, vis);
-        engine_present();
-        if (!g_vsync && dt < 0.016) Sleep((DWORD)((0.016 - dt) * 1000.0));
+    return true;
+}
+
+int SplashShow::frame() {
+    if (index >= (int)steps.size()) return 0;
+    if (!engine_pump()) return -1;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    double dt = freq.QuadPart ? (double)(now.QuadPart - prev.QuadPart) / (double)freq.QuadPart : 0.016;
+    prev = now;
+    if (dt < 0) dt = 0;
+    if (dt > 0.05) dt = 0.05;
+    acc += dt;
+    if (arm > 0) arm -= dt;
+    const Step& st = steps[index];
+    double fade = st.fade / 1000.0;
+    double hold = st.hold / 1000.0;
+    if (arm <= 0 && splash_pressed()) {
+        ++index;
+        phase = 0;
+        acc = 0;
+        return 1;
     }
+    if (phase == 0 && acc >= fade) { phase = 1; acc = 0; }
+    else if (phase == 1 && acc >= hold) { phase = 2; acc = 0; }
+    else if (phase == 2 && acc >= fade) {
+        ++index;
+        phase = 0;
+        acc = 0;
+        return 1;
+    }
+    int vis = 255;
+    if (phase == 0) vis = (fade <= 0.0) ? 255 : (int)(acc / fade * 255.0);
+    else if (phase == 2) vis = (fade <= 0.0) ? 0 : (int)((1.0 - acc / fade) * 255.0);
+    if (vis < 0) vis = 0;
+    if (vis > 255) vis = 255;
+    int vw = g.width < 8 ? 8 : g.width;
+    int vh = g.height < 8 ? 8 : g.height;
+    splash_stage(vw, vh);
+    if (st.brand) splash_draw_brand(vw, vh, logoId);
+    else if (ids[index] != 0) splash_draw_picture(ids[index], vw, vh);
+    else {
+        std::string face = g.fontFace;
+        int size = g.fontSize;
+        int bold = g.fontBold;
+        splash_use_face("Segoe UI", 22);
+        int tw = engine_text_width(st.image.c_str());
+        engine_text((vw - tw) / 2, vh / 2 - engine_text_height() / 2, st.image.c_str(), 200, 206, 216);
+        splash_restore_face(face, size, bold);
+    }
+    splash_veil(vw, vh, vis);
+    engine_present();
+#ifndef __EMSCRIPTEN__
+    if (!g_vsync && dt < 0.016) Sleep((DWORD)((0.016 - dt) * 1000.0));
+#endif
+    return 1;
+}
+
+void SplashShow::end() {
     if (logoId) engine_image_free(logoId);
     for (int id : ids) if (id) engine_image_free(id);
     if (g.width != savedW || g.height != savedH) engine_fit_buffer(savedW, savedH);
     for (int i = 0; i < 256; ++i) g.keyPressed[i] = false;
     for (int i = 0; i < 3; ++i) g.mousePressed[i] = false;
-    return alive;
 }
+
+/* 0 when the window was closed meanwhile. */
+extern "C" int engine_splash_run() {
+    SplashShow show;
+    if (!show.begin()) return 1;
+    int r = 1;
+    while (r == 1) r = show.frame();
+    show.end();
+    return r == 0 ? 1 : 0;
+}
+
+#ifdef __EMSCRIPTEN__
+/* ---- running in a page --------------------------------------------------- */
+
+/* Why the game does not start, in the page itself. */
+extern "C" void engine_web_error(const char* title, const char* detail) {
+    EM_ASM({ if (Module.eyesError) Module.eyesError(UTF8ToString($0), UTF8ToString($1)); }, title, detail);
+}
+
+static void (*g_webStart)();
+static int (*g_webFrame)();
+static SplashShow* g_webSplash = nullptr;
+static double g_webLast = 0;
+namespace r3d { static bool prep_web_wait(); }   /* prepare.inl: shaders are not ready yet */
+
+static void web_tick() {
+    const double now = engine_now_ms();
+    const double dt = (now - g_webLast) / 1000.0;
+    g_webLast = now;
+    if (g_webSplash) {
+        if (g_webSplash->frame() == 1) return;
+        g_webSplash->end();
+        delete g_webSplash;
+        g_webSplash = nullptr;
+    }
+    if (g_webStart) {
+        g_webStart();
+        g_webStart = nullptr;
+        g_webLast = engine_now_ms();
+        return;
+    }
+    if (r3d::prep_web_wait()) return;
+    /* the time between two frames, which the page decides; a hidden page has none */
+    engine_set_dt_seconds(std::clamp(dt, 0.0, 0.1));
+    if (g_webFrame()) return;
+    emscripten_cancel_main_loop();
+    eyescire_linux::lock_mouse(false);
+    EM_ASM({ if (Module.eyesEnded) Module.eyesEnded(); });
+}
+
+/* After the project is open: the splash screens, start() once, then a frame
+   each time the page wants one, until frame() gives 0. Returns at once. */
+extern "C" void engine_web_run(void (*start)(), int (*frame)()) {
+    g_webStart = start;
+    g_webFrame = frame;
+    g_webSplash = new SplashShow;
+    if (!g_webSplash->begin()) { delete g_webSplash; g_webSplash = nullptr; }
+    g_webLast = engine_now_ms();
+    emscripten_set_main_loop(web_tick, 0, false);
+}
+#endif
 
 extern "C" void engine_project_save_manifest() {
     if (!g.projLoaded) return;
@@ -15768,6 +15845,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "looks.inl"
 #include "recover.inl"
 #include "build_tools.inl"
+#include "web_export.inl"
 #include "senses.inl"
 #include "ui_layout.inl"
 #include "ui_style.inl"

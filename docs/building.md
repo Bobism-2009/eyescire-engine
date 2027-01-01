@@ -71,6 +71,21 @@ its own files in `~/.local/share/eyescire`, compiled shaders are in
 WSL works for all of it. Its 3D goes through the Windows graphics driver, which
 is a good deal slower than Linux on the same computer.
 
+## The web players
+
+```
+python export/web/build.py
+```
+
+This compiles the engine and the two players for web games to WebAssembly, in
+`build/export/web`. It needs [Emscripten](https://emscripten.org), CMake, Ninja, the
+`third_party/filament` submodule and a finished desktop build with 3D, whose
+renderer makes the shaders. The first run also compiles Filament, which takes about
+half an hour. After that it only builds what changed; linking takes a few minutes, or
+less with `--quick` while you work on it. `--2d` leaves out the 3D player. The result
+is the same on every system. `release.cmd` runs it, and `release.sh` packs what is
+in `build/export/web`.
+
 ## Checking the blueprint nodes
 
 ```

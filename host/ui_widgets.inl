@@ -3,8 +3,8 @@
 // button pictures per state. Included by engine.cpp after ui_behave.inl.
 //
 // The drawing and the mouse / keyboard handling live in engine/ui_canvas.nxa
-// (the editor, the desktop players and Linux) and export/web/EyescirePlayer.js
-// (the web player). This file keeps the data and the pieces they share.
+// (the editor and all players). This file keeps the data and the pieces they
+// share.
 // =============================================================================
 
 namespace {

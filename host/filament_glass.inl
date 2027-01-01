@@ -181,10 +181,10 @@ bool glass_ready() {
         .depthWrite(true)
         .depthCulling(true)
         .vertexDomain(VertexDomain::OBJECT)
-        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .platform(kMatPlatform)
         .shadowFarAttenuation(true)
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
-        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .optimization(kMatOptimize)
         .specularAmbientOcclusion(filamat::MaterialBuilder::SpecularAmbientOcclusion::SIMPLE)
         .parameter("look", backend::UniformType::FLOAT4)
         .parameter("tint", backend::UniformType::FLOAT4)
@@ -276,7 +276,7 @@ void glass_submit(int id, int kind, const float* pos, const float* nrm, int coun
         float x = std::clamp(c, 0, 255) / 255.f;
         return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
     };
-    MaterialInstance* mi = g_glass.mat->createInstance();
+    MaterialInstance* mi = part_mi(g_glass.mat);
     /* look.w: whether the crack map is there */
     Texture* ct = (crack && cn >= 2 && v[20] > 0.5f) ? glass_crack_tex(id, crack, cn, rev) : nullptr;
     mi->setParameter("look", float4{ std::clamp(v[0], 0.f, 1.f), std::clamp(v[1], 0.f, 1.f),

@@ -420,11 +420,11 @@ static void build(int kind, float wear, EntMapSet& out) {
                 R[i] = p.r; G[i] = p.g; B[i] = p.b; H[i] = p.h; Ro[i] = p.rough; Me[i] = p.metal;
             }
     };
-    int nt = (int)std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
-    std::vector<std::thread> pool;
+    int nt = (int)std::clamp(job::cores(), 1u, 16u);
+    std::vector<job::Thread> pool;
     for (int t = 1; t < nt; ++t) pool.emplace_back(rows, N * t / nt, N * (t + 1) / nt);
     rows(0, N / nt);
-    for (std::thread& th : pool) th.join();
+    for (job::Thread& th : pool) th.join();
     /* AO from how far each spot sits below what is around it */
     std::vector<float> b1, b2, ao(n);
     blur(H, b1, 3);

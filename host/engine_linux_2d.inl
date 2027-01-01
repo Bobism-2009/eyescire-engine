@@ -10,7 +10,9 @@
 #pragma once
 #if !defined(_WIN32)
 
+#ifndef __EMSCRIPTEN__
 #include <cairo/cairo-ft.h>
+#endif
 
 static float g_spinDeg = 0.f;
 static int   g_spinCx  = 0;
@@ -123,6 +125,9 @@ extern "C" int engine_init_headless(int w, int h) {
 extern "C" int engine_launch(const char* cmd_line, const char* cwd) {
     if (ext_block("engine_launch")) return 0;
     if (!cmd_line || !*cmd_line) return 0;
+#ifdef __EMSCRIPTEN__
+    return 0;   /* a page starts no programs */
+#else
     const std::string cmd = std::string("exec ") + cmd_line;
     pid_t pid = fork();
     if (pid == 0) {
@@ -135,6 +140,7 @@ extern "C" int engine_launch(const char* cmd_line, const char* cwd) {
     }
     if (pid > 0) waitpid(pid, nullptr, 0);
     return pid > 0 ? 1 : 0;
+#endif
 }
 
 /* A window bigger than the desktop is shrunk to fit, keeping its shape. */
@@ -244,6 +250,9 @@ extern "C" int engine_pump() {
 
 /* Frames a second the monitor shows, from libXrandr when it is there. */
 static double lx_refresh() {
+#ifdef __EMSCRIPTEN__
+    return 60;
+#else
     static double hz = 0;
     if (hz > 0) return hz;
     hz = 60;
@@ -259,6 +268,7 @@ static double lx_refresh() {
         }
     }
     return hz;
+#endif
 }
 
 /* The back buffer stretched to the window (nearest pixel), or centered with
@@ -300,6 +310,7 @@ extern "C" void engine_present() {
     /* X has no swap that waits for the monitor, so with VSync on a 2D frame
        is held to the monitor's rate here. The deadline advances by whole
        frames so the pace stays even; after a long frame it restarts. */
+#ifndef __EMSCRIPTEN__   /* the browser asks for each frame when it is due */
     if (g_vsync && !glWaited) {
         using clk = std::chrono::steady_clock;
         static clk::time_point next = clk::now();
@@ -309,6 +320,7 @@ extern "C" void engine_present() {
         if (next < now - frame) next = now;
         else if (next > now) std::this_thread::sleep_until(next);
     }
+#endif
 }
 
 extern "C" int engine_window_w() { return g.width; }

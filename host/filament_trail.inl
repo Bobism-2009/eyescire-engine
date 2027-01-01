@@ -34,7 +34,7 @@ const char* kTrailLit =
     "  material.metallic = 0.0;"
     "  material.reflectance = 0.3;"
     "  material.emissive = vec4(c.rgb * c.a * materialParams.emissive.x, 0.0);"
-    "  giApply(material);"
+    "  if (ES_GI) giApply(material);"
     "}";
 
 bool trail_ready() {
@@ -110,7 +110,7 @@ void trail_submit(const float* pos, const float* nrm, const float* rgba, int cou
     vb->setBufferAt(*A->engine, 0, VertexBuffer::BufferDescriptor(heap->data(), heap->size(), free_buf, heap));
     MaterialInstance* mi;
     if (lit) {
-        mi = g_trail.lit->createInstance();
+        mi = part_mi(g_trail.lit);
         mi->setParameter("emissive", float4{ glow, 0.f, 0.f, 0.f });
         gi_bind(mi);
     } else {

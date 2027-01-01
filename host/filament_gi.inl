@@ -849,6 +849,7 @@ void gi_bind(MaterialInstance* mi) {
 #define GI_STR2(x) #x
 #define GI_STR(x) GI_STR2(x)
 const char* kGiShader =
+    "\n#ifndef ES_GI\n#define ES_GI true\n#endif\n"
     "void giApply(inout MaterialInputs material) {"
     "  int nv = int(materialParams.giCount + 0.5);"
     "  if (nv == 0) return;"

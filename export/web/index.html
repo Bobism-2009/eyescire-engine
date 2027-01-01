@@ -1,27 +1,127 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Eyescire Game</title>
-  <style>
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: #0e1014;
-    }
-    iframe {
-      border: 0;
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Eyescire Game</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0e1014; }
+  body { font: 15px/1.5 "Segoe UI", Roboto, system-ui, sans-serif; color: #e2e6ee; }
+  #game { position: fixed; inset: 0; background: #0e1014; }
+  #canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+  #view3d { position: absolute; visibility: hidden; pointer-events: none; }
+  #note { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; background: #0e1014; }
+  #note[hidden] { display: none; }
+  #title { font-size: 22px; font-weight: 600; }
+  #text { margin-top: 6px; max-width: 560px; color: #9ca1aa; overflow-wrap: anywhere; }
+  #bar { width: min(320px, 70vw); height: 4px; margin-top: 22px; border-radius: 2px; background: #262a33; overflow: hidden; }
+  #fill { width: 0; height: 100%; background: #2f7fe6; }
+  #again { margin-top: 20px; padding: 8px 20px; border: 0; border-radius: 4px; background: #2f7fe6; color: #fff; font: inherit; cursor: pointer; }
+</style>
 </head>
 <body>
-  <iframe src="game.html" title="Game" allow="fullscreen"></iframe>
+<div id="game"><canvas id="canvas" tabindex="0"></canvas><canvas id="view3d"></canvas></div>
+<div id="note" role="status"><div id="title"></div><div id="text">Loading</div><div id="bar"><div id="fill"></div></div><button id="again" hidden>Play again</button></div>
+<script>
+// Loads the game and starts it. The game itself is WebAssembly: the engine in
+// player*.wasm.js, the game's files and scripts in data/. They are wrapped in
+// .js files only because a browser loads nothing else from a folder on disk.
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const note = (title, text, bar, again) => {
+    $('note').hidden = false;
+    $('title').textContent = title;
+    $('text').textContent = text;
+    $('bar').hidden = !bar;
+    $('bar').style.display = bar ? '' : 'none';
+    $('again').hidden = !again;
+  };
+  let failed = false;
+  const fail = (title, text) => { if (!failed) { failed = true; note(title, text, false, true); } };
+  $('again').onclick = () => location.reload();
+
+  const bytes = b64 => {
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(b64);
+    const s = atob(b64), out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; ++i) out[i] = s.charCodeAt(i);
+    return out;
+  };
+  const load = src => new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = () => { s.remove(); ok(); };
+    s.onerror = () => no(new Error(src + ' could not be loaded.'));
+    document.head.appendChild(s);
+  });
+  let got = null;
+  window.eyesBytes = b64 => { got = bytes(b64); };
+
+  // One file after another: name, whole size, where this part goes, the part.
+  const text = new TextDecoder();
+  const unpack = (FS, data) => {
+    const view = new DataView(data.buffer, data.byteOffset);
+    for (let at = 0; at < data.length;) {
+      const n = view.getUint32(at, true), from = view.getUint32(at + 4, true), size = view.getUint32(at + 8, true);
+      const path = '/game/' + text.decode(data.subarray(at + 12, at + 12 + n));
+      at += 12 + n;
+      const part = data.subarray(at, at + size);
+      at += size;
+      FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+      if (from === 0) FS.writeFile(path, part);
+      else { const f = FS.open(path, 'r+'); FS.write(f, part, 0, size, from); FS.close(f); }
+    }
+  };
+
+  async function start() {
+    await load('data/game.js');
+    const game = window.EYESCIRE_GAME, packs = [];
+    document.title = game.title;
+    note(game.title, 'Loading', true, false);
+    if (typeof WebAssembly !== 'object' || !document.createElement('canvas').getContext('webgl2'))
+      return fail(game.title, 'This browser is too old for the game. It needs WebAssembly and WebGL 2.');
+    const all = game.sizes.reduce((a, b) => a + b, game.player_size);
+    let done = 0;
+    const step = n => { done += n; $('fill').style.width = (100 * done / all).toFixed(1) + '%'; };
+    await load(game.player + '.wasm.js');
+    const wasm = got;
+    step(game.player_size);
+    for (let i = 0; i < game.sizes.length; ++i) {
+      await load('data/' + i + '.js');
+      packs.push(got);
+      got = null;
+      step(game.sizes[i]);
+    }
+    const canvas = $('canvas');
+    const Module = window.Module = {
+      canvas, wasmBinary: wasm, noInitialRun: false,
+      eyesPaint: canvas.getContext('2d', { alpha: false, desynchronized: true }),
+      eyesError: (title, detail) => fail(title, detail),
+      eyesEnded: () => note(game.title, 'The game has ended.', false, true),
+      onAbort: what => fail('The game stopped', String(what)),
+      print: s => console.log(s),
+      printErr: s => console.warn(s),
+      preRun: [() => {
+        const FS = Module.FS;
+        for (const p of packs) unpack(FS, p);
+        packs.length = 0;
+        // saves stay in this browser
+        const home = '/save/' + game.title.replace(/[^\w -]/g, '_');
+        Module.ENV.HOME = home;
+        FS.mkdirTree(home);
+        try {
+          FS.mount(Module.IDBFS, { autoPersist: true }, home);
+          Module.addRunDependency('saves');
+          FS.syncfs(true, () => Module.removeRunDependency('saves'));
+        } catch (e) { console.warn('Saves are not kept: ' + e); }
+      }],
+      onRuntimeInitialized: () => { $('note').hidden = true; canvas.focus(); },
+    };
+    window.addEventListener('error', e => { if (e.error instanceof WebAssembly.RuntimeError || e.error instanceof WebAssembly.Exception) fail('The game stopped', e.message); });
+    await load(game.player + '.js');
+  }
+  start().catch(e => fail('The game could not be loaded', e.message || String(e)));
+})();
+</script>
 </body>
 </html>

@@ -1960,6 +1960,10 @@ EYESCIRE_API int  engine_tilemap_load(const char* path);
 EYESCIRE_API const char* engine_build_tools_missing();
 EYESCIRE_API int engine_open_web(const char* url);
 
+/* web exports (web_export.inl) */
+EYESCIRE_API const char* engine_web_compiler();
+EYESCIRE_API int engine_web_pack(const char* from, const char* web_dir, const char* title, const char* player);
+
 /* crash recovery and closing with unsaved work (recover.inl); for the editor */
 EYESCIRE_API void engine_recover_start(const char* data);
 EYESCIRE_API void engine_recover_tick(int scene, int now);

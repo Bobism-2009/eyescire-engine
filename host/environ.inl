@@ -957,7 +957,7 @@ static void sky_live_paint(float x, float y, float z, int& r, int& g, int& b) {
 
 /* the six faces of the sky as it is now, painted on another thread */
 static std::future<SkyCpu> sky_live_bake(const std::string& stamp) {
-    return std::async(std::launch::async, [L = g_skyLiveNow, stamp] {
+    return job::async(std::launch::async, [L = g_skyLiveNow, stamp] {
         SkyCpu out;
         out.stamp = stamp;
         const int n = 128;

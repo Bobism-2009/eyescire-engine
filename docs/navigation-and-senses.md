@@ -35,7 +35,7 @@ axis-aligned (their rotation is ignored).
   and Nav Status (an order in Init with no entity goes to every object
   using that blueprint). MCP: `eyescire_navigation` (info, rebuild, path,
   nearest, random, fit, move_to, follow, patrol, wander, stop, status)
-  and `update_entity` with the `nav_*` fields. Not in web exports yet.
+  and `update_entity` with the `nav_*` fields.
 
 ## Senses
 

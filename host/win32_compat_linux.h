@@ -7,7 +7,11 @@
 
 #if !defined(_WIN32)
 
+#if defined(__EMSCRIPTEN__)
+#include "platform_web.h"
+#else
 #include "platform_linux.h"
+#endif
 
 #include <strings.h>
 #include <time.h>
@@ -86,6 +90,9 @@ inline int     FreeLibrary(HMODULE m) { return m ? (dlclose(m) == 0) : 0; }
 inline HMODULE GetModuleHandleA(const char*) { return nullptr; }
 inline DWORD   GetModuleFileNameA(HMODULE, char* out, DWORD size) {
     if (!out || size == 0) return 0;
+#ifdef __EMSCRIPTEN__
+    return (DWORD)std::snprintf(out, size, "/game/player");
+#endif
     ssize_t n = readlink("/proc/self/exe", out, size - 1);
     if (n <= 0) { out[0] = '\0'; return 0; }
     out[n] = '\0';

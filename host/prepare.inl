@@ -34,6 +34,9 @@ static bool g_prepDraw = false;    /* this frame's 3D is drawn, but not shown ye
 static bool g_prepMine = false;    /* this frame has the screen on it */
 static bool g_prepUp = false;      /* the last frame had it */
 static bool g_prepWaiting = false; /* a game stands still in prep_wait */
+#ifdef __EMSCRIPTEN__
+static bool prep_web_wait();
+#endif
 
 static double prep_secs(PrepClock::time_point from) {
     return std::chrono::duration<double>(PrepClock::now() - from).count();
@@ -150,6 +153,10 @@ static bool prep_first() {
 static void prep_wait() {
     int programs, ms;
     g_prepWaited = g_prepWaiting = true;
+#ifdef __EMSCRIPTEN__
+    prep_web_wait();
+    return;   /* a page cannot be kept waiting: web_tick asks again before each frame */
+#endif
     do {
         engine_clear_clip();
         prep_paint();
@@ -170,11 +177,29 @@ static void prep_wait() {
     g_prepWaiting = false;
 }
 
+#ifdef __EMSCRIPTEN__
+/* True: the game still stands still, and the screen for it was painted. */
+static bool prep_web_wait() {
+    int programs, ms;
+    if (!g_prepWaiting) return false;
+    if (prep_status(programs, ms) == 0) { g_prepWaiting = false; g_prepWaited = true; return false; }
+    engine_clear_clip();
+    prep_paint();
+    if (!present_changes()) compose_frame();
+    return true;
+}
+#endif
+
 /* After a frame of a running game was sent: when new shaders hold it up for
    longer than a hitch, the screen comes up. */
 static bool prep_game_behind() {
     int programs, ms;
     if (!p_fb_prepare || g_prep.on || !engine_ui_playing() || glb::g_armCapture) return false;
+#ifdef __EMSCRIPTEN__
+    if (prep_status(programs, ms) == 0) return false;
+    prep_start(g_prep.known, 6);
+    return true;
+#endif
     for (;;) {
         const int behind = prep_status(programs, ms);
         if (behind == 0 || (behind == 1 && ms < 100) || !prep_shaders(programs, ms)) return false;

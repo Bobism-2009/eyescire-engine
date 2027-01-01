@@ -733,7 +733,7 @@ static bool model_load_image(const std::string& path, MapImg& im) {
 struct ImgSlots {
     std::mutex m;
     std::condition_variable cv;
-    int free = std::max(1, (int)std::thread::hardware_concurrency() - 1);
+    int free = std::max(1, (int)job::cores() - 1);
     void acquire() { std::unique_lock<std::mutex> l(m); cv.wait(l, [&] { return free > 0; }); --free; }
     void release() { { std::lock_guard<std::mutex> l(m); ++free; } cv.notify_one(); }
 };
@@ -824,7 +824,7 @@ static int model_load_image_async(const std::string& path, MapImg& im) {
     auto c = g_imgCache.find(path);
     if (c != g_imgCache.end()) { im = c->second; return im.w > 0 ? 1 : 0; }
     if (g_imgJobs.find(path) == g_imgJobs.end()) {
-        g_imgJobs.emplace(path, std::async(std::launch::async, [path] {
+        g_imgJobs.emplace(path, job::async(std::launch::async, [path] {
             img_slots().acquire();
             MapImg r = model_decode_any(path);
             img_slots().release();
@@ -2765,7 +2765,9 @@ static int g_capW = 0, g_capH = 0;
 struct State {
     bool tried = false, ok = false, shown = false;
     Window wnd = 0;
+#ifndef __EMSCRIPTEN__
     Colormap map = 0;
+#endif
 };
 static State S;
 
@@ -2776,8 +2778,12 @@ static bool is_filament() { return S.ok; }
 
 static void drop() {
     if (!S.wnd) return;
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ document.getElementById('view3d').style.visibility = 'hidden'; });
+#else
     XDestroyWindow(eyescire_linux::g_lx.dpy, S.wnd);
     XFreeColormap(eyescire_linux::g_lx.dpy, S.map);
+#endif
     S.wnd = 0;
     S.ok = S.shown = false;
 }
@@ -2788,6 +2794,10 @@ static bool ready() {
     using eyescire_linux::g_lx;
     if (!g_lx.win || !g_wantFilament) return false;
     if (!fil_bind()) { log_push(std::string("3D: ") + fil_error() + ". Using the simple renderer."); return false; }
+#ifdef __EMSCRIPTEN__
+    S.wnd = 1;   /* a canvas of its own, over the page's other one */
+    if (fil_init((void*)"#view3d")) { S.ok = true; return true; }
+#else
     /* Linux inside Windows (WSL): its OpenGL driver mixes up buffers when it
        works on a thread of its own. The view then goes black after a resize,
        or the Windows graphics driver restarts. */
@@ -2811,6 +2821,7 @@ static bool ready() {
     XFree(vi);
     XSync(g_lx.dpy, 0);
     if (S.wnd && fil_init((void*)(uintptr_t)S.wnd)) { S.ok = true; return true; }
+#endif
     log_push(std::string("3D: ") + fil_error() + ". Using the simple renderer.");
     fil_shutdown();
     drop();
@@ -2821,8 +2832,12 @@ static bool g_keepHidden = false;   /* "Preparing shaders" is in the view's plac
 
 static void hide_view() {
     if (!S.wnd || !S.shown) return;
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ document.getElementById('view3d').style.visibility = 'hidden'; });
+#else
     XUnmapWindow(eyescire_linux::g_lx.dpy, S.wnd);
     XFlush(eyescire_linux::g_lx.dpy);
+#endif
     S.shown = false;
 }
 static void place_view(int w, int h) {
@@ -2831,8 +2846,18 @@ static void place_view(int w, int h) {
     if ((S.shown || g_keepHidden) && px == C.sx && py == C.sy && pw == w && ph == h) return;
     if ((pw != w || ph != h) && p_fb_resizing) p_fb_resizing();
     px = C.sx; py = C.sy; pw = w; ph = h;
+#ifdef __EMSCRIPTEN__
+    if (!g_keepHidden) S.shown = true;
+    EM_ASM({
+        const s = document.getElementById('view3d').style;
+        s.left = $0 + 'px'; s.top = $1 + 'px'; s.width = $2 + 'px'; s.height = $3 + 'px';
+        s.visibility = $4 ? 'visible' : 'hidden';
+    }, px / eyescire_linux::g_lx.scale, py / eyescire_linux::g_lx.scale, w / eyescire_linux::g_lx.scale, h / eyescire_linux::g_lx.scale, S.shown);
+    emscripten_set_canvas_element_size("#view3d", w, h);
+#else
     XMoveResizeWindow(eyescire_linux::g_lx.dpy, S.wnd, px, py, (unsigned)w, (unsigned)h);
     if (!S.shown && !g_keepHidden) { XMapWindow(eyescire_linux::g_lx.dpy, S.wnd); S.shown = true; }
+#endif
     XSync(eyescire_linux::g_lx.dpy, 0);   /* Filament has a connection of its own */
 }
 
@@ -4229,6 +4254,23 @@ static void ensure_ov_dib(int w, int h) {
 static void ov_window_hide() {}
 #endif
 
+static bool same_pixels(const uint32_t* a, const uint32_t* b, size_t n) {
+#ifdef __EMSCRIPTEN__
+    /* memcmp goes byte by byte there */
+    typedef uint32_t Four __attribute__((vector_size(16), aligned(4)));
+    size_t i = 0;
+    for (; i + 16 <= n; i += 16) {
+        Four d{ 0, 0, 0, 0 };
+        for (size_t k = 0; k < 16; k += 4) d |= *(const Four*)(a + i + k) ^ *(const Four*)(b + i + k);
+        if (d[0] | d[1] | d[2] | d[3]) return false;
+    }
+    for (; i < n; ++i) if (a[i] != b[i]) return false;
+    return true;
+#else
+    return std::memcmp(a, b, n * 4) == 0;
+#endif
+}
+
 void r3d::overlay_present() {
     struct SoftClear { ~SoftClear() { ov_soft_clear(); ov_alpha_clear(); } } softClear;
     if (!g_glFrame) {
@@ -4303,7 +4345,7 @@ void r3d::overlay_present() {
                     const uint32_t* __restrict src = g.backBits + (size_t)(y + C.sy) * g.backW + C.sx;
                     uint32_t* was = seen.data() + (size_t)y * w;
                     /* most rows are the same as last time: nothing to do */
-                    if (!anew && !mixNow[(size_t)y] && !rowMix[(size_t)y] && std::memcmp(src, was, (size_t)w * 4) == 0) continue;
+                    if (!anew && !mixNow[(size_t)y] && !rowMix[(size_t)y] && same_pixels(src, was, (size_t)w)) continue;
                     std::memcpy(was, src, (size_t)w * 4);
                     uint32_t* __restrict dst = px + (size_t)y * w;
                     uint32_t some = 0;
@@ -4350,7 +4392,13 @@ void r3d::overlay_present() {
             int y0 = std::max<int>(g_ovAlphaBox.top, C.sy), y1 = std::min<int>(g_ovAlphaBox.bottom, C.sy + T.h);
             for (int y = y0; y < y1; ++y)
                 for (int x = x0; x < x1; ++x) {
-                    uint32_t ma = g_ovAlpha[(size_t)y * g_ovAlphaW + x];
+                    const uint8_t* am = &g_ovAlpha[(size_t)y * g_ovAlphaW + x];
+                    for (uint64_t eight; x + 8 <= x1; x += 8, am += 8) {   /* nothing here: on */
+                        std::memcpy(&eight, am, 8);
+                        if (eight != ~0ull) break;
+                    }
+                    if (x >= x1) break;
+                    uint32_t ma = *am;
                     if (ma >= 255) continue;
                     if ((g.backBits[(size_t)y * g.backW + x] & 0x00FFFFFFu) != g_ovAlphaCol[(size_t)y * g_ovAlphaW + x]) continue;
                     uint32_t& q = px[(size_t)(y - C.sy) * T.w + (x - C.sx)];
@@ -4365,7 +4413,13 @@ void r3d::overlay_present() {
             int y0 = std::max<int>(g_ovSoftBox.top, C.sy), y1 = std::min<int>(g_ovSoftBox.bottom, C.sy + T.h);
             for (int y = y0; y < y1; ++y)
                 for (int x = x0; x < x1; ++x) {
-                    uint32_t sp = g_ovSoft[(size_t)y * g_ovSoftW + x];
+                    const uint32_t* so = &g_ovSoft[(size_t)y * g_ovSoftW + x];
+                    for (uint64_t q[4]; x + 8 <= x1; x += 8, so += 8) {
+                        std::memcpy(q, so, 32);
+                        if (q[0] | q[1] | q[2] | q[3]) break;
+                    }
+                    if (x >= x1) break;
+                    uint32_t sp = *so;
                     uint32_t& q = px[(size_t)(y - C.sy) * T.w + (x - C.sx)];
                     if (!sp) continue;
                     uint32_t qa = q >> 24;
@@ -4398,7 +4452,7 @@ void r3d::overlay_present() {
                 if (!redone[(size_t)y]) continue;
                 const uint32_t* a = px + (size_t)y * T.w;
                 uint32_t* b = dib + (size_t)y * T.w;
-                if (std::memcmp(a, b, row) == 0) continue;
+                if (same_pixels(a, b, (size_t)T.w)) continue;
                 std::memcpy(b, a, row);
                 dirty0 = std::min(dirty0, y);
                 dirty1 = std::max(dirty1, y + 1);

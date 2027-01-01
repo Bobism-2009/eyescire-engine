@@ -4,6 +4,14 @@
    The editor's 2D chrome is a transparent overlay on top of this swap chain. */
 
 #include <map>
+#include <set>
+#include <unordered_set>
+#ifdef __EMSCRIPTEN__
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG   /* only for its unpacking */
+#include "../third_party/stb/stb_image.h"
+#endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -38,7 +46,11 @@
 #include <filament/View.h>
 #include <filament/Viewport.h>
 
+#ifdef ES_NO_FILAMAT
+#include "filamat_stub.h"   /* a web game has its shaders ready made */
+#else
 #include <filamat/MaterialBuilder.h>
+#endif
 
 #include <geometry/SurfaceOrientation.h>
 
@@ -51,7 +63,11 @@
 #include <math/vec3.h>
 #include <math/vec4.h>
 
-#ifndef _WIN32
+#if defined(__EMSCRIPTEN__)
+#include <backend/platforms/PlatformWebGL.h>
+#include <emscripten/html5.h>
+#include <emscripten/em_js.h>
+#elif !defined(_WIN32)
 /* last: Xlib's macros would break the headers above */
 #include <backend/platforms/PlatformGLX.h>
 #include <GL/glx.h>
@@ -90,8 +106,16 @@
 #include <mutex>
 #include <semaphore>
 
+#include "jobs.h"
+
 using namespace filament;
 using namespace filament::math;
+
+/* A browser's WebGL 2 is OpenGL for phones. Its shaders are made once, when
+   the web player is built (fb_bake), so there is time to make them good. */
+static auto kMatPlatform = filamat::MaterialBuilder::Platform::DESKTOP;
+static auto kMatOptimize = filamat::MaterialBuilder::Optimization::NONE;
+static const char* g_bakeDir = nullptr;      /* fb_bake is running */
 
 namespace {
 
@@ -258,6 +282,7 @@ struct App {
         int w = 0, h = 0;
         bool blur = false;   /* water: blur it down its mips */
         bool used = false;
+        bool skip = false;   /* browsers: its shaders are not there yet */
     };
     MirrorSlot mslot[4];
     Material* mirrorMat = nullptr;
@@ -353,6 +378,29 @@ std::atomic<int> g_programs{ 0 };
 int g_programsCalm = 0;                    /* started when no frame was late */
 void (*g_buildNote)(void) = nullptr;
 
+#ifdef __EMSCRIPTEN__
+/* On a page the browser shows the picture and holds the game to the screen's
+   rate; nothing waits, and everything runs on the one thread. */
+class EsPlatform final : public backend::PlatformWebGL {};
+std::atomic<int> g_glVersion{ 450 };
+std::atomic<bool> g_glOnD3D12{ false };
+#define ES_MIN_GL 300
+EsPlatform* g_platform = nullptr;
+
+/* WebGL cannot map buffers. Filament names these, but takes other ways there. */
+extern "C" void* glMapBufferRange(unsigned, long, long, unsigned) { return nullptr; }
+extern "C" unsigned char glUnmapBuffer(unsigned) { return 0; }
+
+void pace_all_done() {
+    g_paceDone = g_paceSent;
+    g_framesDone = g_framesSent;
+}
+void pace_send() { ++g_paceSent; ++g_framesSent; }
+void pace_wait() {
+    A->engine->execute();
+    pace_all_done();
+}
+#else
 #ifdef _WIN32
 #define ES_GLAPI WINAPI
 using GlPlatform = backend::PlatformWGL;
@@ -476,6 +524,7 @@ void pace_wait() {
         g_paceDone = g_paceSent - 1;   /* a hidden window or a lost driver: do not stall */
     else g_programsCalm = g_programs;
 }
+#endif
 
 void set_err(const char* s) { g_err = s ? s : ""; }
 
@@ -496,6 +545,11 @@ void note(const char* s) {
    leaf, so it must stay cheap. materialParams.cloudA:
    layer offsets; cloudB: x threshold, y strength (0 off), z height, w 1/scale. */
 static const char* kCloudShader = R"GLSL(
+#ifndef ES_POOLS
+#define ES_POOLS true
+#define ES_WTHR true
+#define ES_CLOUDS true
+#endif
 uint esHash(uint x, uint y, uint s) {
     uint h = (x * 0x8da6b343u) ^ (y * 0xd8163841u) ^ (s * 0xcb1ab31fu);
     h ^= h >> 13u; h *= 0x5bd1e995u; h ^= h >> 15u;
@@ -796,29 +850,30 @@ void esWeatherApply(inout MaterialInputs material) {
 /* grass, rocks and trees: wet darkens them, snow whitens what faces up */
 vec3 esWeatherFlat(vec3 col, vec3 n) {
     vec4 w0 = materialParams.wthr[0];
-    if (w0.x < 0.003 && w0.y < 0.003) return col;
-    highp vec3 wp = getUserWorldPosition();
-    float open = 1.0 - esShelter(wp, n, 1);
-    col *= 1.0 - 0.3 * w0.x * open;
-    if (w0.y > 0.003) col = mix(col, vec3(0.8, 0.83, 0.87), esSnowMask(wp, n.y, w0.y) * open);
+    if (ES_WTHR && (w0.x >= 0.003 || w0.y >= 0.003)) {
+        highp vec3 wp = getUserWorldPosition();
+        float open = 1.0 - esShelter(wp, n, 1);
+        col *= 1.0 - 0.3 * w0.x * open;
+        if (w0.y > 0.003) col = mix(col, vec3(0.8, 0.83, 0.87), esSnowMask(wp, n.y, w0.y) * open);
+    }
     return col;
 }
 
 /* lit materials with the custom shading: the sky's share goes on the base
    color here, the sun's in surfaceShading */
 void esWaterApply(inout MaterialInputs material) {
-    esWaterAt(getUserWorldPosition(), shading_normal);
+    if (ES_POOLS) esWaterAt(getUserWorldPosition(), shading_normal);
     material.baseColor.rgb *= esWAmb;
     /* wet: darker, richer and glossier */
     vec3 bc = material.baseColor.rgb;
     material.baseColor.rgb = mix(bc, pow(bc, vec3(1.5)) * 0.85, esWWet);
     material.roughness = mix(material.roughness, min(material.roughness, 0.2), esWWet * 0.85);
-    esWeatherApply(material);
+    if (ES_WTHR) esWeatherApply(material);
 }
 
 /* the rest (grass, rocks, trees): one tint for all their light */
 vec3 esWaterFlat(vec3 n) {
-    esWaterAt(getUserWorldPosition(), n);
+    if (ES_POOLS) esWaterAt(getUserWorldPosition(), n);
     return (mix(esWAmb, esWSun, 0.6) + vec3(esWBounce)) * (1.0 - 0.35 * esWWet);
 }
 
@@ -834,6 +889,9 @@ vec3 esWaterFlat(vec3 n) {
    standard model (diffuse and GGX specular). materialParams.contact:
    x strength (0 off), y reach in meters, z steps, w fade-out distance. */
 static const char* kContactShader = R"GLSL(
+#ifndef ES_CONTACT
+#define ES_CONTACT true
+#endif
 float distribution(float roughness, float NoH, const vec3 h);
 float visibility(float roughness, float NoV, float NoL);
 vec3 fresnel(const vec3 f0, float LoH);
@@ -899,10 +957,12 @@ vec3 surfaceShading(const MaterialInputs materialInputs, const ShadingData sd, c
     vec3 Fd = sd.diffuseColor * diffuse(sd.roughness, NoV, NoL, LoH);
     float vis = light.visibility;
     bool sun = first && dot(light.l, frameUniforms.lightDirection) > 0.999;
-    if (sun && vis > 0.0 && NoL > 0.0)
-        vis *= esContactShadow() * esCloudShadow();
+    if (sun && vis > 0.0 && NoL > 0.0) {
+        if (ES_CONTACT) vis *= esContactShadow();
+        if (ES_CLOUDS) vis *= esCloudShadow();
+    }
     vec3 c = (Fd + Fr) * light.colorIntensity.rgb * (light.colorIntensity.w * light.attenuation * NoL * vis);
-    if (sun) {
+    if (ES_POOLS && sun) {
         /* under water: the sun's light over the sky's, which the base color has */
         c *= esWSun / max(esWAmb, vec3(1e-3));
         if (esWBounce > 0.0)
@@ -922,7 +982,339 @@ float4 g_wthr[4] = {};
 Texture* g_rainOcc = nullptr;
 int g_rainOccN = 0;
 unsigned g_rainOccRev = 0xffffffffu;
+
+/* For browsers Filament also shortens the names of a material's parameters, by
+   plain search: one called "p" breaks "highp". Name them with a whole word. */
+
+/* A browser on Windows compiles a shader for DirectX, and with everything above
+   in it a lit one takes 14 seconds. So for browsers each of these parts can be
+   left out: part_param declares it, and part_mi makes a material instance with
+   just the parts the scene has now. Elsewhere all are always in. */
+void part_param(filamat::MaterialBuilder& b, const char* define, const char* name) {
+    if (!g_bakeDir) return;
+    b.constant(name, filamat::MaterialBuilder::ConstantType::BOOL, true);
+    b.shaderDefine(define, (std::string("materialConstants_") + name).c_str());
+}
+
+#ifndef __EMSCRIPTEN__
+MaterialInstance* part_mi(Material* m, bool = false) { return m->createInstance(); }
+#else
+/* The same material with some of the parts. Until it has compiled, its
+   forerunner is used. */
+struct PartMat {
+    Material* base = nullptr;
+    Material* mat = nullptr;
+    unsigned mask = 0;
+};
+std::vector<std::unique_ptr<PartMat>> g_parts;
+std::map<Material*, std::string> g_matFile;   /* where build_package_keyed found each */
+/* Programs. A browser is stuck while a shader compiles that is asked for only
+   when it is drawn, so progs_frame looks through what is about to be drawn and
+   has what is new compiled in the background. Which program a thing needs
+   depends on its material, on itself and on the view: */
+enum : unsigned { PROG_FOG = 1, PROG_SHADOW = 2, PROG_SOFT = 4, PROG_SUN = 8, PROG_SUNS = 16, PROG_SKIN = 32, PROG_RECEIVE = 64 };
+struct Prog { const Material* mat; unsigned bits; };
+bool operator<(const Prog& a, const Prog& b) { return a.mat != b.mat ? a.mat < b.mat : a.bits < b.bits; }
+std::map<Prog, int> g_progs;             /* 0 not asked for, 1 compiling, 2 ready */
+std::set<Prog> g_progAsk;                /* to compile */
+std::vector<Prog> g_progSoon;            /* not in this frame, but wanted */
+std::unordered_set<uint32_t> g_progSkin; /* this frame's skinned things */
+std::vector<std::pair<utils::Entity, uint8_t>> g_progHid;   /* left out of this frame, and their layers */
+unsigned g_progView = PROG_SHADOW | PROG_SUN;   /* of the last whole frame */
+int g_progSuns = 0;                      /* this frame's */
+bool g_progCast = false;                 /* one of them casts shadows */
+int g_progDry = 0;                       /* frames looked at since the last whole one */
+bool g_progShown = false;                /* there was a whole one */
+int g_partBusy = 0;            /* how many are compiling */
+bool g_partMissing = false;    /* this frame cannot be drawn yet */
+std::chrono::steady_clock::time_point g_partSince;
+
+MaterialInstance* prog_speck();                /* any plain material */
+unsigned parts_now(Material* m);              /* filament_sky.inl, after all the features */
+void part_fill(Material* m);
+
+Material* part_build(Material* base, unsigned mask) {
+    std::ifstream in(g_matFile[base], std::ios::binary);
+    std::string data((std::istreambuf_iterator<char>(in)), {});
+    Material::Builder b;
+    b.package(data.data(), data.size());
+    if (base->hasParameter("giCount")) b.constant("bounce", (mask & 1) != 0);
+    if (base->hasParameter("contact")) b.constant("contactOn", (mask & 2) != 0);
+    if (base->hasParameter("waterT")) {
+        b.constant("clouds", (mask & 4) != 0);
+        b.constant("pools", (mask & 8) != 0);
+        b.constant("weather", (mask & 16) != 0);
+    }
+    return b.build(*A->engine);
+}
+
+bool prog_ready(const Material* m, bool skinned) {
+    const unsigned bits = g_progView | (skinned ? PROG_SKIN : 0);
+    auto a = g_progs.find({ m, bits | PROG_RECEIVE }), b = g_progs.find({ m, bits });
+    const int ra = a == g_progs.end() ? 0 : a->second, rb = b == g_progs.end() ? 0 : b->second;
+    return (ra == 2 || rb == 2) && ra != 1 && rb != 1;
+}
+
+MaterialInstance* part_mi(Material* base, bool skinned = false) {
+    const unsigned mask = parts_now(base);
+    PartMat *want = nullptr, *other = nullptr;
+    for (auto& p : g_parts) {
+        if (p->base != base) continue;
+        if (p->mask == mask) want = p.get();
+        else if (prog_ready(p->mat, skinned)) other = p.get();   /* the newest */
+    }
+    if (!want) {
+        Material* m = part_build(base, mask);
+        if (!m) return base->createInstance();
+        g_parts.push_back(std::make_unique<PartMat>());
+        want = g_parts.back().get();
+        want->base = base;
+        want->mat = m;
+        want->mask = mask;
+        part_fill(m);
+    }
+    if (other && !prog_ready(want->mat, skinned)) {
+        g_progSoon.push_back({ want->mat, (skinned ? PROG_SKIN : 0u) | PROG_RECEIVE });
+        return other->mat->createInstance();
+    }
+    return want->mat->createInstance();
+}
+
+unsigned prog_view_bits(const View* v) {
+    const FogOptions f = v->getFogOptions();
+    unsigned b = (f.enabled && f.density > 0.f ? PROG_FOG : 0u) | (g_progSuns > 0 ? PROG_SUN : 0u) | (g_progSuns > 1 ? PROG_SUNS : 0u);
+    if (v->isShadowingEnabled()) b |= PROG_SHADOW | (v->getShadowType() != ShadowType::PCF ? PROG_SOFT : 0u);
+    return b;
+}
+
+/* Everything of a scene that a view shows. Gives how many things there are;
+   those with a program missing go into wait, and the program into g_progAsk. */
+int progs_scan(const Scene* scene, uint8_t layers, unsigned view, std::vector<utils::Entity>& wait) {
+    auto& rm = A->engine->getRenderableManager();
+    int total = 0;
+    Prog last{ nullptr, 0 };
+    int lastState = 0;
+    auto state = [&](Prog p) {
+        if (p.mat == last.mat && p.bits == last.bits) return lastState;
+        last = p;
+        lastState = g_progs[p];
+        if (lastState == 0) g_progAsk.insert(p);
+        return lastState;
+    };
+    scene->forEach([&](utils::Entity e) {
+        auto in = rm.getInstance(e);
+        if (!in || !(rm.getLayerMask(in) & layers)) return;
+        ++total;
+        const unsigned bits = view | (g_progSkin.count(e.getId()) ? PROG_SKIN : 0u) |
+                              ((view & PROG_SHADOW) && rm.isShadowReceiver(in) ? PROG_RECEIVE : 0u);
+        bool all = true;
+        for (size_t i = 0, n = rm.getPrimitiveCount(in); i < n; ++i)
+            if (MaterialInstance* mi = rm.getMaterialInstanceAt(in, i)) all &= state({ mi->getMaterial(), bits }) == 2;
+        if (!all) wait.push_back(e);
+    });
+    return total;
+}
+
+/* Lights nothing (only channel 7), but counts as a lamp, and as one with a
+   shadow: Filament looks for shadows in sight, which nothing in an empty view
+   has, yet takes those of a spot light as given. */
+utils::Entity prog_lamp(float3 at, bool cast) {
+    utils::Entity e = utils::EntityManager::get().create();
+    LightManager::ShadowOptions so;
+    so.mapSize = 16;
+    LightManager::Builder(cast ? LightManager::Type::SPOT : LightManager::Type::POINT)   /* a cone can be out of sight */
+        .intensity(1e-4f).position(at).direction({ 0, 1, 0 }).falloff(1e4f).spotLightCone(0.01f, 0.02f)
+        .castShadows(cast).shadowOptions(so).lightChannel(0, false).lightChannel(7, true)
+        .build(*A->engine, e);
+    return e;
+}
+
+/* Filament says a program is ready when the browser has begun to link it, and
+   using one before its end means waiting for it. So the browser is asked: this
+   gives the first number of a program that is still in the works. */
+EM_JS(int, web_linking, (void), {
+    const ext = GLctx.getExtension('KHR_parallel_shader_compile');
+    if (!ext) return 0x7fffffff;
+    for (let i = Module.esLinked || 1; i < GL.programs.length; i++) {
+        const p = GL.programs[i];
+        if (p && !GLctx.getProgramParameter(p, ext.COMPLETION_STATUS_KHR)) return Module.esLinked = i;
+        Module.esLinked = i + 1;
+    }
+    return 0x7fffffff;
+});
+EM_JS(int, web_programs, (void), { return GL.programs.length; });
+std::vector<std::pair<Prog, int>> g_progLinking;   /* and how many programs there were */
+
+void progs_poll() {
+    if (g_progLinking.empty()) return;
+    const int open = web_linking();
+    std::erase_if(g_progLinking, [&](const auto& l) {
+        if (l.second > open) return false;
+        g_progs[l.first] = 2;
+        --g_partBusy;
+        return true;
+    });
+}
+
+/* Has what was asked for compiled. Filament reads from a view which version
+   that is, and part of it only from what the view showed last: so a tiny one
+   without things in it, but with the same kinds of light, is drawn first. */
+void progs_compile() {
+    auto& lm = utils::EntityManager::get();
+    while (!g_progAsk.empty()) {
+        const unsigned view = g_progAsk.begin()->bits & ~(PROG_SKIN | PROG_RECEIVE);
+        Engine& en = *A->engine;
+        Scene* scene = en.createScene();
+        utils::Entity camEnt = lm.create();
+        Camera* cam = en.createCamera(camEnt);
+        cam->setProjection(60.0, 1.0, 0.1, 100.0);
+        utils::Entity lights[3];
+        for (int i = 0; i < 3; ++i) {
+            if ((i == 0 && !(view & PROG_SUN)) || (i == 1 && !(view & PROG_SUNS))) continue;
+            if (i == 2) lights[i] = prog_lamp({ 0, 0, 0 }, (view & PROG_SHADOW) != 0);
+            else {
+                lights[i] = lm.create();
+                LightManager::Builder(LightManager::Type::DIRECTIONAL).intensity(1.f).direction({ 0, -1, 0 }).build(en, lights[i]);
+            }
+            scene->addEntity(lights[i]);
+        }
+        Texture* tex = Texture::Builder().width(16).height(16).levels(1).format(Texture::InternalFormat::RGBA8)
+            .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE).build(en);
+        RenderTarget* rt = RenderTarget::Builder().texture(RenderTarget::AttachmentPoint::COLOR0, tex).build(en);
+        View* v = en.createView();
+        v->setScene(scene);
+        v->setCamera(cam);
+        v->setViewport({ 0, 0, 16, 16 });
+        v->setRenderTarget(rt);
+        v->setPostProcessingEnabled(true);
+        v->setShadowingEnabled((view & PROG_SHADOW) != 0);
+        v->setShadowType(view & PROG_SOFT ? ShadowType::PCSS : ShadowType::PCF);
+        FogOptions fog;
+        fog.enabled = (view & PROG_FOG) != 0;
+        v->setFogOptions(fog);
+        A->renderer->renderStandaloneView(v);
+        for (auto it = g_progAsk.begin(); it != g_progAsk.end();) {
+            const Prog p = *it;
+            if ((p.bits & ~(PROG_SKIN | PROG_RECEIVE)) != view) { ++it; continue; }
+            it = g_progAsk.erase(it);
+            g_progs[p] = 1;
+            ++g_partBusy;
+            auto is = [&](unsigned bit) { return p.bits & bit ? Engine::FeatureState::ENABLED : Engine::FeatureState::DISABLED; };
+            en.compile(backend::CompilerPriorityQueue::HIGH, const_cast<Material*>(p.mat), v, is(PROG_RECEIVE), is(PROG_SKIN), nullptr,
+                       [p](Material*) { g_progLinking.push_back({ p, web_programs() }); });
+        }
+        en.destroy(v);
+        en.destroy(rt);
+        en.destroy(tex);
+        en.destroy(scene);
+        for (utils::Entity e : lights) if (e) { en.destroy(e); lm.destroy(e); }
+        en.destroyCameraComponent(camEnt);
+        lm.destroy(camEnt);
+    }
+}
+
+/* Before a part of the window is drawn. False: too much of it is not there
+   yet, so the picture that is up stays. Otherwise what is missing is left out
+   for the moment (progs_after puts it back). */
+bool progs_frame(bool first) {
+    progs_poll();
+    const unsigned view = prog_view_bits(A->view);
+    std::vector<utils::Entity> wait;
+    const int total = progs_scan(A->scene, 0x2F, view, wait);
+    for (Prog p : g_progSoon) {
+        p.bits |= view;
+        if (!(view & PROG_SHADOW)) p.bits &= ~PROG_RECEIVE;
+        if (g_progs[p] == 0) g_progAsk.insert(p);
+    }
+    g_progSoon.clear();
+    for (auto& s : A->mslot) {   /* water shows things without their shadows: other programs */
+        if (!s.used || !s.view) continue;
+        const unsigned like = prog_view_bits(s.view);
+        std::vector<utils::Entity> w;
+        if (like != view) progs_scan(A->scene, 0x1, like, w);
+        if (w.empty()) continue;
+        if (g_progShown) s.skip = true;
+        else wait.insert(wait.end(), w.begin(), w.end());
+    }
+    const bool hold = first && !wait.empty() && (!g_progShown || view != g_progView || (int)wait.size() * 4 > total);
+    if (hold && g_progDry++ < 3) {
+        /* what a frame shows (clouds, water, trees) is known to the next one
+           only: compile when that has settled */
+        g_progAsk.clear();
+        g_partMissing = true;
+        return false;
+    }
+    progs_compile();
+    if (hold) { g_partMissing = true; return false; }
+    auto& rm = A->engine->getRenderableManager();
+    for (utils::Entity e : wait) {
+        auto in = rm.getInstance(e);
+        g_progHid.push_back({ e, rm.getLayerMask(in) });
+        rm.setLayerMask(in, 0xFF, 0);
+    }
+    g_progView = view;
+    g_progShown = true;
+    g_progDry = 0;
+    return true;
+}
+
+void progs_after() {
+    auto& rm = A->engine->getRenderableManager();
+    for (auto& h : g_progHid) rm.setLayerMask(rm.getInstance(h.first), 0xFF, h.second);
+    g_progHid.clear();
+}
+
+/* Shaders come with and without lamps, and with and without shadows. The first
+   lamp or shadow in sight would mean compiling everything again, so every view
+   has both from the start, if shadows are on. */
+void progs_lamp() {
+    const bool on = A->view->isShadowingEnabled();
+    for (int cast = 0; cast < (on && !g_progCast ? 2 : 1); ++cast) {
+        utils::Entity e = prog_lamp((float3)A->eye, cast != 0);
+        A->scene->addEntity(e);
+        if (A->giActive && A->giScene) A->giScene->addEntity(e);
+        A->ents.push_back(e);
+    }
+    if (!on || !g_progCast || !A->unit[1].vb) return;
+    /* the sun's are only in sight with something that casts them: a speck */
+    auto& em = utils::EntityManager::get();
+    utils::Entity s = em.create();
+    const float3 at = (float3)A->camera->getPosition() + (float3)A->camera->getForwardVector() * std::max(A->camNear * 12.f, 0.75f);
+    A->engine->getTransformManager().create(s, {}, mat4f::translation(at) * mat4f::scaling(float3{ 1e-5f, 1e-5f, 1e-5f }));
+    MaterialInstance* mi = prog_speck();
+    RenderableManager::Builder(1)
+        .boundingBox({ { 0, 0, 0 }, { 1e3f, 1e3f, 1e3f } })
+        .material(0, mi)
+        .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, A->unit[1].vb, A->unit[1].ib, 0, A->unit[1].count)
+        .culling(false).castShadows(true).receiveShadows(true)
+        .build(*A->engine, s);
+    A->scene->addEntity(s);
+    A->ents.push_back(s);
+    A->mats.push_back(mi);
+}
+
+void parts_free() {
+    for (auto& p : g_parts) A->engine->destroy(p->mat);
+    g_parts.clear();
+    g_matFile.clear();
+    g_progs.clear();
+    g_progAsk.clear();
+    g_progSoon.clear();
+    g_progHid.clear();
+    g_progLinking.clear();
+    g_progShown = false;
+    g_partBusy = 0;
+}
+#endif
+
+void cloud_parts(filamat::MaterialBuilder& b) {   /* every material with kCloudShader */
+    part_param(b, "ES_POOLS", "pools");
+    part_param(b, "ES_WTHR", "weather");
+    part_param(b, "ES_CLOUDS", "clouds");
+}
+
 void water_params(filamat::MaterialBuilder& b) {
+    cloud_parts(b);
     b.parameter("water", 20, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
     b.parameter("waterT", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
     b.parameter("wthr", 4, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
@@ -953,6 +1345,11 @@ namespace stdfs = std::filesystem;
 
 static const stdfs::path& pkg_cache_dir() {
     static stdfs::path dir;
+#ifdef __EMSCRIPTEN__
+    dir = "/shaders";
+    return dir;
+#endif
+    if (g_bakeDir) { dir = g_bakeDir; return dir; }
     static bool done = false;
     if (done) return dir;
     done = true;
@@ -975,6 +1372,10 @@ static const stdfs::path& pkg_cache_dir() {
 }
 
 static uint64_t pkg_build_id() {
+#ifdef __EMSCRIPTEN__
+    return 0xCBF29CE484222325ull;   /* fb_bake made the shaders for this very program */
+#endif
+    if (g_bakeDir) return 0xCBF29CE484222325ull;
     static uint64_t id = 0;
     if (id) return id;
     id = 0xCBF29CE484222325ull;
@@ -985,7 +1386,7 @@ static uint64_t pkg_build_id() {
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            (LPCWSTR)(void*)&pkg_build_id, &mod) && GetModuleFileNameW(mod, path, MAX_PATH))
         self = path;
-#else
+#elif !defined(__EMSCRIPTEN__)
     Dl_info info{};
     if (dladdr((void*)&pkg_build_id, &info) && info.dli_fname) self = info.dli_fname;
 #endif
@@ -1025,6 +1426,8 @@ static void pkg_lower_version(char* p, size_t n) {
         if (p[i] == '#' && std::memcmp(p + i, k45, len) == 0) std::memcpy(p + i, k43, len);
 }
 
+static int g_baked = 0;
+
 Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& wanted) {
     const bool older = g_glVersion < 450;
     const std::string key = older ? wanted + "|430" : wanted;
@@ -1042,10 +1445,17 @@ Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& wa
             in.seekg(0);
             if (in.read(data.data(), size)) {
                 Material* m = Material::Builder().package(data.data(), data.size()).build(*A->engine);
+#ifdef __EMSCRIPTEN__
+                if (m) g_matFile[m] = file.string();
+#endif
                 if (m) return m;
             }
         }
     }
+#ifdef ES_NO_FILAMAT
+    std::fprintf(stderr, "[3d] no shaders for %s\n", wanted.c_str());
+    return nullptr;
+#else
     if (g_buildNote) g_buildNote();
     filamat::Package pkg = b.build(A->engine->getJobSystem());
     if (!pkg.isValid() || pkg.getSize() == 0) return nullptr;
@@ -1061,8 +1471,11 @@ Material* build_package_keyed(filamat::MaterialBuilder& b, const std::string& wa
         std::error_code ec;
         if (out) stdfs::rename(tmp, file, ec);
         if (!out || ec) stdfs::remove(tmp, ec);
+        else if (g_bakeDir) ++g_baked;
     }
+    if (g_bakeDir) return nullptr;   /* only the file was wanted */
     return Material::Builder().package(pkg.getData(), pkg.getSize()).build(*A->engine);
+#endif
 }
 
 static std::string pkg_key_hash(const char* s) {
@@ -1088,10 +1501,10 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
         .depthWrite(depthWrite)
         .depthCulling(depthCull)
         .vertexDomain(domain)
-        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .platform(kMatPlatform)
         .shadowFarAttenuation(true)   /* shadows fade out before the shadow distance */
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
-        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .optimization(kMatOptimize)
         .material(code);
     if (objVary) {
         b.variable(filamat::MaterialBuilder::Variable::CUSTOM0, "objPos");
@@ -1106,6 +1519,7 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
     /* Bounce light: the probe grids, and sky light that indoor openness can
        dim (ambient occlusion also dims the sky's reflections). */
     if (shading == Shading::LIT) {
+        part_param(b, "ES_GI", "bounce");
         b.parameter("gi", backend::SamplerType::SAMPLER_3D);
         b.parameter("giVol", 80, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
         b.parameter("giCount", backend::UniformType::FLOAT);
@@ -1113,6 +1527,7 @@ Material* make_mat(const char* name, Shading shading, BlendingMode blend,
     }
     if (shading == Shading::LIT && std::strstr(code, "esContactShadow")) {
         b.customSurfaceShading(true);
+        part_param(b, "ES_CONTACT", "contactOn");
         b.parameter("contact", backend::UniformType::FLOAT4);
         b.parameter("cloudA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
         b.parameter("cloudB", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH);
@@ -1623,10 +2038,10 @@ Material* make_water_mat() {
         .depthCulling(true)
         .refractionMode(filamat::MaterialBuilder::RefractionMode::SCREEN_SPACE)
         .vertexDomain(VertexDomain::OBJECT)
-        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .platform(kMatPlatform)
         .shadowFarAttenuation(true)   /* shadows fade out before the shadow distance */
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
-        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .optimization(kMatOptimize)
         .variable(filamat::MaterialBuilder::Variable::CUSTOM0, "wavePos")
         .parameter("image", backend::SamplerType::SAMPLER_2D)
         .parameter("ripTex", backend::SamplerType::SAMPLER_2D_ARRAY)
@@ -1856,6 +2271,9 @@ void add_mesh(VertexBuffer* vb, IndexBuffer* ib, uint32_t count, const mat4f& xf
         .layerMask(0xFF, (uint8_t)layer);
     g_meshBox = nullptr;
     if (skin) rb.skinning((size_t)skin->n, reinterpret_cast<const mat4f*>(skin->mats));
+#ifdef __EMSCRIPTEN__
+    if (skin) g_progSkin.insert(e.getId());
+#endif
     rb.build(*A->engine, e);
     A->scene->addEntity(e);
     if (A->giActive && A->giScene && (layer & 1)) A->giScene->addEntity(e);
@@ -1905,7 +2323,7 @@ void cloud_bind(MaterialInstance* mi);   /* filament_sky.inl */
 MaterialInstance* lit_mi(int r, int g, int b, int a, int textured) {
     bool fade = a < 250;
     Material* mat = textured ? (fade ? A->texFade : A->tex) : (fade ? A->litFade : A->lit);
-    MaterialInstance* mi = mat->createInstance();
+    MaterialInstance* mi = part_mi(mat, g_skin.n > 0);
     float4 c{ r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f };
     mi->setParameter("baseColor", RgbaType::sRGB, c);
     bool own = textured || g_matSet;
@@ -2522,6 +2940,9 @@ void view_like_main(View* v) {
     v->setVisibleLayers(0xFF, 0x1);
     v->setShadowingEnabled(A->shadows != 0);
     v->setFogOptions(A->fog);
+#ifdef __EMSCRIPTEN__
+    v->setShadowType(A->view->getShadowType());   /* the main view's programs do for it too */
+#endif
 }
 
 /* Six 90-degree views from the probe into one HDR cubemap. Each face uses
@@ -2964,6 +3385,23 @@ static void part_view(int i) {
     A->view = v;
 }
 
+#ifdef __EMSCRIPTEN__
+static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE g_webgl = 0;
+/* WebGL 2 on the page's canvas, for Filament to find. */
+static bool web_context(const char* canvas) {
+    if (g_webgl <= 0) {
+        EmscriptenWebGLContextAttributes at;
+        emscripten_webgl_init_context_attributes(&at);
+        at.majorVersion = 2;
+        at.alpha = at.antialias = at.stencil = EM_FALSE;
+        at.depth = EM_TRUE;
+        at.powerPreference = EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE;
+        g_webgl = emscripten_webgl_create_context(canvas, &at);
+    }
+    return g_webgl > 0 && emscripten_webgl_make_context_current(g_webgl) == EMSCRIPTEN_RESULT_SUCCESS;
+}
+#endif
+
 extern "C" int fb_init(void* hwnd) {
     if (A) fb_shutdown();
     g_err.clear();
@@ -2989,7 +3427,11 @@ extern "C" int fb_init(void* hwnd) {
             g_platform->setBlobFunc({}, [](const void*, size_t, void*, size_t) -> size_t { ++g_programs; return 0; });
         }
         pace_all_done();
-        A->engine = Engine::Builder().backend(Engine::Backend::OPENGL).platform(g_platform).config(&cfg).build();
+#ifdef __EMSCRIPTEN__
+        if (!web_context((const char*)hwnd)) { set_err("this browser has no WebGL 2"); fb_shutdown(); return 0; }
+#endif
+        if (g_bakeDir) A->engine = Engine::create(Engine::Backend::NOOP);
+        else A->engine = Engine::Builder().backend(Engine::Backend::OPENGL).platform(g_platform).config(&cfg).build();
         if (!A->engine) { set_err("Engine::create failed"); fb_shutdown(); return 0; }
         if (g_glVersion < ES_MIN_GL) {
             const int has = g_glVersion, needs = ES_MIN_GL;
@@ -3000,7 +3442,11 @@ extern "C" int fb_init(void* hwnd) {
             set_err(msg);
             return 0;
         }
+#ifdef __EMSCRIPTEN__
+        A->engine->setActiveFeatureLevel(backend::FeatureLevel::FEATURE_LEVEL_1);
+#else
         A->engine->setActiveFeatureLevel(A->engine->getSupportedFeatureLevel());
+#endif
         A->swap = A->engine->createSwapChain(hwnd, SwapChain::CONFIG_READABLE);
         A->renderer = A->engine->createRenderer();
         A->scene = A->engine->createScene();
@@ -3040,7 +3486,7 @@ extern "C" int fb_init(void* hwnd) {
             "  material.metallic = materialParams.metallic;"
             "  material.reflectance = materialParams.reflectance;"
             "  material.emissive = vec4(materialParams.emissive.rgb, 0.0);"
-            "  giApply(material);"
+            "  if (ES_GI) giApply(material);"
             "  esWaterApply(material);"
             "}";
         const char* litCode = litStr.c_str();
@@ -3115,7 +3561,7 @@ extern "C" int fb_init(void* hwnd) {
             "  material.metallic = rmv.y * materialParams.metallic;"
             "  material.reflectance = 0.5;"
             "  material.emissive = vec4(materialParams.emissive.rgb * texture(materialParams_emissiveMap, uv).rgb, 0.0);"
-            "  giApply(material);"
+            "  if (ES_GI) giApply(material);"
             "  esWaterApply(material);"
             "}";
         const char* texCode = texStr.c_str();
@@ -3191,6 +3637,22 @@ extern "C" int fb_init(void* hwnd) {
                                nullptr, false, backend::CullingMode::NONE, true);
         /* Optional: without it mirrors fall back to shiny metal. */
         A->mirrorMat = make_mat("EyescireMirror", Shading::UNLIT, BlendingMode::OPAQUE, true, true, VertexDomain::OBJECT, false, true, mirrorCode);
+        if (g_bakeDir) {   /* and the ones that wait until a scene needs them */
+            make_water_mat();
+            make_grass_mat();
+            make_lawn_mat();
+            make_rock_mat();
+            make_tree_mat(false);
+            make_tree_mat(true);
+            sky_make_mat();
+            terr_make_mat();
+            make_fog_mat();
+            glass_ready();
+            fx_ready();
+            trail_ready();
+            fb_shutdown();
+            return 1;
+        }
         if (!A->lit || !A->litFade || !A->tex || !A->texFade || !A->unlit || !A->unlitFront || !A->hull || !A->sprite || !A->overlayMat) {
             set_err("material compile failed");
             fb_shutdown();
@@ -3343,6 +3805,9 @@ extern "C" void fb_shutdown(void) {
         if (A->skyTex) { A->engine->destroy(A->skyTex); A->skyTex = nullptr; }
         if (A->ibl) { A->scene->setIndirectLight(nullptr); A->engine->destroy(A->ibl); A->ibl = nullptr; }
         if (A->ovTex) { A->engine->destroy(A->ovTex); A->ovTex = nullptr; }
+#ifdef __EMSCRIPTEN__
+        parts_free();
+#endif
         Material* ms[] = { A->lit, A->litFade, A->tex, A->texFade, A->unlit, A->unlitFront, A->hull, A->sprite, A->spriteBatch, A->overlayMat, A->grainMat };
         for (Material* m : ms) if (m) A->engine->destroy(m);
         if (A->mirrorMat) A->engine->destroy(A->mirrorMat);
@@ -3395,6 +3860,10 @@ extern "C" void fb_begin(float ex, float ey, float ez,
     A->nextPart = App::Part{};
     part_view(A->part.i);
     if (A->part.i == 0) {
+#ifdef __EMSCRIPTEN__
+        g_partMissing = false;
+        for (auto& s : A->mslot) s.skip = false;
+#endif
         A->grain.clear();
         ++A->frameNo;
         tris_gc();
@@ -3403,6 +3872,11 @@ extern "C" void fb_begin(float ex, float ey, float ez,
         tree_gc();
         fx_gc();
     }
+#ifdef __EMSCRIPTEN__
+    g_progSkin.clear();
+    g_progSuns = 0;
+    g_progCast = false;
+#endif
     g_fog.on = false;
     g_fog.volCount = 0;
     g_fog.lamps.clear();
@@ -4051,6 +4525,10 @@ extern "C" void fb_sun(float dx, float dy, float dz, float r, float g, float b, 
     so.normalBias = 1.5f;
     bool cast = shadows && A->shadows && want != 0;
     bk_sun(d, r, g, b, lux, cast);
+#ifdef __EMSCRIPTEN__
+    ++g_progSuns;
+    g_progCast |= cast;
+#endif
     LightManager::Builder(cast ? LightManager::Type::SUN : LightManager::Type::DIRECTIONAL)
         .color(LinearColor{ r, g, b })
         .intensity(lux > 1.f ? lux : 1.f)
@@ -4772,12 +5250,34 @@ extern "C" void fb_overlay(const void* bgra, int w, int h) {
 extern "C" void fb_vsync(int on) { g_swapWant = on ? 1 : 0; }
 
 extern "C" int fb_prepare(int* programs, int* ms) {
+#ifdef __EMSCRIPTEN__
+    /* the last frame was left out, and the next one is as soon as this gives 0 */
+    if (A && A->renderer && g_partMissing) { A->renderer->skipFrame(); A->engine->flush(); A->engine->pumpMessageQueues(); }
+    progs_poll();
+    if (g_partBusy == 0) g_partMissing = false;
+    if (programs) *programs = (int)g_progs.size() + 1;
+    if (ms) *ms = g_partMissing ? (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      std::chrono::steady_clock::now() - g_partSince).count() : 0;
+    return g_partMissing ? 1 : 0;
+#endif
     std::lock_guard<std::mutex> l(g_paceLock);
     const int left = (int)(g_framesSent - g_framesDone);
     if (programs) *programs = g_programs;
     if (ms) *ms = left > 0 ? (int)std::chrono::duration_cast<std::chrono::milliseconds>(
                                  std::chrono::steady_clock::now() - g_frameSince).count() : 0;
     return left;
+}
+/* Makes every shader the renderer can ask for, for browsers, into a folder.
+   Needs no window or graphics card. How many were made is returned. */
+extern "C" int fb_bake(const char* dir) {
+    if (A) return 0;
+    kMatPlatform = filamat::MaterialBuilder::Platform::MOBILE;
+    kMatOptimize = filamat::MaterialBuilder::Optimization::PERFORMANCE;
+    g_bakeDir = dir;
+    g_baked = 0;
+    fb_init((void*)1);
+    tree_bake();
+    return g_baked;
 }
 extern "C" void fb_build_note(void (*fn)(void)) { g_buildNote = fn; }
 
@@ -4797,7 +5297,7 @@ static bool g_partCaptured = false;   /* the reflection probe was drawn this fra
 
 /* Draws what was submitted since fb_begin into its part of the window. What a
    frame does once (baking, light and reflection captures) goes with part 0. */
-static void part_draw() {
+static bool part_draw() {
     const bool first = A->part.i == 0;
     if (first) {
         if (g_settleLate) { g_settleLate = false; A->engine->flushAndWait(); pace_all_done(); }
@@ -4814,6 +5314,10 @@ static void part_draw() {
     /* Each part is a frame for Filament, which hands materials to the graphics
        card only when a frame begins. false only means the GPU is still busy;
        pace_wait keeps the queue short. */
+#ifdef __EMSCRIPTEN__
+    progs_lamp();
+    if (!progs_frame(first)) return false;
+#endif
     A->renderer->beginFrame(A->swap);
     if (!first) {
         /* The first view of a frame clears the window, and the parts before this
@@ -4828,8 +5332,12 @@ static void part_draw() {
         clear.clearColor = { 0, 0, 0, 1 };
         A->renderer->setClearOptions(clear);
     }
+    if (first) g_partCaptured = false;
+#ifdef __EMSCRIPTEN__
+    if (first && g_progHid.empty()) {   /* not while things are missing in it */
+#else
     if (first) {
-        g_partCaptured = false;
+#endif
         if (A->probeOn && A->probeDue && !A->probeNext) {
             probe_capture();
             g_partCaptured = true;
@@ -4837,17 +5345,24 @@ static void part_draw() {
         }
         gi_capture();
     }
-    for (auto& s : A->mslot) if (s.used && s.view) {
+    for (auto& s : A->mslot) if (s.used && s.view && !s.skip) {
         A->renderer->render(s.view);
         if (s.blur && s.color->getLevels() > 1) s.color->generateMipmaps(*A->engine);
     }
     A->renderer->render(A->view);
+#ifdef __EMSCRIPTEN__
+    progs_after();
+#endif
+    return true;
 }
 
 /* Split screen: every part but the last, which fb_draw draws. */
 extern "C" void fb_part_done(void) {
     if (!A || !A->renderer || !A->swap || A->part.i >= A->part.n - 1) return;
-    part_draw();
+#ifdef __EMSCRIPTEN__
+    if (g_partMissing) return;
+#endif
+    if (!part_draw()) return;
     {
         std::lock_guard<std::mutex> l(g_paceLock);
         g_showNext.push_back(false);
@@ -4857,9 +5372,22 @@ extern "C" void fb_part_done(void) {
 
 extern "C" int fb_draw(int capture) {
     if (!A || !A->renderer || !A->swap) return 0;
-    draw_grain();
-    draw_overlay();
-    part_draw();
+    bool drawn = false;
+#ifdef __EMSCRIPTEN__
+    if (!g_partMissing)
+#endif
+    {
+        draw_grain();
+        draw_overlay();
+        drawn = part_draw();
+    }
+    if (!drawn) {   /* once its shaders are there: fb_prepare tells (browsers) */
+#ifdef __EMSCRIPTEN__
+        g_partSince = std::chrono::steady_clock::now();
+#endif
+        A->engine->flush();
+        return 1;
+    }
     if (A->uiView && !A->uiEnts.empty()) A->renderer->render(A->uiView);
     if (capture && A->part.W > 0 && A->part.H > 0) {
         int w = A->part.W, h = A->part.H;

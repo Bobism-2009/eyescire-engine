@@ -3,10 +3,15 @@
    wrapping follow what Windows does, so a layout made there fits here.
    Included by engine_linux_2d.inl. */
 
+struct LxGlyph { int face = 0; unsigned long index = 0; int adv = 0; };
+
+#ifdef __EMSCRIPTEN__
+static const char* lx_stand_in(const std::string& face, double& fixed);
+#include "text_web.inl"
+#else
 #include FT_TRUETYPE_TABLES_H
 
 struct LxFace { FcPattern* pat = nullptr; cairo_scaled_font_t* font = nullptr; };
-struct LxGlyph { int face = 0; unsigned long index = 0; int adv = 0; };
 struct LxFont {
     int id = 0;
     int size = 14;
@@ -19,6 +24,7 @@ struct LxFont {
 };
 static std::unordered_map<std::string, LxFont*> g_lxFonts;
 static int g_lxFontIds = 0;
+#endif
 
 /* The words of one call as a picture: how opaque each pixel is. */
 struct LxWords {
@@ -33,6 +39,7 @@ static size_t g_lxWordsBytes = 0;
 static void text_cache_clear() { g_lxWords.clear(); g_lxWordsBytes = 0; }
 static void release_fonts() {}
 
+#ifndef __EMSCRIPTEN__
 static void lx_fonts_clear() {
     text_cache_clear();
     for (auto& kv : g_lxFonts) {
@@ -55,6 +62,7 @@ static bool lx_font_file(const std::string& path) {
     lx_fonts_clear();
     return true;
 }
+#endif
 extern "C" int engine_font_add(const char* path) {
     if (!path || !*path) return 0;
     std::string p = path;
@@ -76,6 +84,7 @@ static const char* lx_stand_in(const std::string& face, double& fixed) {
     return nullptr;
 }
 
+#ifndef __EMSCRIPTEN__
 static cairo_scaled_font_t* lx_open(const LxFont& f, FcPattern* pat, double squeeze) {
     /* Italic asked of a font that has none: its letters are leaned over.
        Fontconfig may have marked such a font as slanted, with a matrix for
@@ -230,6 +239,8 @@ static const LxGlyph& lx_glyph(LxFont& f, uint32_t c) {
     out.adv = (int)std::floor(adv + 0.5);
     return f.glyphs[c] = out;
 }
+
+#endif
 
 static std::vector<uint32_t> lx_letters(const char* s) {
     std::vector<uint32_t> out;

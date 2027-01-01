@@ -48,7 +48,7 @@ const char* kFxVert =
     "}"
     /* height of the ground at x, z (from the emitter's middle) */
     "float fxGround(vec2 p) {"
-    "  vec4 g = materialParams.P[12];"
+    "  vec4 g = materialParams.fxData[12];"
     "  vec2 q = (p - g.xy) / g.z;"
     "  vec2 f = floor(q);"
     "  ivec2 c = ivec2(f);"
@@ -74,10 +74,10 @@ const char* kFxVert =
     "}"
     "void materialVertex(inout MaterialVertexInputs material) {"
     "  vec3 at = getPosition().xyz;"
-    "  vec4 P0 = materialParams.P[0]; vec4 P1 = materialParams.P[1]; vec4 P2 = materialParams.P[2];"
-    "  vec4 P4 = materialParams.P[4]; vec4 P5 = materialParams.P[5]; vec4 P6 = materialParams.P[6];"
-    "  vec4 P7 = materialParams.P[7]; vec4 P8 = materialParams.P[8]; vec4 P9 = materialParams.P[9];"
-    "  vec4 P11 = materialParams.P[11]; vec4 P16 = materialParams.P[16];"
+    "  vec4 P0 = materialParams.fxData[0]; vec4 P1 = materialParams.fxData[1]; vec4 P2 = materialParams.fxData[2];"
+    "  vec4 P4 = materialParams.fxData[4]; vec4 P5 = materialParams.fxData[5]; vec4 P6 = materialParams.fxData[6];"
+    "  vec4 P7 = materialParams.fxData[7]; vec4 P8 = materialParams.fxData[8]; vec4 P9 = materialParams.fxData[9];"
+    "  vec4 P11 = materialParams.fxData[11]; vec4 P16 = materialParams.fxData[16];"
     /* which birth, and how long ago */
     "  float u = at.z / P0.z;"
     "  float born = u * P0.y;"
@@ -93,9 +93,9 @@ const char* kFxVert =
     "  if (age < 0.0 || age >= life || (P2.w >= 0.0 && age < P2.w)) { fxNone(material); return; }"
     "  float life01 = age / life;"
     /* where it starts and which way it goes */
-    "  mat3 R = mat3(materialParams.P[17].xyz, materialParams.P[18].xyz, materialParams.P[19].xyz);"
+    "  mat3 R = mat3(materialParams.fxData[17].xyz, materialParams.fxData[18].xyz, materialParams.fxData[19].xyz);"
     "  float r1 = fxRnd(h), r2 = fxRnd(h), r3 = fxRnd(h), r4 = fxRnd(h), r5 = fxRnd(h);"
-    "  vec3 ext = materialParams.P[3].xyz; float shell = materialParams.P[3].w;"
+    "  vec3 ext = materialParams.fxData[3].xyz; float shell = materialParams.fxData[3].w;"
     "  float az = r1 * 6.2831853;"
     "  float cz = r2 * 2.0 - 1.0; float sz = sqrt(max(1.0 - cz * cz, 0.0));"
     "  vec3 ball = vec3(sz * cos(az), cz, sz * sin(az));"
@@ -114,7 +114,7 @@ const char* kFxVert =
     "    vec3 s1 = normalize(cross(o, abs(o.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));"
     "    dir = o * cos(sp) + (s1 * cos(sa) + cross(o, s1) * sin(sa)) * sin(sp);"
     "  }"
-    "  q = R * (q + materialParams.P[20].xyz + P4.xyz * u);"
+    "  q = R * (q + materialParams.fxData[20].xyz + P4.xyz * u);"
     "  vec3 v = R * dir * mix(P5.x, P5.y, fxRnd(h));"
     "  vec3 axis = R[1];"
     "  vec3 base = vec3(0.0);"
@@ -123,12 +123,12 @@ const char* kFxVert =
        on when it is looked at */
     "  const int STEPS = 24;"
     "  float dt = life / float(STEPS);"
-    "  float t0 = materialParams.P[10].w - age;"
-    "  vec3 air = materialParams.P[10].xyz;"
+    "  float t0 = materialParams.fxData[10].w - age;"
+    "  vec3 air = materialParams.fxData[10].xyz;"
     "  vec3 off = vec3(fxRnd(h), fxRnd(h), fxRnd(h)) * 0.6;"
     "  bool still = false;"
     "  float rest = 1e9;"
-    "  float phase = materialParams.P[16].x;"
+    "  float phase = materialParams.fxData[16].x;"
     "  for (int i = 0; i < STEPS; ++i) {"
     "    float t = float(i) * dt;"
     "    if (t >= age || still) break;"
@@ -207,9 +207,9 @@ const char* kFxVert =
     "  if (cell > 1.5 && cell < 9.5) cell += floor(r2 * 3.999);"
     "  material.tv0 = vec4(at.x + 0.5, 0.5 - at.y, cell, bright);"
     "  material.tv1 = col;"
-    "  vec3 L = materialParams.P[14].xyz;"
+    "  vec3 L = materialParams.fxData[14].xyz;"
     "  float gap = 1.0;"
-    "  if (materialParams.P[12].w > 0.5 && P7.y < 0.5) gap = (pos.y - fxGround(pos.xz)) / max((P9.x > 1.5 && P9.x < 5.5 ? 0.35 : 0.14) * size, 0.02);"
+    "  if (materialParams.fxData[12].w > 0.5 && P7.y < 0.5) gap = (pos.y - fxGround(pos.xz)) / max((P9.x > 1.5 && P9.x < 5.5 ? 0.35 : 0.14) * size, 0.02);"
     "  material.tv2 = vec4(dot(L, x), dot(L, y), dot(L, fw), gap);"
     "}";
 
@@ -217,7 +217,7 @@ const char* kFxFrag =
     "void material(inout MaterialInputs material) {"
     "  prepareMaterial(material);"
     "  vec4 c = variable_tv1;"
-    "  vec4 P9 = materialParams.P[9];"
+    "  vec4 P9 = materialParams.fxData[9];"
     "  vec2 uv = variable_tv0.xy;"
     "  float a; vec3 n = vec3(0.0, 0.0, 1.0);"
     "  if (P9.x < -0.5) {"
@@ -238,7 +238,7 @@ const char* kFxFrag =
     "  a *= c.a * smoothstep(0.0, 1.0, variable_tv2.w);"
     "  if (P9.w > 0.0) {"
     "    float d = max((dot(n, variable_tv2.xyz) + 0.45) / 1.45, 0.0);"
-    "    vec3 l = materialParams.P[15].rgb * (0.8 + 0.2 * n.y) + materialParams.P[13].rgb * d;"
+    "    vec3 l = materialParams.fxData[15].rgb * (0.8 + 0.2 * n.y) + materialParams.fxData[13].rgb * d;"
     "    c.rgb *= mix(vec3(1.0), l, P9.w);"
     "  }"
     /* premultiplied: the less it covers, the more it only adds light */
@@ -387,13 +387,13 @@ bool fx_ready() {
         .depthWrite(false)
         .depthCulling(true)
         .vertexDomain(VertexDomain::OBJECT)
-        .platform(filamat::MaterialBuilder::Platform::DESKTOP)
+        .platform(kMatPlatform)
         .targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
-        .optimization(filamat::MaterialBuilder::Optimization::NONE)
+        .optimization(kMatOptimize)
         .variable(filamat::MaterialBuilder::Variable::CUSTOM0, "tv0")
         .variable(filamat::MaterialBuilder::Variable::CUSTOM1, "tv1")
         .variable(filamat::MaterialBuilder::Variable::CUSTOM2, "tv2")
-        .parameter("P", kFxParams, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("fxData", kFxParams, backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("data", backend::SamplerType::SAMPLER_2D, backend::SamplerFormat::FLOAT, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("atlas", backend::SamplerType::SAMPLER_2D)
         .parameter("image", backend::SamplerType::SAMPLER_2D)
@@ -490,7 +490,7 @@ void fx_submit(unsigned long long id, int count, const float* p, int np, const f
     P[15] = float4{ g_fog.amb[0], g_fog.amb[1], g_fog.amb[2], 0.f };
     P[16].z = (float)A->height * 0.5f / std::tan((float)A->fov * 0.00872664626f);
     MaterialInstance* mi = g_fx.mat->createInstance();
-    mi->setParameter("P", P, kFxParams);
+    mi->setParameter("fxData", P, kFxParams);
     TextureSampler nst(TextureSampler::MinFilter::NEAREST, TextureSampler::MagFilter::NEAREST, TextureSampler::WrapMode::CLAMP_TO_EDGE);
     TextureSampler lin(TextureSampler::MinFilter::LINEAR, TextureSampler::MagFilter::LINEAR, TextureSampler::WrapMode::CLAMP_TO_EDGE);
     TextureSampler mip(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR, TextureSampler::MagFilter::LINEAR, TextureSampler::WrapMode::CLAMP_TO_EDGE);

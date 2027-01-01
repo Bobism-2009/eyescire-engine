@@ -78,7 +78,7 @@ fn script_update() {
 - Play in the editor uses the same folder. **Project Settings > Project** has
   buttons to open it and to delete every save.
 - If a save is damaged, the copy from before it is used.
-- The web export does not run scripts or blueprints, so it has no saves.
+- In a web game, saves stay in that browser, for that page.
 
 ## Settings
 

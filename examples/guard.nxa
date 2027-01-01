@@ -230,6 +230,11 @@ fn guard_draw() {
             text = "NexaC needs " + guard_tool + " to build scripts and blueprints.";
             note = "The NexaC installer sets it up. Run it, then press Play again.";
         }
+        if (guard_tool == "Emscripten") {
+            title = "Emscripten is needed for web games with scripts";
+            text = "It builds your scripts and blueprints for browsers. It is free.";
+            note = "Install it into your user folder as emsdk, then export again.";
+        }
     }
     th_font_semi(17);
     draw_text(x + 24, y + 20, title, col_text_main());
@@ -278,10 +283,13 @@ fn guard_draw() {
         }
     } else if (guard_kind == 3) {
         let shut: int = ui_pill(rect(bx - 84, by, 84, 30), "Close", 0);
-        let get: int = ui_pill(rect(bx - 84 - 8 - 104, by, 104, 30), "Get NexaC", 1);
+        let get_label: string = "Get NexaC";
+        let get_page: string = "https://github.com/Bobism-2009/Nexa-Lang/releases/latest";
+        if (guard_tool == "Emscripten") { get_label = "How to install"; get_page = "https://emscripten.org/docs/getting_started/downloads.html"; }
+        let get: int = ui_pill(rect(bx - 84 - 8 - 104, by, 104, 30), get_label, 1);
         if (key_pressed(VK_ESCAPE)) shut = 1;
         else if (key_pressed(VK_RETURN)) get = 1;
-        if (get == 1) eng_open_web("https://github.com/Bobism-2009/Nexa-Lang/releases/latest");
+        if (get == 1) eng_open_web(get_page);
         if (shut == 1 || get == 1) guard_close();
     } else {
         let label: string = "Restore";

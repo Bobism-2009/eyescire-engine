@@ -346,6 +346,28 @@ fn dispatch_draw() {
    EyescirePlayer.dll exports it as `player_run` (see below); the exe build
    calls it from main(). */
 fn player_main(): int {
+    let opened: int = player_open();
+    if (opened != 1) return opened;
+    if (eng_splash_run() == 0) return 1;
+    player_start();
+    while (player_frame() == 1) { }
+    player_end();
+    return 1;
+}
+
+/* 1 in a browser: the page decides when a frame is due, and can't be closed. */
+fn on_web(): int {
+    let r: int = 0;
+    inline_cpp! {
+    #ifdef __EMSCRIPTEN__
+        r = 1;
+    #endif
+    }
+    return r;
+}
+
+/* The project and the window. 1 when both are there. */
+fn player_open(): int {
     /* Exported game: the MCP bridge must never open. Lock it before any
        script or extension DLL is loaded. */
     eng_mcp_lockout();
@@ -365,11 +387,13 @@ fn player_main(): int {
     WIN_H = pref_int("play_h", 720);
     let ok: int = eng_init(WIN_W, WIN_H, title);
     if (ok == 0) return -4;
-    if (pref_int("fullscreen", 0) == 1) eng_set_fullscreen(1);
+    if (pref_int("fullscreen", 0) == 1 && on_web() == 0) eng_set_fullscreen(1);
     player_match_window();
     set_target_fps(60);
-    if (eng_splash_run() == 0) return 1;
+    return 1;
+}
 
+fn player_start() {
     if (proj_scene_count() > 0) {
         let scene_path: string = proj_scene_abs(proj_active_scene());
         if (eng_fs_exists(scene_path) == 1) eng_scene_load(scene_path);
@@ -391,38 +415,41 @@ fn player_main(): int {
     eng_ext_load_enabled(0);
 
     phys_begin();
+}
 
-    let running: int = 1;
-    while (running == 1) {
-        frame_begin();
-        running = eng_pump();
+/* One frame of the game; 0 after the last. */
+fn player_frame(): int {
+    frame_begin();
+    let running: int = eng_pump();
 
-        player_match_window();
-        game_view_fit();
-        ui_behave_frame();
-        ui_canvas_layout_game_view(rect(gv_x, gv_y, gv_w, gv_h));
-        eng_anim_pose_begin();
-        ui_react_tick();
-        ui_poll_buttons();
-        /* Escape goes back a screen when there is one to go back to */
-        if (key_pressed(VK_ESCAPE) && ui_esc_used == 0) running = 0;
-        snap_to_main_camera();
-        apply_engine_view();
-        eng_ext_update_all();
-        dispatch_scripts();
-        phys_step(eng_dt_seconds());
-        draw_scene();
-        eng_anim_pose_end();
+    player_match_window();
+    game_view_fit();
+    ui_behave_frame();
+    ui_canvas_layout_game_view(rect(gv_x, gv_y, gv_w, gv_h));
+    eng_anim_pose_begin();
+    ui_react_tick();
+    ui_poll_buttons();
+    /* Escape goes back a screen when there is one to go back to */
+    if (key_pressed(VK_ESCAPE) && ui_esc_used == 0 && on_web() == 0) running = 0;
+    snap_to_main_camera();
+    apply_engine_view();
+    eng_ext_update_all();
+    dispatch_scripts();
+    phys_step(eng_dt_seconds());
+    draw_scene();
+    eng_anim_pose_end();
 
-        eng_present();
-        frame_end();
-    }
+    eng_present();
+    frame_end();
+    return running;
+}
+
+fn player_end() {
     eng_ext_unload_all();
     sfx_set_live(0);
     phys_end();
     /* unload script DLLs and delete their decrypted temp copies */
     eng_shutdown();
-    return 1;
 }
 
 /* EyescirePlayer.dll's only export, looked up by the player launcher.
@@ -433,9 +460,24 @@ fn player_main(): int {
  * to compile. build.cmd instead emits the normal exe-mode C++ (--source) and
  * links it with clang++ -shared, so only this wrapper is exported. */
 inline_cpp! {
+#ifdef __EMSCRIPTEN__
+extern "C" void engine_web_run(void (*start)(), int (*frame)());
+extern "C" void engine_web_error(const char* title, const char* detail);
+#else
 extern "C" __declspec(dllexport) int player_run() { return player_main(); }
+#endif
 }
 
 fn main() {
+    if (on_web() == 1) {
+        let opened: int = player_open();
+        inline_cpp! {
+        #ifdef __EMSCRIPTEN__
+            if (opened == 1) engine_web_run(player_start, player_frame);
+            else engine_web_error("This game can't start", "Its project file is missing or damaged.");
+        #endif
+        }
+        return;
+    }
     player_main();
 }
