@@ -1956,6 +1956,10 @@ EYESCIRE_API void engine_tilemap_noise_replace(int from_id, int to_id,
 EYESCIRE_API int  engine_tilemap_save(const char* path);
 EYESCIRE_API int  engine_tilemap_load(const char* path);
 
+/* what builds scripts (build_tools.inl) */
+EYESCIRE_API const char* engine_build_tools_missing();
+EYESCIRE_API int engine_open_web(const char* url);
+
 /* crash recovery and closing with unsaved work (recover.inl); for the editor */
 EYESCIRE_API void engine_recover_start(const char* data);
 EYESCIRE_API void engine_recover_tick(int scene, int now);

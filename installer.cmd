@@ -20,6 +20,10 @@ copy /y "release\editor.exe"           "installer\payload\" >nul
 copy /y "release\engine.dll"           "installer\payload\" >nul
 copy /y "release\engine.lib"           "installer\payload\" >nul
 if exist "release\filament_bridge.dll" copy /y "release\filament_bridge.dll" "installer\payload\" >nul
+for %%f in (msvcp140.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll) do (
+  if not exist "release\%%f" (echo release\%%f missing - run release.cmd & exit /b 1)
+  copy /y "release\%%f" "installer\payload\" >nul
+)
 copy /y "release\EyescirePlayer3D.exe" "installer\payload\" >nul
 copy /y "release\EyescirePlayer.exe"   "installer\payload\" >nul
 copy /y "release\EyescirePlayer.dll"   "installer\payload\" >nul

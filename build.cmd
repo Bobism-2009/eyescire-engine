@@ -67,6 +67,16 @@ copy /y bin\engine.lib build\engine.lib >nul
 rem Filament renderer (MSVC build of host\filament_bridge; loaded from beside engine.dll)
 if exist bin\filament_bridge.dll copy /y bin\filament_bridge.dll build\ >nul
 
+rem the Visual C++ runtime it was built with: not every computer has it
+set CRT_DIR=
+for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find "VC\Redist\MSVC\**\x64\Microsoft.VC*.CRT\msvcp140.dll" 2^>nul`) do (
+  echo %%i | findstr /i "onecore debug" >nul || set "CRT_DIR=%%~dpi"
+)
+if not defined CRT_DIR set "CRT_DIR=%SystemRoot%\System32\"
+if exist build\filament_bridge.dll for %%f in (msvcp140.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll) do (
+  if exist "%CRT_DIR%%%f" (copy /y "%CRT_DIR%%%f" build\ >nul) else echo WARNING: %%f not found - 3D needs it on computers without the Visual C++ runtime
+)
+
 rem llvm-mingw C++ runtime (engine.dll imports these; must sit next to the exes)
 echo == copying libc++.dll / libunwind.dll
 set RT_DIR=

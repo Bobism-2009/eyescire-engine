@@ -95,6 +95,19 @@ installer.cmd    rem builds EyescireSetup.exe from release\
 python installer\test.py    rem installs, updates and uninstalls it
 ```
 
+`build.cmd` also copies the Visual C++ runtime that `filament_bridge.dll` needs
+(`msvcp140*.dll`, `vcruntime140*.dll`) into `build\`, from Visual Studio when it is
+installed. They ship with the editor and with exported 3D games.
+
+On Linux, `./release.sh` packs `build/` into
+`release/eyescire-engine-<version>-linux-x64.tar.gz`, with an `install.sh` that needs
+no root. It runs on systems with the glibc it was built with or a newer one.
+
+So that the Windows editor can export Linux games, copy these files from a
+Linux build of the same source into `build\` before `release.cmd`: `EyescirePlayer`,
+`EyescirePlayer3D`, `libEyescirePlayer.so`, `libengine.so` and
+`libfilament_bridge.so`.
+
 The test uses a temporary folder and names of its own, so an Eyescire that is
 installed on the computer is not touched. Setup also runs without a window:
 `EyescireSetup.exe --silent` (the options are at the top of

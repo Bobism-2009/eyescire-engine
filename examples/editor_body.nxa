@@ -2430,6 +2430,17 @@ fn build_errors_log(out: string, src: string): string {
     return first;
 }
 
+/* 0, and a dialog, when this computer has nothing to build scripts with. */
+fn build_tools_ready(): int {
+    let miss: string = eng_build_tools_missing();
+    if (miss.len() == 0) return 1;
+    mcp_last_build_error = miss + " was not found. It is needed to build scripts and blueprints.";
+    eng_mcp_set_build_state(compile_active, mcp_last_build_error);
+    eng_log("[build] " + mcp_last_build_error);
+    guard_tools(miss);
+    return 0;
+}
+
 /* Starts building script i. 1: up to date (loaded), 2: NexaC is running on a
    worker (compile_step polls it), 0: could not start. */
 fn compile_script_start(i: int): int {
@@ -2454,6 +2465,7 @@ fn compile_script_start(i: int): int {
         }
     }
 
+    if (build_tools_ready() == 0) return 0;
     let cmd: string = nexac_command(src, dll);
     eng_log("[build] " + proj_script_name(i));
     compile_last_job = eng_run_command_async(cmd);
@@ -19858,6 +19870,7 @@ fn build_web_begin() {
         eng_log("[web] no project open");
         return;
     }
+    eng_log("[web] note: scripts and blueprints do not run in web games yet");
     if (scene_render3d() == 1) eng_log("[web] note: web export flattens 3D scenes for now");
     save_active_scene();
     bp_prepare_build();
@@ -20608,9 +20621,10 @@ fn export_draw() {
     }
     export_onoff(x, y, w, "Open folder when done", "export_open_folder", 1);
     y = y + 40;
-    if (export_preset == 1 && scene_render3d() == 1) {
+    if (export_preset == 1) {
         th_font(12);
-        draw_text(x, y, "Web export flattens 3D scenes for now.", col_text_dim());
+        draw_text(x, y, "Scripts and blueprints do not run in web games yet.", col_text_dim());
+        if (scene_render3d() == 1) draw_text(x, y + 20, "3D scenes are shown in 2D for now.", col_text_dim());
         th_font(14);
     }
     if (export_preset == 2) {
@@ -20716,6 +20730,7 @@ fn extbuild_compile_index(i: int): int {
     } else {
         cmd = nexac_command(src, tmp);
     }
+    if (build_tools_ready() == 0) return 0;
     eng_log("[ext] building " + id);
     let code: int = eng_run_command(cmd);
     let out: string = eng_last_command_output();
@@ -21919,6 +21934,13 @@ fn do_export() {
     if (scene_render3d() == 1) {
         let fil_src: string = export_find_runtime_dll("filament_bridge.dll");
         if (fil_src.len() > 0) eng_fs_copy_file(fil_src, proj_path_join(dist_dir, "filament_bridge.dll"));
+        /* what it was built with; not every computer has these */
+        let crt = ["msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
+        for (name in crt) {
+            let crt_src: string = export_find_runtime_dll(name);
+            if (crt_src.len() > 0) eng_fs_copy_file(crt_src, proj_path_join(dist_dir, name));
+            else eng_log("[export] " + name + " was not found next to the editor; 3D may not start on other computers");
+        }
     }
 
     let root: string = proj_root();
@@ -21954,7 +21976,7 @@ fn do_export() {
             let rel: string = export_used_rel(i);
             /* Skip editor-only / source paths; player gets game.cfg instead of editor.cfg. */
             if (rel == "editor.cfg") { i = i + 1; continue; }
-            if (export_ends_with(rel, ".so") == 1) { i = i + 1; continue; }
+            if (export_ends_with(rel, ".so") == 1 || export_ends_with(rel, ".lib") == 1) { i = i + 1; continue; }
             if (export_is_source(rel) == 0) {
                 let src: string = proj_path_join(root, rel);
                 let dst: string = proj_path_join(dist_dir, rel);

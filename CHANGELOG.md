@@ -116,7 +116,7 @@ The engine is now under the MIT License.
   template could not be played with one before.
 - Input actions: name an action such as Jump and give it keys, mouse and gamepad
   buttons in Project Settings > Controls. Games can let players change them.
-- Blueprint nodes and script functions for all three.
+- Blueprint nodes and script functions for saved games, zones, players and actions.
 
 ### Game UI
 
@@ -184,6 +184,8 @@ The engine is now under the MIT License.
 - Closing the editor or a project with an unsaved script or blueprint asks first.
   Before, closing the editor lost the changes without a word.
 - Play and Build save the open script first, whichever tab is showing.
+- When NexaC, which builds scripts, is not installed, the editor says so and where to
+  get it. One installed a moment ago is found without restarting anything.
 
 ### Blueprints
 
@@ -215,6 +217,9 @@ The engine is now under the MIT License.
   and text effects, fullscreen, file dialogs, the clipboard and extensions.
   Projects made on Windows open there, also when a script writes paths the Windows
   way or with other capitals.
+- A download for Linux that installs without root, with a menu entry.
+- 3D works on Windows computers without the Visual C++ runtime, in the editor and in
+  exported games.
 - 3D no longer stops with an error on graphics drivers without OpenGL 4.5. A driver
   that is too old gets a message and the simple renderer.
 - Two editors open at the same time no longer mix up their scenes when Play stops.

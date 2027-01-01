@@ -4,14 +4,16 @@
 
 - **Windows Desktop:** `EyescirePlayer.exe` + `EyescirePlayer.dll` for 2D,
   `EyescirePlayer3D.exe` for 3D, plus `engine.dll` and the runtime DLLs.
-  `filament_bridge.dll` ships only with 3D games.
+  `filament_bridge.dll` and the Visual C++ runtime it needs (`msvcp140*.dll`,
+  `vcruntime140*.dll`) ship only with 3D games.
 - **Linux Desktop:** `EyescirePlayer` + `libEyescirePlayer.so` for 2D,
   `EyescirePlayer3D` for 3D, plus `libengine.so` and, for 3D,
   `libfilament_bridge.so`. Start the game itself or `run.sh`. On Linux this works
   from the editor directly; on Windows it needs the files of a `build.sh` run
   beside the editor, and WSL to compile the scripts.
-- **Web (HTML):** `export/web/` with planck.js. 3D scenes are flattened to
-  2D for now. Splash screens (the "Made with Eyescire Engine" card and the
+- **Web (HTML):** `export/web/` with planck.js. Early, for showing a scene or a
+  menu: scripts and blueprints do not run in the browser yet, and 3D scenes are
+  flattened to 2D. Splash screens (the "Made with Eyescire Engine" card and the
   project's own images) play before the game, as on desktop.
 
 Export options:

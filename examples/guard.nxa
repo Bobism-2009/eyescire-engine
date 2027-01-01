@@ -8,12 +8,13 @@
 // editor_body.nxa.
 // =============================================================================
 
-let guard_kind: int = 0;      /* 0 nothing, 1 unsaved changes, 2 found after a crash */
+let guard_kind: int = 0;      /* 0 nothing, 1 unsaved changes, 2 found after a crash, 3 no compiler */
 let guard_up: int = 0;        /* shown this frame */
 let guard_next: string = "";  /* what goes on after 1: "quit" or "close" the project */
 let guard_error: string = "";
 let guard_sure: int = 0;      /* Discard was pressed once */
 let guard_locked: int = 0;    /* the game had the mouse */
+let guard_tool: string = "";  /* the program 3 is about */
 let guard_quiet: int = 0;     /* do not look for leftovers now */
 
 let GUARD_W: int = 500;
@@ -52,6 +53,13 @@ fn guard_open(kind: int) {
 fn guard_close() {
     guard_kind = 0;
     guard_up = 0;
+}
+
+/* Nothing here can build scripts. */
+fn guard_tools(name: string) {
+    if (guard_kind != 0) return;
+    guard_tool = name;
+    guard_open(3);
 }
 
 /* File > Close Project */
@@ -136,6 +144,7 @@ fn guard_begin() {
             eng_recover_done(1);
             guard_close();
         }
+        if (guard_kind == 3) guard_close();
         if (guard_dirty() == 1) {
             want_quit = 0;
             if (guard_kind == 0) guard_open(1);
@@ -144,7 +153,7 @@ fn guard_begin() {
     }
     guard_up = 0;
     if (guard_kind == 0) return;
-    if (guard_kind == 2 && (app_state == "play" || compile_active == 1)) return;
+    if (guard_kind >= 2 && (app_state == "play" || compile_active == 1)) return;
     guard_up = 1;
     eng_mouse_lock(0);
     eng_input_hold(1);
@@ -189,6 +198,7 @@ fn guard_draw() {
         if (eng_recover_kind(0).len() > 0) rows = rows + 1;
         if (eng_recover_kind(1).len() > 0) rows = rows + 1;
     }
+    if (guard_kind == 3) rows = 0;
     let w: int = GUARD_W;
     let h: int = 88 + rows * GUARD_ROW + 30 + 56;
     let x: int = (WIN_W - w) / 2;
@@ -211,6 +221,16 @@ fn guard_draw() {
         note = "Restoring changes no file until you save.";
         if (eng_recover_kind(0).len() > 0) note = "The files as they are now are kept too. The Output Log says where.";
     }
+    if (guard_kind == 3) {
+        title = "NexaC is needed to build scripts";
+        text = "Scripts and blueprints are built by NexaC, a free program.";
+        note = "Install it, then press Play again. Nothing else is needed.";
+        if (guard_tool != "NexaC") {
+            title = "The C++ compiler is missing";
+            text = "NexaC needs " + guard_tool + " to build scripts and blueprints.";
+            note = "The NexaC installer sets it up. Run it, then press Play again.";
+        }
+    }
     th_font_semi(17);
     draw_text(x + 24, y + 20, title, col_text_main());
     th_font(13);
@@ -223,7 +243,7 @@ fn guard_draw() {
         if (bp_is_open() == 1) { kind = "blueprint"; about = "Blueprint"; }
         guard_row(x + 24, yy, w - 48, kind, bp_tab_path(), about + " in " + guard_folder(bp_tab_path()), 0);
         yy = yy + GUARD_ROW;
-    } else {
+    } else if (guard_kind == 2) {
         let i: int = 0;
         while (i < 2) {
             if (eng_recover_kind(i).len() > 0) {
@@ -256,6 +276,13 @@ fn guard_draw() {
             guard_drop();
             guard_go_on();
         }
+    } else if (guard_kind == 3) {
+        let shut: int = ui_pill(rect(bx - 84, by, 84, 30), "Close", 0);
+        let get: int = ui_pill(rect(bx - 84 - 8 - 104, by, 104, 30), "Get NexaC", 1);
+        if (key_pressed(VK_ESCAPE)) shut = 1;
+        else if (key_pressed(VK_RETURN)) get = 1;
+        if (get == 1) eng_open_web("https://github.com/Bobism-2009/Nexa-Lang/releases/latest");
+        if (shut == 1 || get == 1) guard_close();
     } else {
         let label: string = "Restore";
         let lw: int = 92;

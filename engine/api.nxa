@@ -1264,6 +1264,8 @@ extern "C" void engine_recover_done(int);
 extern "C" void engine_close_hold(int);
 extern "C" int engine_close_asked();
 extern "C" void engine_input_hold(int);
+extern "C" const char* engine_build_tools_missing();
+extern "C" int engine_open_web(const char*);
 extern "C" int engine_look_count();
 extern "C" const char* engine_look_name(int);
 extern "C" const char* engine_look_get(int);
@@ -4894,6 +4896,11 @@ fn tilemap_load(path: string): int {
     inline_cpp! { r = engine_tilemap_load(path.c_str()); }
     return r;
 }
+
+/* "" when scripts can be built, else the program that is missing; for the editor */
+fn eng_build_tools_missing(): string { let r: string = ""; inline_cpp! { r = engine_build_tools_missing(); } return r; }
+/* opens an https page in the browser */
+fn eng_open_web(url: string): int { let r: int = 0; inline_cpp! { r = engine_open_web(url.c_str()); } return r; }
 
 /* crash recovery and closing with unsaved work; for the editor */
 fn eng_recover_start(data: string) { inline_cpp! { engine_recover_start(data.c_str()); } }

@@ -10,6 +10,7 @@ rem   EyescirePlayer.dll    2D desktop player (loaded by that launcher)
 rem   EyescirePlayer3D.exe  started by the editor's Play for 3D scenes
 rem   engine.dll            window, drawing, scenes, physics (imported by both exes)
 rem   filament_bridge.dll  Filament 3D renderer (loaded beside engine.dll)
+rem   msvcp140*.dll, vcruntime140*.dll  what filament_bridge.dll was built with
 rem   engine.lib     not loaded at run time: Play/Build link project scripts
 rem                  against it (NexaC --dll ... --link engine.lib)
 rem   libc++.dll     llvm-mingw C++ runtime  (imported by engine.dll)
@@ -75,6 +76,10 @@ copy /y build\engine.dll           release\ >nul
 copy /y build\engine.lib           release\ >nul
 if exist build\filament_bridge.dll (
   copy /y build\filament_bridge.dll release\ >nul
+  for %%f in (msvcp140.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll) do (
+    if not exist build\%%f (echo build\%%f missing - the 3D renderer needs it, run build.cmd & exit /b 1)
+    copy /y build\%%f release\ >nul
+  )
 ) else (
   echo WARNING: build\filament_bridge.dll missing - 3D view will fall back to the slow OpenGL/Vulkan path
 )

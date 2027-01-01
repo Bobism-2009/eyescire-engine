@@ -1448,6 +1448,9 @@ extern "C" int engine_content_ship_tree(const char* src, const char* dst, int en
         const fs::path& p = it->path();
         std::error_code sec;
         if (!it->is_regular_file(sec)) continue;
+        /* Left over from building scripts, here or for Linux: a game never reads them. */
+        const std::string ext = p.extension().string();
+        if (ext == ".lib" || ext == ".exp" || ext == ".so") continue;
         fs::path rel = fs::relative(p, src, ec);
         if (ec) { ec.clear(); continue; }
         std::string out = (fs::path(dst) / rel).string();

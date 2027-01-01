@@ -15767,6 +15767,7 @@ extern "C" int engine_worlds_finish_gen(int size_idx, int diff_idx, int theme_id
 #include "players.inl"
 #include "looks.inl"
 #include "recover.inl"
+#include "build_tools.inl"
 #include "senses.inl"
 #include "ui_layout.inl"
 #include "ui_style.inl"

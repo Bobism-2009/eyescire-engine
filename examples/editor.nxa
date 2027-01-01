@@ -35,6 +35,7 @@ fn main() {
     eng_close_hold(1);
     eng_recover_start(editor_data_dir());
     guard_offer("");
+    eng_build_tools_missing();   /* finds NexaC when it was installed a moment ago */
 
     let running: int = 1;
     while (running == 1) {

@@ -8,7 +8,7 @@
 
 **Eyescire Engine is a free and open source engine for making 2D and 3D games.**
 Build scenes in a visual editor, add game logic with scripts or visual
-blueprints, press Play, and export to Windows, Linux or the web.
+blueprints, press Play, and export to Windows or Linux.
 
 <p align="center">
   <img src="docs/images/editor.png" alt="The Eyescire editor with a 3D island scene open">
@@ -44,7 +44,8 @@ need on Windows and Linux.
 The editor and your games run on Windows and Linux with the same look, 3D
 included. Only Windows games can be exported with content protection, and each
 system exports its own desktop games (Windows can also make Linux ones, with
-WSL). Web export shows 3D scenes in 2D.
+WSL). There is also an early web export: it shows 3D scenes in 2D and does not
+run scripts or blueprints yet.
 
 ## Start with a character
 
