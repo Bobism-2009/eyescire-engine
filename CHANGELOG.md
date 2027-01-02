@@ -31,6 +31,9 @@ new generation. A version ending in `-dev` is work toward that release.
 - Trees of a `.plants` file cast shadows with far fewer triangles. A dense forest went
   from 28 to 34 fps in a test.
 - The sky at sunset is a dusty blue instead of violet.
+- Thin high haze for the live sky: `set_sky_haze` fades the blue to a pale grey.
+- The edges of live clouds are soft. They used to show rows of dots.
+- Far trees of a `.plants` file no longer turn into holes that show the sky.
 - Terrain pictures can have relief: put `<name>_normal` and `<name>_rough` beside a
   layer's picture. They are sharper up close too.
 - Terrain from height maps: Details > Terrain > Height map makes the land from a grayscale

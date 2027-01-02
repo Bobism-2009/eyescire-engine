@@ -1727,15 +1727,15 @@ static void fil_sky_live() {
     /* the flash lights the clouds most toward the bolt */
     V3 bd = v3(g_env.bolt[0] - C.eye.x, std::max(g_env.cloud[2] * 0.5f, 300.f), g_env.bolt[2] - C.eye.z);
     bd = norm(bd);
-    float p[26] = {
+    float p[27] = {
         L.sun[0], L.sun[1], L.sun[2], 1.f,
         L.moon[0], L.moon[1], L.moon[2], L.moonPhase,
         (float)c[7], L.cover, L.density, (float)c[2], L.overcast, L.dark,
         c[4] / 255.f, c[5] / 255.f, c[6] / 255.f, L.starRot,
         std::cos(a) * speed, -std::sin(a) * speed,
-        c[9] / 100.f, c[8] / 100.f, env_flash(), bd.x, bd.y, bd.z
+        c[9] / 100.f, c[8] / 100.f, env_flash(), bd.x, bd.y, bd.z, L.haze
     };
-    p_fb_sky_live(p, 26);
+    p_fb_sky_live(p, 27);
 }
 
 /* Post-processing settings, in the order of filament_bridge.h's FB_POST_*.

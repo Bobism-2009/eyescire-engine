@@ -276,6 +276,9 @@ void material(inout MaterialInputs material) {
         float dryN = tNoise(cm * 0.16 + 9.0) * 0.7 + tNoise(cm * 0.5 + vec2(0.0, 17.0)) * 0.3;
         vec3 g = mix(materialParams.coverC.rgb, materialParams.coverD.rgb, clamp((cv.g - dryN) * 2.5 + 0.5, 0.0, 1.0));
         g *= 0.72 + 0.5 * tNoise(cm * 1.9) * (1.0 - smoothstep(80.0, 300.0, m)) + 0.25 * broad;
+        /* from afar blades shade each other, and heath grows in patches */
+        float heath = smoothstep(0.50, 0.72, tNoise(cm * 0.085 + 21.0) * 0.55 + tNoise(cm * 0.33 + 5.0) * 0.45);
+        g *= mix(1.0, mix(0.80, 0.42, heath), smoothstep(20.0, 80.0, m));
         float veg = smoothstep(14.0, 62.0, m) * clamp(full * 1.25, 0.0, 0.92) * clamp(1.6 * gn.y - 0.6, 0.0, 1.0);
         base = mix(base, g, veg); r = mix(r, 0.9, veg);
         float sn = cv.a * smoothstep(0.35, 0.8, cv.a + 0.5 * (tNoise(cm * 0.7) - 0.5) + 0.3 * (gn.y - 0.8));

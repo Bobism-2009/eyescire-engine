@@ -114,6 +114,8 @@ static EnvState g_env;
 /* A script's say over the day cycle's light: how much of the sun and of the
    sky's light is left, 1 = all. Back to 1 when Play stops. */
 static float g_dayLight[2] = { 1.f, 1.f };
+/* Thin high haze in the live sky, 0..1 (engine_set_sky_haze); 0 when Play stops. */
+static float g_skyHaze = 0.f;
 
 static float env_clampf(float v, float a, float b) {
     if (v < a) return a;
@@ -753,6 +755,7 @@ static void env_tint_rgb_f(float& r, float& g, float& b) {
 static void env_reset() {
     g_env.dayCycle = 0;
     g_dayLight[0] = g_dayLight[1] = 1.f;
+    g_skyHaze = 0.f;
     g_env.dayPaused = 0;
     g_env.dayTime = 0.35f;
     g_env.dayLength = 120.f;
@@ -803,6 +806,7 @@ struct SkyLive {
     float density = 0.7f;    /* 0..1 how solid the clouds are */
     float overcast = 0.f;    /* 0..1 how grey the whole sky has gone */
     float dark = 0.f;        /* 0..1 storm darkness */
+    float haze = 0.f;        /* 0..1 how much color thin haze takes out of the sky */
     float moon[3] = { 0.f, 1.f, 0.f };  /* toward the moon */
     float moonPhase = 0.5f;  /* 0 new .. 0.5 full .. 1 new */
     float starRot = 0.f;     /* radians the night sky has turned */
@@ -878,6 +882,7 @@ static void env_sky_live(SkyLive& o) {
     float dens = c[1] / 100.f;
     o.density = env_lerp(dens, std::max(dens, 0.95f), wx);
     float oc = env_clampf((o.cover - 0.72f) / 0.28f, 0.f, 1.f);
+    o.haze = g_skyHaze;
     o.overcast = env_clampf(oc * oc * (3.f - 2.f * oc) * (0.4f + 0.6f * o.density), 0.f, 1.f);
     o.dark = wx * (g_env.curType == 2 ? 0.35f : 0.65f + 0.25f * g_env.storm);
     o.moonPhase = env_moon_phase();
@@ -927,6 +932,9 @@ static void env_sky_atmos(const SkyLive& L, float dx, float dy, float dz, float 
         rgb[i] += (g2 - rgb[i]) * L.overcast;
     }
     (void)lum;
+    /* thin high haze, as in esAtmos; the overcast sky has none left to take */
+    float gs = rgb[0] * 0.25f + rgb[1] * 0.5f + rgb[2] * 0.25f;
+    for (int i = 0; i < 3; ++i) rgb[i] += (gs * 1.06f * (i == 0 ? 0.96f : i == 2 ? 1.05f : 1.f) + 0.05f * day - rgb[i]) * L.haze * (1.f - L.overcast);
 }
 
 /* Baked copy for reflections and the GL / software views: atmosphere, sun
@@ -959,9 +967,9 @@ static std::string sky_live_stamp() {
     env_sky_live(g_skyLiveNow);
     const SkyLive& L = g_skyLiveNow;
     char buf[160];
-    std::snprintf(buf, sizeof buf, "live %d %d %d %d %d", (int)std::lround(L.sun[0] * 60.f),
+    std::snprintf(buf, sizeof buf, "live %d %d %d %d %d %d", (int)std::lround(L.sun[0] * 60.f),
                   (int)std::lround(L.sun[1] * 60.f), (int)std::lround(L.sun[2] * 60.f),
-                  (int)std::lround(L.overcast * 30.f), (int)std::lround(L.dark * 20.f));
+                  (int)std::lround(L.overcast * 30.f), (int)std::lround(L.dark * 20.f), (int)std::lround(L.haze * 20.f));
     return buf;
 }
 
@@ -1010,6 +1018,7 @@ extern "C" void engine_set_day_light(int sun, int sky) {
     g_dayLight[1] = env_clampf(sky / 100.f, 0.f, 4.f);
     if (g_env.dayCycle) env_apply_day();
 }
+extern "C" void engine_set_sky_haze(int v) { g_skyHaze = env_clampf(v / 100.f, 0.f, 1.f); }
 extern "C" float engine_day_length() { return g_env.dayLength; }
 extern "C" void engine_set_day_length(float sec) {
     if (sec < 5.f) sec = 5.f;

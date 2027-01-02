@@ -163,7 +163,9 @@ vec3 esAtmos(vec3 d, vec3 s) {
     float glow = 0.25 * pow(mu, 8.0) + 0.6 * pow(mu, 64.0) + 1.5 * twi * pow(mu, 4.0) * pow(1.0 - y, 3.0);
     c += glow * T * esSmooth(-0.12, 0.02, e);
     if (d.y < 0.0) c = hor * mix(0.9, 0.65, esSmooth(0.0, 0.2, -d.y));
-    return c;
+    /* thin high haze takes the color out and evens it */
+    float g = dot(c, vec3(0.25, 0.5, 0.25));
+    return mix(c, vec3(g * 1.06) * vec3(0.96, 1.0, 1.05) + 0.05 * day, materialParams.sky0.w);
 }
 
 vec3 esSunTrans(float e) {
@@ -317,12 +319,21 @@ vec4 esClouds(vec3 ro, vec3 rd, vec3 L, vec3 keyC, vec3 ambC, out float tHit) {
     float sigma = 0.03 * opac + 0.004;
     vec3 S = vec3(0.0);
     float T = 1.0, tw = 0.0, ws = 0.0;
-    for (int i = 0; i < 64; i++) {
-        if (i >= N) break;
-        float t = t0 + dt * (float(i) + jit);
+    /* long steps until there is cloud, then back one and on in short ones: with
+       long steps alone the edges show the noise as rows of dots */
+    float fine = dt * 0.2, t = t0 + dt * jit, f = dt;
+    int gap = 0;
+    for (int i = 0; i < 160; i++) {
+        if (t >= t1) break;
         vec3 p = ro + rd * t;
-        float dens = esDens(p, lod, true);
-        if (dens <= 0.002) continue;
+        float dens = esDens(p, lod, f < dt);
+        if (f == dt) {
+            if (dens > 0.002) { t = max(t - dt, t0 + fine * jit); f = fine; gap = 0; } else t += dt;
+            continue;
+        }
+        t += fine;
+        if (dens <= 0.002) { if (++gap > 9) f = dt; continue; }
+        gap = 0;
         float od = 0.0, ls = thick * 0.1, lt0 = 0.0;
         for (int j = 0; j < 6; j++) {
             if (j >= NL) break;
@@ -336,9 +347,9 @@ vec4 esClouds(vec3 ro, vec3 rd, vec3 L, vec3 keyC, vec3 ambC, out float tHit) {
         float h = (p.y - materialParams.cloudB.z) / thick;
         float powder = 1.0 - exp(-dens * 6.0);
         vec3 lc = keyC * lt * ph * mix(0.5, 1.0, powder) * 1.7 + ambC * (0.25 + 0.75 * h);
-        float a = exp(-dens * sigma * dt);
+        float a = exp(-dens * sigma * fine);
         S += T * lc * (1.0 - a);
-        tw += T * (1.0 - a) * t;
+        tw += T * (1.0 - a) * (t - fine);
         ws += T * (1.0 - a);
         T *= a;
         if (T < 0.015) break;
@@ -362,7 +373,7 @@ void material(inout MaterialInputs material) {
     vec3 lin = pow(max(col, vec3(0.0)), vec3(2.2));
     vec3 Ts = esSunTrans(e);
     float mu = dot(d, s);
-    float disc = esSmooth(0.99993, 0.99997, mu) * materialParams.sky0.w;
+    float disc = esSmooth(0.99993, 0.99997, mu);
     lin += Ts * disc * 40.0 * (1.0 - moonMask);
 
     /* clouds: lit by the sun, or by the moon once it is down */
@@ -522,7 +533,7 @@ void sky_live_frame(const float* p, int n) {
     float4 ca{ (float)g_sl.off[0], (float)g_sl.off[1], (float)g_sl.off[2], (float)g_sl.off[3] };
     float4 cb{ thr, opac, base, (float)inv };
     MaterialInstance* mi = g_sl.mi;
-    mi->setParameter("sky0", float4{ p[0], p[1], p[2], p[3] });
+    mi->setParameter("sky0", float4{ p[0], p[1], p[2], n >= 27 ? p[26] : 0.f });   /* 26 haze */
     mi->setParameter("sky1", float4{ p[4], p[5], p[6], p[7] });
     mi->setParameter("sky2", float4{ (float)A->eye.x, (float)A->eye.y, (float)A->eye.z, p[8] });
     mi->setParameter("sky3", float4{ thick, g_sl.time, p[12], p[13] });

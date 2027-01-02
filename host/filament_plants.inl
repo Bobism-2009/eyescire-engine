@@ -770,7 +770,9 @@ int plants_submit(unsigned long long key, const unsigned char* bytes, size_t n, 
     }
     if (Texture* t = s.data[s.at])
         for (const PlantDraw& d : s.draws) {
-            if (s.kind[(size_t)d.kind].cls) plant_draw(s, d, t, 0, p);   /* only leaves need the two steps: the second one's
+            /* a tree's picture is one board facing the eye: nothing to hide behind itself, and
+               from far off the second step could miss the depth of the first and leave a hole */
+            if (s.kind[(size_t)d.kind].cls || d.lod == 3) plant_draw(s, d, t, 0, p);   /* only leaves need the two steps: the second one's
                 depth offset lets a board seen edge-on through the wall before it */
             else { plant_draw(s, d, t, 3, p); plant_draw(s, d, t, 1, p); }
         }
