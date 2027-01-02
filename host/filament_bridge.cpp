@@ -6,12 +6,10 @@
 #include <map>
 #include <set>
 #include <unordered_set>
-#ifdef __EMSCRIPTEN__
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG   /* only for its unpacking */
 #include "../third_party/stb/stb_image.h"
-#endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -193,6 +191,7 @@ struct App {
     Texture* black = nullptr;
     TextureSampler samp;
     TextureSampler sampEdge;
+    TextureSampler sampGround;   /* pictures seen at a slant: sharper, and a little slower */
     TextureSampler sampSprite;
 
     GpuMesh unit[4];
@@ -3385,6 +3384,7 @@ void refl_shutdown() {
 #include "filament_trail.inl"
 #include "filament_fx.inl"
 #include "filament_terrain.inl"
+#include "filament_plants.inl"
 #include "filament_sky.inl"
 #include "filament_glass.inl"
 
@@ -3503,6 +3503,8 @@ extern "C" int fb_init(void* hwnd) {
     A->samp = TextureSampler(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR, TextureSampler::MagFilter::LINEAR,
                              TextureSampler::WrapMode::REPEAT);
     A->samp.setAnisotropy(8.0f);
+    A->sampGround = A->samp;
+    A->sampGround.setAnisotropy(8.f);
     A->sampEdge = TextureSampler(TextureSampler::MagFilter::NEAREST, TextureSampler::WrapMode::CLAMP_TO_EDGE);
     A->sampSprite = TextureSampler(TextureSampler::MinFilter::LINEAR, TextureSampler::MagFilter::LINEAR,
                                    TextureSampler::WrapMode::CLAMP_TO_EDGE);
@@ -3736,6 +3738,8 @@ extern "C" int fb_init(void* hwnd) {
             make_rock_mat();
             make_tree_mat(false);
             make_tree_mat(true);
+            make_plant_mat(false);
+            make_plant_mat(true);
             sky_make_mat();
             terr_make_mat();
             vtx_make();
@@ -3896,6 +3900,7 @@ extern "C" void fb_shutdown(void) {
         fog_shutdown();
         trail_shutdown();
         fx_shutdown();
+        plant_shutdown();
         terrain_shutdown();
         sky_live_shutdown();
         glass_shutdown();
@@ -3978,6 +3983,7 @@ extern "C" void fb_begin(float ex, float ey, float ez,
         tris_gc();
         scatter_gc();
         terrain_gc();
+        plant_gc();
         tree_gc();
         fx_gc();
     }
@@ -4380,6 +4386,20 @@ extern "C" void fb_terrain(int id, const float xform[16], const float* heights, 
                            const unsigned char* const* layer_rgb, const int* layer_wh) {
     if (!A || !A->engine || !xform || !heights || !p || n < 3) return;
     terrain_submit(id, xform, heights, n, rev, splat, splat_rev, p, layer_rgb, layer_wh);
+}
+
+extern "C" void fb_terrain_maps(const unsigned char* const* px, const int* wh) {
+    if (!A || !px || !wh) return;
+    for (int i = 0; i < 10; ++i) {
+        g_terr.maps.px[5 + i] = px[i];
+        g_terr.maps.wh[10 + i * 2] = wh[i * 2];
+        g_terr.maps.wh[11 + i * 2] = wh[i * 2 + 1];
+    }
+}
+
+extern "C" int fb_plants(unsigned long long key, const unsigned char* bytes, size_t n, const float p[4]) {
+    if (!A || !A->engine || !A->camera || !p || p[0] <= 0.f) return 1;
+    return plants_submit(key, bytes, n, p);
 }
 
 extern "C" void fb_forest2(int id, const float xform[16], const float* inst, int n, int rev) {

@@ -679,6 +679,13 @@ static std::unordered_map<int, FilTerrHeights> g_filTerrH;
 struct FilTerrTex { MapImg img; int tries = 0; };
 static std::unordered_map<std::string, FilTerrTex> g_filTerrTex;
 
+/* "ground.png" with "ground_normal.png" and "ground_rough.png" beside it has
+   relief; false when there is none. */
+static std::string terr_map_beside(const std::string& tex, const char* what) {
+    const size_t dot = tex.find_last_of('.');
+    return dot == std::string::npos ? std::string() : tex.substr(0, dot) + what + tex.substr(dot);
+}
+
 static void fil_terrain(const Entity& e) {
     if (!p_fb_terrain || !terr_ok(e)) return;
     int N = e.terrN;
@@ -700,11 +707,47 @@ static void fil_terrain(const Entity& e) {
         if (t.img.w <= 0 && t.tries < 3) { if (ent_load_map_path(e.terrTex[l], t.img) >= 0) ++t.tries; }
         if (t.img.w > 0) { tex[l] = t.img.rgb.data(); wh[l * 2] = t.img.w; wh[l * 2 + 1] = t.img.h; }
     }
+    if (p_fb_terrain_maps) {
+        const unsigned char* px[10] = {};
+        int mwh[20] = {};
+        for (int i = 0; i < 10; ++i) {
+            const std::string& base = e.terrTex[i % 5];
+            if (base.empty()) continue;
+            const std::string path = terr_map_beside(base, i < 5 ? "_normal" : "_rough");
+            FilTerrTex& t = g_filTerrTex[path];
+            if (t.img.w <= 0 && t.tries < 3) { if (ent_load_map_path(path, t.img) >= 0) ++t.tries; }
+            if (t.img.w > 0) { px[i] = t.img.rgb.data(); mwh[i * 2] = t.img.w; mwh[i * 2 + 1] = t.img.h; }
+        }
+        p_fb_terrain_maps(px, mwh);
+    }
     float d = (float)terr_depth(e);
     float xf[16] = { 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,
                      e.x * kUnit, -(float)(e.y + e.h) * kUnit, -(float)e.z * kUnit, 1 };
     float p[8] = { e.w * kUnit, d * kUnit, e.h * kUnit, (float)e.terrTile, e.terrVary / 100.f, 0, 0, 0 };
     p_fb_terrain(e.id, xf, H.h.data(), N, e.terrRev, sp.data(), e.terrSplatRev, p, tex, wh);
+}
+
+/* A model object whose file is a .plants: grass, trees and rocks standing
+   where the file says, on the scene's terrains. 100 pixels are a metre. */
+static bool is_plants(const Entity& e) {
+    return e.kind == "model" && e.model.size() > 7 && e.model.compare(e.model.size() - 7, 7, ".plants") == 0;
+}
+static void fil_plants(const Entity& e) {
+    if (!p_fb_plants || !C.valid) return;
+    static std::unordered_map<std::string, unsigned long long> keys;
+    const std::string path = model_path(e.model);
+    auto it = keys.find(path);
+    if (it == keys.end()) {
+        std::error_code ec;
+        const auto t = fs::last_write_time(path, ec);
+        it = keys.emplace(path, (unsigned long long)std::hash<std::string>{}(path) ^ (ec ? 1ull : (unsigned long long)t.time_since_epoch().count())).first;
+    }
+    const float p[4] = { 100.f * kUnit, 1.f, 1.f, 1.f };
+    if (p_fb_plants(it->second, nullptr, 0, p)) return;
+    const std::vector<uint8_t> b = content_read_bytes(path);
+    if (b.empty()) { log_push("[plants] could not read " + e.model); }
+    static const uint8_t none = 0;
+    p_fb_plants(it->second, b.empty() ? &none : b.data(), b.size(), p);
 }
 
 /* A tree object: its box, ground to top, and the tree's settings. */
@@ -1096,6 +1139,7 @@ static void fil_entity(const Entity& e, int slot, int outline, int or_, int og, 
     if (e.kind == "light_probe_volume" || e.kind == "fog_volume" || e.kind == "trail3d"
         || e.kind == "nav_area" || e.kind == "trigger_zone" || e.kind == "look_zone" || e.kind == "waypoint") return;   /* the editor draws a marker */
     if (e.kind == "tree") { if (!outline) fil_tree(e); return; }
+    if (is_plants(e)) return;   /* fil_all_plants: they stand all over the scene, not where the object is */
     if (e.kind == "terrain") {
         if (!outline) {
             if (!terr_ok(e)) terr_generate(g.entities[slot]);
@@ -1797,6 +1841,11 @@ static void fil_vfog() {
     p_fb_vfog(p, 14);
 }
 
+static void fil_all_plants() {
+    for (int s = 0; s < (int)g.entities.size(); ++s)
+        if (g.entities[s].active && is_plants(g.entities[s]) && entity_shown(s)) fil_plants(g.entities[s]);
+}
+
 static void fil_wind() {
     if (p_fb_wind) {
         float a = g_env.windDir * 0.017453293f;
@@ -2154,5 +2203,6 @@ static int fil_frame(int w, int h, double fov, int br, int bg, int bb) {
     fil_trails();
     fil_fx();
     fil_weather();
+    fil_all_plants();
     return 1;
 }

@@ -19,13 +19,14 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Geometry/Triangle.h>
-#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/SoftBody/SoftBodyCreationSettings.h>
 #include <Jolt/Physics/SoftBody/SoftBodyMotionProperties.h>
@@ -315,6 +316,52 @@ static ShapeRefC jolt_make_shape(const Entity& e, float ppm) {
 }
 
 static uint32_t g_forestBody = kJoltInvalid;   /* all forest trunks while playing */
+static std::vector<uint32_t> g_plantBodies;   /* trunks and rocks of .plants files, a body for each 128 m square */
+
+static void jolt_add_plants(float ppm) {
+    const float M = 100.f / ppm;   /* a metre */
+    std::map<std::pair<int, int>, std::vector<std::pair<const PlantSolidKind*, const float*>>> squares;
+    plants_each_solid(-1e9f, -1e9f, 1e9f, 1e9f, [&](const PlantSolidKind& q, const float* p) {
+        squares[{ (int)std::floor(p[0] / 128.f), (int)std::floor(p[2] / 128.f) }].push_back({ &q, p });
+    });
+    std::unordered_map<const PlantSolidKind*, ShapeRefC> hulls;
+    for (const auto& sq : squares) {
+        StaticCompoundShapeSettings comp;
+        comp.SetEmbedded();
+        const Vec3 mid((sq.first.first + 0.5f) * 128.f * M, 0.f, -(sq.first.second + 0.5f) * 128.f * M);
+        for (const auto& it : sq.second) {
+            const PlantSolidKind& q = *it.first;
+            const float* p = it.second;
+            const Quat turn = Quat::sRotation(Vec3::sAxisY(), p[4]);
+            const Vec3 o = Vec3(p[0] * M, p[1] * M, -p[2] * M) - mid;
+            if (q.type == 1) {
+                const float hh = std::max(0.5f * q.h * p[3] * M, 0.05f), r = std::max(q.r * p[3] * M, 0.03f);
+                comp.AddShape(o + turn * Vec3(q.x * p[3] * M, 0.f, q.z * p[3] * M) + Vec3(0.f, hh, 0.f), Quat::sIdentity(), new CylinderShape(hh, r, std::min(0.05f, r * 0.5f)));
+                continue;
+            }
+            auto h = hulls.find(&q);
+            if (h == hulls.end()) {
+                Array<Vec3> pts;
+                for (size_t k = 0; k + 2 < q.pts.size(); k += 3) pts.push_back(Vec3(q.pts[k], q.pts[k + 1], q.pts[k + 2]) * M);
+                ConvexHullShapeSettings hs(pts, 0.01f);
+                hs.SetEmbedded();
+                ShapeSettings::ShapeResult r = hs.Create();
+                h = hulls.emplace(&q, r.IsValid() ? ShapeRefC(r.Get()) : ShapeRefC()).first;
+            }
+            if (h->second == nullptr) continue;
+            /* it lies on the slope: see the shader in filament_plants.inl */
+            const float sx = std::floor(p[5] / 256.f) / 127.5f - 1.f, sz = std::fmod(p[5], 256.f) / 127.5f - 1.f;
+            const Quat lie = Quat::sFromTo(Vec3::sAxisY(), Vec3(-sx, 1.f, -sz).Normalized());
+            comp.AddShape(o, lie * turn, new ScaledShape(h->second, Vec3::sReplicate(std::max(p[3], 0.01f))));
+        }
+        ShapeSettings::ShapeResult r = comp.Create();
+        if (!r.IsValid()) continue;
+        BodyCreationSettings bs(r.Get(), RVec3(mid), Quat::sIdentity(), EMotionType::Static, jolt_layer(0));
+        const BodyID id = g_jolt.system->GetBodyInterface().CreateAndAddBody(bs, EActivation::DontActivate);
+        if (!id.IsInvalid()) g_plantBodies.push_back(id.GetIndexAndSequenceNumber());
+    }
+}
+
 struct JoltTerrain { uint32_t body; int slot; std::array<int, 8> made; };   /* made: what it was built from */
 static std::vector<JoltTerrain> g_terrBodies;   /* one static height field per terrain */
 
@@ -523,6 +570,7 @@ static void jolt_begin() {
             }
         }
     }
+    jolt_add_plants(ppm);
     glass_jolt_begin();
     g_jolt.system->OptimizeBroadPhase();
     g_jolt.inited = true;
@@ -540,6 +588,11 @@ static void jolt_end() {
         bi.DestroyBody(fid);
         g_forestBody = kJoltInvalid;
     }
+    for (uint32_t b : g_plantBodies) {
+        bi.RemoveBody(BodyID(b));
+        bi.DestroyBody(BodyID(b));
+    }
+    g_plantBodies.clear();
     for (const JoltTerrain& t : g_terrBodies) {
         BodyID tid(t.body);
         bi.RemoveBody(tid);

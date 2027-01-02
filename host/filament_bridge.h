@@ -310,6 +310,13 @@ FB_API void fb_particles(unsigned long long id, int count, const float* p, int n
 FB_API void fb_terrain(int id, const float xform[16], const float* heights, int n, int rev,
                        const unsigned char* splat, int splat_rev, const float p[8],
                        const unsigned char* const* layer_rgb, const int* layer_wh);
+/* The relief of the next fb_terrain's layer pictures: 5 normal maps, then 5
+   roughness maps, RGB, nullptr for none. */
+FB_API void fb_terrain_maps(const unsigned char* const* px, const int* wh);
+/* Plants from a .plants file (filament_plants.inl). key names the file's
+   contents; returns 0 until its bytes have been given once. p: world units a
+   metre, amount of grass 0..1, grass reach 0..1, tree reach 0..1. */
+FB_API int fb_plants(unsigned long long key, const unsigned char* bytes, size_t n, const float p[4]);
 /* fb_forest with a 7th float per tree: its ground height along local +z. */
 FB_API void fb_forest2(int id, const float xform[16], const float* inst, int n, int rev);
 /* Live sky (sky mode 5), every frame after fb_sky; p null turns it off.

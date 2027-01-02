@@ -12,10 +12,21 @@
    a weight texture from the host, with a little height per layer so the
    edges between them break up naturally (rock pokes through grass, snow
    settles in hollows). A layer is either drawn procedurally or from the
-   user's picture, sampled from three sides so cliffs do not smear. */
+   user's picture, sampled from three sides so cliffs do not smear. A picture
+   can come with its relief and roughness (fb_terrain_maps). */
 
 constexpr int kTerrChunk = 32;
 constexpr int kTerrLods = 4;
+
+/* Where plants grow and paths run (filament_plants.inl), for the ground under
+   them: RGBA8 rows from the south: grass, dry, path, snow. */
+struct GroundCover {
+    Texture* tex = nullptr;
+    float x0 = 0, z0 = 0, size = 1, unit = 1;   /* its south-west corner, its side, world units a metre */
+    float3 green{ 0.f }, dry{ 0.f };
+    int frame = -100;
+};
+GroundCover g_cover;
 
 struct TerrRec {
     int N = 0, rev = -1, splatRev = -1, lastFrame = 0;
@@ -31,10 +42,14 @@ struct TerrRec {
     uint64_t bounceGrass = 0;
     Texture* splat = nullptr;                /* RGBA8: grass, dirt, rock, sand (snow is the rest) */
     Texture* hmap = nullptr;                 /* R32F heights, for grass */
-    Texture* layers = nullptr;               /* 2D array of the user's layer pictures */
-    const unsigned char* layerKey[5] = {};
-    int layerWH[10] = {};
+    struct TerrLayers* layers = nullptr;     /* the user's layer pictures, shared */
 };
+
+/* One set of layer pictures as two arrays: color, and relief (normal x, y,
+   roughness). Terrains with the same pictures share it. */
+struct TerrMaps { const unsigned char* px[15] = {}; int wh[30] = {}; };   /* 5 color, 5 normal, 5 roughness */
+struct TerrLayers { TerrMaps key; Texture* color = nullptr; Texture* relief = nullptr; int lastFrame = 0; };
+
 
 struct TerrState {
     bool tried = false, ok = false;
@@ -42,6 +57,9 @@ struct TerrState {
     IndexBuffer* ib[kTerrLods] = {};
     uint32_t count[kTerrLods] = {};
     Texture* blank = nullptr;                /* 1 x 1 x 5 white array */
+    Texture* flat = nullptr;                 /* the same, no relief */
+    std::vector<std::unique_ptr<TerrLayers>> layerSets;
+    TerrMaps maps;                           /* fb_terrain_maps, for the next terrain */
     std::unordered_map<int, TerrRec> recs;
 };
 TerrState g_terr;
@@ -75,28 +93,42 @@ float tBump(vec2 q, vec2 amp) {
 /* One lookup. With "break up" on, the ground is split into soft patches and
    each takes the picture from another place, so the eye finds no grid from
    afar. The patches meet where the two pictures look alike. */
-vec3 tPic(vec2 uv, float layer, vec2 dx, vec2 dy) {
+vec3 tPic(vec2 uv, float layer, vec2 dx, vec2 dy, bool relief, out vec3 rel) {
     float vary = materialParams.info.z;
-    vec3 c = textureGrad(materialParams_layers, vec3(uv, layer), dx, dy).rgb;
+    rel = vec3(0.5, 0.5, 0.9);
+    vec3 c = vec3(0.0);
+    if (vary < 0.999) {
+        c = textureGrad(materialParams_layers, vec3(uv, layer), dx, dy).rgb;
+        if (relief) rel = textureGrad(materialParams_relief, vec3(uv, layer), dx, dy).rgb;
+    }
     if (vary <= 0.0) return c;
     float k = (tNoise(uv * 0.83 + 31.7) * 0.65 + tNoise(uv * 2.1 + 7.3) * 0.35) * 8.0;
     float i = floor(k);
     vec3 a = textureGrad(materialParams_layers, vec3(uv + sin(vec2(3.0, 7.0) * i), layer), dx, dy).rgb;
     vec3 b = textureGrad(materialParams_layers, vec3(uv + sin(vec2(3.0, 7.0) * (i + 1.0)), layer), dx, dy).rgb;
     vec3 d = a - b;
-    return mix(c, mix(a, b, smoothstep(0.2, 0.8, k - i - 0.1 * (d.r + d.g + d.b))), vary);
+    float m = smoothstep(0.2, 0.8, k - i - 0.1 * (d.r + d.g + d.b));
+    if (relief) {
+        vec3 ra = m < 0.999 ? textureGrad(materialParams_relief, vec3(uv + sin(vec2(3.0, 7.0) * i), layer), dx, dy).rgb : vec3(0.0);
+        vec3 rb = m > 0.001 ? textureGrad(materialParams_relief, vec3(uv + sin(vec2(3.0, 7.0) * (i + 1.0)), layer), dx, dy).rgb : vec3(0.0);
+        rel = mix(rel, mix(ra, rb, m), vary);
+    }
+    return mix(c, mix(a, b, m), vary);
 }
-vec3 tTri(float layer, vec3 p, vec3 n, vec3 dx, vec3 dy) {
+/* dn: how the picture's relief tips the ground, in the world; rough its roughness */
+vec3 tTri(float layer, vec3 p, vec3 n, vec3 dx, vec3 dy, bool relief, out vec3 dn, out float rough) {
     vec3 w = pow(abs(n), vec3(4.0));
     w /= max(w.x + w.y + w.z, 1e-4);
     float s = 1.0 / max(materialParams.size.w, 0.05);
     /* a side that hardly shows is left out */
     vec3 c = vec3(0.0);
     float t = 0.0;
-    if (w.x > 0.02) { c += w.x * tPic(p.zy * s, layer, dx.zy * s, dy.zy * s); t += w.x; }
-    if (w.y > 0.02) { c += w.y * tPic(p.xz * s, layer, dx.xz * s, dy.xz * s); t += w.y; }
-    if (w.z > 0.02) { c += w.z * tPic(p.xy * s, layer, dx.xy * s, dy.xy * s); t += w.z; }
-    return c / max(t, 1e-4);
+    vec3 r; dn = vec3(0.0); rough = 0.0;
+    if (w.x > 0.02) { c += w.x * tPic(p.zy * s, layer, dx.zy * s, dy.zy * s, relief, r); t += w.x; r.xy = r.xy * 2.0 - 1.0; dn += w.x * vec3(0.0, r.y, r.x); rough += w.x * r.z; }
+    if (w.y > 0.02) { c += w.y * tPic(p.xz * s, layer, dx.xz * s, dy.xz * s, relief, r); t += w.y; r.xy = r.xy * 2.0 - 1.0; dn += w.y * vec3(r.x, 0.0, r.y); rough += w.y * r.z; }
+    if (w.z > 0.02) { c += w.z * tPic(p.xy * s, layer, dx.xy * s, dy.xy * s, relief, r); t += w.z; r.xy = r.xy * 2.0 - 1.0; dn += w.z * vec3(r.x, r.y, 0.0); rough += w.z * r.z; }
+    t = max(t, 1e-4); dn /= t; rough /= t;
+    return c / t;
 }
 
 void material(inout MaterialInputs material) {
@@ -140,6 +172,20 @@ void material(inout MaterialInputs material) {
     w[0] = s.r; w[1] = s.g; w[2] = s.b; w[3] = s.a;
     w[4] = max(1.0 - (s.r + s.g + s.b + s.a), 0.0);
 
+    float eyeD = length(getWorldPosition() - getWorldCameraPosition());
+    /* a path: the dirt layer, with an edge finer than the painted weights */
+    vec4 cv = vec4(0.0);
+    vec2 cm = vec2(0.0);
+    if (materialParams.coverB.w > 0.0) {
+        highp vec3 wp = getUserWorldPosition();
+        vec2 cuv = vec2(wp.x - materialParams.coverA.x, materialParams.coverA.y - wp.z) * materialParams.coverA.z;
+        if (all(greaterThan(cuv, vec2(0.0))) && all(lessThan(cuv, vec2(1.0)))) cv = texture(materialParams_cover, cuv);
+        cm = wp.xz / materialParams.coverB.w;
+        float ragged = tNoise(cm * 0.9) * 0.55 + tNoise(cm * 2.7 + 7.0) * 0.3 + tNoise(cm * 9.0) * 0.15 - 0.5;
+        float path = smoothstep(-0.3, 0.3, (cv.b - 0.5) * 16.0 + ragged * 1.5);
+        for (int i = 0; i < 5; ++i) w[i] *= 1.0 - path;
+        w[1] += path;
+    }
     float n1 = tFbm(q * 0.31);
     float n2 = tFbm(q * 1.27 + 5.0);
     float n3 = tNoise(q * 4.1);
@@ -172,7 +218,20 @@ void material(inout MaterialInputs material) {
     float b0 = tBump(q, amp);
     float bx = (tBump(q + vec2(e, 0.0), amp) - b0) / e;
     float bz = (tBump(q - vec2(0.0, e), amp) - b0) / e;   /* tangent y runs along -z */
-    material.normal = normalize(vec3(-bx, -bz, 1.0));
+    vec3 pc[5]; float pr[5]; vec3 tip = vec3(0.0); float own = 1.0;
+    for (int i = 0; i < 5; ++i) {
+        pc[i] = vec3(-1.0); pr[i] = -1.0;
+        float on = i < 4 ? materialParams.texOn[i] : materialParams.info.y;
+        if (b[i] <= 0.0 || on < 0.5) continue;
+        vec3 dn; float ro; bool rel = materialParams.relOn > 0.5 && on > 1.5;
+        pc[i] = tTri(float(i), p, gn, pdx, pdy, rel, dn, ro);
+        if (rel) { tip += dn * b[i]; pr[i] = ro; own -= b[i]; }
+    }
+    vec3 nT = normalize(vec3(-bx * own, -bz * own, 1.0));
+#ifndef ES_VERTEX
+    if (own < 0.999) nT = normalize(nT + vec3(tip * getWorldTangentFrame()) * vec3(1.35, 1.35, 0.6));
+#endif
+    material.normal = nT;
     prepareMaterial(material);
 
     vec3 col[5];
@@ -203,16 +262,30 @@ void material(inout MaterialInputs material) {
     float r = 0.0;
     for (int i = 0; i < 5; ++i) {
         if (b[i] <= 0.0) continue;
-        float on = i < 4 ? materialParams.texOn[i] : materialParams.info.y;
-        vec3 c = on > 0.5 ? tTri(float(i), p, gn, pdx, pdy) : col[i];
-        base += c * b[i];
-        r += rough[i] * b[i];
+        base += (pc[i].r >= 0.0 ? pc[i] : col[i]) * b[i];
+        r += (pr[i] >= 0.0 ? pr[i] : rough[i]) * b[i];
+    }
+    if (materialParams.coverB.w > 0.0) {
+        /* broad light and dark, shade under the grass, and from afar the grass itself */
+        float broad = tNoise(cm * 0.11) * 0.6 + tNoise(cm * 0.031 + 3.0) * 0.4;
+        base *= 0.78 + 0.44 * broad;
+        float clump = tNoise(cm * 0.35) * 0.6 + tNoise(cm * 1.1 + 40.0) * 0.4;
+        float full = cv.r * clamp(0.35 + 1.5 * clump, 0.0, 1.0) * smoothstep(0.1, -0.9, (cv.b - 0.5) * 16.0);
+        float m = eyeD / materialParams.coverB.w;
+        base *= 1.0 - 0.3 * full * (1.0 - smoothstep(20.0, 60.0, m));
+        float dryN = tNoise(cm * 0.16 + 9.0) * 0.7 + tNoise(cm * 0.5 + vec2(0.0, 17.0)) * 0.3;
+        vec3 g = mix(materialParams.coverC.rgb, materialParams.coverD.rgb, clamp((cv.g - dryN) * 2.5 + 0.5, 0.0, 1.0));
+        g *= 0.72 + 0.5 * tNoise(cm * 1.9) * (1.0 - smoothstep(80.0, 300.0, m)) + 0.25 * broad;
+        float veg = smoothstep(14.0, 62.0, m) * clamp(full * 1.25, 0.0, 0.92) * clamp(1.6 * gn.y - 0.6, 0.0, 1.0);
+        base = mix(base, g, veg); r = mix(r, 0.9, veg);
+        float sn = cv.a * smoothstep(0.35, 0.8, cv.a + 0.5 * (tNoise(cm * 0.7) - 0.5) + 0.3 * (gn.y - 0.8));
+        base = mix(base, vec3(0.62, 0.66, 0.72), sn * 0.85);
     }
     /* grass from afar (filament_scatter.inl): the lawn, over the ground */
     float lawnK = 0.0;
     if (materialParams.lawn.x > 0.0) {
         vec2 lr = vec2(p.x - 0.5 * materialParams.size.x, p.z + 0.5 * materialParams.size.y);
-        float far = smoothstep(6.0, 50.0, length(getWorldPosition() - getWorldCameraPosition()));
+        float far = smoothstep(6.0, 50.0, eyeD);
         float m = texture(materialParams_lawnMask, uv).r;
         lawnK = clamp(m * materialParams.lawn.x * mix(2.2, 3.2, far), 0.0, 1.0) * mix(0.6, 1.0, far)
               * smoothstep(0.15, 0.7, b[0] + 0.5 * b[1]);   /* not over the rock and sand in between */
@@ -290,6 +363,13 @@ Material* terr_make_mat(bool corners = false) {   /* corners: for vertex lightin
         .parameter("lawnMask", backend::SamplerType::SAMPLER_2D)
         .parameter("lawn", backend::UniformType::FLOAT4)
         .parameter("layers", backend::SamplerType::SAMPLER_2D_ARRAY)
+        .parameter("relief", backend::SamplerType::SAMPLER_2D_ARRAY)
+        .parameter("relOn", backend::UniformType::FLOAT)
+        .parameter("cover", backend::SamplerType::SAMPLER_2D)
+        .parameter("coverA", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
+        .parameter("coverB", backend::UniformType::FLOAT4)
+        .parameter("coverC", backend::UniformType::FLOAT4)
+        .parameter("coverD", backend::UniformType::FLOAT4)
         .parameter("size", backend::UniformType::FLOAT4, filamat::MaterialBuilder::ParameterPrecision::HIGH)
         .parameter("texOn", backend::UniformType::FLOAT4)
         .parameter("info", backend::UniformType::FLOAT4)
@@ -349,16 +429,23 @@ void terr_free(TerrRec& r) {
     r.vbs.clear();
     if (r.splat) A->engine->destroy(r.splat);
     if (r.hmap) A->engine->destroy(r.hmap);
-    if (r.layers) A->engine->destroy(r.layers);
-    r.splat = r.hmap = r.layers = nullptr;
+    r.splat = r.hmap = nullptr;
+    r.layers = nullptr;
+}
+
+void terr_layers_free(TerrLayers& s) {
+    if (s.color) A->engine->destroy(s.color);
+    if (s.relief) A->engine->destroy(s.relief);
 }
 
 void terrain_shutdown() {
     for (auto& kv : g_terr.recs) terr_free(kv.second);
     g_terr.recs.clear();
+    for (auto& s : g_terr.layerSets) terr_layers_free(*s);
     for (auto& ib : g_terr.ib) if (ib) { A->engine->destroy(ib); ib = nullptr; }
     if (g_terr.mat) A->engine->destroy(g_terr.mat);
     if (g_terr.blank) A->engine->destroy(g_terr.blank);
+    if (g_terr.flat) A->engine->destroy(g_terr.flat);
     g_terr = TerrState();
 }
 
@@ -367,6 +454,12 @@ void terrain_gc() {
         if (A->frameNo - it->second.lastFrame > 120) { terr_free(it->second); it = g_terr.recs.erase(it); }
         else ++it;
     }
+    for (size_t i = g_terr.layerSets.size(); i-- > 0;)
+        if (A->frameNo - g_terr.layerSets[i]->lastFrame > 300) {   /* after any terrain that used it */
+            for (auto& kv : g_terr.recs) if (kv.second.layers == g_terr.layerSets[i].get()) kv.second.layers = nullptr;
+            terr_layers_free(*g_terr.layerSets[i]);
+            g_terr.layerSets.erase(g_terr.layerSets.begin() + (std::ptrdiff_t)i);
+        }
 }
 
 /* Height (metres above the base) at u, v in 0..1, from the last upload. */
@@ -534,59 +627,92 @@ void terr_upload_hmap(TerrRec& r, int j0, int j1) {
         bytes->data(), bytes->size(), Texture::Format::R, Texture::Type::FLOAT, free_buf, bytes));
 }
 
-/* The user's layer pictures, each scaled to 512 x 512, as one array. */
-void terr_upload_layers(TerrRec& r, const unsigned char* const* tex, const int* wh) {
-    bool same = true;
-    bool any = false;
-    for (int l = 0; l < 5; ++l) {
-        const unsigned char* t = tex ? tex[l] : nullptr;
-        int w = (t && wh) ? wh[l * 2] : 0, h = (t && wh) ? wh[l * 2 + 1] : 0;
-        if (!t || w < 1 || h < 1) { t = nullptr; w = h = 0; }
-        if (t) any = true;
-        if (r.layerKey[l] != t || r.layerWH[l * 2] != w || r.layerWH[l * 2 + 1] != h) same = false;
-    }
-    if (same) return;
-    if (r.layers) { A->engine->destroy(r.layers); r.layers = nullptr; }
-    if (!any) {
-        for (int l = 0; l < 5; ++l) { r.layerKey[l] = nullptr; r.layerWH[l * 2] = r.layerWH[l * 2 + 1] = 0; }
-        return;
-    }
-    const int S = 512;
-    uint8_t levels = 10;
-    r.layers = Texture::Builder().width(S).height(S).depth(5).levels(levels)
-        .sampler(Texture::Sampler::SAMPLER_2D_ARRAY)
-        .format(Texture::InternalFormat::SRGB8_A8)
-        .usage(Texture::Usage::DEFAULT | Texture::Usage::GEN_MIPMAPPABLE)
-        .build(*A->engine);
-    if (!r.layers) return;
-    auto* bytes = new std::vector<unsigned char>((size_t)S * S * 4 * 5, 255);
-    for (int l = 0; l < 5; ++l) {
-        const unsigned char* t = tex ? tex[l] : nullptr;
-        int w = (t && wh) ? wh[l * 2] : 0, h = (t && wh) ? wh[l * 2 + 1] : 0;
-        if (!t || w < 1 || h < 1) { t = nullptr; w = h = 0; }
-        r.layerKey[l] = t; r.layerWH[l * 2] = w; r.layerWH[l * 2 + 1] = h;
-        if (!t) continue;
-        unsigned char* d = bytes->data() + (size_t)l * S * S * 4;
-        for (int y = 0; y < S; ++y) {
-            /* box-filter the source rows / columns that fall in this texel */
-            int sy0 = y * h / S, sy1 = std::max(sy0 + 1, (y + 1) * h / S);
-            for (int x = 0; x < S; ++x) {
-                int sx0 = x * w / S, sx1 = std::max(sx0 + 1, (x + 1) * w / S);
-                int acc[3] = {}, n = 0;
-                for (int yy = sy0; yy < sy1; yy += std::max(1, (sy1 - sy0) / 4))
-                    for (int xx = sx0; xx < sx1; xx += std::max(1, (sx1 - sx0) / 4)) {
-                        const unsigned char* s = t + ((size_t)(h - 1 - yy) * w + xx) * 3;
-                        acc[0] += s[0]; acc[1] += s[1]; acc[2] += s[2]; ++n;
-                    }
-                unsigned char* o = d + ((size_t)y * S + x) * 4;
-                o[0] = (unsigned char)(acc[0] / n); o[1] = (unsigned char)(acc[1] / n); o[2] = (unsigned char)(acc[2] / n);
-                o[3] = 255;
-            }
+/* A picture scaled to S x S, its first row at the bottom. */
+void terr_scale(const unsigned char* t, int w, int h, int S, unsigned char* d, int from, int count, int at) {
+    auto row = [&](int y) {
+        /* box-filter the source rows / columns that fall in this texel */
+        const int sy0 = (int)((int64_t)y * h / S), sy1 = std::max(sy0 + 1, (int)((int64_t)(y + 1) * h / S));
+        for (int x = 0; x < S; ++x) {
+            const int sx0 = (int)((int64_t)x * w / S), sx1 = std::max(sx0 + 1, (int)((int64_t)(x + 1) * w / S));
+            int acc[3] = {}, n = 0;
+            for (int yy = sy0; yy < sy1; yy += std::max(1, (sy1 - sy0) / 4))
+                for (int xx = sx0; xx < sx1; xx += std::max(1, (sx1 - sx0) / 4)) {
+                    const unsigned char* s = t + ((size_t)(h - 1 - yy) * w + xx) * 3;
+                    acc[0] += s[0]; acc[1] += s[1]; acc[2] += s[2]; ++n;
+                }
+            unsigned char* o = d + ((size_t)y * S + x) * 4;
+            for (int c = 0; c < count; ++c) o[at + c] = (unsigned char)(acc[from + c] / n);
         }
+    };
+    const int T = std::clamp((int)job::cores() - 1, 1, 8);
+    std::vector<std::future<void>> jobs;
+    for (int k = 0; k < T; ++k) jobs.push_back(job::async(std::launch::async, [&, k] { for (int y = S * k / T; y < S * (k + 1) / T; ++y) row(y); }));
+    for (auto& j : jobs) j.get();
+}
+
+/* The user's layer pictures as arrays, at 1024 x 1024 when any is that large
+   (512 if not), for every terrain that has the same ones. */
+TerrLayers* terr_layers_of(const unsigned char* const* tex, const int* wh) {
+    TerrMaps k = g_terr.maps;
+    g_terr.maps = TerrMaps();
+    bool any = false, relief = false;
+    int big = 0;
+    for (int l = 0; l < 5; ++l) {
+        k.px[l] = tex && wh && wh[l * 2] > 0 && wh[l * 2 + 1] > 0 ? tex[l] : nullptr;
+        k.wh[l * 2] = k.px[l] ? wh[l * 2] : 0;
+        k.wh[l * 2 + 1] = k.px[l] ? wh[l * 2 + 1] : 0;
+        if (!k.px[l]) k.px[5 + l] = k.px[10 + l] = nullptr;
+        any = any || k.px[l];
+        relief = relief || k.px[5 + l];
     }
-    r.layers->setImage(*A->engine, 0, 0, 0, 0, S, S, 5, Texture::PixelBufferDescriptor(
-        bytes->data(), bytes->size(), Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, bytes));
-    r.layers->generateMipmaps(*A->engine);
+    for (int i = 0; i < 15; ++i) {
+        if (!k.px[i] || k.wh[i * 2] < 1 || k.wh[i * 2 + 1] < 1) { k.px[i] = nullptr; k.wh[i * 2] = k.wh[i * 2 + 1] = 0; }
+        big = std::max(big, std::min(k.wh[i * 2], k.wh[i * 2 + 1]));
+    }
+    if (!any) return nullptr;
+    for (auto& s : g_terr.layerSets)
+        if (std::memcmp(s->key.px, k.px, sizeof k.px) == 0 && std::memcmp(s->key.wh, k.wh, sizeof k.wh) == 0) { s->lastFrame = A->frameNo; return s.get(); }
+    auto set = std::make_unique<TerrLayers>();
+    set->key = k;
+    set->lastFrame = A->frameNo;
+    const int S = big >= 1000 ? 1024 : 512;
+    const uint8_t levels = S == 1024 ? 11 : 10;
+    for (int pass = 0; pass < (relief ? 2 : 1); ++pass) {
+        Texture* t = Texture::Builder().width(S).height(S).depth(5).levels(levels)
+            .sampler(Texture::Sampler::SAMPLER_2D_ARRAY)
+            .format(pass ? Texture::InternalFormat::RGBA8 : Texture::InternalFormat::SRGB8_A8)
+            .usage(Texture::Usage::DEFAULT | Texture::Usage::GEN_MIPMAPPABLE)
+            .build(*A->engine);
+        if (!t) break;
+        (pass ? set->relief : set->color) = t;
+        auto* bytes = new std::vector<unsigned char>((size_t)S * S * 4 * 5, 255);
+        for (int l = 0; l < 5; ++l) {
+            unsigned char* d = bytes->data() + (size_t)l * S * S * 4;
+            if (!pass) { if (k.px[l]) terr_scale(k.px[l], k.wh[l * 2], k.wh[l * 2 + 1], S, d, 0, 3, 0); continue; }
+            for (size_t i = 0; i < (size_t)S * S; ++i) { d[i * 4] = d[i * 4 + 1] = 128; d[i * 4 + 2] = 230; }
+            if (k.px[5 + l]) terr_scale(k.px[5 + l], k.wh[10 + l * 2], k.wh[11 + l * 2], S, d, 0, 2, 0);
+            if (k.px[10 + l]) terr_scale(k.px[10 + l], k.wh[20 + l * 2], k.wh[21 + l * 2], S, d, 0, 1, 2);
+        }
+        t->setImage(*A->engine, 0, 0, 0, 0, S, S, 5, Texture::PixelBufferDescriptor(
+            bytes->data(), bytes->size(), Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, bytes));
+        t->generateMipmaps(*A->engine);
+    }
+    if (!set->color) return nullptr;
+    g_terr.layerSets.push_back(std::move(set));
+    return g_terr.layerSets.back().get();
+}
+
+/* A 1 x 1 x 5 array of one color, for the samplers when there are no pictures. */
+Texture* terr_plain(Texture*& t, std::initializer_list<unsigned char> c) {
+    if (t) return t;
+    t = Texture::Builder().width(1).height(1).depth(5).levels(1)
+        .sampler(Texture::Sampler::SAMPLER_2D_ARRAY).format(Texture::InternalFormat::RGBA8).build(*A->engine);
+    if (!t) return nullptr;
+    auto* px = new std::vector<unsigned char>();
+    for (int i = 0; i < 5; ++i) px->insert(px->end(), c);
+    t->setImage(*A->engine, 0, 0, 0, 0, 1, 1, 5, Texture::PixelBufferDescriptor(
+        px->data(), px->size(), Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, px));
+    return t;
 }
 
 /* The ground as bounce light sees it: at most 96 squares a side, each in the
@@ -678,7 +804,7 @@ void terrain_submit(int id, const float* xform, const float* heights, int N, int
         if (splat) terr_upload_splat(r, splat);
         r.splatRev = splatRev;
     }
-    terr_upload_layers(r, tex, wh);
+    r.layers = terr_layers_of(tex, wh);
 
     mat4f X = mat_from(xform);
     r.org = X[3].xyz;
@@ -705,24 +831,20 @@ void terrain_submit(int id, const float* xform, const float* heights, int N, int
     const bool grassy = sc != A->scatter.end() && A->frameNo - sc->second.lastFrame < 3 && sc->second.lawn[1] > 0.f;
     mi->setParameter("lawnMask", grassy && sc->second.mask ? sc->second.mask : A->white, A->sampSprite);
     mi->setParameter("lawn", grassy ? float4{ sc->second.lawn[0], sc->second.lawn[1], sc->second.lawn[2], sc->second.lawn[3] } : float4{ 0.f });
-    float on[5];
-    for (int l = 0; l < 5; ++l) on[l] = (r.layers && r.layerKey[l]) ? 1.f : 0.f;
-    Texture* lay = r.layers;
-    if (!lay) {
-        /* the sampler still wants an array; any small one will do */
-        if (!g_terr.blank) {
-            g_terr.blank = Texture::Builder().width(1).height(1).depth(5).levels(1)
-                .sampler(Texture::Sampler::SAMPLER_2D_ARRAY).format(Texture::InternalFormat::RGBA8).build(*A->engine);
-            if (g_terr.blank) {
-                auto* px = new std::vector<unsigned char>(20, 255);
-                g_terr.blank->setImage(*A->engine, 0, 0, 0, 0, 1, 1, 5, Texture::PixelBufferDescriptor(
-                    px->data(), px->size(), Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, px));
-            }
-        }
-        lay = g_terr.blank;
-    }
-    if (!lay) return;
-    mi->setParameter("layers", lay, A->samp);
+    float on[5];   /* 0 drawn by the shader, 1 a picture, 2 a picture with relief */
+    for (int l = 0; l < 5; ++l) on[l] = r.layers && r.layers->key.px[l] ? (r.layers->relief && r.layers->key.px[5 + l] ? 2.f : 1.f) : 0.f;
+    Texture* lay = r.layers ? r.layers->color : terr_plain(g_terr.blank, { 255, 255, 255, 255 });
+    Texture* rel = r.layers && r.layers->relief ? r.layers->relief : terr_plain(g_terr.flat, { 128, 128, 230, 255 });
+    if (!lay || !rel) return;
+    mi->setParameter("layers", lay, A->sampGround);
+    mi->setParameter("relief", rel, A->sampGround);
+    mi->setParameter("relOn", r.layers && r.layers->relief ? 1.f : 0.f);
+    const bool cov = g_cover.tex && A->frameNo - g_cover.frame < 3;
+    mi->setParameter("cover", cov ? g_cover.tex : A->white, A->sampSprite);
+    mi->setParameter("coverA", float4{ g_cover.x0, g_cover.z0, 1.f / g_cover.size, 0.f });
+    mi->setParameter("coverB", float4{ 0.f, 0.f, 0.f, cov ? g_cover.unit : 0.f });
+    mi->setParameter("coverC", float4{ g_cover.green, 0.f });
+    mi->setParameter("coverD", float4{ g_cover.dry, 0.f });
     mi->setParameter("size", float4{ W, D, H, std::max(p[3], 0.1f) });
     mi->setParameter("texOn", float4{ on[0], on[1], on[2], on[3] });
     mi->setParameter("info", float4{ (float)N, on[4], p[4], 0.f });

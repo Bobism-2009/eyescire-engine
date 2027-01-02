@@ -7422,6 +7422,7 @@ const std::vector<float>& hitbox_skin(const Entity& e) {
    x, y, z in scene px, radius and half height in px. */
 void eyescire_forest_trunks(std::vector<float>& out);
 
+#include "plants_solid.inl"
 #include "physics_jolt.inl"
 
 namespace {
@@ -12925,6 +12926,8 @@ static void export_enqueue(int idx) {
     /* The game runs bin/<name>.dll. The .nxa and .ebp files are the source. */
     if (ext != ".nxa" && ext != ".ebp") g_exportUsed.push_back(g_xcat[idx].rel);
     if (export_scannable(ext)) g_xqueue.push_back(idx);
+    if (export_image_ext(ext))   /* a ground picture's relief, which the terrain finds by name */
+        for (const char* what : { "_normal", "_rough" }) export_enqueue_rel(g_xcat[idx].rel.substr(0, g_xcat[idx].rel.size() - ext.size()) + what + ext);
     if (ext == ".fbx") {
         export_enqueue_model_images(g_xcat[idx].rel);
         std::error_code ec;

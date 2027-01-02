@@ -473,6 +473,7 @@ static void nav_bake(NavGrid& G, const Entity& a) {
         }
         std::vector<float> tr;
         eyescire_forest_trunks(tr);
+        plants_trunks(tr, bx0, bz0, bx1, bz1);
         for (size_t t = 0; t + 4 < tr.size(); t += 5) {
             float cx = tr[t], cy = tr[t + 1], cz = tr[t + 2], rad = tr[t + 3], hh = tr[t + 4];
             float rr = rad + cell * 0.45f;
