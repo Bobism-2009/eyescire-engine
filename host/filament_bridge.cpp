@@ -3760,6 +3760,20 @@ extern "C" int fb_init(void* hwnd) {
             fb_shutdown();
             return 0;
         }
+#ifndef __EMSCRIPTEN__
+        /* Falling rain and snow, sparks and lightning show up long after a game
+           has begun. Their shaders are made now, or the first drop would stop
+           the game while the driver works. */
+        {
+            auto ahead = [&](Material* m, UserVariantFilterMask with) {
+                if (m) m->compile(backend::CompilerPriorityQueue::HIGH, with);
+            };
+            const auto fog = (UserVariantFilterMask)UserVariantFilterBit::FOG;
+            ahead(A->spriteBatch, fog);
+            ahead(A->sprite, fog);
+            if (trail_ready()) ahead(g_trail.unlit, fog);
+        }
+#endif
         build_units();
         {
             float qp[18] = { -1, -1, 0,  1, -1, 0,  1, 1, 0,  -1, -1, 0,  1, 1, 0,  -1, 1, 0 };

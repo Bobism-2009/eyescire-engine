@@ -224,7 +224,9 @@ static bool prep_game_behind() {
     for (;;) {
         const int behind = prep_status(programs, ms);
         if (behind == 0 || (behind == 1 && ms < 100) || !prep_shaders(programs, ms)) return false;
-        if (ms > 400) { prep_start(g_prep.known, 6); return true; }
+        /* once the scene has been up, a short stop is better than the whole
+           picture going away and coming back */
+        if (ms > (prep_secs(g_prep.since) > 20.0 ? 2500 : 400)) { prep_start(g_prep.known, 6); return true; }
         g_prepWaited = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }

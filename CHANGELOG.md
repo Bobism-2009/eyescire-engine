@@ -28,6 +28,8 @@ new generation. A version ending in `-dev` is work toward that release.
   up mixes shifted copies of each picture. Scripts can use `ent_set_terrain_vary`.
 - Rain and snow reach the ground between the trees or houses of one model. The whole box
   around a model used to keep everything in it dry.
+- "Preparing shaders" no longer interrupts a game when it first rains, snows or thunders.
+  Those shaders are made at the start, and a short wait later on no longer hides the game.
 - A terrain follows when its height is changed. It used to keep its old shape on screen.
 - Terrain that a script sculpts, moves or replaces during play is solid in its new shape.
 - Bounce light lights up terrain. It only reached other objects before.
