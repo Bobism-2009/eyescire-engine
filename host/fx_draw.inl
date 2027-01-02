@@ -85,6 +85,9 @@ static bool fx_soft(const FxLayer& l) {
     return l.face == 0 && !l.stretch && l.shape != FXS_LIGHT && l.size >= 16;
 }
 
+/* how many times its own size away a particle is still drawn */
+constexpr float kFxFar = 150.f;
+
 static bool fx_gpu() { return p_fb_particles && g_useFilament; }
 
 static void fil_fx() {
@@ -265,6 +268,14 @@ static void fil_fx() {
             for (const FxPoint& q : l.line[FX_GROW]) big = std::max(big, q.v[0]);
             float reach = travel + start + l.size * S * big / 100.f + (l.stretch ? l.size * S * 20.f : 0.f) + (behind ? away : 0.f);
             set(21, c.x, c.y, c.z, std::min(reach, 2000.f));
+            /* too small to see from here: nothing is worked out or drawn. A
+               town has a fire in every house, and most of them are far off.
+               When it comes near it goes on as if it had been there. */
+            {
+                V3 gap = c - C.eye;
+                const float seen = std::max(50.f, l.size * S * std::max(big, 100.f) / 100.f * kFxFar) + std::min(reach, 2000.f);
+                if (dot(gap, gap) > seen * seen) continue;
+            }
 
             std::vector<float>& d = r.data[li];
             if (r.lineRev[li] != lineRev || d.empty()) {

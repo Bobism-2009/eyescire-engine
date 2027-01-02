@@ -45,6 +45,10 @@ Color works the same way on the bar: click a marker, then pick its color below.
 The **Light** shape is a lamp instead of particles. The eight nearest to the camera
 light the scene.
 
+A layer is left out while its particles are too small to see from the camera: about
+150 times their own size away, and never closer than 1600 pixels. So a whole town can
+have fires.
+
 ## Play one from a script
 
 ```nexa

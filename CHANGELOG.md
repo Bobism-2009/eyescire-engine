@@ -24,6 +24,8 @@ new generation. A version ending in `-dev` is work toward that release.
 - Your own trees, rocks and grass over a whole world: a model object with a `.plants`
   file draws tens of thousands of trees and dense grass near the camera, with wind,
   levels of detail, shadows and solid trunks and rocks.
+- Effects that are too far away to see cost nothing. A world with a fire in every house
+  runs as fast as one without: 24 fps became 44 in a test with 160 fires.
 - Terrain pictures can have relief: put `<name>_normal` and `<name>_rough` beside a
   layer's picture. They are sharper up close too.
 - Terrain from height maps: Details > Terrain > Height map makes the land from a grayscale
