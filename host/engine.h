@@ -674,7 +674,7 @@ EYESCIRE_API void  engine_entity_set_ccd(int slot, int on);
 EYESCIRE_API int   engine_entity_ui_value(int slot);         /* 0..100, slider and progress bar */
 EYESCIRE_API void  engine_entity_set_ui_value(int slot, int v);
 EYESCIRE_API const char* engine_ascii_char(int code);
-EYESCIRE_API int   engine_entity_hitbox(int slot);          /* 0 = box, 1..5 = mesh detail */
+EYESCIRE_API int   engine_entity_hitbox(int slot);          /* 0 = box, 1..5 = mesh detail, 6 = upright capsule */
 EYESCIRE_API void  engine_entity_set_hitbox(int slot, int level);
 EYESCIRE_API int   engine_entity_hitbox_count(int slot);
 EYESCIRE_API float engine_entity_hitbox_cx(int slot, int i); /* px from the entity center */
@@ -1743,6 +1743,7 @@ EYESCIRE_API int   engine_day_cycle();
 EYESCIRE_API void  engine_set_day_cycle(int on);
 EYESCIRE_API float engine_day_time();                 /* 0..1 */
 EYESCIRE_API void  engine_set_day_time(float t);
+EYESCIRE_API void  engine_set_fog_clear(int units);         /* how far round the camera the even haze stays thin; 0 when Play stops */
 EYESCIRE_API void  engine_set_sky_haze(int percent);         /* thin high haze in the live sky: less blue; 0 when Play stops */
 EYESCIRE_API void  engine_set_day_light(int sun, int sky);   /* percent of the cycle's own light, 0..400; 100 when Play stops */
 EYESCIRE_API float engine_day_length();               /* seconds per full loop */

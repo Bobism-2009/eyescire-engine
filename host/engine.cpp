@@ -7117,6 +7117,8 @@ struct HitCache {
 };
 std::unordered_map<int, HitCache> g_hitCache;
 
+static const int HITBOX_CAPSULE = 6;   /* an upright capsule as large as the object */
+
 int hitbox_cells(int acc) {
     if (acc <= 1) return 4;
     if (acc == 2) return 6;
@@ -7204,7 +7206,7 @@ bool model_local(const Entity& e, std::vector<float>& xyz, std::vector<int>& tri
 
 const HitCache& hitbox_cache(const Entity& e) {
     static const HitCache none;
-    if (e.hitbox <= 0 || e.kind != "model") return none;
+    if (e.hitbox <= 0 || e.hitbox == HITBOX_CAPSULE || e.kind != "model") return none;
     const bool solid3d = g.render3d && e.bodyType == 0;
     auto found = g_hitCache.find(e.id);
     if (found != g_hitCache.end()) {
@@ -8165,7 +8167,7 @@ extern "C" int engine_entity_hitbox(int s) {
 extern "C" void engine_entity_set_hitbox(int s, int level) {
     if (!active_slot(s)) return;
     if (level < 0) level = 0;
-    if (level > 5) level = 5;
+    if (level > HITBOX_CAPSULE) level = HITBOX_CAPSULE;
     Entity& e = g.entities[s];
     if (e.hitbox == level) return;
     e.hitbox = level;
@@ -9038,7 +9040,7 @@ extern "C" int engine_scene_load(const char* path) {
                 if (parts.size() >= 54) {
                     try { e.hitbox = std::stoi(parts[53]); } catch (...) {}
                     if (e.hitbox < 0) e.hitbox = 0;
-                    if (e.hitbox > 5) e.hitbox = 5;
+                    if (e.hitbox > HITBOX_CAPSULE) e.hitbox = HITBOX_CAPSULE;
                 }
                 if (parts.size() >= 55) {
                     try { e.uiValue = std::stoi(parts[54]); } catch (...) {}

@@ -176,11 +176,18 @@ void material(inout MaterialInputs material) {
     /* a path: the dirt layer, with an edge finer than the painted weights */
     vec4 cv = vec4(0.0);
     vec2 cm = vec2(0.0);
+    vec2 over = vec2(0.0);                   /* under trees, under bushes */
+    float wy = 0.0;
     if (materialParams.coverB.w > 0.0) {
         highp vec3 wp = getUserWorldPosition();
         vec2 cuv = vec2(wp.x - materialParams.coverA.x, materialParams.coverA.y - wp.z) * materialParams.coverA.z;
-        if (all(greaterThan(cuv, vec2(0.0))) && all(lessThan(cuv, vec2(1.0)))) cv = texture(materialParams_cover, cuv);
-        cm = wp.xz / materialParams.coverB.w;
+        if (all(greaterThan(cuv, vec2(0.0))) && all(lessThan(cuv, vec2(1.0)))) {
+            /* the lower half of the picture is the cover, the upper half what stands there */
+            cuv.y = clamp(cuv.y, materialParams.coverB.x, 1.0 - materialParams.coverB.x) * 0.5;
+            cv = texture(materialParams_cover, cuv);
+            over = texture(materialParams_cover, cuv + vec2(0.0, 0.5)).rg;
+        }
+        cm = wp.xz / materialParams.coverB.w; wy = wp.y / materialParams.coverB.w;
         float ragged = tNoise(cm * 0.9) * 0.55 + tNoise(cm * 2.7 + 7.0) * 0.3 + tNoise(cm * 9.0) * 0.15 - 0.5;
         float path = smoothstep(-0.3, 0.3, (cv.b - 0.5) * 16.0 + ragged * 1.5);
         for (int i = 0; i < 5; ++i) w[i] *= 1.0 - path;
@@ -279,6 +286,23 @@ void material(inout MaterialInputs material) {
         /* from afar blades shade each other, and heath grows in patches */
         float heath = smoothstep(0.50, 0.72, tNoise(cm * 0.085 + 21.0) * 0.55 + tNoise(cm * 0.33 + 5.0) * 0.45);
         g *= mix(1.0, mix(0.80, 0.42, heath), smoothstep(20.0, 80.0, m));
+        /* rock walls: gullies, ledges and layers too large for the picture */
+        float wall = b[2] * smoothstep(12.0, 70.0, m);
+        if (wall > 0.01) {
+            vec3 q3 = vec3(cm.x, wy * 1.9, cm.y);
+            float bulk = tNoise3(q3 * 0.047);
+            float g1 = abs(tNoise3(q3 * 0.12 + bulk * 2.5) - 0.5) * 2.0, g2 = abs(tNoise3(q3 * 0.37 + 11.0) - 0.5) * 2.0;
+            float gully = smoothstep(0.0, 0.40, g1) * 0.6 + smoothstep(0.0, 0.35, g2) * 0.4;
+            float ledge = tNoise(vec2(wy * 0.55 + bulk * 7.0, cm.x * 0.02 + cm.y * 0.02));
+            base *= mix(1.0, (0.34 + 0.80 * gully) * (0.62 + 0.76 * ledge), wall);
+        }
+        /* needles and shade under trees, heath under bushes */
+        float lb = clamp(dot(base, vec3(0.3, 0.6, 0.1)) / 0.07, 0.25, 2.2);
+        float litter = smoothstep(0.12, 0.62, over.r + 0.35 * (clump - 0.5)) * (1.0 - b[3]) * (1.0 - b[4]);
+        vec3 floorC = mix(vec3(0.088, 0.058, 0.036), vec3(0.058, 0.060, 0.030), smoothstep(0.45, 0.7, tNoise(cm * 0.42 + 13.0))) * lb;
+        base = mix(base, floorC, litter * 0.85 * (1.0 - smoothstep(0.0, 1.0, (cv.b - 0.5) * 16.0)));
+        g *= 1.0 - 0.55 * over.r * smoothstep(50.0, 110.0, m);
+        g = mix(g, g * vec3(0.50, 0.55, 0.45), over.g * smoothstep(20.0, 80.0, m));
         float veg = smoothstep(14.0, 62.0, m) * clamp(full * 1.25, 0.0, 0.92) * clamp(1.6 * gn.y - 0.6, 0.0, 1.0);
         base = mix(base, g, veg); r = mix(r, 0.9, veg);
         float sn = cv.a * smoothstep(0.35, 0.8, cv.a + 0.5 * (tNoise(cm * 0.7) - 0.5) + 0.3 * (gn.y - 0.8));
@@ -845,7 +869,7 @@ void terrain_submit(int id, const float* xform, const float* heights, int N, int
     const bool cov = g_cover.tex && A->frameNo - g_cover.frame < 3;
     mi->setParameter("cover", cov ? g_cover.tex : A->white, A->sampSprite);
     mi->setParameter("coverA", float4{ g_cover.x0, g_cover.z0, 1.f / g_cover.size, 0.f });
-    mi->setParameter("coverB", float4{ 0.f, 0.f, 0.f, cov ? g_cover.unit : 0.f });
+    mi->setParameter("coverB", float4{ cov ? 0.5f / std::max(1u, (uint32_t)g_cover.tex->getWidth()) : 0.f, 0.f, 0.f, cov ? g_cover.unit : 0.f });
     mi->setParameter("coverC", float4{ g_cover.green, 0.f });
     mi->setParameter("coverD", float4{ g_cover.dry, 0.f });
     mi->setParameter("size", float4{ W, D, H, std::max(p[3], 0.1f) });

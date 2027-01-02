@@ -11479,8 +11479,22 @@ fn inspector_draw_one(s: int) {
                 refresh_physics_buffers(s);
             }
             yy = yy + 28;
+            if (ui_button(rect(x, yy, w, 24), "Capsule (characters)") == 1) {
+                undo_save_modify(s);
+                ent_set_body(s, 1);
+                ent_set_hitbox(s, 6);
+                refresh_physics_buffers(s);
+            }
+            yy = yy + 28;
             draw_text(x, yy, "The collider is the rectangle.", col_text_dim());
             yy = yy + 22;
+        } else if (hb == 6) {
+            if (ui_button(rect(x, yy, 88, 24), "Box") == 1) {
+                undo_save_modify(s);
+                ent_set_hitbox(s, 0);
+            }
+            draw_text(x + 96, yy + 4, "Upright capsule", col_text_main());
+            yy = yy + 32;
         } else {
             if (ui_button(rect(x, yy, 88, 24), "Box") == 1) {
                 undo_save_modify(s);

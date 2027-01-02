@@ -1824,11 +1824,11 @@ static void fil_vfog() {
         ground *= 1.f + 2.5f * mist;
         haze += on * 0.01f * mist;
     }
-    float p[14] = {
+    float p[15] = {
         haze, fil_fog_floor() + (float)v[4], ground, height,
         fog_lin(v[5]), fog_lin(v[6]), fog_lin(v[7]),
         v[8] / 100.f, v[9] / 100.f, v[10] / 100.f, 1.f, weather,
-        (float)v[11], (float)g_fogQuality
+        (float)v[11], (float)g_fogQuality, g_fogClear
     };
     for (int s = 0; s < (int)g.entities.size(); ++s) {
         const Entity& e = g.entities[s];
@@ -1838,7 +1838,7 @@ static void fil_vfog() {
         float d = std::pow(e.fogDensity / 100.f, 2.f) * 0.6f;
         p_fb_fog_volume(xf, fog_lin(e.r), fog_lin(e.g), fog_lin(e.b), d, 0.01f + e.fogEdge / 100.f * 0.49f);
     }
-    p_fb_vfog(p, 14);
+    p_fb_vfog(p, 15);
 }
 
 static void fil_all_plants() {

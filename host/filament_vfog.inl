@@ -225,7 +225,8 @@ void material(inout MaterialInputs material) {
         /* even haze, and ground fog that thins above the floor */
         float hgt = wp.y - materialParams.fogA.y;
         float ground = materialParams.fogA.z * exp(-max(hgt, 0.0) / gh - max(-hgt, 0.0) / max(gh * 0.5, 0.5));
-        float dens = materialParams.fogA.x + ground;
+        /* the air right round the eye can be clear */
+        float dens = materialParams.fogA.x * (materialParams.slab.w > 0.0 ? smoothstep(0.15, 1.0, camD / materialParams.slab.w) : 1.0) + ground;
         vec3 col = materialParams.fogB.rgb * dens;
         /* fog volumes: rows 0..2 map the world into the box (-0.5..0.5), row 3
            is color and density; volEdge holds how soft each one's edge is */
@@ -270,7 +271,7 @@ void material(inout MaterialInputs material) {
             vec4 l1 = materialParams.lamps[k * 3 + 1];
             vec4 l2 = materialParams.lamps[k * 3 + 2];
             float win = 1.0 - f * f;
-            float att = win * win / max(d2, 0.04);
+            float att = win * win / max(d2, 0.04 + 0.005 * l0.w * l0.w);   /* a soft core: a bare point would look like a ball */
             vec3 Lh = L * inversesqrt(max(d2, 1e-6));
             if (l2.w > -1.5) att *= smoothstep(l2.w, l1.w, dot(-Lh, l2.xyz));
             float cl = max(dot(V, Lh), 0.0);
@@ -407,7 +408,7 @@ void fog_emit() {
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - A->t0).count();
     float tm = (float)std::fmod(secs, 3600.0);
     MaterialInstance* mi = part_mi(g_fog.mat);
-    mi->setParameter("slab", float4{ nearD, reach, (float)kFogSteps[q], 0.f });
+    mi->setParameter("slab", float4{ nearD, reach, (float)kFogSteps[q], std::max(p[14], 0.f) });
     /* p: 0 haze, 1 floor y, 2 ground fog, 3 ground height, 4..6 color,
        7 light, 8 beams, 9 patchy, 10 ambient, 11 haze added by weather */
     mi->setParameter("fogA", float4{ p[0] + p[11], p[1], p[2], p[3] });

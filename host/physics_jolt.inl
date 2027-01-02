@@ -276,7 +276,7 @@ static ShapeRefC jolt_make_shape(const Entity& e, float ppm) {
         if (rad < 0.05f) rad = 0.05f;
         return new SphereShape(rad);
     }
-    if (e.kind == "capsule") {
+    if (e.kind == "capsule" || (e.kind == "model" && e.hitbox == HITBOX_CAPSULE)) {
         float rad = (float)w * 0.5f / ppm;
         if (rad < 0.05f) rad = 0.05f;
         float halfCyl = ((float)h * 0.5f / ppm) - rad;

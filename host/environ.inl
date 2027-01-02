@@ -116,6 +116,8 @@ static EnvState g_env;
 static float g_dayLight[2] = { 1.f, 1.f };
 /* Thin high haze in the live sky, 0..1 (engine_set_sky_haze); 0 when Play stops. */
 static float g_skyHaze = 0.f;
+/* Metres round the camera without the even haze (engine_set_fog_clear); 0 when Play stops. */
+static float g_fogClear = 0.f;
 
 static float env_clampf(float v, float a, float b) {
     if (v < a) return a;
@@ -756,6 +758,7 @@ static void env_reset() {
     g_env.dayCycle = 0;
     g_dayLight[0] = g_dayLight[1] = 1.f;
     g_skyHaze = 0.f;
+    g_fogClear = 0.f;
     g_env.dayPaused = 0;
     g_env.dayTime = 0.35f;
     g_env.dayLength = 120.f;
@@ -1019,6 +1022,7 @@ extern "C" void engine_set_day_light(int sun, int sky) {
     if (g_env.dayCycle) env_apply_day();
 }
 extern "C" void engine_set_sky_haze(int v) { g_skyHaze = env_clampf(v / 100.f, 0.f, 1.f); }
+extern "C" void engine_set_fog_clear(int v) { g_fogClear = env_clampf((float)v, 0.f, 2000.f); }
 extern "C" float engine_day_length() { return g_env.dayLength; }
 extern "C" void engine_set_day_length(float sec) {
     if (sec < 5.f) sec = 5.f;

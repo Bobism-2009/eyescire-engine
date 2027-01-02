@@ -297,7 +297,7 @@ static void nav_raster(NavGrid& G, std::vector<std::vector<NavIv>>& cols, const 
     }
     if (parts.empty() && tris.empty()) {
         if (e.kind == "sphere") parts.push_back({ 2, 0, 0, 0, std::min(w, h) * 0.5f, { 0, 0, 0 } });
-        else if (e.kind == "cylinder" || e.kind == "capsule") parts.push_back({ 1, 0, h * 0.5f, 0, w * 0.5f, { 0, 0, 0 } });
+        else if (e.kind == "cylinder" || e.kind == "capsule" || (e.kind == "model" && e.hitbox == HITBOX_CAPSULE)) parts.push_back({ 1, 0, h * 0.5f, 0, w * 0.5f, { 0, 0, 0 } });
         else if (e.kind == "tree") {
             static const float kTrunk[5] = { 0.048f, 0.026f, 0.022f, 0.f, 0.f };
             float rad = std::max((float)h * kTrunk[std::clamp(e.treeSpecies, 0, 4)], 4.f);

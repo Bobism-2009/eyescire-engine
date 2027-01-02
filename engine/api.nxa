@@ -616,6 +616,7 @@ extern "C" float  engine_day_time();
 extern "C" void   engine_set_day_time(float);
 extern "C" void   engine_set_day_light(int, int);
 extern "C" void   engine_set_sky_haze(int);
+extern "C" void   engine_set_fog_clear(int);
 extern "C" float  engine_day_length();
 extern "C" void   engine_set_day_length(float);
 extern "C" int    engine_day_paused();
@@ -2495,6 +2496,10 @@ fn set_day_time(t: float) { inline_cpp! { engine_set_day_time(t); } }
 fn set_day_light(sun: int, sky: int) { inline_cpp! { engine_set_day_light(sun, sky); } }
 /* Thin high haze in the live sky, 0 to 100: the blue fades to a pale grey. */
 fn set_sky_haze(percent: int) { inline_cpp! { engine_set_sky_haze(percent); } }
+/* Keeps the volumetric fog's even haze away from the camera: it grows from
+   nothing to its full strength over this distance (in units of 32 px). Ground
+   fog stays. 0: haze everywhere. */
+fn set_fog_clear(units: int) { inline_cpp! { engine_set_fog_clear(units); } }
 fn day_length(): float { let r: float = 120.0; inline_cpp! { r = engine_day_length(); } return r; }
 fn set_day_length(sec: float) { inline_cpp! { engine_set_day_length(sec); } }
 fn day_paused(): int { let r: int = 0; inline_cpp! { r = engine_day_paused(); } return r; }

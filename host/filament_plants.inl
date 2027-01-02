@@ -48,7 +48,7 @@ struct PlantSet {
     std::vector<PlantKind> kind;
     std::vector<PlantTuft> tuft;
     std::unordered_map<int64_t, std::vector<PlantPlaced>> placed;   /* by 64 m squares */
-    std::vector<unsigned char> cover;
+    std::vector<unsigned char> cover, canopy;   /* canopy: how much tree is over the ground, as large as the cover */
     Texture* coverTex = nullptr;
     int coverN = 0;
     float x0 = 0, z0 = 0, size = 1;     /* the cover map's corner and side */
@@ -473,8 +473,33 @@ bool plants_read(PlantSet& s, const unsigned char* b, size_t n, float U) {
     s.coverN = (int)cn;
     if (cn) {
         s.cover.assign(c, c + (size_t)cn * cn * 4);   /* rows from the south: grass, dry, path, snow */
-        s.coverTex = Texture::Builder().width(cn).height(cn).levels(1).sampler(Texture::Sampler::SAMPLER_2D).format(Texture::InternalFormat::RGBA8).build(*A->engine);
+        /* what stands over the ground: trees in red, bushes in green. Little
+           grass grows under trees, and the ground there is needles. */
+        std::vector<unsigned char> over((size_t)cn * cn * 4, 0);
+        for (const auto& sq : s.placed)
+            for (const PlantPlaced& p : sq.second) {
+                const PlantKind& k = s.kind[(size_t)p.kind];
+                bool leafy = false;
+                for (const PlantPart& q : k.lod[0]) leafy = leafy || q.leafy;
+                if (!leafy || k.cls == 1) continue;
+                const int ch = k.cls == 0 ? 0 : 1;
+                const float per = cn / s.size, r = std::max((ch ? 1.5f : 4.2f) * p.o.s, 1.2f) * per;
+                const float u = (p.o.x / U - s.x0) * per - 0.5f, v = (-p.o.z / U - s.z0) * per - 0.5f;
+                for (int j = std::max(0, (int)(v - r)); j <= std::min((int)cn - 1, (int)(v + r) + 1); ++j)
+                    for (int i = std::max(0, (int)(u - r)); i <= std::min((int)cn - 1, (int)(u + r) + 1); ++i) {
+                        const float d = std::sqrt((i - u) * (i - u) + (j - v) * (j - v)) / r;
+                        if (d >= 1.f) continue;
+                        unsigned char& o = over[((size_t)j * cn + i) * 4 + ch];
+                        const float a = 0.85f * (1.f - d * d);
+                        o = (unsigned char)(255.f - (255.f - o) * (1.f - a));
+                    }
+            }
+        s.canopy.resize((size_t)cn * cn);
+        for (size_t i = 0; i < s.canopy.size(); ++i) s.canopy[i] = over[i * 4];
+        for (size_t i = 0; i < (size_t)cn * cn; ++i) s.cover[i * 4] = (unsigned char)(s.cover[i * 4] * (1.f - 0.62f * over[i * 4] / 255.f));
+        s.coverTex = Texture::Builder().width(cn).height(cn * 2).levels(1).sampler(Texture::Sampler::SAMPLER_2D).format(Texture::InternalFormat::RGBA8).build(*A->engine);
         auto* by = new std::vector<unsigned char>(s.cover);
+        by->insert(by->end(), over.begin(), over.end());
         if (s.coverTex) s.coverTex->setImage(*A->engine, 0, Texture::PixelBufferDescriptor(by->data(), by->size(), Texture::Format::RGBA, Texture::Type::UBYTE, free_buf, by));
         else delete by;
     }
@@ -548,11 +573,17 @@ void plant_grow(PlantSet& s, PlantCell& c, int ci, int cj, int want, int most, f
         if (!plant_ground(x, z, y, sl) || length(sl) > 1.3f) continue;
         const float dryN = plant_noise(mx * 0.16f + 9.f, mz * 0.16f) * 0.7f + plant_noise(mx * 0.5f, mz * 0.5f + 17.f) * 0.3f;
         const float dry = std::clamp((cv[1] / 255.f - dryN) * 2.5f + 0.5f + (r2 - 0.5f) * 0.9f, 0.f, 1.f);
+        /* what does not care for dry or wet (ferns) likes the shade of trees */
+        float wood = 1.f;
+        if (!s.canopy.empty()) {
+            const int N = s.coverN, pi = std::clamp((int)((x - s.x0) / s.size * N), 0, N - 1), pj = std::clamp((int)((s.z0 - z) / s.size * N), 0, N - 1);
+            wood = 1.f + 45.f * s.canopy[(size_t)pj * N + pi] / 255.f * (plant_noise(mx * 0.09f + 3.f, mz * 0.09f) > 0.5f ? 1.f : 0.25f);
+        }
         float sum = 0.f;
-        for (const PlantTuft& t : s.tuft) sum += t.share * (t.dry < 0.f ? 1.f : std::max(0.03f, 1.f - std::abs(t.dry - dry) * 1.3f));
+        for (const PlantTuft& t : s.tuft) sum += t.share * (t.dry < 0.f ? wood : std::max(0.03f, 1.f - std::abs(t.dry - dry) * 1.3f));
         float pick = r1 * sum;
         const PlantTuft* g = nullptr;
-        for (const PlantTuft& t : s.tuft) { g = &t; pick -= t.share * (t.dry < 0.f ? 1.f : std::max(0.03f, 1.f - std::abs(t.dry - dry) * 1.3f)); if (pick <= 0.f) break; }
+        for (const PlantTuft& t : s.tuft) { g = &t; pick -= t.share * (t.dry < 0.f ? wood : std::max(0.03f, 1.f - std::abs(t.dry - dry) * 1.3f)); if (pick <= 0.f) break; }
         if (!g) continue;
         PlantCell::One o;
         o.kind = g->kind;
@@ -772,7 +803,7 @@ int plants_submit(unsigned long long key, const unsigned char* bytes, size_t n, 
         for (const PlantDraw& d : s.draws) {
             /* a tree's picture is one board facing the eye: nothing to hide behind itself, and
                from far off the second step could miss the depth of the first and leave a hole */
-            if (s.kind[(size_t)d.kind].cls || d.lod == 3) plant_draw(s, d, t, 0, p);   /* only leaves need the two steps: the second one's
+            if (s.kind[(size_t)d.kind].cls || d.lod >= 2) plant_draw(s, d, t, 0, p);   /* only leaves need the two steps: the second one's
                 depth offset lets a board seen edge-on through the wall before it */
             else { plant_draw(s, d, t, 3, p); plant_draw(s, d, t, 1, p); }
         }

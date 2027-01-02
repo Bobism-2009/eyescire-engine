@@ -34,6 +34,12 @@ new generation. A version ending in `-dev` is work toward that release.
 - Thin high haze for the live sky: `set_sky_haze` fades the blue to a pale grey.
 - The edges of live clouds are soft. They used to show rows of dots.
 - Far trees of a `.plants` file no longer turn into holes that show the sky.
+- Under the trees of a `.plants` file the ground is needles and shade, with less grass,
+  and bushes darken the land from afar. Rock walls keep gullies and ledges at a distance.
+- Characters can be solid as an upright capsule instead of a box: hitbox level 6. They no
+  longer get stuck on doorsills and door posts.
+- Volumetric fog can leave the air near the camera clear: `set_fog_clear`.
+- A light in fog has a soft glow. It used to look like a small hard ball.
 - Terrain pictures can have relief: put `<name>_normal` and `<name>_rough` beside a
   layer's picture. They are sharper up close too.
 - Terrain from height maps: Details > Terrain > Height map makes the land from a grayscale
