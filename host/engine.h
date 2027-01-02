@@ -1743,6 +1743,7 @@ EYESCIRE_API int   engine_day_cycle();
 EYESCIRE_API void  engine_set_day_cycle(int on);
 EYESCIRE_API float engine_day_time();                 /* 0..1 */
 EYESCIRE_API void  engine_set_day_time(float t);
+EYESCIRE_API void  engine_set_day_light(int sun, int sky);   /* percent of the cycle's own light, 0..400; 100 when Play stops */
 EYESCIRE_API float engine_day_length();               /* seconds per full loop */
 EYESCIRE_API void  engine_set_day_length(float sec);
 EYESCIRE_API int   engine_day_paused();

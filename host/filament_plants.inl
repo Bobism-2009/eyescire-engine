@@ -27,6 +27,7 @@ struct PlantKind {
     int farColor = -1, farData = -1;
     float farTall = 0;
     std::vector<PlantPart> lod[kPlantLods];
+    std::vector<PlantPart> dark;         /* what casts the shadow farther off: fewer, larger leaves */
 };
 struct PlantOne { float x, y, z, s, yaw, tilt, dry, snow; };   /* as the shader reads it */
 struct PlantPlaced { PlantOne o; int kind; };
@@ -373,6 +374,8 @@ bool plants_read(PlantSet& s, const unsigned char* b, size_t n, float U) {
                 fmt ? backend::CompressedPixelDataType::DXT5_RGBA : backend::CompressedPixelDataType::DXT5_SRGBA, (uint32_t)sz, free_buf, by));
         }
     }
+    std::vector<std::pair<std::vector<PlantVtx>, std::vector<uint32_t>>> kept;
+    std::unordered_map<int, int> thin;
     for (uint32_t i = 0; i < nm; ++i) {
         const uint32_t nv = u32(), ni = u32();
         if (bad || nv > 4000000 || ni > 12000000) return false;
@@ -400,6 +403,7 @@ bool plants_read(PlantSet& s, const unsigned char* b, size_t n, float U) {
         GpuMesh g;
         plant_mesh(g, vs, ix.data(), ni);
         s.mesh.push_back(g);
+        kept.push_back({ std::move(vs), std::move(ix) });
     }
     auto tex = [&](uint32_t v) { int t = (int)v; if (t >= (int)nt) bad = true; return t; };
     for (uint32_t i = 0; i < nk; ++i) {
@@ -419,8 +423,35 @@ bool plants_read(PlantSet& s, const unsigned char* b, size_t n, float U) {
                 l.push_back(p);
             }
         }
+        /* Every shadow map draws all of these once more, and nobody counts the
+           leaves of a shadow: one triangle in four, twice as large. */
+        for (const PlantPart& q : k.cls == 1 ? std::vector<PlantPart>() : k.lod[kPlantLods - 1]) {
+            const std::vector<PlantVtx>& vs = kept[(size_t)q.mesh].first;
+            const std::vector<uint32_t>& ix = kept[(size_t)q.mesh].second;
+            PlantPart d = q;
+            if (q.leafy && ix.size() > 900 && thin.count(q.mesh)) d.mesh = thin[q.mesh];
+            else if (q.leafy && ix.size() > 900) {
+                std::vector<PlantVtx> v2;
+                std::vector<uint32_t> i2;
+                for (size_t t = 0; t + 2 < ix.size(); t += 12) {
+                    const PlantVtx* c[3] = { &vs[ix[t]], &vs[ix[t + 1]], &vs[ix[t + 2]] };
+                    for (int a = 0; a < 3; ++a) {
+                        PlantVtx v = *c[a];
+                        for (int b = 0; b < 3; ++b) { const float m = (c[0]->p[b] + c[1]->p[b] + c[2]->p[b]) / 3.f; v.p[b] = m + (v.p[b] - m) * 1.9f; }
+                        i2.push_back((uint32_t)v2.size());
+                        v2.push_back(v);
+                    }
+                }
+                GpuMesh g;
+                plant_mesh(g, v2, i2.data(), (uint32_t)i2.size());
+                d.mesh = thin[q.mesh] = (int)s.mesh.size();
+                s.mesh.push_back(g);
+            }
+            k.dark.push_back(d);
+        }
         s.kind.push_back(std::move(k));
     }
+    kept.clear();
     float sum = 0;
     for (uint32_t i = 0; i < ng; ++i) {
         PlantTuft g;
@@ -637,7 +668,7 @@ void plants_list(PlantSet& s, const float* p) {
                 const float H = k.H * o.o.s;
                 const float3 at{ o.o.x, o.o.y + std::min(0.5f * H, 4.f * U), o.o.z };
                 const float od = length(at - eye);
-                if (close && od < 70.f * U) dark[(size_t)o.kind * 4 + (od < 9.f * U ? 1 : 2)].push_back(o.o);
+                if (close && od < (k.cls == 2 && H < 2.f * U ? 25.f : 70.f) * U) dark[(size_t)o.kind * 4 + (od < 9.f * U ? 1 : 2)].push_back(o.o);
                 if (!seen || od > farEnd || (k.cls == 2 && od > k.end[2] * std::max(o.o.s, 0.5f))) continue;
                 const float rad = std::sqrt(k.R * k.R + 0.25f * k.H * k.H) * o.o.s * 1.1f + 0.5f * U + 0.03f * od;
                 if (!inView(float3{ o.o.x, o.o.y + 0.5f * H, o.o.z }, rad)) continue;
@@ -688,7 +719,7 @@ void plant_draw(PlantSet& s, const PlantDraw& d, Texture* data, int who, const f
     const float3 eye{ (float)A->eye.x, (float)A->eye.y, (float)A->eye.z };
     const float3 r{ (s.farEnd + 50.f) * U, 60.f * U, (s.farEnd + 50.f) * U };
     const Box box = tuft || who == 2 ? Box().set(eye - float3{ 90 * U, 40 * U, 90 * U }, eye + float3{ 90 * U, 40 * U, 90 * U }) : Box().set(eye - r, eye + r);
-    for (const PlantPart& q : pic ? one : k.lod[lod]) {
+    for (const PlantPart& q : pic ? one : who == 2 && lod == kPlantLods - 1 && !k.dark.empty() ? k.dark : k.lod[lod]) {
         const GpuMesh& m = pic ? g_plant.quad : s.mesh[(size_t)q.mesh];
         if (!m.vb) continue;
         MaterialInstance* mi = who == 3 ? g_plant.depthMat->createInstance() : part_mi(g_plant.mat);

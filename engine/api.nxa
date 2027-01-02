@@ -614,6 +614,7 @@ extern "C" int    engine_day_cycle();
 extern "C" void   engine_set_day_cycle(int);
 extern "C" float  engine_day_time();
 extern "C" void   engine_set_day_time(float);
+extern "C" void   engine_set_day_light(int, int);
 extern "C" float  engine_day_length();
 extern "C" void   engine_set_day_length(float);
 extern "C" int    engine_day_paused();
@@ -2488,6 +2489,9 @@ fn day_cycle(): int { let r: int = 0; inline_cpp! { r = engine_day_cycle(); } re
 fn set_day_cycle(on: int) { inline_cpp! { engine_set_day_cycle(on); } }
 fn day_time(): float { let r: float = 0.35; inline_cpp! { r = engine_day_time(); } return r; }
 fn set_day_time(t: float) { inline_cpp! { engine_set_day_time(t); } }
+/* How much of the day cycle's sunlight and skylight is left, in percent (0 to
+   400). Lower the sky's inside a house, raise it for brighter nights. */
+fn set_day_light(sun: int, sky: int) { inline_cpp! { engine_set_day_light(sun, sky); } }
 fn day_length(): float { let r: float = 120.0; inline_cpp! { r = engine_day_length(); } return r; }
 fn set_day_length(sec: float) { inline_cpp! { engine_set_day_length(sec); } }
 fn day_paused(): int { let r: int = 0; inline_cpp! { r = engine_day_paused(); } return r; }

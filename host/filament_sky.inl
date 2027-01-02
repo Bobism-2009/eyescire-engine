@@ -149,7 +149,7 @@ vec3 esAtmos(vec3 d, vec3 s) {
     vec2 sxz = s.xz, dxz = d.xz;
     float face = (length(sxz) > 1e-4 && length(dxz) > 1e-4) ? dot(normalize(dxz), normalize(sxz)) * 0.5 + 0.5 : 0.5;
     vec3 zD = vec3(0.20, 0.42, 0.80), hD = vec3(0.66, 0.80, 0.94);
-    vec3 zT = vec3(0.10, 0.13, 0.30), hTS = vec3(1.0, 0.48, 0.18), hTA = vec3(0.36, 0.30, 0.46);
+    vec3 zT = vec3(0.17, 0.21, 0.31), hTS = vec3(1.0, 0.52, 0.24), hTA = vec3(0.43, 0.40, 0.47);
     vec3 zN = vec3(0.05, 0.08, 0.18), hN = vec3(0.10, 0.12, 0.20);
     vec3 hT = mix(hTA, hTS, face * face);
     vec3 zen = mix(mix(zN, zT, dusk), zD, day);

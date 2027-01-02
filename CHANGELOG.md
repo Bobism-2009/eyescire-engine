@@ -26,6 +26,11 @@ new generation. A version ending in `-dev` is work toward that release.
   levels of detail, shadows and solid trunks and rocks.
 - Effects that are too far away to see cost nothing. A world with a fire in every house
   runs as fast as one without: 24 fps became 44 in a test with 160 fires.
+- Scripts can make the day cycle's sunlight and skylight stronger or weaker with
+  `set_day_light`: brighter nights, or a darker room.
+- Trees of a `.plants` file cast shadows with far fewer triangles. A dense forest went
+  from 28 to 34 fps in a test.
+- The sky at sunset is a dusty blue instead of violet.
 - Terrain pictures can have relief: put `<name>_normal` and `<name>_rough` beside a
   layer's picture. They are sharper up close too.
 - Terrain from height maps: Details > Terrain > Height map makes the land from a grayscale

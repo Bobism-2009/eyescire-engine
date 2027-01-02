@@ -111,6 +111,10 @@ struct EnvState {
 
 static EnvState g_env;
 
+/* A script's say over the day cycle's light: how much of the sun and of the
+   sky's light is left, 1 = all. Back to 1 when Play stops. */
+static float g_dayLight[2] = { 1.f, 1.f };
+
 static float env_clampf(float v, float a, float b) {
     if (v < a) return a;
     if (v > b) return b;
@@ -206,7 +210,7 @@ static void env_apply_day() {
     if (sun >= 0) {
         Entity& e = g.entities[sun];
         e.r = sunR; e.g = sunG; e.b = sunB;
-        e.lightIntensity = sunI;
+        e.lightIntensity = (int)std::lround(sunI * g_dayLight[0]);
         e.rotDeg = (int)std::lround(rot) % 360;
         if (e.rotDeg < 0) e.rotDeg += 360;
         e.lightTilt = (int)std::lround(tilt);
@@ -217,7 +221,7 @@ static void env_apply_day() {
     if (amb >= 0) {
         Entity& e = g.entities[amb];
         e.r = ambR; e.g = ambG; e.b = ambB;
-        e.lightIntensity = ambI;
+        e.lightIntensity = (int)std::lround(ambI * g_dayLight[1]);
     }
     /* Continuous sky while the cycle runs. The live sky follows the sun by
        itself, so it stays. */
@@ -748,6 +752,7 @@ static void env_tint_rgb_f(float& r, float& g, float& b) {
 
 static void env_reset() {
     g_env.dayCycle = 0;
+    g_dayLight[0] = g_dayLight[1] = 1.f;
     g_env.dayPaused = 0;
     g_env.dayTime = 0.35f;
     g_env.dayLength = 120.f;
@@ -895,7 +900,7 @@ static void env_sky_atmos(const SkyLive& L, float dx, float dy, float dz, float 
     float sl = std::sqrt(s[0] * s[0] + s[2] * s[2]), dl = std::sqrt(dx * dx + dz * dz);
     float face = (sl > 1e-4f && dl > 1e-4f) ? ((dx * s[0] + dz * s[2]) / (sl * dl)) * 0.5f + 0.5f : 0.5f;
     static const float zD[3] = { 0.20f, 0.42f, 0.80f }, hD[3] = { 0.66f, 0.80f, 0.94f };
-    static const float zT[3] = { 0.10f, 0.13f, 0.30f }, hTS[3] = { 1.0f, 0.48f, 0.18f }, hTA[3] = { 0.36f, 0.30f, 0.46f };
+    static const float zT[3] = { 0.17f, 0.21f, 0.31f }, hTS[3] = { 1.0f, 0.52f, 0.24f }, hTA[3] = { 0.43f, 0.40f, 0.47f };
     static const float zN[3] = { 0.05f, 0.08f, 0.18f }, hN[3] = { 0.10f, 0.12f, 0.20f };
     float grad = std::pow(1.f - y, 3.f);
     float mu = env_clampf(dx * s[0] + dy * s[1] + dz * s[2], 0.f, 1.f);
@@ -998,6 +1003,11 @@ extern "C" void engine_set_day_cycle(int on) {
 extern "C" float engine_day_time() { return g_env.dayTime; }
 extern "C" void engine_set_day_time(float t) {
     g_env.dayTime = env_clampf(t, 0.f, 0.9999f);
+    if (g_env.dayCycle) env_apply_day();
+}
+extern "C" void engine_set_day_light(int sun, int sky) {
+    g_dayLight[0] = env_clampf(sun / 100.f, 0.f, 4.f);
+    g_dayLight[1] = env_clampf(sky / 100.f, 0.f, 4.f);
     if (g_env.dayCycle) env_apply_day();
 }
 extern "C" float engine_day_length() { return g_env.dayLength; }
