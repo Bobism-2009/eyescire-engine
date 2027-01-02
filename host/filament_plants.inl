@@ -156,6 +156,8 @@ Material* make_plant_mat(bool pre) {
         "    }"
         "    wp = o + lp;"
         "  }"
+        /* leaves right in front of the eye go away, or one of them fills the picture */
+        "  if (who <= 1.5 && mode != 1.0 && materialParams.more.x > 0.5) wv *= smoothstep(0.45, 1.3, length(cam - wp) / U);"
         "  material.worldNormal = normalize(n);"
         "  material.worldPosition = getWorldFromModelMatrix() * vec4(wp, 1.0);"   /* Filament puts the camera at the origin */
         "\n#if defined(HAS_ATTRIBUTE_TANGENTS) && defined(MATERIAL_NEEDS_TBN)\n"

@@ -706,8 +706,8 @@ void esWaterAt(highp vec3 wp, vec3 n) {
             float out_ = length(vec2(ou, ov));
             /* a ragged top edge, as wet sand dries unevenly */
             highp vec2 wq = vec2(dot(rel, b.xyz) / length(b.xyz), dot(rel, c.xyz) / length(c.xyz));
-            float rag = 0.75 + 0.5 * esVNoise(fract(wq * 0.05), 16, 7u);
-            float wet = (1.0 - smoothstep(e.x * 0.4 * rag, e.x * rag, h))
+            float rag = 0.3 + 0.9 * esVNoise(fract(wq * 0.05), 16, 7u) + 0.5 * esVNoise(fract(wq * 0.21), 16, 9u);
+            float wet = 0.62 * (1.0 - smoothstep(0.0, e.x * 1.15 * rag, h))
                       * (1.0 - smoothstep(0.1, 0.4, out_));
             esWWet = max(esWWet, wet);
         }

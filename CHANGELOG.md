@@ -38,6 +38,8 @@ new generation. A version ending in `-dev` is work toward that release.
   and bushes darken the land from afar. Rock walls keep gullies and ledges at a distance.
 - Characters can be solid as an upright capsule instead of a box: hitbox level 6. They no
   longer get stuck on doorsills and door posts.
+- Leaves of a `.plants` file right in front of the camera fade away instead of filling the
+  picture, and the wet edge of lakes and rivers is soft and uneven instead of a black rim.
 - Volumetric fog can leave the air near the camera clear: `set_fog_clear`.
 - A light in fog has a soft glow. It used to look like a small hard ball.
 - Terrain pictures can have relief: put `<name>_normal` and `<name>_rough` beside a
