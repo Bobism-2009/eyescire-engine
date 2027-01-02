@@ -884,6 +884,12 @@ void terrain_submit(int id, const float* xform, const float* heights, int N, int
     float3 o = X[3].xyz;
     float csx = W / r.cx, csz = D / r.cx;
     auto& em = utils::EntityManager::get();
+    /* Out of view and too far to throw a shadow into it: not worth making.
+       Large worlds have thousands of chunks, and most are behind the camera. */
+    float4 pl[6];
+    const Frustum fr = A->camera->getFrustum();
+    for (int i = 0; i < 6; ++i) pl[i] = fr.getNormalizedPlane((Frustum::Plane)i);
+    const float keep = std::max(4.f * std::clamp(A->shDist, 10.f, A->camFar), 2.f * std::max(csx, csz));
     for (int cj = 0; cj < r.cx; ++cj)
         for (int ci = 0; ci < r.cx; ++ci) {
             size_t k = (size_t)cj * r.cx + ci;
@@ -892,6 +898,12 @@ void terrain_submit(int id, const float* xform, const float* heights, int N, int
             float3 lo{ ci * csx, r.lo[k], -(cj + 1) * csz }, hi{ (ci + 1) * csx, r.hi[k] + 0.01f, -cj * csz };
             float3 c = o + (lo + hi) * 0.5f;
             float3 d = max(abs(eye - c) - (hi - lo) * 0.5f, float3{ 0.f });
+            if (length(d) > keep) {
+                const float rad = 0.5f * length(hi - lo);
+                bool seen = true;
+                for (const float4& q : pl) if (dot(q.xyz, c) + q.w > rad) { seen = false; break; }
+                if (!seen) continue;
+            }
             float dist = length(d) / std::max(csx, csz);
             int lod = dist < 1.0f ? 0 : dist < 2.5f ? 1 : dist < 5.0f ? 2 : 3;
             utils::Entity e = em.create();

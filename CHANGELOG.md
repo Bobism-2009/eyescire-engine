@@ -75,8 +75,10 @@ new generation. A version ending in `-dev` is work toward that release.
 
 ### Editor
 
-- A scene holds up to 1024 objects. It was 256.
+- A scene holds up to 4096 objects. It was 256.
 - Scenes with hundreds of objects run several times faster in the editor.
+- Large worlds run faster: finding an object by name no longer walks the whole scene, and
+  terrain that is out of view and far away is skipped.
 - Lighter copies of heavy files: importing a picture over 2048 pixels or a model with more
   than 100,000 triangles offers to make a smaller one, with a before and after preview.
   Right-click a picture or model in the Content Browser and choose Make Lighter Copy for

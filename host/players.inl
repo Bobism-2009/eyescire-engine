@@ -100,6 +100,7 @@ void player_park() {
         } else {
             e.parked = false;
             e.active = true;
+            ++g.entities.names;
             jolt_rebuild_body(s);
         }
     }

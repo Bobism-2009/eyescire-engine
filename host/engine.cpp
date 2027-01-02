@@ -153,7 +153,7 @@ static void raw_mouse_take(int& dx, int& dy) {
 namespace {
 
 constexpr const char* kClassName = "EyescireEngineWindow";
-constexpr int         kEntityMax  = 1024;
+constexpr int         kEntityMax  = 4096;
 constexpr int         kLogCap     = 512;
 constexpr int         kTypedCap   = 64;
 
@@ -818,6 +818,31 @@ struct Entity {
     uint32_t    joltBody      = EYESCIRE_JOLT_INVALID_BODY; /* runtime only (Jolt / 3D) */
 };
 
+/* Every object slot. There is room for kEntityMax, but size(), begin() and
+   end() stop after the last slot used so far, so a walk over all objects does
+   not pay for the empty ones. Slots never move. */
+struct EntityList {
+    std::vector<Entity> all;
+    size_t   used  = 0;
+    unsigned names = 0;      /* changes whenever a name may lead to another slot */
+    void     assign(size_t n, const Entity& e) { all.assign(n, e); used = 0; ++names; }
+    bool     empty() const { return all.empty(); }
+    int      room() const { return (int)all.size(); }
+    size_t   size() const { return used; }
+    void     use(int s) {
+        ++names;
+        if ((size_t)s >= used) used = std::min(all.size(), ((size_t)s / 64 + 1) * 64);
+    }
+    Entity*       data() { return all.data(); }
+    const Entity* data() const { return all.data(); }
+    Entity*       begin() { return all.data(); }
+    Entity*       end() { return all.data() + used; }
+    const Entity* begin() const { return all.data(); }
+    const Entity* end() const { return all.data() + used; }
+    Entity&       operator[](size_t i) { return all[i]; }
+    const Entity& operator[](size_t i) const { return all[i]; }
+};
+
 /* The physics clock, 2D and 3D: steps of exactly 1/60 s, as many as it takes
    to reach the clock. That is none on some frames of a fast display and
    several on a slow PC, so a jump is the same at every frame rate. */
@@ -1166,7 +1191,7 @@ struct EngineState {
     LARGE_INTEGER perfStart{};
     double        dtSeconds = 0.0;
 
-    std::vector<Entity> entities;   /* size = kEntityMax */
+    EntityList entities;            /* room for kEntityMax; size() is how far it is used */
     int                 nextEntityId = 1;
     int                 selfSlot     = -1;
 
@@ -5305,6 +5330,7 @@ extern "C" void engine_entity_set_name(int s, const char* v) {
     Entity& e = g.entities[s];
     if (e.kind == "rect" && legacy_widget_name(e.name)) e.kind = e.name;
     e.name = v;
+    ++g.entities.names;
 }
 extern "C" void engine_entity_set_kind(int s, const char* v) {
     if (active_slot(s) && v) g.entities[s].kind = v;
@@ -6315,8 +6341,9 @@ static int seed_font_px(const std::string& kind, int h) {
 extern "C" int engine_entity_create(const char* kind, const char* name,
                                     int x, int y, int w, int h,
                                     int r, int g_, int b) {
-    for (int s = 0; s < (int)g.entities.size(); ++s) {
+    for (int s = 0; s < g.entities.room(); ++s) {
         if (!g.entities[s].active && !g.entities[s].parked) {
+            g.entities.use(s);
             Entity& e = g.entities[s];
             e = Entity{};
             e.active = true;
@@ -6388,10 +6415,23 @@ extern "C" void engine_entity_clear_all() {
     g.selfSlot     = -1;
 }
 
+/* Scripts look things up by name many times a frame, so the names are kept in
+   a table. Making, renaming or loading an object changes g.entities.names and
+   the table is filled again; a deleted one is noticed when it is looked up. */
 extern "C" int engine_entity_find_by_name(const char* name) {
+    static std::unordered_map<std::string, int> table;
+    static unsigned made = ~0u;
     if (!name) return -1;
-    for (int s = 0; s < (int)g.entities.size(); ++s) {
-        if (g.entities[s].active && g.entities[s].name == name) return s;
+    for (int again = 0; again < 2; ++again) {
+        if (made != g.entities.names || again) {
+            table.clear();
+            for (int s = 0; s < (int)g.entities.size(); ++s)
+                if (g.entities[s].active) table.emplace(g.entities[s].name, s);   /* the first of a name stays */
+            made = g.entities.names;
+        }
+        auto it = table.find(name);
+        if (it == table.end()) return -1;
+        if (g.entities[it->second].active && g.entities[it->second].name == name) return it->second;
     }
     return -1;
 }
@@ -8959,9 +8999,10 @@ extern "C" int engine_scene_load(const char* path) {
         if (line.rfind("ENTITY ", 0) == 0) {
             auto parts = (scene_ver >= 9) ? split_pipe_escaped(line.substr(7)) : split_pipe(line.substr(7));
             if (parts.size() < 10) continue;
-            for (int si = 0; si < (int)g.entities.size(); ++si) {
+            for (int si = 0; si < g.entities.room(); ++si) {
                 Entity& e = g.entities[si];
                 if (e.active) continue;
+                g.entities.use(si);
                 e = Entity{};
                 e.active = true;
                 try { e.id = std::stoi(parts[0]); } catch (...) { e.id = 0; }
