@@ -1,4 +1,4 @@
-/* Overlapping effects. Music stays on its own path. A one-shot can sit at a
+/* Overlapping effects, and the music, read from its file while it plays. A one-shot can sit at a
    point, or an entity can carry a sound that follows it: quieter with
    distance, and shifted left or right. Wav and mp3 are decoded to PCM.
    Windows plays through XAudio2, Linux through the small mixer below. */
@@ -17,6 +17,8 @@ static void sfx_log_once(const std::string& msg) {
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <thread>
+#include "sound_win.h"
 /* In mfplat but missing from mingw's mfidl.h. */
 extern "C" HRESULT WINAPI MFCreateMFByteStreamOnStream(IStream* stream, IMFByteStream** out);
 
@@ -260,6 +262,134 @@ static void sfx_device_close() {
     g_xaReady = 0;
 }
 
+/* ---- music: a thread reads the file a little ahead of what is heard */
+
+static const int kMusicRate = 48000, kMusicPart = 12000, kMusicParts = 4;   /* four quarter seconds ahead */
+struct MusicPlayer {
+    IXAudio2SourceVoice* x = nullptr;
+    ma_decoder dec;
+    bool decOn = false, loop = false;
+    std::vector<uint8_t> file;               /* the decoder reads from it */
+    std::vector<float> part[kMusicParts];
+    std::thread worker;
+    HANDLE stop = nullptr;
+    std::atomic<bool> ended{ false };
+};
+static MusicPlayer g_music;
+
+static void music_work() {
+    int next = 0;
+    bool last = false;
+    do {
+        XAUDIO2_VOICE_STATE st{};
+        g_music.x->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+        if (last && st.BuffersQueued == 0) { g_music.ended.store(true); return; }
+        while (!last && st.BuffersQueued < (UINT32)kMusicParts) {
+            std::vector<float>& p = g_music.part[next];
+            p.resize((size_t)kMusicPart * 2);
+            int have = 0;
+            bool again = false;              /* went back to the start without a sound since */
+            while (have < kMusicPart) {
+                ma_uint64 got = 0;
+                ma_decoder_read_pcm_frames(&g_music.dec, p.data() + (size_t)have * 2, (ma_uint64)(kMusicPart - have), &got);
+                have += (int)got;
+                if (got > 0) { again = false; continue; }
+                if (!g_music.loop || again || ma_decoder_seek_to_pcm_frame(&g_music.dec, 0) != MA_SUCCESS) { last = true; break; }
+                again = true;
+            }
+            if (have == 0) break;
+            XAUDIO2_BUFFER b{};
+            b.AudioBytes = (UINT32)have * 8;
+            b.pAudioData = (const BYTE*)p.data();
+            if (last) b.Flags = XAUDIO2_END_OF_STREAM;
+            if (FAILED(g_music.x->SubmitSourceBuffer(&b))) { last = true; break; }
+            next = (next + 1) % kMusicParts;
+            ++st.BuffersQueued;
+        }
+    } while (WaitForSingleObject(g_music.stop, 50) == WAIT_TIMEOUT);
+}
+
+static void music_apply_volume() { if (g_music.x) g_music.x->SetVolume(g.musicVolume / 1000.f); }
+
+static bool music_ended() {
+    if (!g_music.x || g_music.worker.joinable()) return g_music.ended.load();
+    XAUDIO2_VOICE_STATE st{};                /* a whole song handed over at once */
+    g_music.x->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+    return st.BuffersQueued == 0;
+}
+
+static void music_close() {
+    if (g_music.worker.joinable()) {
+        SetEvent(g_music.stop);
+        g_music.worker.join();
+    }
+    if (g_music.stop) { CloseHandle(g_music.stop); g_music.stop = nullptr; }
+    if (g_music.x) {
+        g_music.x->Stop(0);
+        g_music.x->DestroyVoice();
+        g_music.x = nullptr;
+    }
+    if (g_music.decOn) ma_decoder_uninit(&g_music.dec);
+    g_music.decOn = false;
+    std::vector<uint8_t>().swap(g_music.file);
+    g_music.ended.store(false);
+    g.musicPlaying = false;
+}
+
+extern "C" int engine_music_play(const char* path, int loop) {
+    if (!path || !*path) return 0;
+    music_close();
+    std::string resolved = asset_resolve(path);
+    std::error_code ec;
+    if (!fs::exists(resolved, ec)) resolved = (fs::path(engine_exe_dir()) / path).string();
+    if (!fs::exists(resolved, ec)) {
+        log_push(std::string("[music] missing: ") + path);
+        return 0;
+    }
+    if (!sfx_engine_ok()) return 0;
+    /* music used to set the program's own volume in Windows, which Windows
+       remembers: a game left at 0 would stay silent */
+    DWORD was = 0;
+    if (waveOutGetVolume(nullptr, &was) == MMSYSERR_NOERROR && was == 0) waveOutSetVolume(nullptr, 0xFFFFFFFF);
+
+    g_music.loop = loop != 0;
+    g_music.file = content_read_bytes(resolved);
+    ma_decoder_config c = ma_decoder_config_init(ma_format_f32, 2, kMusicRate);
+    g_music.decOn = !g_music.file.empty()
+        && ma_decoder_init_memory(g_music.file.data(), g_music.file.size(), &c, &g_music.dec) == MA_SUCCESS;
+    if (g_music.decOn) {
+        WAVEFORMATEX wf{};
+        wf.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+        wf.nChannels = 2;
+        wf.nSamplesPerSec = kMusicRate;
+        wf.wBitsPerSample = 32;
+        wf.nBlockAlign = 8;
+        wf.nAvgBytesPerSec = kMusicRate * 8;
+        if (FAILED(g_xa->CreateSourceVoice(&g_music.x, &wf))) g_music.x = nullptr;
+    } else if (PcmClip* clip = sfx_decode(resolved)) {   /* wma, m4a: what Windows itself can read */
+        if (FAILED(g_xa->CreateSourceVoice(&g_music.x, clip->wf()))) g_music.x = nullptr;
+        XAUDIO2_BUFFER b{};
+        b.AudioBytes = (UINT32)clip->pcm.size();
+        b.pAudioData = clip->pcm.data();
+        b.Flags = XAUDIO2_END_OF_STREAM;
+        if (loop) b.LoopCount = XAUDIO2_LOOP_INFINITE;
+        if (g_music.x && FAILED(g_music.x->SubmitSourceBuffer(&b))) { g_music.x->DestroyVoice(); g_music.x = nullptr; }
+    }
+    if (!g_music.x) {
+        music_close();
+        log_push(std::string("[music] could not play: ") + resolved);
+        return 0;
+    }
+    music_apply_volume();
+    if (g_music.decOn) {
+        g_music.stop = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+        g_music.worker = std::thread(music_work);
+    }
+    g_music.x->Start(0);
+    g.musicPlaying = true;
+    return 1;
+}
+
 #else  /* Linux: every voice and the music mixed into one device */
 
 struct PcmClip {
@@ -420,6 +550,11 @@ static std::unique_ptr<PcmClip> sfx_clip_of(const std::vector<int16_t>& stereo, 
 /* ---- music: read from the file while it plays */
 
 static void music_apply_volume() { g_mixMusicVolume.store(g.musicVolume / 1000.f); }
+
+static bool music_ended() {
+    std::lock_guard<std::mutex> l(g_mixLock);
+    return !g_mixMusicOn;
+}
 
 static void music_close() {
     if (g_xaReady) {

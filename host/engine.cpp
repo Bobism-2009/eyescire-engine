@@ -726,6 +726,7 @@ struct Entity {
     int         terrSnowLevel  = 100;
     int         terrDirt       = 30;
     int         terrTile       = 4;
+    int         terrVary       = 0;      /* 0..100: breaks up the repeats of the pictures */
     std::string terrTex[5];
     int         terrRev        = 0;
     int         terrSplatRev   = 0;
@@ -1106,7 +1107,7 @@ struct EngineState {
     double    displayScale = 1.0;
     bool      letterboxEnabled = false; /* false = stretch to fill window */
     bool      musicPlaying = false;
-    int       musicVolume  = 750;       /* MCI volume 0..1000 */
+    int       musicVolume  = 750;       /* 0..1000 */
     int       sfxVolume    = 1000;      /* 0..1000, used by future sfx playback */
     bool      autosaveEnabled = true;
     bool      fullscreen   = false;
@@ -5554,112 +5555,16 @@ extern "C" void engine_text_file(int x, int y, const char* s, int r, int g_, int
 }
 #endif
 
-static bool music_path_is_wav(const std::string& p) {
-    if (p.size() < 4) return false;
-    std::string ext = p.substr(p.size() - 4);
-    for (char& c : ext) {
-        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-    }
-    return ext == ".wav";
-}
-
-#ifdef _WIN32
-static void music_apply_volume() {
-    DWORD v = (DWORD)((g.musicVolume * 65535) / 1000);
-    DWORD vol = v | (v << 16);
-    waveOutSetVolume(nullptr, vol);
-
-    if (!g.musicPlaying) return;
-    char cmd[64];
-    std::snprintf(cmd, sizeof(cmd), "setaudio eyescireMusic volume to %d", g.musicVolume);
-    mciSendStringA(cmd, nullptr, 0, nullptr);
-}
-
-static std::vector<uint8_t> g_musicWav; /* decrypted WAV PlaySound reads from */
-
-static void music_close() {
-    PlaySoundA(nullptr, nullptr, 0);
-    g_musicWav.clear();
-    g_musicWav.shrink_to_fit();
-    mciSendStringA("stop eyescireMusic", nullptr, 0, nullptr);
-    mciSendStringA("close eyescireMusic", nullptr, 0, nullptr);
-    g.musicPlaying = false;
-}
-
-extern "C" int engine_music_play(const char* path, int loop) {
-    if (!path || !*path) return 0;
-    music_close();
-
-    std::string resolved = asset_resolve(path);
-    if (!fs::exists(resolved)) {
-        std::string fallback = (fs::path(engine_exe_dir()) / path).string();
-        if (fs::exists(fallback)) resolved = fallback;
-        else {
-            log_push(std::string("[music] missing: ") + path);
-            return 0;
-        }
-    }
-    music_apply_volume();
-
-    if (music_path_is_wav(resolved) && engine_content_key_loaded()) {
-        /* Protected game: play straight from memory, no file on disk. */
-        g_musicWav = content_read_bytes(resolved);
-        if (g_musicWav.empty()) return 0;
-        UINT flags = SND_MEMORY | SND_ASYNC | SND_NODEFAULT;
-        if (loop) flags |= SND_LOOP;
-        if (PlaySoundA((LPCSTR)g_musicWav.data(), nullptr, flags)) {
-            g.musicPlaying = true;
-            return 1;
-        }
-        g_musicWav.clear();
-        log_push(std::string("[music] PlaySound failed: ") + path);
-        return 0;
-    }
-
-    const std::string source = resolved;
-    resolved = content_resolve_path(resolved);
-    if (resolved.empty()) return 0;
-
-    if (music_path_is_wav(resolved)) {
-        UINT flags = SND_FILENAME | SND_ASYNC;
-        if (loop) flags |= SND_LOOP;
-        if (PlaySoundA(resolved.c_str(), nullptr, flags)) {
-            g.musicPlaying = true;
-            return 1;
-        }
-        log_push(std::string("[music] PlaySound failed: ") + resolved);
-        return 0;
-    }
-
-    char cmd[1024];
-    std::snprintf(cmd, sizeof(cmd), "open \"%s\" type mpegvideo alias eyescireMusic", resolved.c_str());
-    if (mciSendStringA(cmd, nullptr, 0, nullptr) != 0) {
-        log_push(std::string("[music] MCI open failed: ") + resolved);
-        return 0;
-    }
-    /* MCI holds the file open: a decrypted temp copy can go from disk now. */
-    content_temp_release(resolved, source);
-
-    const char* playCmd = loop ? "play eyescireMusic repeat" : "play eyescireMusic";
-    if (mciSendStringA(playCmd, nullptr, 0, nullptr) != 0) {
-        mciSendStringA("close eyescireMusic", nullptr, 0, nullptr);
-        log_push(std::string("[music] MCI play failed: ") + resolved);
-        return 0;
-    }
-
-    g.musicPlaying = true;
-    return 1;
-}
-#else
-static void music_apply_volume();   /* sfx.inl */
+static void music_apply_volume();   /* these three: sfx.inl */
 static void music_close();
-#endif
+static bool music_ended();
 
 extern "C" void engine_music_stop() {
     music_close();
 }
 
 extern "C" int engine_music_playing() {
+    if (g.musicPlaying && music_ended()) music_close();   /* a song that came to its end */
     return g.musicPlaying ? 1 : 0;
 }
 
@@ -5881,7 +5786,7 @@ extern "C" void engine_entity_trail_preset(int s, int preset) {
    (0 hills, 1 mountains, 2 plateaus, 3 valleys, 4 island, 5 flat), 3 rough,
    4 scale, 5 erode (0..100; used by generate), 6 rock slope degrees,
    7 sand level %, 8 snow level % (100 = none), 9 dirt patches, 10 texture
-   size in meters. */
+   size in meters, 11 how much the pictures' repeats are broken up. */
 static int* terr_field(int s, int which, int* lo, int* hi) {
     if (!active_slot(s)) return nullptr;
     Entity& e = g.entities[s];
@@ -5892,7 +5797,7 @@ static int* terr_field(int s, int which, int* lo, int* hi) {
         { &Entity::terrScale, 0, 100 },    { &Entity::terrErode, 0, 100 },
         { &Entity::terrRockSlope, 5, 85 }, { &Entity::terrSandLevel, 0, 100 },
         { &Entity::terrSnowLevel, 0, 100 },{ &Entity::terrDirt, 0, 100 },
-        { &Entity::terrTile, 1, 200 },
+        { &Entity::terrTile, 1, 200 },     { &Entity::terrVary, 0, 100 },
     };
     if (which < 0 || which >= (int)(sizeof(k) / sizeof(k[0]))) return nullptr;
     if (lo) *lo = k[which].lo;
@@ -6005,7 +5910,7 @@ extern "C" void engine_entity_terrain_copy(int dst, int src) {
     d.terrDetail = s.terrDetail; d.terrSeed = s.terrSeed; d.terrStyle = s.terrStyle;
     d.terrRough = s.terrRough; d.terrScale = s.terrScale; d.terrErode = s.terrErode;
     d.terrRockSlope = s.terrRockSlope; d.terrSandLevel = s.terrSandLevel; d.terrSnowLevel = s.terrSnowLevel;
-    d.terrDirt = s.terrDirt; d.terrTile = s.terrTile;
+    d.terrDirt = s.terrDirt; d.terrTile = s.terrTile; d.terrVary = s.terrVary;
     for (int l = 0; l < 5; ++l) d.terrTex[l] = s.terrTex[l];
     terr_touch(d, true);
 }
@@ -8984,7 +8889,7 @@ static std::string scene_text() {
           << e.clothPin << "|" << e.clothWeight << "|" << e.clothStiff << "|" << e.clothWind << "|" << e.clothFolds << "|"
           << e.keepSaved << "|" << pipe_esc(e.zoneWho) << "|" << pipe_esc(e.zoneTo) << "|" << pipe_esc(e.zoneIn) << "|" << pipe_esc(e.zoneOut) << "|" << e.zoneOnce << "|"
           << pipe_esc(e.fx) << "|" << e.fxAuto << "|" << e.fxAmount << "|" << e.fxScale << "|" << e.player << "|"
-          << pipe_esc(e.look) << "|" << e.lookFade << "\n";
+          << pipe_esc(e.look) << "|" << e.lookFade << "|" << e.terrVary << "\n";
     }
     return f.str();
 }
@@ -9420,6 +9325,7 @@ extern "C" int engine_scene_load(const char* path) {
                     ival(297, e.player, 0, 4);
                     if (parts.size() > 298) e.look = parts[298];
                     ival(299, e.lookFade, 0, 100);
+                    ival(300, e.terrVary, 0, 100);
                 }
                 /* Older files stored the label size in the box height, and
                    widget captions as 60% of that height. Keep that look, then

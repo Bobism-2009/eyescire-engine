@@ -257,6 +257,7 @@ _ENTITY_EXTRA_PROPS: Dict[str, Any] = {
     "terrain_snow": {"type": "integer", "description": "terrain only: snow above this height % (100 = none)"},
     "terrain_dirt": {"type": "integer", "description": "terrain only: amount of dirt patches in the grass, 0..100"},
     "terrain_tile": {"type": "integer", "description": "terrain only: size in meters of one repeat of a layer picture, 1..200"},
+    "terrain_vary": {"type": "integer", "description": "terrain only: 0..100, breaks up the repeats of layer pictures so no grid shows from afar (0 = off, for paving and other regular pictures)"},
     "terrain_tex0": {"type": "string", "description": "terrain only: picture for the grass layer (asset path; empty = built-in look). terrain_tex1 dirt, terrain_tex2 rock, terrain_tex3 sand, terrain_tex4 snow work the same"},
     "terrain_tex1": {"type": "string", "description": "terrain only: picture for the dirt layer"},
     "terrain_tex2": {"type": "string", "description": "terrain only: picture for the rock layer"},

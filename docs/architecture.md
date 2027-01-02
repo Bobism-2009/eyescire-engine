@@ -74,6 +74,7 @@ host/                       native engine (C++17)
   platform_linux.h, win32_compat_linux.h
                             Linux: X11 window, input, clipboard, file dialogs
   sound_linux.c, .h         Linux: miniaudio, which sfx.inl mixes into
+  sound_win.c, .h           Windows: only miniaudio's decoders, for music
   shapes.inl                smooth lines and filled shapes on the 2D layer
   view_marker.inl           the X Y Z marker of a 3D view, as a lit shape
   platform_web.h, text_web.inl, cairo_web.h

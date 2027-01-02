@@ -2774,7 +2774,8 @@ fn nav_screen_point(x: int, y: int): int { let r: int = 0; inline_cpp! { r = eng
    which: 0 detail (0..3), 1 seed, 2 style (0 hills, 1 mountains, 2 plateaus,
    3 valleys, 4 island, 5 flat), 3 roughness, 4 feature size, 5 erosion
    (0..100; used by terrain_generate), 6 rock slope (degrees), 7 sand level %,
-   8 snow level % (100 = none), 9 dirt patches, 10 layer picture size m. */
+   8 snow level % (100 = none), 9 dirt patches, 10 layer picture size m,
+   11 break up the pictures' repeats (0..100). */
 fn ent_terrain(slot: int, which: int): int { let r: int = 0; inline_cpp! { r = engine_entity_terrain(slot, which); } return r; }
 fn ent_set_terrain(slot: int, which: int, v: int) { inline_cpp! { engine_entity_set_terrain(slot, which, v); } }
 fn ent_terrain_seed(slot: int): int { return ent_terrain(slot, 1); }
@@ -2797,6 +2798,8 @@ fn ent_terrain_dirt(slot: int): int { return ent_terrain(slot, 9); }
 fn ent_set_terrain_dirt(slot: int, v: int) { ent_set_terrain(slot, 9, v); }
 fn ent_terrain_tile(slot: int): int { return ent_terrain(slot, 10); }
 fn ent_set_terrain_tile(slot: int, m: int) { ent_set_terrain(slot, 10, m); }
+fn ent_terrain_vary(slot: int): int { return ent_terrain(slot, 11); }
+fn ent_set_terrain_vary(slot: int, pct: int) { ent_set_terrain(slot, 11, pct); }
 fn ent_terrain_detail(slot: int): int { return ent_terrain(slot, 0); }
 fn ent_set_terrain_detail(slot: int, v: int) { ent_set_terrain(slot, 0, v); }
 /* Layer 0 grass, 1 dirt, 2 rock, 3 sand, 4 snow: a picture ("" = built in). */

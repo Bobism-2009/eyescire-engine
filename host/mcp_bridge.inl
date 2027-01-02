@@ -500,9 +500,9 @@ static std::string entity_to_json(int s, bool full = false) {
         std::snprintf(buf, sizeof(buf),
             ",\"terrain_detail\":%d,\"terrain_points\":%d,\"terrain_seed\":%d,\"terrain_style\":%d,"
             "\"terrain_rough\":%d,\"terrain_scale\":%d,\"terrain_erode\":%d,\"terrain_rock_slope\":%d,"
-            "\"terrain_sand\":%d,\"terrain_snow\":%d,\"terrain_dirt\":%d,\"terrain_tile\":%d",
+            "\"terrain_sand\":%d,\"terrain_snow\":%d,\"terrain_dirt\":%d,\"terrain_tile\":%d,\"terrain_vary\":%d",
             e.terrDetail, e.terrN, e.terrSeed, e.terrStyle, e.terrRough, e.terrScale, e.terrErode,
-            e.terrRockSlope, e.terrSandLevel, e.terrSnowLevel, e.terrDirt, e.terrTile);
+            e.terrRockSlope, e.terrSandLevel, e.terrSnowLevel, e.terrDirt, e.terrTile, e.terrVary);
         o += buf;
         for (int l = 0; l < 5; ++l) o += ",\"terrain_tex" + std::to_string(l) + "\":" + jesc(e.terrTex[l]);
     }
@@ -877,9 +877,9 @@ static void apply_entity_props(int s, const std::string& req) {
     {
         static const char* kTerrKeys[] = {
             "terrain_detail", "terrain_seed", "terrain_style", "terrain_rough", "terrain_scale",
-            "terrain_erode", "terrain_rock_slope", "terrain_sand", "terrain_snow", "terrain_dirt", "terrain_tile"
+            "terrain_erode", "terrain_rock_slope", "terrain_sand", "terrain_snow", "terrain_dirt", "terrain_tile", "terrain_vary"
         };
-        for (int t = 0; t < 11; ++t)
+        for (int t = 0; t < 12; ++t)
             if (t != 0 && jget_int(req, kTerrKeys[t], iv)) engine_entity_set_terrain(s, t, iv);
         for (int l = 0; l < 5; ++l)
             if (jget_str(req, ("terrain_tex" + std::to_string(l)).c_str(), sv)) engine_entity_set_terrain_tex(s, l, sv.c_str());

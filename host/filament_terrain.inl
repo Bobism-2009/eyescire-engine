@@ -72,14 +72,31 @@ float tBump(vec2 q, vec2 amp) {
 /* Three-sided picture lookup. The gradients come from outside the layer
    loop: inside it the GPU cannot tell how far apart pixels are and would
    fetch the tiniest mip, a flat smear of color. */
+/* One lookup. With "break up" on, the ground is split into soft patches and
+   each takes the picture from another place, so the eye finds no grid from
+   afar. The patches meet where the two pictures look alike. */
+vec3 tPic(vec2 uv, float layer, vec2 dx, vec2 dy) {
+    float vary = materialParams.info.z;
+    vec3 c = textureGrad(materialParams_layers, vec3(uv, layer), dx, dy).rgb;
+    if (vary <= 0.0) return c;
+    float k = (tNoise(uv * 0.83 + 31.7) * 0.65 + tNoise(uv * 2.1 + 7.3) * 0.35) * 8.0;
+    float i = floor(k);
+    vec3 a = textureGrad(materialParams_layers, vec3(uv + sin(vec2(3.0, 7.0) * i), layer), dx, dy).rgb;
+    vec3 b = textureGrad(materialParams_layers, vec3(uv + sin(vec2(3.0, 7.0) * (i + 1.0)), layer), dx, dy).rgb;
+    vec3 d = a - b;
+    return mix(c, mix(a, b, smoothstep(0.2, 0.8, k - i - 0.1 * (d.r + d.g + d.b))), vary);
+}
 vec3 tTri(float layer, vec3 p, vec3 n, vec3 dx, vec3 dy) {
     vec3 w = pow(abs(n), vec3(4.0));
     w /= max(w.x + w.y + w.z, 1e-4);
     float s = 1.0 / max(materialParams.size.w, 0.05);
-    vec3 cx = textureGrad(materialParams_layers, vec3(p.zy * s, layer), dx.zy * s, dy.zy * s).rgb;
-    vec3 cy = textureGrad(materialParams_layers, vec3(p.xz * s, layer), dx.xz * s, dy.xz * s).rgb;
-    vec3 cz = textureGrad(materialParams_layers, vec3(p.xy * s, layer), dx.xy * s, dy.xy * s).rgb;
-    return cx * w.x + cy * w.y + cz * w.z;
+    /* a side that hardly shows is left out */
+    vec3 c = vec3(0.0);
+    float t = 0.0;
+    if (w.x > 0.02) { c += w.x * tPic(p.zy * s, layer, dx.zy * s, dy.zy * s); t += w.x; }
+    if (w.y > 0.02) { c += w.y * tPic(p.xz * s, layer, dx.xz * s, dy.xz * s); t += w.y; }
+    if (w.z > 0.02) { c += w.z * tPic(p.xy * s, layer, dx.xy * s, dy.xy * s); t += w.z; }
+    return c / max(t, 1e-4);
 }
 
 void material(inout MaterialInputs material) {
@@ -708,7 +725,7 @@ void terrain_submit(int id, const float* xform, const float* heights, int N, int
     mi->setParameter("layers", lay, A->samp);
     mi->setParameter("size", float4{ W, D, H, std::max(p[3], 0.1f) });
     mi->setParameter("texOn", float4{ on[0], on[1], on[2], on[3] });
-    mi->setParameter("info", float4{ (float)N, on[4], 0.f, 0.f });
+    mi->setParameter("info", float4{ (float)N, on[4], p[4], 0.f });
     gi_bind(mi);
     mi->setParameter("contact", A->contactParam);
     cloud_bind(mi);

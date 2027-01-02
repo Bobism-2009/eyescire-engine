@@ -703,7 +703,7 @@ static void fil_terrain(const Entity& e) {
     float d = (float)terr_depth(e);
     float xf[16] = { 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,
                      e.x * kUnit, -(float)(e.y + e.h) * kUnit, -(float)e.z * kUnit, 1 };
-    float p[8] = { e.w * kUnit, d * kUnit, e.h * kUnit, (float)e.terrTile, 0, 0, 0, 0 };
+    float p[8] = { e.w * kUnit, d * kUnit, e.h * kUnit, (float)e.terrTile, e.terrVary / 100.f, 0, 0, 0 };
     p_fb_terrain(e.id, xf, H.h.data(), N, e.terrRev, sp.data(), e.terrSplatRev, p, tex, wh);
 }
 
@@ -1862,6 +1862,74 @@ static bool rocc_kind(const Entity& e) {
         || e.kind == "model" || e.kind == "terrain";
 }
 
+/* A model seen from above: for each cell the top of it and how far down it goes
+   from there without a gap, so the grass between the trees of a grove is out in
+   the open and a house keeps the inside dry. In the model's own space. */
+struct OccGrid {
+    size_t tris = 0;
+    int nx = 0, nz = 0;
+    float x0 = 0.f, z0 = 0.f, y0 = 0.f, cell = 1.f, range = 1.f;
+    std::vector<unsigned short> top, bot;      /* 0 = nothing there */
+};
+static const OccGrid& occ_grid(const std::string& name, const Model& m, float meters) {
+    static std::unordered_map<std::string, OccGrid> all;
+    OccGrid& o = all[name];
+    if (o.tris == m.tri.size() && o.nx) return o;
+    o = OccGrid{};
+    o.tris = m.tri.size();
+    V3 lo = v3(1e30f, 1e30f, 1e30f), hi = v3(-1e30f, -1e30f, -1e30f);
+    for (const V3& p : m.pos) {
+        lo = v3(std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z));
+        hi = v3(std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z));
+    }
+    /* as fine as the map itself, or 192 cells across */
+    o.cell = std::max({ kOccSize / kOccN / meters, (hi.x - lo.x) / 190.f, (hi.z - lo.z) / 190.f, 1e-6f });
+    o.x0 = lo.x; o.z0 = lo.z; o.y0 = lo.y; o.range = std::max(hi.y - lo.y, 1e-6f);
+    o.nx = std::max(1, (int)((hi.x - lo.x) / o.cell) + 1);
+    o.nz = std::max(1, (int)((hi.z - lo.z) / o.cell) + 1);
+    o.top.assign((size_t)o.nx * o.nz, 0);
+    o.bot.assign((size_t)o.nx * o.nz, 65535);
+    auto q = [&](float y) { return std::clamp((int)((y - o.y0) / o.range * 65534.f) + 1, 1, 65535); };
+    const int gap = std::max(1, (int)(1.5f / meters / o.range * 65534.f));
+    for (int pass = 0; pass < 2; ++pass)
+        for (size_t t = 0; t + 2 < m.tri.size(); t += 3) {
+            const V3 v[3] = { m.pos[m.tri[t]], m.pos[m.tri[t + 1]], m.pos[m.tri[t + 2]] };
+            const float yl = std::min({ v[0].y, v[1].y, v[2].y }), yh = std::max({ v[0].y, v[1].y, v[2].y });
+            auto put = [&](int i, int j, float y, bool steep) {
+                if (i < 0 || j < 0 || i >= o.nx || j >= o.nz) return;
+                const size_t k = (size_t)j * o.nx + i;
+                if (pass == 0) o.top[k] = (unsigned short)std::max((int)o.top[k], q(steep ? yh : y));
+                else if (q(steep ? yh : y) + gap >= o.top[k]) o.bot[k] = (unsigned short)std::min((int)o.bot[k], q(steep ? yl : y));
+            };
+            float fx[3], fz[3];
+            for (int c = 0; c < 3; ++c) { fx[c] = (v[c].x - o.x0) / o.cell; fz[c] = (v[c].z - o.z0) / o.cell; }
+            const float area = (fx[1] - fx[0]) * (fz[2] - fz[0]) - (fx[2] - fx[0]) * (fz[1] - fz[0]);
+            const V3 n = cross(v[1] - v[0], v[2] - v[0]);
+            const bool steep = std::fabs(n.y) < 0.2f * std::sqrt(dot(n, n));
+            /* along its edges, so thin parts and walls are not missed */
+            for (int c = 0; c < 3; ++c) {
+                const int d = (c + 1) % 3;
+                const int steps = std::min(400, 1 + (int)std::max(std::fabs(fx[d] - fx[c]), std::fabs(fz[d] - fz[c])));
+                for (int k = 0; k <= steps; ++k) {
+                    const float f = (float)k / steps;
+                    put((int)(fx[c] + (fx[d] - fx[c]) * f), (int)(fz[c] + (fz[d] - fz[c]) * f), v[c].y + (v[d].y - v[c].y) * f, steep);
+                }
+            }
+            if (steep || std::fabs(area) < 1e-6f) continue;
+            const int i0 = std::max(0, (int)std::min({ fx[0], fx[1], fx[2] })), i1 = std::min(o.nx - 1, (int)std::max({ fx[0], fx[1], fx[2] }));
+            const int j0 = std::max(0, (int)std::min({ fz[0], fz[1], fz[2] })), j1 = std::min(o.nz - 1, (int)std::max({ fz[0], fz[1], fz[2] }));
+            for (int j = j0; j <= j1; ++j)
+                for (int i = i0; i <= i1; ++i) {
+                    const float px = i + 0.5f - fx[0], pz = j + 0.5f - fz[0];
+                    const float b1 = (px * (fz[2] - fz[0]) - pz * (fx[2] - fx[0])) / area;
+                    const float b2 = (pz * (fx[1] - fx[0]) - px * (fz[1] - fz[0])) / area;
+                    if (b1 < 0.f || b2 < 0.f || b1 + b2 > 1.f) continue;
+                    put(i, j, v[0].y + (v[1].y - v[0].y) * b1 + (v[2].y - v[0].y) * b2, false);
+                }
+        }
+    return o;
+}
+
 static void rain_occ_build() {
     double now = env_clock();
     float ex = C.eye.x, ez = C.eye.z;
@@ -1906,6 +1974,26 @@ static void rain_occ_build() {
         if (i1 < 0 || j1 < 0 || i0 >= kOccN || j0 >= kOccN) continue;
         i0 = std::max(i0, 0); j0 = std::max(j0, 0);
         i1 = std::min(i1, kOccN - 1); j1 = std::min(j1, kOccN - 1);
+        const float size = std::sqrt(shape[4] * shape[4] + shape[5] * shape[5] + shape[6] * shape[6]);
+        if (model && !model->tri.empty() && !model->rig && size > 0.f && shape[5] > 0.98f * size) {   /* upright: by its real shape */
+            const OccGrid& o = occ_grid(e.model, *model, size);
+            for (int j = j0; j <= j1; ++j)
+                for (int i = i0; i <= i1; ++i) {
+                    const float dx = x0 + (i + 0.5f) * cell - shape[12], dz = z0 + (j + 0.5f) * cell - shape[14];
+                    const int gi = (int)std::floor(((dx * shape[0] + dz * shape[2]) / (size * size) - o.x0) / o.cell);
+                    const int gj = (int)std::floor(((dx * shape[8] + dz * shape[10]) / (size * size) - o.z0) / o.cell);
+                    if (gi < 0 || gj < 0 || gi >= o.nx || gj >= o.nz) continue;
+                    const size_t g1 = (size_t)gj * o.nx + gi;
+                    if (!o.top[g1]) continue;
+                    const float top = shape[13] + shape[5] * (o.y0 + (o.top[g1] - 1) / 65534.f * o.range);
+                    const size_t k = (size_t)j * kOccN + i;
+                    if (top > g_rocc.h[k]) {
+                        g_rocc.h[k] = top;
+                        g_rocc.bot[k] = shape[13] + shape[5] * (o.y0 + (std::min(o.bot[g1], o.top[g1]) - 1) / 65534.f * o.range);
+                    }
+                }
+            continue;
+        }
         for (int j = j0; j <= j1; ++j)
             for (int i = i0; i <= i1; ++i) {
                 size_t k = (size_t)j * kOccN + i;

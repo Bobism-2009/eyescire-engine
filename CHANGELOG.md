@@ -24,6 +24,10 @@ new generation. A version ending in `-dev` is work toward that release.
 - Terrain from height maps: Details > Terrain > Height map makes the land from a grayscale
   picture, where white is high and black is low. It reads 8 and 16-bit pictures and the
   `.raw` and `.r16` files of terrain programs. Scripts can use `terrain_load_heightmap`.
+- Terrain pictures no longer have to look like a grid from afar: Details > Terrain > Break
+  up mixes shifted copies of each picture. Scripts can use `ent_set_terrain_vary`.
+- Rain and snow reach the ground between the trees or houses of one model. The whole box
+  around a model used to keep everything in it dry.
 - A terrain follows when its height is changed. It used to keep its old shape on screen.
 - Terrain that a script sculpts, moves or replaces during play is solid in its new shape.
 - Bounce light lights up terrain. It only reached other objects before.
@@ -33,8 +37,16 @@ new generation. A version ending in `-dev` is work toward that release.
   shape, so you can walk into buildings and through doors.
 - Large worlds: you can see four times as far, and models out of view or too small to see
   are not drawn.
+- Models that use the same picture share it in memory. Hundreds of models with one big
+  picture used to hold hundreds of copies, which could take many gigabytes.
 - "Preparing shaders" in a running game has the scene's background color instead of the
   editor's grey and blue, and no words when the wait is short.
+
+### Sound
+
+- Music on Windows plays through the engine's own mixer. Its volume no longer changes the
+  volume of every other sound, some mp3 files that would not open now play, and
+  `eng_music_playing` turns to 0 when a song ends.
 
 ### Editor
 

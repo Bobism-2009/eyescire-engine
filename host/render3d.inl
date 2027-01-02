@@ -469,9 +469,30 @@ static void mesh_capsule(const Xform& x, float w, float h, int r, int g_, int b,
 
 /* ----- .obj models: positions + faces, centered and scaled to fit a unit cube ----- */
 
+/* The bytes of a picture. Copies share them until one of them is changed, so a
+   hundred models with the same picture keep it in memory, and on the graphics
+   card (which goes by the address of the bytes), only once. */
+class PixBytes {
+    std::shared_ptr<std::vector<unsigned char>> v;
+    std::vector<unsigned char>& own() {
+        if (!v) v = std::make_shared<std::vector<unsigned char>>();
+        else if (v.use_count() > 1) v = std::make_shared<std::vector<unsigned char>>(*v);
+        return *v;
+    }
+public:
+    size_t size() const { return v ? v->size() : 0; }
+    bool empty() const { return size() == 0; }
+    const unsigned char* data() const { return empty() ? nullptr : v->data(); }
+    const unsigned char& operator[](size_t i) const { return (*v)[i]; }
+    unsigned char& operator[](size_t i) { return own()[i]; }
+    void assign(size_t n, int to) { v = std::make_shared<std::vector<unsigned char>>(n, (unsigned char)to); }
+    void assign(const unsigned char* a, const unsigned char* b) { v = std::make_shared<std::vector<unsigned char>>(a, b); }
+    void resize(size_t n) { own().resize(n); }
+};
+
 struct MapImg {
     int w = 0, h = 0;
-    std::vector<unsigned char> rgb; /* row 0 is the bottom, same as an OBJ v of 0 */
+    PixBytes rgb; /* row 0 is the bottom, same as an OBJ v of 0 */
 };
 
 struct Model {

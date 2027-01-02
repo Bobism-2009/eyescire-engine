@@ -5683,6 +5683,7 @@ fn insp_terrain(s: int, x: int, yy: int, w: int): int {
         li = li + 1;
     }
     yy = insp_terr_row(s, 10, "tr_tile", "Picture size", x, yy, w, 1, 200, 4, " m");
+    yy = insp_terr_row(s, 11, "tr_vary", "Break up", x, yy, w, 0, 100, 0, "%");
 
     chrome_field_label(x, yy, "DETAIL");
     yy = yy + 18;
